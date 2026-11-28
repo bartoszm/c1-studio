@@ -240,10 +240,10 @@ pnpm tauri build --no-bundle            # target\release\c1studio.exe
 ..\scripts\pack-msix.ps1 -DevCert       # signed with a local test certificate, to install here
 ```
 
-Installed from the Store, the app's writes to `%APPDATA%` and `%LOCALAPPDATA%` go to the
-package's own copy (Windows does this for every Store desktop app): it still reads a
-library made by the installer, and uninstalling it removes only its copy. There is no
-*Photo sources* page; the Source menu chooses what to offer.
+Installed from the Store, the app keeps its settings and libraries in the same
+`%APPDATA%\c1studio` and `%LOCALAPPDATA%\c1studio` as the installer's, so the two share
+them, and uninstalling it leaves them there. There is no *Photo sources* page; the Source
+menu chooses what to offer.
 
 On Linux (Ubuntu 22.04+, WSL included), install the build dependencies first, then build
 the packages:
