@@ -333,6 +333,8 @@ pub struct Library {
     /// Set when the library is being closed, or its opening was stopped: a sync under way
     /// ends without saving anything. Shared with the [`OpenControl`] it was opened with.
     stop: Arc<AtomicBool>,
+    /// Segments stay as they were written: see [`Library::keep_segments`].
+    unmerged: AtomicBool,
 }
 
 /// Trips worked out over the photos of one index generation.
@@ -383,6 +385,16 @@ struct Taken {
     row: u64,
     rating: u64,
     sharpness: f64,
+}
+
+/// Commits what `writer` holds, and lets go of it only once the merges of its segments are
+/// done. A writer dropped while one is finishing leaves that merge to end beside the next
+/// writer, and a photo written again by that one could stay in the index twice: its old
+/// document in the merged segment, where its removal was never applied.
+fn commit(mut writer: IndexWriter) -> anyhow::Result<()> {
+    writer.commit()?;
+    writer.wait_merging_threads()?;
+    Ok(())
 }
 
 impl Library {
@@ -538,6 +550,7 @@ impl Library {
             suggestions,
             embeddings,
             stop: ctl.flag(),
+            unmerged: AtomicBool::new(false),
         };
         // Groups as worked out now: the index is told of any that differ from last time.
         let regrouped = ctl.timed("groups", || library.group_looks())?;
@@ -1382,7 +1395,7 @@ impl Library {
         if keys.is_empty() {
             return Ok(());
         }
-        let mut writer = self.writer()?;
+        let writer = self.writer()?;
         for key in keys {
             if stopped() {
                 return Err(Stopped.into());
@@ -1392,19 +1405,31 @@ impl Library {
             writer.delete_term(Term::from_field_u64(self.fields.row, row));
             writer.add_document(self.doc(row, &photo))?;
         }
-        writer.commit()?;
+        commit(writer)?;
         self.reader.reload()?;
         Ok(())
     }
 
     fn writer(&self) -> anyhow::Result<IndexWriter> {
-        Ok(self.index.writer(128 * 1024 * 1024)?)
+        let writer = self.index.writer(128 * 1024 * 1024)?;
+        if self.unmerged.load(Ordering::Relaxed) {
+            writer.set_merge_policy(Box::new(tantivy::merge_policy::NoMergePolicy));
+        }
+        Ok(writer)
+    }
+
+    /// From now on what is written stays in the segments it was written to, unmerged. For
+    /// tests of what has to hold across segments: left to itself the index merges small
+    /// ones into one.
+    #[doc(hidden)]
+    pub fn keep_segments(&self) {
+        self.unmerged.store(true, Ordering::Relaxed);
     }
 
     /// Rebuilds the search index from the store (after a schema change).
     pub fn reindex(&self) -> anyhow::Result<()> {
         let _writing = self.writing.lock().unwrap();
-        let mut writer = self.writer()?;
+        let writer = self.writer()?;
         writer.delete_all_documents()?;
         self.store.for_each_photo(|row, photo| {
             // Stopped: no commit, and the schema not marked, so the next open builds it again.
@@ -1414,7 +1439,7 @@ impl Library {
             writer.add_document(self.doc(row, &photo))?;
             Ok(())
         })?;
-        writer.commit()?;
+        commit(writer)?;
         let mut batch = self.store.batch()?;
         batch.set_meta("index_schema", &index_version())?;
         batch.commit()
@@ -1558,7 +1583,7 @@ impl Library {
         let mut deleted: HashSet<CollectionId> = HashSet::new();
 
         let mut batch = self.store.batch()?;
-        let mut writer = self.writer()?;
+        let writer = self.writer()?;
         let mut report = SyncReport::default();
         let mut seen: HashSet<u64> = HashSet::new();
         let mut end: Option<Cursor> = None;
@@ -1753,9 +1778,8 @@ impl Library {
         // Index first: if we crash between the two commits the store still holds the old
         // fingerprints, so the next sync redoes the work instead of losing it.
         progress(SyncStep::Saving);
-        writer.commit()?;
         // One index writer at a time: the regrouping below makes its own.
-        drop(writer);
+        commit(writer)?;
         batch.commit()?;
         edits.commit()?;
         self.forget_picks();
@@ -1908,8 +1932,9 @@ impl Library {
         batch.commit()?;
         edits.commit()?;
         self.reader.reload()?;
-        // The index's own lock goes with the writer; the next edit waits for both.
-        drop(writer);
+        // The index's own lock goes with the writer; the next edit waits for both. Its
+        // merges are waited for as [`commit`] does.
+        writer.wait_merging_threads()?;
         drop(writing);
         self.learn_distinct(learned);
         if placed {
@@ -2009,7 +2034,7 @@ impl Library {
     /// Removes queued edits and applies to each shown photo the op `restore` gives.
     fn drop_queued(&self, keys: &[String], restore: impl Fn(&Pending) -> Op) -> anyhow::Result<()> {
         let _writing = self.writing.lock().unwrap();
-        let mut writer = self.writer()?;
+        let writer = self.writer()?;
         let mut batch = self.store.batch()?;
         let mut edits = self.edits.batch()?;
         let now = now_ms();
@@ -2033,7 +2058,7 @@ impl Library {
             writer.delete_term(Term::from_field_u64(self.fields.row, row));
             writer.add_document(self.doc(row, &photo))?;
         }
-        writer.commit()?;
+        commit(writer)?;
         batch.commit()?;
         edits.commit()?;
         self.reader.reload()?;
@@ -2907,7 +2932,7 @@ impl Library {
             ..Filter::default()
         };
         let rows = self.query(&carrying, &QueryOptions { sort: Sort::Row, ..QueryOptions::default() })?.rows;
-        let mut writer = self.writer()?;
+        let writer = self.writer()?;
         let mut batch = self.store.batch()?;
         let mut edits = self.edits.batch()?;
         let mut was: Vec<(PhotoId, Vec<KeywordPath>)> = Vec::new();
@@ -2950,7 +2975,7 @@ impl Library {
         }
         edits.log(&event)?;
         let seq = edits.add_remap(&QueuedRemap { remap, at })?;
-        writer.commit()?;
+        commit(writer)?;
         batch.commit()?;
         edits.commit()?;
         self.reader.reload()?;
