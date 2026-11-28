@@ -231,6 +231,20 @@ pnpm tauri build                        # the installer: target\release\bundle\n
 The app opens a catalog given on the command line (`c1studio.exe C:\c1_catalogs\mine`),
 then the one opened last. Library data lives in `%LOCALAPPDATA%\c1studio\<catalog id>\`.
 
+The Microsoft Store package (MSIX, needs the Windows SDK) is made from the release exe;
+the Store signs it, see [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md):
+
+```powershell
+pnpm tauri build --no-bundle            # target\release\c1studio.exe
+..\scripts\pack-msix.ps1                # target\msix\*.msix, unsigned, for Partner Center
+..\scripts\pack-msix.ps1 -DevCert       # signed with a local test certificate, to install here
+```
+
+Installed from the Store, the app's writes to `%APPDATA%` and `%LOCALAPPDATA%` go to the
+package's own copy (Windows does this for every Store desktop app): it still reads a
+library made by the installer, and uninstalling it removes only its copy. There is no
+*Photo sources* page; the Source menu chooses what to offer.
+
 On Linux (Ubuntu 22.04+, WSL included), install the build dependencies first, then build
 the packages:
 
