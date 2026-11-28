@@ -2,7 +2,8 @@ name: Release
 
 # Push a tag `vX.Y.Z` matching the version in app/src-tauri/tauri.conf.json: this builds
 # the Windows installer and the Linux packages and attaches them to a draft GitHub
-# Release to review and publish.
+# Release to review and publish, and leaves the Microsoft Store package (MSIX) as the
+# run's `msix` artifact.
 on:
   push:
     tags: ['v*']
@@ -59,6 +60,18 @@ jobs:
 
             See the [user guide](https://github.com/bartoszm/c1-studio/blob/main/docs/GUIDE.md).
           releaseDraft: true
+
+      # The Store package, from the app the installer was built from. Not a release asset:
+      # unsigned until the Store signs it, so it is uploaded to Partner Center by hand.
+      - name: Store package (MSIX)
+        shell: pwsh
+        run: ./scripts/pack-msix.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: msix
+          path: target/msix/*.msix
+          if-no-files-found: error
 
   # After the installer, so it adds to the draft that job made rather than racing it.
   linux:
