@@ -498,6 +498,7 @@ fn a_photos_position_is_its_place_in_the_sorted_result() {
     };
     let dir = tempfile::tempdir().unwrap();
     let lib = Library::open(dir.path()).unwrap();
+    lib.keep_segments();
     lib.sync(&MemorySource::new("a", (0..1200).map(|n| make("a", n)).collect(), vec![])).unwrap();
     lib.sync(&MemorySource::new("b", (1200..2400).map(|n| make("b", n)).collect(), vec![])).unwrap();
     assert!(lib.searcher().segment_readers().len() >= 2);
@@ -538,6 +539,7 @@ fn facets_match_brute_force_across_segments() {
     };
     let dir = tempfile::tempdir().unwrap();
     let lib = Library::open(dir.path()).unwrap();
+    lib.keep_segments();
     let a: Vec<Photo> = (0..1500).map(|n| make("a", n)).collect();
     let b: Vec<Photo> = (1500..3000).map(|n| make("b", n)).collect();
     lib.sync(&MemorySource::new("a", a.clone(), vec![])).unwrap();

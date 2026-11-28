@@ -333,6 +333,8 @@ pub struct Library {
     /// Set when the library is being closed, or its opening was stopped: a sync under way
     /// ends without saving anything. Shared with the [`OpenControl`] it was opened with.
     stop: Arc<AtomicBool>,
+    /// Segments stay as they were written: see [`Library::keep_segments`].
+    unmerged: AtomicBool,
 }
 
 /// Trips worked out over the photos of one index generation.
@@ -548,6 +550,7 @@ impl Library {
             suggestions,
             embeddings,
             stop: ctl.flag(),
+            unmerged: AtomicBool::new(false),
         };
         // Groups as worked out now: the index is told of any that differ from last time.
         let regrouped = ctl.timed("groups", || library.group_looks())?;
@@ -1408,7 +1411,19 @@ impl Library {
     }
 
     fn writer(&self) -> anyhow::Result<IndexWriter> {
-        Ok(self.index.writer(128 * 1024 * 1024)?)
+        let writer = self.index.writer(128 * 1024 * 1024)?;
+        if self.unmerged.load(Ordering::Relaxed) {
+            writer.set_merge_policy(Box::new(tantivy::merge_policy::NoMergePolicy));
+        }
+        Ok(writer)
+    }
+
+    /// From now on what is written stays in the segments it was written to, unmerged. For
+    /// tests of what has to hold across segments: left to itself the index merges small
+    /// ones into one.
+    #[doc(hidden)]
+    pub fn keep_segments(&self) {
+        self.unmerged.store(true, Ordering::Relaxed);
     }
 
     /// Rebuilds the search index from the store (after a schema change).
