@@ -4,6 +4,12 @@
 Browse, search and tidy 100,000 photos in milliseconds, then send your edits back to
 Capture One when you choose.
 
+**New in 0.12.0:** [*Best of…*](docs/FEATURES.md#choose-the-best-of-a-burst) chooses
+among the photos you picked, judges composition from the pixels first, and suggests
+several photos to keep when a burst holds more than one good picture. Capture One 16.9
+catalogs are read and written. Previews of photos with Clarity or Structure no longer look
+flat. And C1 Studio is on its way to the Microsoft Store, signed by Microsoft.
+
 **New in 0.11.0:** [choose the best of a burst](docs/FEATURES.md#choose-the-best-of-a-burst):
 *Best of…* shows each series or duplicate group side by side with one photo suggested, by
 sharpness, by the local model's eye for composition, moment and mood, or by Claude or
