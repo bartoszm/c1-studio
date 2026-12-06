@@ -3,6 +3,7 @@
   import * as api from "./lib/api";
   import type { Trip } from "./lib/api";
   import { tripName, tripDays, tripDates } from "./lib/trips";
+  import Menu from "./Menu.svelte";
 
   // The Trips section of the sidebar: trips found from when and where photos were taken,
   // newest first by year. A click filters the grid to one; the menu renames, keeps,
@@ -206,8 +207,7 @@
 {#if menu}
   {@const t = menu.trip}
   {@const [before, after] = neighbours(t)}
-  <div class="menu-shield" role="presentation" onclick={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }}></div>
-  <div class="menu" role="menu" style:left="{menu.x}px" style:top="{menu.y}px">
+  <Menu x={menu.x} y={menu.y} onclose={() => (menu = null)}>
     <div class="menu-title">{tripName(t)} · {tripDates(t, true)}</div>
     <button role="menuitem" onclick={() => rename(t)}>Rename…</button>
     {#if t.kind === "found" || t.kind === "suggested"}
@@ -232,7 +232,7 @@
     {#if t.kind === "kept" || t.kind === "dismissed"}
       <button role="menuitem" title="Forget the name and changes: it is found again as detection sees it" onclick={() => edit({ op: "forget", id: t.id })}>Forget my changes</button>
     {/if}
-  </div>
+  </Menu>
 {/if}
 
 <style>

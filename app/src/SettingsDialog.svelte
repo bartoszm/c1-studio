@@ -2,7 +2,8 @@
   import { backdrop } from "./lib/backdrop";
   import { onMount } from "svelte";
   import { source } from "./lib/source.svelte";
-  import { defaultSections, move } from "./lib/sections";
+  import { defaultSections } from "./lib/sections";
+  import { dropSide, insertionAt, moveMany, step } from "./lib/reorder";
   import { settings } from "./lib/settings.svelte";
   import { SESSION_GAP_MAX, sessionGap } from "./lib/around";
   import { KEEPER_CHOICES, REST_CHOICES, SUGGEST_CHOICES, type KeeperChoice, type RestChoice, type SuggestChoice } from "./lib/cull";
@@ -54,11 +55,11 @@
   let from = $state<number | null>(null);
   let over = $state<number | null>(null);
 
-  function moveTo(i: number, to: number) {
-    settings.sections = move(settings.sections, i, to);
+  function moveBy(i: number, dir: -1 | 1) {
+    settings.sections = step(settings.sections, i, dir);
   }
   function drop(to: number) {
-    if (from !== null) moveTo(from, from < to ? to - 1 : to);
+    if (from !== null) settings.sections = moveMany(settings.sections, [from], to);
     from = over = null;
   }
   let isDefault = $derived(
@@ -145,7 +146,7 @@
           class:over={over === i && from !== null && from !== i && from !== i - 1}
           ondragstart={(e) => { from = i; e.dataTransfer?.setData("text/plain", s.key); }}
           ondragend={() => (from = over = null)}
-          ondragover={(e) => { if (from === null) return; e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); over = e.clientY > r.top + r.height / 2 ? i + 1 : i; }}
+          ondragover={(e) => { if (from === null) return; e.preventDefault(); over = insertionAt(i, dropSide(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY) as "before" | "after"); }}
           ondrop={(e) => { e.preventDefault(); if (over !== null) drop(over); }}
         >
           <span class="grip" aria-hidden="true">⋮⋮</span>
@@ -153,8 +154,8 @@
             <input type="checkbox" checked={!s.hidden} onchange={(e) => (s.hidden = !e.currentTarget.checked)} />
             <span class:hidden={s.hidden}>{title(s.key)}</span>
           </label>
-          <button aria-label="Move {title(s.key)} up" disabled={i === 0} onclick={() => moveTo(i, i - 1)}>↑</button>
-          <button aria-label="Move {title(s.key)} down" disabled={i === settings.sections.length - 1} onclick={() => moveTo(i, i + 1)}>↓</button>
+          <button aria-label="Move {title(s.key)} up" disabled={i === 0} onclick={() => moveBy(i, -1)}>↑</button>
+          <button aria-label="Move {title(s.key)} down" disabled={i === settings.sections.length - 1} onclick={() => moveBy(i, 1)}>↓</button>
         </li>
       {/each}
       <li
