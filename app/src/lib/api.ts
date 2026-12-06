@@ -1352,3 +1352,112 @@ export const setClassSettings = (settings: ClassSettings) =>
   invoke<ClassSettings>("set_class_settings", { settings });
 export const previewClasses = (settings: ClassSettings) =>
   invoke<ClassPreview>("preview_classes", { settings });
+
+// Projects (books, exhibitions, photo stories): crates/c1projects, kept by
+// crates/c1index/src/projects.rs. Not Capture One's own projects, which are albums. Each
+// version is a document changed by batches of ops; every position is "after an id".
+
+export type ProjectId = string;
+export type VersionId = string;
+export type SectionId = string;
+export type SlotId = string;
+/** A photo by key, with the name it had when it was added. */
+export type ProjectPhotoRef = { key: string; name: string };
+export type PoolEntry = { photo: ProjectPhotoRef; note: string };
+/** "unknown": a kind only a newer build knows (the document is then read-only). */
+export type PlaceholderKind = "wanted" | "blank_page" | "pause" | "unknown";
+/** A photo's `stack` holds it and its alternates (never empty); `chosen` is the one shown. */
+export type SlotKind =
+  | { type: "photo"; stack: string[]; chosen: string }
+  | { type: "placeholder"; kind: PlaceholderKind; label: string }
+  | { type: "text"; text: string }
+  | { type: "unknown" };
+export type Slot = { id: SlotId; kind: SlotKind; note: string };
+export type Section = { id: SectionId; title: string; note: string; slots: Slot[] };
+/** One version: its candidate photos (every photo of a slot is among them) and their order. */
+export type ProjectDoc = { schema: number; pool: PoolEntry[]; sequence: { sections: Section[] } };
+/** Changes to a document. `after: null` (or left out) is the start of the section or sequence.
+ *  New ids (sections, slots, unstacked slots) are made here, never left empty. `move_slots`
+ *  with `after` among the slots moved goes after the nearest slot before it that stays. */
+export type ProjectOp =
+  | { op: "add_photos"; photos: ProjectPhotoRef[] }
+  | { op: "remove_photos"; keys: string[] }
+  | { op: "note_photo"; key: string; note: string }
+  | { op: "add_section"; id: SectionId; title: string; after?: SectionId | null }
+  | { op: "rename_section"; id: SectionId; title: string }
+  | { op: "note_section"; id: SectionId; note: string }
+  | { op: "move_section"; id: SectionId; after?: SectionId | null }
+  | { op: "remove_section"; id: SectionId }
+  | { op: "insert_slots"; section: SectionId; after?: SlotId | null; slots: Slot[] }
+  | { op: "move_slots"; ids: SlotId[]; section: SectionId; after?: SlotId | null }
+  | { op: "remove_slots"; ids: SlotId[] }
+  | { op: "note_slot"; id: SlotId; note: string }
+  | { op: "set_kind"; id: SlotId; kind: SlotKind }
+  | { op: "stack"; into: SlotId; from: SlotId[] }
+  | { op: "unstack"; id: SlotId; new: SlotId[] }
+  | { op: "add_alternate"; id: SlotId; key: string }
+  | { op: "remove_alternate"; id: SlotId; key: string }
+  | { op: "choose"; id: SlotId; key: string };
+/** "unknown": a status only a newer build knows (shown, never sent). */
+export type VersionStatus = "draft" | "review" | "final" | "unknown";
+export type VersionMeta = {
+  name: string;
+  status: VersionStatus;
+  note: string;
+  /** The version and revision it was forked from. */
+  from: [VersionId, number] | null;
+};
+export type Project = {
+  schema: number;
+  id: ProjectId;
+  meta: { name: string; note: string };
+  /** Unix ms. */
+  created: number;
+  modified: number;
+  versions: { id: VersionId; meta: VersionMeta }[];
+  /** The version the project opens on. */
+  current: VersionId;
+};
+/** A version's document at its head. `read_only`: why this build cannot change it. */
+export type DocView = {
+  project: ProjectId;
+  version: VersionId;
+  rev: number;
+  doc: ProjectDoc;
+  read_only: string | null;
+  can_undo: boolean;
+  can_redo: boolean;
+};
+/** Only the fields given change. */
+export type ProjectUpdate = {
+  name?: string;
+  note?: string;
+  current?: VersionId;
+  version?: { id: VersionId; name?: string; status?: VersionStatus; note?: string };
+};
+export type PhotoState = "Ok" | "Missing" | "Trashed" | "Binned" | "Hidden" | "Offline";
+/** A project's photo as the library has it; `row` (for the thumbnail) and `name` are null when missing. */
+export type ProjectPhoto = { key: string; row: number | null; name: string | null; state: PhotoState };
+
+/** Every project, the one changed last first. */
+export const projectList = () => invoke<Project[]>("project_list");
+export const projectCreate = (name: string) => invoke<Project>("project_create", { name });
+export const projectUpdate = (id: ProjectId, update: ProjectUpdate) =>
+  invoke<Project>("project_update", { id, update });
+export const projectDelete = (id: ProjectId) => invoke<void>("project_delete", { id });
+export const projectGet = (id: ProjectId) => invoke<Project>("project_get", { id });
+export const projectDoc = (version: VersionId) => invoke<DocView>("project_doc", { version });
+/** One revision. Batches of one kind (`coalesce`: "note", "drag") on the same slots, sections
+ *  or photos, each within 2 s of the last, join into one: the backend adds the ids they act on to
+ *  the key, so notes on two slots stay two steps. A batch that fails changes nothing; an op
+ *  or field the backend does not know is an error. */
+export const projectEdit = (version: VersionId, ops: ProjectOp[], label: string, coalesce?: string) =>
+  invoke<DocView>("project_edit", { version, ops, label, coalesce: coalesce ?? null });
+export const projectUndo = (version: VersionId) => invoke<DocView>("project_undo", { version });
+export const projectRedo = (version: VersionId) => invoke<DocView>("project_redo", { version });
+/** What became of these photos (missing, trashed, hidden, …), in the same order. */
+export const projectPhotos = (keys: string[]) => invoke<ProjectPhoto[]>("project_photos", { keys });
+/** Adds grid rows to the pool and, with `to`, each in a slot of its own to the sequence
+ *  after `to.after` (at the section's start for null). */
+export const projectAddRows = (version: VersionId, rows: number[], to?: { section: SectionId; after: SlotId | null }) =>
+  invoke<DocView>("project_add_rows", { version, rows, to: to ?? null });

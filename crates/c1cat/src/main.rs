@@ -3,6 +3,7 @@
 mod bench;
 mod folders;
 mod idbench;
+mod projbench;
 mod selector;
 mod source;
 
@@ -267,8 +268,12 @@ enum Command {
         #[command(subcommand)]
         action: SmartAction,
     },
-    /// Time the library against the stage-0 speed gate on synthetic photos.
+    /// Time the library against the stage-0 speed gate on synthetic photos (or, with
+    /// `projects`, the projects' gate on a made-up version).
+    #[command(args_conflicts_with_subcommands = true)]
     Bench {
+        #[command(subcommand)]
+        what: Option<BenchWhat>,
         #[arg(long, default_value_t = 250_000)]
         photos: usize,
         #[arg(long, default_value_t = 2_000)]
@@ -287,6 +292,30 @@ enum Command {
         /// Dimensions counted with every query, as the sidebar would.
         #[arg(long, default_value = "rating,color,year,camera,lens,ext,orientation,keyword_tree,collection,country")]
         dims: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum BenchWhat {
+    /// Time editing and opening a project version against the projects' gate, then keep
+    /// thousands of random moves and check no slot is lost or repeated.
+    Projects {
+        #[arg(long, default_value_t = 1_000)]
+        slots: usize,
+        #[arg(long, default_value_t = 10)]
+        sections: usize,
+        /// Edits timed.
+        #[arg(long, default_value_t = 500)]
+        edits: usize,
+        /// Random moves kept, then checked.
+        #[arg(long, default_value_t = 5_000)]
+        moves: usize,
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        /// Folder for the bench's file (`bench-projects.redb`, which must not exist yet);
+        /// a temporary one when left out.
+        #[arg(long)]
+        dir: Option<PathBuf>,
     },
 }
 
@@ -1076,7 +1105,10 @@ fn main() -> anyhow::Result<()> {
                 })?
             }
         },
-        Command::Bench { photos, keywords, queries, seed, dir, rebuild, dims } => {
+        Command::Bench { what: Some(BenchWhat::Projects { slots, sections, edits, moves, seed, dir }), .. } => {
+            projbench::run(&projbench::Config { slots, sections, edits, moves, seed, dir })?;
+        }
+        Command::Bench { what: None, photos, keywords, queries, seed, dir, rebuild, dims } => {
             bench::bench(&bench::Config { photos, keywords, queries, seed, dir, rebuild, dims: parse_dims(&dims)? })?;
         }
         Command::Sync => {

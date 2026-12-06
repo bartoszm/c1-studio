@@ -12,6 +12,7 @@ source-c1.workspace = true
 source-folders.workspace = true
 c1sources.workspace = true
 c1index.workspace = true
+c1projects.workspace = true
 c1image.workspace = true
 image.workspace = true
 anyhow.workspace = true

@@ -11,6 +11,7 @@ c1geo.workspace = true
 c1analysis.workspace = true
 c1ai.workspace = true
 c1image.workspace = true
+c1projects.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
 serde.workspace = true

@@ -1982,3 +1982,46 @@ through the stored API key). The requests are covered by unit tests of their sha
    growth chart and compare two dates are in.
 2. Trips found by positions alone could be named with `c1geo::reverse`.
 3. Stage 4, rest: photo direction, lasso.
+
+## Projects: sequences, versions, books and walls
+
+The plan is in [PLAN.md](PLAN.md#projekty-sekwencje-wersje-i-ich-historia). P0 (#139)
+took the shared pieces out of the frontend.
+
+### P1a: the core (model, history, storage), no UI yet
+
+- **`crates/c1projects`**, pure (serde, uuid): a version is a document (`Doc`: pool of
+  candidate photos, sections of slots; a slot is a photo with its alternates, a
+  placeholder or a text). It changes only through `Op`s, applied as an atomic batch;
+  positions are "after an id", never an index. An op or slot kind a newer build wrote
+  reads as `Unknown` and opens the document read-only.
+- **History** (`c1projects::history`): a tree of revisions per version, a snapshot at
+  revision 0 and every 64 revisions down any path; undo, redo and restore only move the
+  head; batches with the same `coalesce` key within 2 s join the head's revision.
+- **`ProjectBook`** (`library/projects.redb`, JSON records): projects, heads, revisions,
+  snapshots. Every change is one write transaction. `Library::project_photos` tells
+  whether each photo is still there (missing, trashed, in the app's trash, hidden,
+  offline).
+- **Tauri commands** `project_list` … `project_add_rows`, typed in `api.ts` for P1b.
+
+### Gate: passed (release build, i7-1365U, `c1cat bench projects`)
+
+A version of 1000 slots in 10 sections (every fifth a stack of three, 1400 photos
+pooled). Edits are a mix of moves of 1–5 slots, notes and choosing an alternate, each
+read back at its head as a window would.
+
+| | p50 | p95 | max | Budget |
+|---|---|---|---|---|
+| `project_edit` (apply + redb commit) | 3.7 ms | 12.8 ms | 17.2 ms | p95 < 20 ms ✓ |
+| Open a version at its head | 1.7 ms | 9.8 ms | 12.2 ms | < 50 ms ✓ |
+| Open after the file is opened again | 23 ms | | | |
+
+5000 random moves (one slot or several, within and across sections) kept one by one
+took 15.6 s (3.1 ms each); opened again, the version held all 1000 slots, none lost or
+repeated, and was the document as edited. 5417 revisions took 25 MB, most of it the 85
+snapshots (JSON, ~0.3 MB each at this size).
+
+The first run failed the gate (edit p95 36 ms, open p50 15 ms): replaying a history
+copied the whole document for every batch, to keep each batch atomic. Replay now applies
+in place and reads again from the snapshot only when a batch fails, which only a newer
+build's op or a broken history makes happen.

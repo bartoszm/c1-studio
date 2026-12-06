@@ -566,6 +566,7 @@ dependencies = [
  "c1image",
  "c1index",
  "c1model",
+ "c1projects",
  "c1sources",
  "chrono",
  "clap",
@@ -610,6 +611,7 @@ dependencies = [
  "c1geo",
  "c1image",
  "c1model",
+ "c1projects",
  "chrono",
  "postcard",
  "rand 0.10.3",
@@ -631,6 +633,16 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "xxhash-rust",
+]
+
+[[package]]
+name = "c1projects"
+version = "0.12.0"
+dependencies = [
+ "rand 0.10.3",
+ "serde",
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]
@@ -656,6 +668,7 @@ dependencies = [
  "c1image",
  "c1index",
  "c1model",
+ "c1projects",
  "c1sources",
  "chrono",
  "serde",
