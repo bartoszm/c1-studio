@@ -9,6 +9,18 @@ export function typingIn(e: { target: EventTarget | null }): boolean {
   return t.tagName === "TEXTAREA" || t.tagName === "SELECT" || !!t.isContentEditable;
 }
 
+/** The keys a focused control answers itself: Enter or Space presses a button, the arrows
+ *  move within a select or a slider. */
+const CONTROL_KEYS = new Set(["Enter", " ", "Delete", "Backspace", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
+
+/** Whether a list's shortcuts (the storyboard's, the pool's) leave `e` to the control that
+ *  has the focus: a button, a link, a field, a checkbox or a menu item, within the list or
+ *  around it. Enter on the button inside a tile presses that button, not the tile's Enter. */
+export function leftToControl(e: { key: string; target: EventTarget | null }): boolean {
+  if (!CONTROL_KEYS.has(e.key)) return false;
+  return !!(e.target as Element | null)?.closest?.("button, a[href], input, select, textarea, [role^=menuitem]");
+}
+
 /** Enter or Space on a grid cell (`.cell` in Grid.svelte). A clicked cell keeps DOM focus while
  *  the arrows move the focused photo, so if the browser activated it, the clicked photo would be
  *  picked again: `onkey` in App.svelte prevents that. */

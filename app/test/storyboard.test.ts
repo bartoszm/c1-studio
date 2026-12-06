@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { ProjectDoc, Section, SlotId } from "../src/lib/api";
 import {
   cycled, edgeSpeed, endOf, fitSize, flatten, movedText, movesNothing, nextUnused, otherUses, pagesOf, photoSlot, placeAt,
-  placeBeside, slotName, spreads, stackOp, stepPlace, unstackOp, usageOf, type Place,
+  placeBeside, positionOf, slotName, spreads, stackOp, stepPlace, tileSize, unstackOp, usageOf, type Place,
 } from "../src/lib/storyboard";
 
 /** A document of chapters, each a list of photo keys; slot ids are the keys. */
@@ -89,6 +89,30 @@ test("placeAt: the first slot moved lands at the position asked", () => {
   assert.deepEqual(at(["a"], 3), ["b", "c", "a", "d", "e"]);
   assert.deepEqual(at(["a", "b"], 2), ["c", "a", "b", "d", "e"]);
   assert.deepEqual(at(["a"], 99), ["b", "c", "d", "e", "a"], "past the end: the end");
+});
+
+test("tileSize: any kept size within the slider's range, clamped; the default otherwise", () => {
+  assert.equal(tileSize("137"), 137);
+  assert.equal(tileSize("37"), 37);
+  assert.equal(tileSize("5"), 12);
+  assert.equal(tileSize("999"), 240);
+  assert.equal(tileSize("88.6"), 89);
+  assert.equal(tileSize(null), 120);
+  assert.equal(tileSize(""), 120);
+  assert.equal(tileSize("big"), 120);
+});
+
+test("positionOf: a whole number within the sequence; nothing typed moves nothing", () => {
+  assert.equal(positionOf("3", 10), 3);
+  assert.equal(positionOf(" 7 ", 10), 7);
+  assert.equal(positionOf("40", 10), 10);
+  assert.equal(positionOf("0", 10), 1);
+  assert.equal(positionOf("", 10), null);
+  assert.equal(positionOf("   ", 10), null);
+  assert.equal(positionOf("2.5", 10), null);
+  assert.equal(positionOf("-1", 10), null);
+  assert.equal(positionOf("x", 10), null);
+  assert.equal(positionOf("1", 0), null);
 });
 
 test("movedText: where it went, by the numbers seen before the move", () => {

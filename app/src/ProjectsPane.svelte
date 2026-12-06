@@ -14,13 +14,13 @@
   import Storyboard from "./Storyboard.svelte";
   import PoolPanel from "./PoolPanel.svelte";
   import Viewer from "./Viewer.svelte";
-  import { typingIn } from "./lib/keys";
+  import { leftToControl, typingIn } from "./lib/keys";
   import { inOrder, pickAt, type PickHow } from "./lib/selection";
-  import { keepChoice, keepFlag, readChoice, readFlag } from "./lib/stored";
+  import { keepChoice, keepFlag, readChoice, readFlag, readKept } from "./lib/stored";
   import { conflicted, copyName, outcomeText, reachedCount, scopeText, versionNames, type View } from "./lib/projects";
   import {
-    PLACEHOLDERS, cycled, fitSize, flatten, movedText, movesNothing, newId, nextUnused, otherUses, placeAt, placeholderSlot,
-    photoSlot, pos, slotName, stackOp, stepPlace, textSlot, unstackOp, usageOf, type Dragged, type Place, type Target,
+    PLACEHOLDERS, cycled, fitSize, flatten, movedText, movesNothing, newId, nextUnused, otherUses, placeAt, placeholderSlot, positionOf,
+    photoSlot, pos, slotName, stackOp, stepPlace, textSlot, tileSize, unstackOp, usageOf, type Dragged, type Place, type Target,
   } from "./lib/storyboard";
 
   let { dragRows, version: libVersion, changed, onerror }: {
@@ -45,7 +45,7 @@
   let focus = $state<SlotId | null>(null);
   let mode = $state<View>("sequence");
   let pairs = $state(readFlag("project-pairs"));
-  let size = $state(+readChoice("project-tiles", ["64", "96", "120", "160", "200"], "120") || 120);
+  let size = $state(tileSize(readKept("project-tiles")));
   /** The last thing done, said in the status line and to a screen reader. */
   let said = $state("");
   /** Slots cut (Ctrl+X), waiting for Ctrl+V. */
@@ -128,21 +128,36 @@
   });
 
   async function open(id: string) {
-    project = await api.projectGet(id);
+    const opened = ++opening;
+    const p = await api.projectGet(id);
+    if (opened !== opening) return;
+    project = p;
     keepChoice("project", id);
-    await openVersion(project.current);
-    readUsage();
+    await openVersion(p.current);
   }
+  /** Counts the projects and versions opened: one opened later wins over one still read. */
+  let opening = 0;
   async function openVersion(v: VersionId) {
-    view = await api.projectDoc(v);
+    const opened = ++opening;
+    const next = await api.projectDoc(v);
+    if (opened !== opening) return;
+    view = next;
     picked.clear();
     focus = null;
     anchor = null;
     clip = [];
+    // What the other versions use: the one left may have changed since it was read. Edits
+    // here need not read it again, as the pool reads this version's own use from its doc.
+    readUsage();
     await readPhotos();
   }
+  /** Counts the reads of `usage`: an older one answering late is dropped. */
+  let reading = 0;
   async function readUsage() {
-    if (project) usage = await api.projectUsage(project.id).catch(() => []);
+    if (!project) return;
+    const read = ++reading;
+    const next = await api.projectUsage(project.id).catch(() => null);
+    if (next && read === reading) usage = next;
   }
   /** Reads the state of the pool's photos: those not read yet, or all. */
   async function readPhotos(all = false) {
@@ -159,14 +174,17 @@
     }
   }
   /** Shows the version as an edit left it, keeps the picks that are still there, and brings
-   *  the focus back to its tile. */
-  async function shown(next: DocView) {
+   *  the focus back to its tile. An edit of a version no longer shown (another was opened
+   *  while it was on its way) is not shown: false then. */
+  async function shown(next: DocView): Promise<boolean> {
+    if (view?.version !== next.version) return false;
     view = next;
     const there = new Set(flatten(next.doc).map((p) => p.slot.id));
     for (const id of [...picked]) if (!there.has(id)) picked.delete(id);
     if (focus && !there.has(focus)) focus = null;
     readPhotos();
     await refocus();
+    return true;
   }
   /** The focused slot's tile takes the keyboard focus again, when an edit took the tile
    *  that had it (the keys would go nowhere), but not from a field being typed in. */
@@ -181,7 +199,7 @@
     busy = true;
     try {
       const next = await api.projectEdit(view.version, ops, label, coalesce);
-      await shown(next);
+      if (!(await shown(next))) return;
       if (then) {
         then(next);
         await refocus();
@@ -198,9 +216,8 @@
     busy = true;
     try {
       const done = await api.projectPoolEdit(view.version, scope, ops, label, overwrite);
-      await shown(done.view);
-      readUsage();
-      return done;
+      // Pools are not sequences: what the other versions use is as it was.
+      return (await shown(done.view)) ? done : null;
     } catch (e) {
       fail(e);
       return null;
@@ -215,8 +232,7 @@
     busy = true;
     try {
       const done = await api.projectAddRows(view.version, rows, to);
-      await shown(done.view);
-      readUsage();
+      if (!(await shown(done.view))) return;
       const also = reachedCount(done.versions);
       say(`Added ${plural(rows.length, "photo")}${to ? "" : " to the pool"}${also ? `, and to the pools of ${plural(also, "other version")}` : ""}`);
     } catch (e) {
@@ -230,9 +246,7 @@
     if (!view?.can_undo || busy) return;
     busy = true;
     try {
-      await shown(await api.projectUndo(view.version));
-      say("Undone");
-      readUsage();
+      if (await shown(await api.projectUndo(view.version))) say("Undone");
     } catch (e) {
       fail(e);
     } finally {
@@ -243,9 +257,7 @@
     if (!view?.can_redo || busy) return;
     busy = true;
     try {
-      await shown(await api.projectRedo(view.version));
-      say("Redone");
-      readUsage();
+      if (await shown(await api.projectRedo(view.version))) say("Redone");
     } catch (e) {
       fail(e);
     } finally {
@@ -326,12 +338,12 @@
       verb: "Make the copy",
       ok: async (name) => {
         try {
-          const made = await api.projectFork(from, name.trim() || copyName(project!, v.meta.name));
+          const called = name.trim() || copyName(project!, v.meta.name);
+          const made = await api.projectFork(from, called);
           project = made.project;
           projects = projects.map((p) => (p.id === made.project.id ? made.project : p));
           await openVersion(made.version);
-          readUsage();
-          say(`Made “${name.trim()}”, a copy of “${v.meta.name}”`);
+          say(`Made “${called}”, a copy of “${v.meta.name}”`);
         } catch (e) {
           fail(e);
         }
@@ -517,18 +529,28 @@
       ok: async (note) => {
         const op = { op: "note_photo" as const, key, note };
         const done = await poolEdit([op], "Note on a photo", askScope);
-        const theirs = done ? conflicted(done.versions) : [];
+        // Not made (an edit on its way, an error said already): nothing to tell.
+        if (!done) return;
+        const theirs = conflicted(done.versions);
         if (!theirs.length) return say("Note kept");
         ask({
           text: `${theirs.map((v) => names.get(v)).join(", ")} ${theirs.length === 1 ? "has" : "have"} a note of ${theirs.length === 1 ? "its" : "their"} own on this photo. Replace it with this one?`,
           verb: "Replace",
           ok: async () => {
-            await poolEdit([op], "Note on a photo", { some: theirs }, true);
-            say("Note kept in every version");
+            if (await poolEdit([op], "Note on a photo", { some: theirs }, true)) say("Note kept in every version");
           },
         });
       },
     });
+  }
+  /** Pool photos as alternates of the focused slot: the drop on a tile's middle, from the
+   *  keyboard (Shift+Enter) or the pool's menu. */
+  function alternateFromPool(keys: string[]) {
+    const p = focus ? byId.get(focus) : undefined;
+    if (p?.slot.kind.type !== "photo") return say("Focus a photo slot first: the photos become its alternates");
+    const stackKeys = p.slot.kind.stack;
+    if (keys.every((k) => stackKeys.includes(k))) return say(`${keys.length === 1 ? "It is" : "They are"} in ${pos(p.n)} already`);
+    dropped({ type: "photos", keys }, { onto: p.slot.id });
   }
   function insertFromPool(keys: string[], end = false) {
     const last = doc?.sequence.sections.at(-1);
@@ -545,7 +567,9 @@
       }
       return;
     }
-    if (typingIn(e)) return;
+    // Enter on the tile's counter, the bar's buttons or a chapter's ⋯ presses that button;
+    // Delete there takes nothing out of the sequence.
+    if (typingIn(e) || leftToControl(e)) return;
     const ctrl = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
     const inPool = !!(e.target as Element | null)?.closest?.(".pool");
@@ -609,7 +633,11 @@
       text: `Move to position (1–${ids.length})`,
       value: String(at + 1),
       verb: "Move",
-      ok: (v) => doc && Number.isFinite(+v) && move(moving, placeAt(doc, moving, +v)),
+      ok: (v) => {
+        const to = positionOf(v, ids.length);
+        if (to === null) return say("No position given: nothing moved");
+        if (doc) move(moving, placeAt(doc, moving, to));
+      },
     });
   }
   function askText(id: SlotId, text: string) {
@@ -714,6 +742,7 @@
         ondrop={droppedOnPool}
         onmenu={(keys, e) => (menu = { kind: "pool", ...atMenu(e), keys })}
         oninsert={(keys) => insertFromPool(keys)}
+        onalternate={alternateFromPool}
         onremove={removeFromPool}
         onscope={(scope) => update({ pool_scope: scope })}
       />
@@ -790,6 +819,12 @@
     {#if !readOnly}
       <button role="menuitem" onclick={closeAnd(() => insertFromPool(m.keys))}>Add after the focused slot<span class="key">Enter</span></button>
       <button role="menuitem" onclick={closeAnd(() => insertFromPool(m.keys, true))}>Add at the end of the sequence</button>
+      <button
+        role="menuitem"
+        disabled={!focus || byId.get(focus)?.slot.kind.type !== "photo"}
+        title={focus && byId.get(focus)?.slot.kind.type === "photo" ? "" : "Focus a photo slot in the sequence first"}
+        onclick={closeAnd(() => alternateFromPool(m.keys))}
+      >Add as alternates of {focus && byId.has(focus) ? pos(byId.get(focus)!.n) : "the focused slot"}<span class="key">Shift+Enter</span></button>
       {#if m.keys.length === 1}
         <button role="menuitem" onclick={closeAnd(() => notePool(m.keys[0]))}>Note…</button>
       {/if}

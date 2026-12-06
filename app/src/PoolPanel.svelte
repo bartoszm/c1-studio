@@ -3,6 +3,7 @@
   // how this version uses it (in the sequence, as an alternate) and which other versions
   // do. Photos drag from here into the sequence; a tile dropped here leaves the sequence
   // (its photo stays in the pool), and grid photos dropped here join the pool.
+  import { untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import * as api from "./lib/api";
   import type { PoolScope, ProjectDoc, ProjectPhoto } from "./lib/api";
@@ -12,7 +13,7 @@
   import type { Dragged } from "./lib/storyboard";
 
   let {
-    doc, photo, nameOf, used, others, readOnly, scope, dragged, ondrag, ondrop, onmenu, oninsert, onremove, onscope,
+    doc, photo, nameOf, used, others, readOnly, scope, dragged, ondrag, ondrop, onmenu, oninsert, onalternate, onremove, onscope,
   }: {
     doc: ProjectDoc;
     photo: (key: string) => ProjectPhoto | undefined;
@@ -31,6 +32,8 @@
     onmenu: (keys: string[], e: MouseEvent) => void;
     /** Enter or a double click: into the sequence, after the slot focused there. */
     oninsert: (keys: string[]) => void;
+    /** Shift+Enter: as alternates of the slot focused there, as a drop on its middle does. */
+    onalternate: (keys: string[]) => void;
     /** Delete: out of the pool, once asked. */
     onremove: (keys: string[]) => void;
     onscope: (scope: PoolScope) => void;
@@ -82,10 +85,24 @@
     ondrop(what);
   }
 
+  // A photo the filter hides, or one taken out, is no longer the focused one nor picked:
+  // Delete must not offer to remove a photo not on screen.
+  $effect(() => {
+    const on = new Set(keys);
+    untrack(() => {
+      if (focusKey !== null && !on.has(focusKey)) focusKey = null;
+      for (const k of [...picked]) if (!on.has(k)) picked.delete(k);
+    });
+  });
+
   function key(e: KeyboardEvent) {
+    // The photos' own keys: the header's checkbox and select keep theirs.
+    if (!(e.target as Element | null)?.closest?.(".items")) return;
     const i = focusKey === null ? -1 : keys.indexOf(focusKey);
     if (e.key === "Delete" || e.key === "Backspace") {
       if (focusKey && !readOnly) onremove(taking(focusKey));
+    } else if (e.key === "Enter" && e.shiftKey) {
+      if (focusKey && !readOnly) onalternate(taking(focusKey));
     } else if (e.key === "Enter") {
       if (focusKey && !readOnly) oninsert(taking(focusKey));
     } else if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && !e.altKey && keys.length) {

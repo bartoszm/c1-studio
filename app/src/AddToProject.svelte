@@ -56,14 +56,20 @@
     busy = true;
     failed = null;
     try {
-      let target = project;
-      if (!target) target = await api.projectCreate(name.trim() || "Untitled project");
-      const v = target.versions.some((x) => x.id === version) ? version : target.current;
+      // The photos first: with none, no project is made for nothing.
       const photos = typeof rows === "function" ? await rows() : rows;
       if (!photos.length) {
         failed = "There are no photos to add.";
         return;
       }
+      let target = project;
+      if (!target) {
+        target = await api.projectCreate(name.trim() || "Untitled project");
+        // Chosen from now on: should adding fail, Add again goes to it, not to another new one.
+        projects = [target, ...projects];
+        chosen = target.id;
+      }
+      const v = target.versions.some((x) => x.id === version) ? version : target.current;
       let to: api.RowsPlace | null = null;
       if (inSequence) {
         const last = (await api.projectDoc(v)).doc.sequence.sections.at(-1);

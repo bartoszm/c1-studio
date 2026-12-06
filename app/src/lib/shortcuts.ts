@@ -58,6 +58,7 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: "s", what: "Stack the picked photo slots into one, as alternates", where: "Projects" },
   { keys: "p", what: "Pairs: the sequence as facing pages", where: "Projects" },
   { keys: "n", what: "Insert the pool's next unused photo after the focused slot", where: "Projects" },
+  { keys: "Shift+Enter", what: "In the pool: add the picked photos as alternates of the focused slot", where: "Projects" },
   { keys: "Delete · Backspace", what: "Take the picked slots out of the sequence (their photos stay in the pool)", where: "Projects" },
   { keys: "Enter", what: "Open the focused slot's photo in the viewer", where: "Projects" },
   { keys: "Ctrl+X · Ctrl+V", what: "Cut the picked slots; put them after the focused slot", where: "Projects" },

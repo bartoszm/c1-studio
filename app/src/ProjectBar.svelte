@@ -4,6 +4,7 @@
   import Menu from "./Menu.svelte";
   import type { Project, VersionId, VersionStatus } from "./lib/api";
   import { STATUSES, statusLabel, type View } from "./lib/projects";
+  import { TILE_MAX } from "./lib/storyboard";
 
   let {
     projects, project, version, view, pairs, size, fit, canUndo, canRedo, readOnly,
@@ -38,7 +39,7 @@
 
   let open = $state<{ which: "project" | "version"; x: number; y: number } | null>(null);
   let current = $derived(project?.versions.find((v) => v.id === version));
-  const MAX = 240;
+  const MAX = TILE_MAX;
   let min = $derived(Math.min(fit, 96));
 
   function show(which: "project" | "version", e: MouseEvent) {

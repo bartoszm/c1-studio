@@ -1,7 +1,9 @@
 // P1b of Projects: the Projects tab. Makes a project, adds grid photos to it by the photo
 // menu and by a drag, moves tiles by drag (one, then two together) and by Alt+→, stacks
-// two with `s` and switches with `]`, undoes and redoes, copies the version, adds a photo
-// to every version's pool and finds it in both, takes a photo that is in use out of the
+// two with `s` and switches with `]`, undoes and redoes, presses Enter and Delete on a
+// tile's counter button (the button's, not the board's), leaves *Move to position…* empty
+// (nothing moves), copies the version, adds a photo to every version's pool and finds it in
+// both, makes a pool photo an alternate with Shift+Enter, takes a photo that is in use out of the
 // pools (kept, and said so), and times the storyboard of a 500-slot version. Real mouse
 // and key input on the page; the 500 slots are made through the app's own calls. Only the
 // test instance's library is written; the projects made are deleted at the end.
@@ -139,6 +141,37 @@ export default {
     await d.sleep(700);
     check("Ctrl+Z takes the choice back, Ctrl+Y makes it again", undone === "1/2" && (await count()) === "2/2", { undone, redone: await count() });
 
+    // Keys on a button inside the board are the button's: Tab from the stacked tile to its
+    // counter, Enter opens the strip (not the viewer), Delete takes nothing out.
+    a = await d.evaluate(TILE(0));
+    await d.clickAt(a.x, a.y);
+    await d.sleep(200);
+    await d.key("Tab");
+    const onCount = await d.evaluate(`document.activeElement?.classList.contains("count") ?? false`);
+    await d.key("Enter");
+    await d.sleep(400);
+    const strip = await d.evaluate(`!!document.querySelector(".projects .alts")`);
+    const viewer = await d.evaluate(`!!document.querySelector(".viewer")`);
+    before = await tiles();
+    await d.key("Delete");
+    await d.sleep(600);
+    const kept = (await tiles()).length === before.length;
+    await d.key("Enter");
+    await d.sleep(300);
+    check("Enter on a tile's counter opens its strip, Delete there takes nothing out", onCount && strip && !viewer && kept, { onCount, strip, viewer, kept });
+
+    // Move to position… with nothing typed moves nothing.
+    before = await tiles();
+    await d.rightClick(".projects .board [data-slot]:nth-child(2)");
+    await menuItem("Move to position…");
+    await d.waitFor(".confirm input");
+    await d.key("a", { modifiers: 2 });
+    await d.key("Backspace");
+    await d.key("Enter");
+    await d.sleep(700);
+    after = await tiles();
+    check("Move to position… with an empty field moves nothing", after.join() === before.join() && /No position/.test(await d.evaluate(SAID)), await d.evaluate(SAID));
+
     // A copy of the version.
     const original = await d.evaluate(`document.querySelectorAll(".projects .bar .pick")[1].innerText`);
     await d.click(".projects .bar .pick", "Version 1");
@@ -164,6 +197,20 @@ export default {
     await d.sleep(800);
     const firstPool = await pool();
     check("a photo added for every version is in both pools", scopeAll && !!added && firstPool.includes(added), { scopeAll, added, copy: copyPool.length, first: firstPool.length });
+
+    // The drop on a tile's middle without the mouse: a pool photo, Shift+Enter, becomes an
+    // alternate of the focused slot.
+    a = await d.evaluate(TILE(1));
+    await d.clickAt(a.x, a.y);
+    await d.sleep(200);
+    const item = await d.evaluate(BOX(`.projects .pool [data-key="${added}"]`));
+    await d.clickAt(item.x, item.y);
+    await d.sleep(200);
+    await d.key("Enter", { modifiers: 8 });
+    await d.sleep(800);
+    const second = await d.evaluate(`document.querySelectorAll(".projects .board [data-slot]")[1]?.querySelector(".count")?.innerText ?? ""`);
+    const marked = await d.evaluate(`!!document.querySelector('.projects .pool [data-key="${added}"] .use.alternate')`);
+    check("Shift+Enter on a pool photo adds it as an alternate of the focused slot", second === "1/2" && marked, { second, marked, said: await d.evaluate(SAID) });
 
     // Taking a photo out of the pools where the sequence uses it: kept, and said so.
     const used = await d.evaluate(`[...document.querySelectorAll(".projects .pool [data-key]")].findIndex((e) => e.querySelector(".use.chosen"))`);

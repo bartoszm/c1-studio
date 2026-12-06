@@ -1231,7 +1231,9 @@ without opening the strip. `s` stacks the picked photo slots onto the first of t
 **The pool** is docked at the right. Each photo says how this version uses it (*in
 sequence*, *alternate*) and which other versions use it (*in Version 2*); *unused only*
 leaves out the photos the sequence uses. Drag a photo into the sequence, or double-click
-it (or Enter) to put it after the focused slot. Drop a tile on the pool to take it out of
+it (or Enter) to put it after the focused slot. Shift+Enter (or right-click › *Add as
+alternates of …*) stacks it onto the focused slot, as a drop on the tile's middle does;
+photos from the grid get there through the pool. Drop a tile on the pool to take it out of
 the sequence. Delete (or right-click › *Remove from the pool…*) asks first.
 
 **Versions and their pools.** Each version keeps a pool of its own. A photo added to one
@@ -1298,6 +1300,7 @@ in place of the thumbnail.
 | `s` (projects) | Stack the picked photo slots into one, as alternates |
 | `p` (projects) | Pairs: the sequence as facing pages |
 | `n` (projects) | Insert the pool's next unused photo after the focused slot |
+| Shift+Enter (projects) | In the pool: add the picked photos as alternates of the focused slot |
 | Delete, Backspace (projects) | Take the picked slots out of the sequence; their photos stay in the pool |
 | Enter (projects) | Open the focused slot's photo in the viewer |
 | Ctrl+X, Ctrl+V (projects) | Cut the picked slots; put them after the focused slot |
