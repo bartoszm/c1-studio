@@ -28,6 +28,7 @@ mod ai;
 mod cull;
 mod events;
 mod folders;
+mod projects;
 mod sources;
 
 struct Session {
@@ -2991,6 +2992,17 @@ pub fn run() {
             cull::cull_done,
             cull::ask_group,
             cull::ask_estimate,
+            projects::project_list,
+            projects::project_create,
+            projects::project_update,
+            projects::project_delete,
+            projects::project_get,
+            projects::project_doc,
+            projects::project_edit,
+            projects::project_undo,
+            projects::project_redo,
+            projects::project_photos,
+            projects::project_add_rows,
             set_hidden,
             hidden_rows,
             no_preview_count,

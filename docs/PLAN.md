@@ -172,6 +172,44 @@ Dwa wymiary czasu.
   - porównanie dwóch dat.
 - **Historia jako wartość, nie tylko log:** w razie pomyłki dowolny stan z historii da się zamienić w zbiór `Change` i przywrócić.
 
+## Projekty: sekwencje, wersje i ich historia
+Książki, wystawy i reportaże układane ze zdjęć katalogu. To nie są projekty Capture One (`CollectionKind::Project`), które są tylko grupą albumów. Projekt nigdy nie zapisuje niczego do katalogu; eksport do albumu C1 to osobny krok (faza P3).
+
+**Model (`crates/c1projects`, czysty: serde i uuid, bez I/O).**
+- `Project { id, meta: ProjectMeta { name, note }, created, modified, versions: [Version { id, meta: VersionMeta }], current }`. `VersionMeta { name, status: Draft | Review | Final, note, from: Option<(VersionId, Rev)> }`. Metadane nie są objęte historią.
+- Każda wersja to osobny dokument `Doc { schema, pool, sequence }`:
+  - `pool`: kandydaci, `PoolEntry { photo: PhotoRef { key, name }, note }`. Zdjęcie jest wskazane kluczem `PhotoId::key`, a nazwa pliku zostaje, żeby było co pokazać, gdy katalog go już nie ma;
+  - `sequence`: `Section { id, title, note, slots: [Slot { id, kind, note }] }`;
+  - `SlotKind = Photo { stack, chosen } | Placeholder { Wanted | BlankPage | Pause, label } | Text { text }`. `stack` to zdjęcie i jego alternatywy (niepusty, bez powtórzeń), `chosen` to to, które widać.
+- Niezmiennik: każde zdjęcie ze slotu jest w puli. Usunięcie z puli zdjęcia użytego w sekwencji to błąd.
+- Id (`ProjectId`, `VersionId`, `SectionId`, `SlotId`) to uuid. Sloty i sekcje zachowują id przy forku, więc wersje da się porównywać slot po slocie (P2).
+- Wszystkie struktury czytają się z `#[serde(default)]`. Dokument i projekt mają pole `schema` (`SCHEMA = 1`): dokument z nowszym schematem albo slotem nieznanego rodzaju otwiera się tylko do odczytu.
+
+**Operacje (`Op`, tylko dopisywane).**
+- Pula: `AddPhotos` (już obecne zostają, gdzie były), `RemovePhotos`, `NotePhoto`.
+- Sekcje: `AddSection`, `RenameSection`, `NoteSection`, `MoveSection`, `RemoveSection` (razem ze slotami).
+- Sloty: `InsertSlots`, `MoveSlots` (kilka slotów, z dowolnych sekcji, do sekcji za id), `RemoveSlots`, `NoteSlot`, `SetKind`.
+- Stosy: `Stack` (sloty dołączone jako alternatywy do jednego), `Unstack` (każda alternatywa we własnym slocie, z id podanymi w operacji), `AddAlternate`, `RemoveAlternate`, `Choose`.
+- Pozycja to zawsze „za id” (`after: None` to początek), nigdy indeks. Nowe id są w operacji, więc odtworzenie daje to samo.
+- `apply(doc, ops)` jest atomowe: cała paczka albo nic (praca na kopii dokumentu, podmiana na końcu).
+- Format to JSON z tagiem `op`. Nieznany wariant czyta się jako `Op::Unknown`: zastosowanie go to błąd, a dokument otwiera się do odczytu w stanie sprzed tej rewizji.
+
+**Historia (`c1projects::history`, czysta).**
+- Drzewo rewizji na dokument: `Revision { parent, at, label, ops, name, coalesce, depth }`, numerowane od 0 w kolejności powstania. `Head { rev, last, redo }`.
+- Odczyt (`materialise`): najbliższy snapshot na ścieżce do korzenia i operacje po nim. Snapshot jest przy rewizji 0 i co 64 rewizje w dół każdej ścieżki (`depth` liczy rewizje od ostatniego snapshotu), więc odczyt odtwarza najwyżej 63 paczki.
+- Undo, redo i przywrócenie tylko przesuwają `head`; nic nie jest kasowane. Edycja po undo zaczyna gałąź obok cofniętych rewizji. Paczka, która niczego nie zmienia, nie tworzy rewizji.
+- Łączenie (`coalesce`): paczka z tym samym kluczem co rewizja w `head`, do 2 s po niej, dołącza do niej, jeśli `head` jest najnowszą rewizją (nic na niej nie zbudowano), nie jest rewizją 0 i nie ma nazwy. Dołączenie do rewizji ze snapshotem zapisuje snapshot od nowa.
+- Fork: nowy dokument, którego rewizja 0 to dokument źródła w danej rewizji, z tymi samymi id; `VersionMeta.from` mówi skąd.
+- Diff, cherry-pick, nazwane migawki, status nadający nazwę i awans alternatyw to faza P2; `flow`, szablony i arkusze to P4–P6.
+
+**Magazyn (`crates/c1index/src/projects.rs`, `ProjectBook`).**
+- Plik `library/projects.redb`, otwierany w `Library::open_with` jak inne „books”: to praca użytkownika, przeżywa przebudowę magazynu.
+- Tabele: `projects` (id projektu → `Project`), `heads` (id wersji → projekt i `Head`), `revs` ((wersja, rev) → `Revision`), `snaps` ((wersja, rev) → `Doc`), `meta`. Rekordy to JSON, jak wyprawy, bo `postcard` nie zniesie brakujących pól ani nieznanych wariantów.
+- Każda zmiana (edycja, undo, redo, przywrócenie, fork) to jedna transakcja zapisu: odczyt `head`, materializacja, `apply`, zapis rewizji, snapshotu i `head`. Wersja nigdy nie pokazuje połowy edycji.
+- `Library::project_photos(keys)` mówi, co się stało ze zdjęciami projektu: `Ok`, `Missing` (nie ma go w bibliotece), `Trashed` (kosz źródła), `Binned` (kosz aplikacji), `Hidden`, `Offline` (plik nieosiągalny), pierwszy pasujący stan, z wierszem do miniatury.
+- Komendy Tauri (`app/src-tauri/src/projects.rs`): `project_list`, `project_create`, `project_update`, `project_delete`, `project_get`, `project_doc`, `project_edit`, `project_undo`, `project_redo`, `project_photos`, `project_add_rows`; typy i wywołania w `app/src/lib/api.ts`.
+- **Bramka (`c1cat bench projects`):** wersja z 1000 slotów w 10 sekcjach. `project_edit` (apply + zapis redb) p95 < 20 ms, otwarcie dokumentu < 50 ms, 5000 losowych przesunięć bez zgubionego ani powtórzonego slotu po ponownym otwarciu pliku.
+
 ## Etapy
 0. **Szkielet, kontrakt `c1model` i odczyt w `source-c1`** (dobry start nauki Rusta; kontrakt powstaje najpierw, a `source-c1` jest jego pierwszą implementacją).
    - Workspace, Tauri 2 + Svelte, CI (`cargo test`, `clippy`).
