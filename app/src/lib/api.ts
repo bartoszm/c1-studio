@@ -1416,10 +1416,13 @@ export type Scope = "this" | "all" | { some: VersionId[] };
 /** Where a chapter starts in pairs: on a spread of its own (the default), or right after the
  *  one before. A later build may add more (a right-hand page). */
 export type ChapterStart = "new_spread" | "continuous";
+/** Which page of the first spread the sequence starts on, in pairs: right (the default, as
+ *  a book opens), or left. */
+export type FirstPage = "right" | "left";
 export type Project = {
   schema: number;
   id: ProjectId;
-  meta: { name: string; note: string; pool_scope: PoolScope; chapter_start?: ChapterStart };
+  meta: { name: string; note: string; pool_scope: PoolScope; chapter_start?: ChapterStart; first_page?: FirstPage };
   /** Unix ms. */
   created: number;
   modified: number;
@@ -1445,6 +1448,7 @@ export type ProjectUpdate = {
   version?: { id: VersionId; name?: string; status?: VersionStatus; note?: string; receives_pool_updates?: boolean };
   pool_scope?: PoolScope;
   chapter_start?: ChapterStart;
+  first_page?: FirstPage;
 };
 export type PhotoState = "Ok" | "Missing" | "Trashed" | "Binned" | "Hidden" | "Offline";
 /** A project's photo as the library has it; `row` (for the thumbnail) and `name` are null when missing. */

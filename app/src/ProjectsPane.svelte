@@ -749,6 +749,7 @@
     onstatus={(status) => view && update({ version: { id: view.version, status } })}
     onreceives={(on) => view && update({ version: { id: view.version, receives_pool_updates: on } })}
     onpairs={togglePairs}
+    onfirstpage={(page) => update({ first_page: page }).then(() => say(page === "left" ? "The first page is on the left: the first spread is two pages" : "The first page is on the right, a blank page facing it, as a book opens"))}
     onchapterstart={(start) => update({ chapter_start: start }).then(() => say(start === "continuous" ? "Chapters run on from one spread to the next" : "Each chapter starts on a spread of its own"))}
     onsize={resize}
     onundo={undo}
@@ -777,6 +778,7 @@
           {size}
           {pairs}
           newSpreads={(project?.meta.chapter_start ?? "new_spread") !== "continuous"}
+          firstLeft={project?.meta.first_page === "left"}
           {readOnly}
           cut={clip}
           {dragged}

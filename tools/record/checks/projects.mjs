@@ -8,8 +8,9 @@
 // (inserts) and holds still on it or holds Alt (stacks), hides the sidebar (Ctrl+B), the photo
 // strip, the pool and all three (f, Esc), sizes the tiles by keys and Ctrl+wheel, hides and
 // brings back the strip (Ctrl+J, its ⌄, its bar by a click and a drag) and the pool
-// (Ctrl+Alt+B), lays out two chapters as pairs on new spreads and run on, drops on the blank
-// page and across the spine, and times
+// (Ctrl+Alt+B), lays out two chapters as pairs on new spreads and run on, with the first page
+// on the right and on the left (kept on reopening), drops on the blank pages
+// (the first one, the start; a chapter's, its end) and across the spine, and times
 // the storyboard of a 500-slot version. Real mouse
 // and key input on the page; the 500 slots are made through the app's own calls. Only the
 // test instance's library is written; the projects made are deleted at the end.
@@ -418,7 +419,9 @@ export default {
     await d.sleep(400);
     await d.click("nav.tabs button", "Projects");
     await d.waitFor(null, null, { fn: `${TILES}.length === 5`, timeout: 10000 }).catch(() => {});
-    const layout = () => d.evaluate(`({ spreads: document.querySelectorAll(".projects .spread").length, blanks: document.querySelectorAll(".projects .filler").length })`);
+    /** The spreads, the blank pages left before chapters, the blank before the first page,
+     *  and which page of its spread slot 1 is on. */
+    const layout = () => d.evaluate(`(() => { const t = document.querySelector(".projects .board [data-slot]"); const page = t?.closest(".page"); return { spreads: document.querySelectorAll(".projects .spread").length, blanks: document.querySelectorAll(".projects .filler:not([data-lead])").length, lead: document.querySelectorAll(".projects .filler[data-lead]").length, first: page ? (page === page.parentElement.firstElementChild ? "left" : "right") : null }; })()`);
     const sizes = () => d.evaluate(`window.__TAURI_INTERNALS__.invoke("project_doc", { version: ${JSON.stringify(twoCh.version)} }).then((v) => v.doc.sequence.sections.map((s) => s.slots.length))`);
     const onNew = await layout();
     await d.click(".projects .bar button", "Chapters on new spreads");
@@ -428,9 +431,35 @@ export default {
     await d.click(".projects .bar button", "Chapters on new spreads");
     await d.sleep(600);
     check("pairs: each chapter on a new spread by default (a blank page), run on when turned off, kept with the project", onNew.spreads === 4 && onNew.blanks === 1 && runOn.spreads === 3 && runOn.blanks === 0 && startKept === "continuous" && (await layout()).spreads === 4, { onNew, runOn, startKept });
+    // First page: right by default (a blank before it), left on a click, with chapters on
+    // new spreads and run on, kept when the project is opened again.
+    const segment = (side) => d.click(".projects .bar .seg button", side);
+    await segment("Left");
+    await d.sleep(600);
+    const leftNew = await layout();
+    await d.click(".projects .bar button", "Chapters on new spreads");
+    await d.sleep(600);
+    const leftRunOn = await layout();
+    await d.click(".projects .bar button", "Chapters on new spreads");
+    await d.sleep(600);
+    await d.click("nav.tabs button", "Photos");
+    await d.sleep(400);
+    await d.click("nav.tabs button", "Projects");
+    await d.waitFor(null, null, { fn: `${TILES}.length === 5`, timeout: 10000 }).catch(() => {});
+    await d.sleep(300);
+    const reopened = await layout();
+    const pressed = await d.evaluate(`document.querySelector(".projects .bar .seg button[aria-pressed=true]")?.innerText`);
+    await segment("Right");
+    await d.sleep(600);
+    const backRight = await layout();
+    check("pairs: the first page on the right by default, on the left when set, with chapters on new spreads and run on, kept on reopening",
+      onNew.first === "right" && onNew.lead === 1 && leftNew.first === "left" && leftNew.lead === 0 && leftNew.spreads === 3 && leftNew.blanks === 0 &&
+      leftRunOn.spreads === 3 && leftRunOn.first === "left" && reopened.first === "left" && reopened.spreads === 3 && pressed === "Left" &&
+      backRight.first === "right" && backRight.spreads === 4 && backRight.blanks === 1 && /first page is on the right/.test(await d.evaluate(SAID)),
+      { onNew, leftNew, leftRunOn, reopened, pressed, backRight });
     before = await tiles();
     a = await d.evaluate(TILE(4));
-    const blank = await d.evaluate(BOX(".projects .filler"));
+    const blank = await d.evaluate(BOX(".projects .filler:not([data-lead])"));
     await d.dragDrop(a.x, a.y, blank.x, blank.y);
     await d.sleep(800);
     after = await tiles();
@@ -443,6 +472,13 @@ export default {
     await d.sleep(800);
     after = await tiles();
     check("pairs: 5 → 3 dropped across the spine", Math.abs(b.y - c.y) < 2 && after.join() === moveTo(before, 4, 2).join() && (await sizes()).join() === "4,1", { before, after, sizes: await sizes() });
+    before = after;
+    a = await d.evaluate(TILE(4));
+    const lead = await d.evaluate(BOX(".projects .filler[data-lead]"));
+    await d.dragDrop(a.x, a.y, lead.x, lead.y);
+    await d.sleep(800);
+    after = await tiles();
+    check("pairs: a drop on the blank before the first page lands at position 1", after.join() === moveTo(before, 4, 0).join() && (await sizes()).join() === "5,0", { before, after, sizes: await sizes() });
     await d.evaluate(`localStorage.removeItem("project-pairs")`);
     // The 500 slots are timed at the tile size kept before the check.
     await d.evaluate(keptTiles === null ? `localStorage.removeItem("project-tiles")` : `localStorage.setItem("project-tiles", ${JSON.stringify(keptTiles)})`);

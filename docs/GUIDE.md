@@ -1195,10 +1195,13 @@ first). The version button (*Version 1 · Draft ▾*) switches versions, sets th
 (*Draft*, *For review*, *Final*), renames the version, and makes **New version (copy of
 this one)**: a copy of the version as it is now, which then changes on its own. *Sequence
 · Spreads · Walls* are views of the same version; this release has the sequence only.
-*Pairs* (`p`) shows the sequence as facing pages, the first page on the right. Each
-chapter starts on a spread of its own: where one would start on a right-hand page, the
-page before it is left blank (a faint dashed page). *Chapters on new spreads*, beside
-*Pairs*, turns this off for the project, and the chapters run on. The slider
+*Pairs* (`p`) shows the sequence as facing pages. The first page is on the right, as a
+book opens, with a blank page facing it; *First page: Left | Right*, beside *Pairs*, puts
+it on the left instead, for the project. Each chapter starts on a spread of its own:
+where one would start on a right-hand page, the page before it is left blank. Blank pages
+are drawn faint and dashed; a drop on one goes beside the page it faces (on the first
+one, to the start of the sequence). *Chapters on new spreads* turns this off for the
+project, and the chapters run on. The slider
 sets the tile size, and so do Ctrl+wheel over the sequence, Ctrl+plus and Ctrl+minus; at
 its left end, with *Fit* or with Ctrl+0, the whole sequence is on screen.
 

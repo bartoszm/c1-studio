@@ -295,6 +295,20 @@ pub enum ChapterStart {
     NewSpread,
 }
 
+/// Which page of the first spread the first slot is on, when the sequence is laid out as
+/// facing pages. A book opens on a right-hand page, the inside cover facing it. P4's book
+/// layout reads this setting; it must not add a `first_page_right` of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FirstPage {
+    /// The first spread is two pages of the sequence.
+    Left,
+    /// The first spread has a blank left page. A way a newer build wrote reads as this.
+    #[default]
+    #[serde(other)]
+    Right,
+}
+
 /// What the user calls a project and says of it, and how it is laid out. Not part of any
 /// history.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -306,6 +320,8 @@ pub struct ProjectMeta {
     pub pool_scope: PoolScope,
     /// Where chapters start in pairs (facing pages).
     pub chapter_start: ChapterStart,
+    /// Which page of the first spread the sequence starts on, in pairs.
+    pub first_page: FirstPage,
 }
 
 /// What the user calls a version and says of it, and where it came from. Not part of any
@@ -395,5 +411,16 @@ mod tests {
         assert_eq!(on.chapter_start, ChapterStart::Continuous);
         let newer: ProjectMeta = serde_json::from_str(r#"{"chapter_start":"right_page"}"#).unwrap();
         assert_eq!(newer.chapter_start, ChapterStart::NewSpread, "a way a newer build wrote");
+    }
+
+    #[test]
+    fn the_first_page_is_on_the_right_unless_set_otherwise() {
+        let meta: ProjectMeta = serde_json::from_str(r#"{"name":"p"}"#).unwrap();
+        assert_eq!(meta.first_page, FirstPage::Right, "a project from before the setting");
+        let left: ProjectMeta = serde_json::from_str(r#"{"first_page":"left"}"#).unwrap();
+        assert_eq!(left.first_page, FirstPage::Left);
+        assert_eq!(serde_json::to_string(&FirstPage::Left).unwrap(), r#""left""#);
+        let newer: ProjectMeta = serde_json::from_str(r#"{"first_page":"cover"}"#).unwrap();
+        assert_eq!(newer.first_page, FirstPage::Right, "a page a newer build wrote");
     }
 }

@@ -2,14 +2,14 @@
   // The Projects tab's toolbar: which project and version is open (each with its menu),
   // the view over it, the tile size, pairs, and undo and redo.
   import Menu from "./Menu.svelte";
-  import type { ChapterStart, Project, VersionId, VersionStatus } from "./lib/api";
+  import type { ChapterStart, FirstPage, Project, VersionId, VersionStatus } from "./lib/api";
   import { STATUSES, statusLabel, type View } from "./lib/projects";
   import { TILE_MAX } from "./lib/storyboard";
 
   let {
     projects, project, version, view, pairs, size, fit, canUndo, canRedo, readOnly,
     onopen, oncreate, onrename, ondelete, onversion, onfork, onrenameversion, onstatus, onreceives,
-    onpairs, onchapterstart, onsize, onundo, onredo,
+    onpairs, onchapterstart, onfirstpage, onsize, onundo, onredo,
   }: {
     projects: Project[];
     project: Project | null;
@@ -34,6 +34,8 @@
     onpairs: () => void;
     /** Where chapters start in pairs: a project setting. */
     onchapterstart: (start: ChapterStart) => void;
+    /** Which page of the first spread the sequence starts on, in pairs: a project setting. */
+    onfirstpage: (page: FirstPage) => void;
     onsize: (px: number) => void;
     onundo: () => void;
     onredo: () => void;
@@ -78,6 +80,12 @@
         title="Each chapter starts on a spread of its own, a blank page before it when needed; off, chapters run on (a setting of the project)"
         onclick={() => onchapterstart(own ? "continuous" : "new_spread")}
       >Chapters on new spreads</button>
+      {@const left = project.meta.first_page === "left"}
+      <span class="seg" role="group" aria-label="First page" title="Which page of the first spread the sequence starts on: right, as a book opens (a blank page facing it), or left (a setting of the project)">
+        <span class="muted">First page</span>
+        <button class="toggle" class:on={left} aria-pressed={left} onclick={() => !left && onfirstpage("left")}>Left</button>
+        <button class="toggle" class:on={!left} aria-pressed={!left} onclick={() => left && onfirstpage("right")}>Right</button>
+      </span>
     {/if}
     <label class="size" title="Tile size; at the far left the whole sequence fits on screen">
       <span aria-hidden="true">▫</span>
@@ -147,5 +155,7 @@
   .undo button { font-size: 15px; line-height: 1; padding: 3px 9px; }
   .undo button:disabled { opacity: 0.4; cursor: default; }
   .ro { color: #f0c674; font-size: 12px; }
+  .seg { display: inline-flex; align-items: center; gap: 4px; }
+  .seg .muted { color: var(--muted); font-size: 12px; }
   .toggle:focus-visible, .pick:focus-visible { outline: 2px solid var(--queued); outline-offset: 1px; }
 </style>

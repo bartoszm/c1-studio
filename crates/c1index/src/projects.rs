@@ -15,8 +15,8 @@ use anyhow::{Context, anyhow, bail};
 use c1projects::history::{self, Batch, Head, Rev, Revision, Revisions, Write};
 use c1projects::pool::{self, Use};
 use c1projects::{
-    ChapterStart, Doc, Op, PoolScope, Project, ProjectId, ProjectMeta, SCHEMA, SectionId, Status, Version, VersionId,
-    VersionMeta,
+    ChapterStart, Doc, FirstPage, Op, PoolScope, Project, ProjectId, ProjectMeta, SCHEMA, SectionId, Status, Version,
+    VersionId, VersionMeta,
 };
 use redb::{Database, ReadableDatabase, ReadableTable, Table, TableDefinition};
 use serde::{Deserialize, Serialize};
@@ -117,6 +117,8 @@ pub struct ProjectUpdate {
     pub pool_scope: Option<PoolScope>,
     /// Where chapters start in pairs.
     pub chapter_start: Option<ChapterStart>,
+    /// Which page of the first spread the sequence starts on, in pairs.
+    pub first_page: Option<FirstPage>,
 }
 
 /// What to change of one version: what is left out stays.
@@ -311,7 +313,7 @@ impl ProjectBook {
         let project = {
             let mut projects = tx.open_table(PROJECTS)?;
             let mut project = read_project(&projects, id)?;
-            let ProjectUpdate { name, note, current, version, pool_scope, chapter_start } = update;
+            let ProjectUpdate { name, note, current, version, pool_scope, chapter_start, first_page } = update;
             if let Some(name) = name {
                 project.meta.name = name;
             }
@@ -323,6 +325,9 @@ impl ProjectBook {
             }
             if let Some(start) = chapter_start {
                 project.meta.chapter_start = start;
+            }
+            if let Some(page) = first_page {
+                project.meta.first_page = page;
             }
             if let Some(current) = current {
                 if !project.versions.iter().any(|v| v.id == current) {
@@ -1103,6 +1108,18 @@ mod tests {
         let project = book.project(project.id).unwrap();
         assert_eq!(project.meta.chapter_start, ChapterStart::Continuous);
         assert_eq!(project.meta.pool_scope, PoolScope::All, "the other settings stay");
+    }
+
+    #[test]
+    fn the_first_page_is_kept_with_the_project() {
+        let (_dir, book) = book();
+        let project = book.create("First page", 1).unwrap();
+        assert_eq!(project.meta.first_page, FirstPage::Right);
+        let changed = ProjectUpdate { first_page: Some(FirstPage::Left), ..ProjectUpdate::default() };
+        assert_eq!(book.update(project.id, changed, 2).unwrap().meta.first_page, FirstPage::Left);
+        let project = book.project(project.id).unwrap();
+        assert_eq!(project.meta.first_page, FirstPage::Left);
+        assert_eq!(project.meta.chapter_start, ChapterStart::NewSpread, "the other settings stay");
     }
 
     #[test]

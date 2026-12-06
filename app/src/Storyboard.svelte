@@ -17,7 +17,7 @@
   } from "./lib/storyboard";
 
   let {
-    doc, flat, photo, nameOf, picked, focus, size, pairs, newSpreads, readOnly, cut, dragged,
+    doc, flat, photo, nameOf, picked, focus, size, pairs, newSpreads, firstLeft, readOnly, cut, dragged,
     ondrag, onpick, onmenu, ondrop, onchoose, onunalternate, onunstack, onsection, onsectionmenu, onopen,
   }: {
     doc: ProjectDoc;
@@ -33,6 +33,8 @@
     pairs: boolean;
     /** In pairs, each chapter starts on a spread of its own. */
     newSpreads: boolean;
+    /** In pairs, the first page is a left-hand one (else right, a blank before it). */
+    firstLeft: boolean;
     readOnly: boolean;
     /** Slots cut, waiting to be pasted: shown faded. */
     cut: SlotId[];
@@ -175,12 +177,14 @@
     const near = nearestGap(boxes, x, y);
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = what.type === "slots" ? "move" : "copy";
-    // A blank page (pairs, chapters on new spreads) stands for the end of the chapter before
-    // it: after the page it faces.
-    const facing = (e.target as Element).closest?.(".filler")?.closest(".spread")?.querySelector<HTMLElement>("[data-slot]");
-    if (facing) {
+    // A blank page in pairs stands for the page it faces: the one before the first page is
+    // the start of the sequence (before that page), one left so that a chapter starts on a
+    // new spread is the end of the chapter before (after the page it faces).
+    const blank = (e.target as Element).closest?.<HTMLElement>(".filler");
+    const facing = blank?.closest(".spread")?.querySelector<HTMLElement>("[data-slot]");
+    if (blank && facing) {
       stopDwell();
-      return mark.set(tiles.includes(facing) ? facing : null, "drop-after");
+      return mark.set(tiles.includes(facing) ? facing : null, blank.dataset.lead ? "drop-before" : "drop-after");
     }
     if (!near) {
       // An empty chapter, or one whose every tile is being dragged.
@@ -309,11 +313,16 @@
     {/if}
   </div>
 {/snippet}
-{#snippet pageOf(page: Page<Placed>)}
+{#snippet pageOf(page: Page<Placed>, lead: boolean)}
   <div class="page">
     {#if page === BLANK}
-      <!-- Left blank: the next chapter starts on a spread of its own. -->
-      <span class="filler" title="Blank page: the next chapter starts on a new spread">blank</span>
+      <!-- Left blank: before a first page on the right, or so that the next chapter starts on
+           a spread of its own. -->
+      {#if lead}
+        <span class="filler" data-lead="1" title="Blank: the first page is on the right, as a book opens">blank</span>
+      {:else}
+        <span class="filler" title="Blank page: the next chapter starts on a new spread">blank</span>
+      {/if}
     {:else if page}
       {#if chapterStarts.has(page.slot.id)}<span class="chap">{page.section.title || `Chapter ${page.s + 1}`}</span>{/if}
       {@render tile(page)}
@@ -345,13 +354,13 @@
 >
   {#if pairs}
     <div class="spreads">
-      {#each spreads(flat, newSpreads ? (p) => p.s : undefined) as [left, right], k}
-        <div class="spread" role="group" aria-label={pagesOf(k, !!right && !!left)}>
+      {#each spreads(flat, { chapterOf: newSpreads ? (p) => p.s : undefined, firstLeft }) as [left, right], k}
+        <div class="spread" role="group" aria-label={pagesOf(k, right !== null, firstLeft)}>
           <div class="pages">
-            {@render pageOf(left)}
-            {@render pageOf(right)}
+            {@render pageOf(left, k === 0 && !firstLeft)}
+            {@render pageOf(right, false)}
           </div>
-          <div class="folio">{pagesOf(k, !!left && !!right)}</div>
+          <div class="folio">{pagesOf(k, right !== null, firstLeft)}</div>
         </div>
       {/each}
       {#if last}<div class="end" data-end={last.id}>{flat.length ? "" : "Drop photos here"}</div>{/if}
