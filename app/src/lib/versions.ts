@@ -289,3 +289,19 @@ export function changeText(c: ChangeEntry, cmp: Pick<Comparison, "a" | "b">, nam
     }
   }
 }
+
+/** The comparison's tiles: the size they have at first, and the smallest, at which a mark
+ *  on one still reads. */
+export const STRIP_TILE = 68;
+export const STRIP_MIN = 32;
+
+/**
+ * The tile size at which a strip of `count` tiles and `breaks` chapter marks fits across
+ * `width` without scrolling: tiles `gap` apart, a mark `mark` wide (and `gap` from the tile
+ * after it). Whole px, within `min`..`max`; `max` for an empty strip.
+ */
+export function stripFit(count: number, breaks: number, width: number, o: { gap: number; mark: number; min: number; max: number }): number {
+  if (count < 1) return o.max;
+  const s = Math.floor((width - breaks * (o.mark + o.gap) - (count - 1) * o.gap) / count);
+  return Math.max(o.min, Math.min(o.max, s));
+}

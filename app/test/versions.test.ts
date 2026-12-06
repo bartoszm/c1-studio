@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ChangeEntry, DocView, HistoryView, Project, ProjectDoc, Section } from "../src/lib/api";
-import { changeOf, changeSig, changeText, historyRows, keptPicks, latestOnly, marks, mergeHistory, otherVersion, promotable, promotePicks, variantName, versionTree, whenText } from "../src/lib/versions";
+import { changeOf, changeSig, changeText, historyRows, keptPicks, latestOnly, marks, mergeHistory, otherVersion, promotable, promotePicks, stripFit, variantName, versionTree, whenText } from "../src/lib/versions";
 
 const version = (id: string, name: string, from: [string, number] | null = null) => ({
   id,
@@ -170,4 +170,15 @@ test("latestOnly: an answer coming after a later ask, or after drop, is dropped"
   looking.drop();
   waiting[2]("2");
   assert.equal(await again, null, "Esc while it was on its way");
+});
+
+test("stripFit: the size at which a strip fits across, within the smallest and the biggest", () => {
+  const o = { gap: 4, mark: 10, min: 32, max: 300 };
+  // Ten tiles, nine gaps and a chapter's mark (and its gap) fill 1000 px exactly.
+  assert.equal(stripFit(10, 1, 1000, o), 95);
+  assert.equal(10 * 95 + 9 * 4 + (10 + 4), 1000);
+  // Too many to fit: the smallest that still shows a mark; few: the biggest.
+  assert.equal(stripFit(100, 0, 1000, o), 32);
+  assert.equal(stripFit(2, 0, 1000, o), 300);
+  assert.equal(stripFit(0, 0, 1000, o), 300);
 });

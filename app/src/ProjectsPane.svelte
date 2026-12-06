@@ -20,11 +20,12 @@
   import { latestOnly, variantName } from "./lib/versions";
   import { leftToControl, typingIn } from "./lib/keys";
   import { inOrder, pickAt, type PickHow } from "./lib/selection";
-  import { keepChoice, keepFlag, readChoice, readFlag, readKept } from "./lib/stored";
+  import { keepChoice, keepFlag, readChoice, readFlag } from "./lib/stored";
+  import { tileZoom } from "./lib/tiles.svelte";
   import { conflicted, copyName, outcomeText, reachedCount, scopeText, statusLabel, versionNames, type View } from "./lib/projects";
   import {
     PLACEHOLDERS, cycled, fitSize, flatten, movedText, movesNothing, newId, nextUnused, otherUses, placeAt, placeholderSlot, positionOf,
-    photoSlot, pos, slotName, stackOp, stepPlace, textSlot, tileSize, TILE_MIN, maxTile, unstackOp, usageOf, zoomStep, type Dragged, type Place, type Target,
+    photoSlot, pos, slotName, stackOp, stepPlace, textSlot, maxTile, unstackOp, usageOf, type Dragged, type Place, type Target,
   } from "./lib/storyboard";
 
   let { dragRows, version: libVersion, changed, blocked, onerror, onhide }: {
@@ -54,8 +55,8 @@
   let focus = $state<SlotId | null>(null);
   let mode = $state<View>("sequence");
   let pairs = $state(readFlag("project-pairs"));
-  /** The tile size asked for (kept); shown within what the board can hold (`size`). */
-  let wanted = $state(tileSize(readKept("project-tiles")));
+  /** The tile size (kept), within what the board can hold. */
+  const zoom = tileZoom("project-tiles", { fallback: 120, max: () => maxSize, fit: () => fit });
   /** Room for the sequence: the photo strip below and the pool folded away (kept), or
    *  everything but the sequence hidden at once (focus, `F`; for the moment only). */
   let stripOff = $state(readFlag("project-strip-off"));
@@ -67,6 +68,8 @@
   let versionsOn = $state(readFlag("project-versions"));
   let comparing = $state(false);
   let compareWith = $state<VersionId | null>(null);
+  /** A photo of the comparison is open in the viewer: the keys are the viewer's. */
+  let compareViewing = $state(false);
   let promoting = $state(false);
   let preview = $state.raw<DocView | null>(null);
   $effect(() => onhide({ side: focused, strip: focused || stripOff, rail: stripOff && !focused }));
@@ -81,7 +84,7 @@
   // under it and its fields included; not while a dialog or menu of the window is open, or
   // a key App or a field has handled already.
   function roomKey(e: KeyboardEvent) {
-    if (blocked || e.defaultPrevented || asking || viewing || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.repeat) return;
+    if (blocked || e.defaultPrevented || asking || viewing || (comparing && compareViewing) || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.repeat) return;
     const k = e.key.toLowerCase();
     if ((k === "j" || e.code === "KeyJ") && !e.altKey) toggleStrip();
     else if ((k === "b" || e.code === "KeyB") && e.altKey && doc) togglePool();
@@ -99,22 +102,15 @@
     if (focus && (!at || at === document.body)) storyboard?.reveal(focus);
   }
   let seqEl = $state<HTMLElement>();
-  // Ctrl+wheel over the sequence scales its tiles. Not a passive listener: the page must
-  // not zoom.
-  $effect(() => {
-    const el = seqEl;
-    if (!el) return;
-    const wheel = (e: WheelEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || !e.deltaY) return;
-      e.preventDefault();
-      resize(zoomStep(untrack(() => size), e.deltaY < 0 ? 1 : -1, untrack(() => maxSize)));
-    };
-    el.addEventListener("wheel", wheel, { passive: false });
-    return () => el.removeEventListener("wheel", wheel);
-  });
+  // Ctrl+wheel over the sequence scales its tiles.
+  $effect(() => (seqEl ? zoom.wheel(seqEl) : undefined));
   function toggleFocus() {
     focused = !focused;
-    say(focused ? "Focus: only the sequence (F or Esc brings the rest back)" : "The sidebar, the photo strip and the pool are back");
+    say(
+      !focused ? "The sidebar, the photo strip and the pool are back"
+      : comparing ? "Focus: only the comparison (F brings the rest back)"
+      : "Focus: only the sequence (F or Esc brings the rest back)",
+    );
     void keepKeys();
   }
   /** The last thing done, said in the status line and to a screen reader. */
@@ -151,7 +147,7 @@
   let stored = $derived(new Map(doc?.pool.map((e) => [e.photo.key, e.photo.name]) ?? []));
   /** The biggest tile: one (in pairs, one spread) as big as the board. */
   let maxSize = $derived(maxTile(boardW, boardH, pairs));
-  let size = $derived(Math.min(wanted, maxSize));
+  let size = $derived(zoom.size);
   let fit = $derived(doc ? fitSize(doc.sequence.sections.map((s) => s.slots.length), boardW - 40, boardH - 40, { max: maxSize }) : 120);
   let poolScope = $derived<PoolScope>(project?.meta.pool_scope ?? "all");
 
@@ -766,7 +762,7 @@
   }
 
   function key(e: KeyboardEvent) {
-    if (!view || viewing || asking) return;
+    if (!view || viewing || (comparing && compareViewing) || asking) return;
     if (menu) {
       if (e.key === "Escape") {
         menu = null;
@@ -804,6 +800,12 @@
       }
     }
     if (comparing || promoting) {
+      // Focus gives the comparison the whole window too.
+      if (comparing && !ctrl && !e.altKey && !e.repeat && k === "f") {
+        toggleFocus();
+        e.preventDefault();
+        return;
+      }
       if (!ctrl || e.altKey) return;
       if (k === "z" && !e.shiftKey) undo();
       else if (k === "y" || (k === "z" && e.shiftKey)) redo();
@@ -815,10 +817,9 @@
     if (ctrl && !e.altKey) {
       if (k === "z" && !e.shiftKey) undo();
       else if (k === "y" || (k === "z" && e.shiftKey)) redo();
-      else if (k === "=" || k === "+") resize(zoomStep(size, 1, maxSize));
-      else if (k === "-") resize(zoomStep(size, -1, maxSize));
-      else if (k === "0") resize(fit);
-      else if (inPool) return;
+      else if (zoom.byKey(e)) {
+        // Ctrl+plus, Ctrl+minus, Ctrl+0: zoomed.
+      } else if (inPool) return;
       else if (k === "x") cut();
       else if (k === "v") paste();
       else if (k === "a") {
@@ -862,10 +863,6 @@
   function togglePairs() {
     pairs = !pairs;
     keepFlag("project-pairs", pairs);
-  }
-  function resize(px: number) {
-    wanted = Math.max(TILE_MIN, Math.min(maxSize, Math.round(px)));
-    keepChoice("project-tiles", String(wanted));
   }
   const atMenu = (e: MouseEvent) => ({ x: e.clientX, y: e.clientY });
   // The menu's item runs before the menu closes: what the menu shows is read from `menu`,
@@ -942,7 +939,7 @@
     onpairs={togglePairs}
     onfirstpage={(page) => update({ first_page: page }).then(() => say(page === "left" ? "The first page is on the left: the first spread is two pages" : "The first page is on the right, a blank page facing it, as a book opens"))}
     onchapterstart={(start) => update({ chapter_start: start }).then(() => say(start === "continuous" ? "Chapters run on from one spread to the next" : "Each chapter starts on a spread of its own"))}
-    onsize={resize}
+    onsize={zoom.set}
     onundo={undo}
     onredo={redo}
   />
@@ -987,6 +984,8 @@
             {photo}
             {nameOf}
             readOnly={!!view.read_only}
+            version={libVersion}
+            bind:viewing={compareViewing}
             onopen={(id) => switchVersion(id)}
             onapplied={(next) => shown(next)}
             {say}

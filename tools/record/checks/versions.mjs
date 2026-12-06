@@ -7,8 +7,11 @@
 // revision shows it read-only until Esc; "New version with alternates…" makes a version in
 // which a slot shows its other photo, one undo showing the first one; Compare marks what the
 // branch has (added, removed, moved) on both strips and lists it; two of the changes picked
-// and applied are one revision, and one Ctrl+Z takes both back. Only the test instance's
-// library is written; the project made is deleted at the end.
+// and applied are one revision, and one Ctrl+Z takes both back; a chapter removal picked
+// alone keeps its slots, and a pick from a stale comparison is refused. The strips zoom to a
+// size of their own (big tiles sharp), scroll together, and open a tile in the viewer (Enter,
+// a double-click; Esc back to it); Ctrl+0 fits them. Only the test instance's library is
+// written; the project made is deleted at the end.
 // Expected: every step ok, and "ALL OK" at the end.
 //
 // usage: node tools/record/drive.mjs tools/record/checks/versions.mjs --port 9240
@@ -89,7 +92,7 @@ export default {
       localStorage.setItem("project", p.id);
       return { id: p.id, version: p.current, keys, slots: slots.map((s) => s.id), section: doc.sequence.sections[0].id };
     })()`);
-    const ROOM = `["project-pairs", "side-off", "project-strip-off", "project-pool-off", "project-versions"].forEach((k) => localStorage.removeItem(k))`;
+    const ROOM = `["project-pairs", "side-off", "project-strip-off", "project-pool-off", "project-versions", "project-compare-tiles"].forEach((k) => localStorage.removeItem(k))`;
     await d.evaluate(ROOM);
     await d.click("nav.tabs button", "Photos");
     await d.sleep(300);
@@ -349,6 +352,145 @@ export default {
     await d.sleep(600);
     const back2 = (await d.evaluate(invoke("project_doc", { version: made.version }))).doc.sequence.sections.map((s) => s.slots.length);
     check("one Ctrl+Z brings the chapter back with its slots", back2.join() === `${night.ids.length - 2},2`, back2);
+    await d.key("Escape");
+    await d.sleep(300);
+
+    // The strips zoomed. Version 1 gets eight text slots after its photos and a copy of it,
+    // "Long", three more, so that big tiles run past the view on both strips.
+    const long = await d.evaluate(`(async () => {
+      const inv = window.__TAURI_INTERNALS__.invoke;
+      const texts = (n, from) => Array.from({ length: n }, (_, i) => ({ id: crypto.randomUUID(), kind: { type: "text", text: "Text " + (from + i) }, note: "" }));
+      const end = async (version, slots, label) => {
+        const last = (await inv("project_doc", { version })).doc.sequence.sections.at(-1);
+        await inv("project_edit", { version, ops: [{ op: "insert_slots", section: last.id, after: last.slots.at(-1)?.id ?? null, slots }], label, coalesce: null });
+      };
+      await end(${JSON.stringify(made.version)}, texts(8, 1), "Texts");
+      const c = await inv("project_fork", { version: ${JSON.stringify(made.version)}, name: "Long", rev: null });
+      await inv("project_update", { id: ${JSON.stringify(made.id)}, update: { current: ${JSON.stringify(made.version)} } });
+      await end(c.version, texts(3, 9), "More texts");
+      return { c: c.version };
+    })()`);
+    await d.click("nav.tabs button", "Photos");
+    await d.sleep(300);
+    await d.click("nav.tabs button", "Projects");
+    await d.waitFor(".projects .bar .pick b", /^Version 1$/);
+    await d.waitFor(".projects .board [data-slot]", null);
+    const seqSize = await d.evaluate(`localStorage.getItem("project-tiles")`);
+    // A screen of three device pixels to the CSS pixel: big tiles are past a thumbnail's
+    // 450 px there, as on a 4K screen. Set before the comparison opens: an emulated density
+    // does not say it changed, as a window moved to another screen does.
+    await d.send("Emulation.setDeviceMetricsOverride", { width: d.WIDTH, height: d.HEIGHT, deviceScaleFactor: 3, mobile: false });
+    await d.click(".projects .bar .toggle", "Compare");
+    await d.waitFor(".compare .head select", null);
+    await d.choose(".compare select[aria-label='Version B']", long.c);
+    await d.waitFor(".compare .count", /^3 differences$/i, { timeout: 8000 }).catch(() => {});
+    // Focus (F, on a tile): the comparison has the window to itself.
+    const tile0 = await d.evaluate(BOX(".compare .strip .ct", 0));
+    await d.clickAt(tile0.x, tile0.y);
+    await d.key("f");
+    await d.sleep(400);
+    const focusedRoom = await d.evaluate(`({ versions: !!document.querySelector(".versions"), said: ${SAID} })`);
+    const SIZES = `(() => {
+      const c = document.querySelector(".compare").getBoundingClientRect();
+      const r = document.querySelector(".compare .head input[type=range]");
+      const strips = [...document.querySelectorAll(".compare .strip")];
+      const list = document.querySelector(".compare .changes ul").getBoundingClientRect();
+      const mark = document.querySelector(".compare .ct i");
+      return {
+        tile: Math.round(document.querySelector(".compare .ct").getBoundingClientRect().width), max: +r.max, value: +r.value, min: +r.min,
+        strips: strips.map((s) => { const b = s.getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(s.scrollLeft), over: s.scrollWidth - s.clientWidth }; }),
+        list: Math.round(list.height), listIn: list.bottom <= c.bottom + 1, mark: parseFloat(getComputedStyle(mark).fontSize),
+        dpr: devicePixelRatio, kept: localStorage.getItem("project-compare-tiles"), barSlider: !!document.querySelector(".projects .bar input[type=range]"),
+      };
+    })()`;
+    const small = await d.evaluate(SIZES);
+    // Ctrl+wheel over the comparison, one notch: bigger.
+    const stripA = await d.evaluate(BOX(".compare .strip", 0));
+    await d.wheel(stripA.x, stripA.y, -100, { steps: 1, modifiers: 2 });
+    await d.sleep(200);
+    const wheeled = await d.evaluate(SIZES);
+    // Ctrl+plus up to the end, on A's first tile.
+    const firstA = await d.evaluate(BOX(".compare .strip .ct", 0));
+    await d.clickAt(firstA.x, firstA.y);
+    let presses = 0;
+    for (let last = -1; presses < 30; presses++) {
+      const now = (await d.evaluate(SIZES)).tile;
+      if (now === last) break;
+      last = now;
+      await d.key("=", { modifiers: 2 });
+      await d.sleep(120);
+    }
+    const big = await d.evaluate(SIZES);
+    const SHARP = `(() => { const s = document.querySelector(".compare .ct img.sharp"); return { src: s?.getAttribute("src") ?? null, ready: !!s?.classList.contains("ready"), previews: document.querySelectorAll(".compare img.sharp").length, tiles: document.querySelectorAll(".compare .ct").length }; })()`;
+    let sharp = null;
+    for (let i = 0; i < 40; i++) {
+      await d.sleep(150);
+      sharp = await d.evaluate(SHARP);
+      if (sharp.ready) break;
+    }
+    check(
+      "the strips zoom (Ctrl+wheel, Ctrl+plus) to their own size, both strips and the list in view, marks readable; big tiles take the preview",
+      !focusedRoom.versions && focusedRoom.said.includes("only the comparison") &&
+        small.tile === 68 && !small.barSlider && wheeled.tile > small.tile &&
+        big.tile === big.max && big.value === big.max && big.tile >= 150 && big.tile * big.dpr > 560 &&
+        big.strips[1].top >= big.strips[0].bottom && big.list >= 60 && big.listIn && big.mark >= 12 &&
+        big.kept === String(big.tile) && (await d.evaluate(`localStorage.getItem("project-tiles")`)) === seqSize &&
+        /\/preview\//.test(sharp?.src ?? "") && sharp.ready && sharp.previews < sharp.tiles,
+      { focusedRoom, small, wheeled: wheeled.tile, presses, big, sharp },
+    );
+
+    // The two strips scroll together: the wheel over A scrolls both across, over B back.
+    await d.wheel(stripA.x, (await d.evaluate(BOX(".compare .strip", 0))).y, 600);
+    await d.sleep(300);
+    const across = (await d.evaluate(SIZES)).strips;
+    const stripB = await d.evaluate(BOX(".compare .strip", 1));
+    await d.wheel(stripB.x, stripB.y, -250);
+    await d.sleep(300);
+    const back3 = (await d.evaluate(SIZES)).strips;
+    check(
+      "the two strips scroll together, so a position in A stays over the same one in B",
+      across[0].over > 0 && across[1].over > 0 && across[0].left > 0 && Math.abs(across[0].left - across[1].left) <= 1 &&
+        back3[1].left < across[1].left && Math.abs(back3[0].left - back3[1].left) <= 1,
+      { across, back3 },
+    );
+
+    // Enter on a tile opens its photo in the viewer; Esc comes back to that tile, still
+    // comparing. A double-click does as Enter.
+    await d.evaluate(`document.querySelectorAll(".compare .strip")[1].scrollLeft = 0`);
+    await d.sleep(200);
+    const tileB = await d.evaluate(`(() => { const t = document.querySelectorAll(".compare .strip")[1].querySelectorAll(".ct")[1]; t.focus(); return t.dataset.tile; })()`);
+    await d.key("Enter");
+    await d.waitFor(".viewer", null, { timeout: 5000 }).catch(() => {});
+    const opened = await d.evaluate(`!!document.querySelector(".viewer")`);
+    await d.key("Escape");
+    await d.sleep(400);
+    const returned = await d.evaluate(`({ viewer: !!document.querySelector(".viewer"), compare: !!document.querySelector(".compare"), focus: document.activeElement?.dataset?.tile ?? null })`);
+    const firstTile = await d.evaluate(BOX(".compare .strip .ct", 0));
+    await d.clickAt(firstTile.x, firstTile.y);
+    await d.send("Input.dispatchMouseEvent", { type: "mousePressed", x: firstTile.x, y: firstTile.y, button: "left", clickCount: 2 });
+    await d.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: firstTile.x, y: firstTile.y, button: "left", clickCount: 2 });
+    await d.waitFor(".viewer", null, { timeout: 5000 }).catch(() => {});
+    const dbl = await d.evaluate(`!!document.querySelector(".viewer")`);
+    await d.key("Escape");
+    await d.sleep(400);
+    check(
+      "Enter on a tile opens its photo in the viewer, Esc comes back to that tile (still comparing); a double-click opens it too",
+      opened && !returned.viewer && returned.compare && returned.focus === tileB && dbl && !(await d.evaluate(`!!document.querySelector(".viewer")`)) &&
+        (await d.evaluate(`!!document.querySelector(".compare")`)),
+      { opened, returned, tileB, dbl },
+    );
+
+    // Ctrl+0: both strips across the view, none scrolling.
+    await d.key("0", { modifiers: 2 });
+    await d.sleep(300);
+    const fitted = await d.evaluate(SIZES);    check(
+      "Ctrl+0 makes both strips fit across the view",
+      fitted.tile < big.tile && fitted.tile > fitted.min && fitted.tile === fitted.value && fitted.strips.every((s) => s.over <= 1 && s.left === 0) && fitted.kept === String(fitted.tile),
+      fitted,
+    );
+    await d.send("Emulation.setDeviceMetricsOverride", { width: d.WIDTH, height: d.HEIGHT, deviceScaleFactor: 1, mobile: false });
+    await d.key("f");
+    await d.sleep(300);
     await d.key("Escape");
     await d.sleep(300);
 

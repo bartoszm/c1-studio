@@ -242,12 +242,12 @@ const MAX_FLOOR = 96;
 /**
  * The biggest tile for a board `width` × `height`: one tile (in pairs, one spread of two)
  * filling the board's width or height, whichever is the tighter, less what is drawn around
- * it (the chapter's heading, the caption, the spread's margins). `TILE_CAP` while the board
- * is not laid out yet.
+ * it (`around`: the chapter's heading, the caption; in pairs, the spread's margins).
+ * `TILE_CAP` while the board is not laid out yet.
  */
-export function maxTile(width: number, height: number, pairs = false): number {
+export function maxTile(width: number, height: number, pairs = false, around = { w: 44, h: 84 }): number {
   if (!(width > 0 && height > 0)) return TILE_CAP;
-  const fits = pairs ? Math.min((width - 80) / 2, height - 90) : Math.min(width - 44, height - 84);
+  const fits = pairs ? Math.min((width - 80) / 2, height - 90) : Math.min(width - around.w, height - around.h);
   return Math.max(MAX_FLOOR, Math.min(TILE_CAP, Math.floor(fits)));
 }
 
@@ -264,6 +264,13 @@ export function zoomStep(size: number, dir: 1 | -1, max = TILE_CAP): number {
   const s = Math.round(size);
   const to = dir > 0 ? Math.max(s + 2, Math.round(s * 1.15)) : Math.min(s - 2, Math.round(s / 1.15));
   return Math.max(TILE_MIN, Math.min(max, to));
+}
+
+/** What a zoom key does: Ctrl+plus (or Ctrl+=) one step bigger (1), Ctrl+minus one smaller
+ *  (-1), Ctrl+0 the size that fits ("fit"); null for any other key. */
+export function zoomKey(e: { key: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean }): 1 | -1 | "fit" | null {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return null;
+  return e.key === "=" || e.key === "+" ? 1 : e.key === "-" ? -1 : e.key === "0" ? "fit" : null;
 }
 
 /** The position typed into *Move to position…*, as a whole number within 1..`count`; null

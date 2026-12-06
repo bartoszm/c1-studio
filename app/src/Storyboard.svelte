@@ -4,8 +4,8 @@
   // middle (or with Alt) it stacks onto it as alternates. While dragging only classes move
   // (no state, no call) and a timer waits for the hold: one edit is made on the drop.
   // Clicks, drags and menus are caught once on the board.
-  import { untrack } from "svelte";
   import type { SvelteSet } from "svelte/reactivity";
+  import { sharpTiles } from "./lib/tiles.svelte";
   import * as api from "./lib/api";
   import type { PhotoState, ProjectDoc, ProjectOp, ProjectPhoto, Section, SlotId } from "./lib/api";
   import { inCentre, nearestGap, type Box } from "./lib/reorder";
@@ -66,48 +66,9 @@
   /** Tiles this small show no caption: the whole sequence fits on screen. */
   let tiny = $derived(size < 56);
 
-  // Thumbnails are 450 px wide: tiles bigger than that (in device pixels) take the preview,
-  // as the grid's do, once scrolling or resizing stops and only for the tiles on or near the
-  // screen, laid over the thumbnail when it arrives. A tile that leaves goes back to its
-  // thumbnail (the preview stays in the HTTP cache). Smaller tiles read nothing of this.
-  let sharp = $state.raw<ReadonlySet<SlotId>>(new Set());
-  // The window moved to a screen of another density.
-  let dpr = $state(devicePixelRatio);
-  $effect(() => {
-    const q = matchMedia(`(resolution: ${dpr}dppx)`);
-    const change = () => (dpr = devicePixelRatio);
-    q.addEventListener("change", change);
-    return () => q.removeEventListener("change", change);
-  });
-  let wantSharp = $derived(size * dpr > 560);
-  /** Bumped when the board scrolls or changes size (the strip, the pool, the window). */
-  let moved = $state(0);
-  $effect(() => {
-    const seen = new ResizeObserver(() => moved++);
-    seen.observe(board);
-    return () => seen.disconnect();
-  });
-  $effect(() => {
-    if (!wantSharp) {
-      if (untrack(() => sharp.size)) sharp = new Set();
-      return;
-    }
-    void moved;
-    void size;
-    void flat;
-    void pairs;
-    const wait = setTimeout(() => {
-      const r = board.getBoundingClientRect();
-      const near = new Set<SlotId>();
-      for (const t of board.querySelectorAll<HTMLElement>("[data-slot]")) {
-        const b = t.getBoundingClientRect();
-        if (b.bottom > r.top - r.height / 2 && b.top < r.bottom + r.height / 2) near.add(t.dataset.slot!);
-      }
-      const was = untrack(() => sharp);
-      if (near.size !== was.size || [...near].some((id) => !was.has(id))) sharp = near;
-    }, 300);
-    return () => clearTimeout(wait);
-  });
+  // Big tiles take the preview: those on or near the screen, once scrolling or resizing (the
+  // strip, the pool, the window) stops.
+  const sharp = sharpTiles({ board: () => board, size: () => size, deps: () => [flat, pairs] });
 
   const mark = dropMarker();
 
@@ -316,14 +277,8 @@
     title={st ? `${name}: ${st}` : name}
   >
     <div class="box">
-      <SlotThumb {slot} {photo} {nameOf} />
+      <SlotThumb {slot} {photo} {nameOf} sharp={sharp.has(slot.id)} />
       {#if k.type === "photo"}
-        {#if shown?.row != null && wantSharp && sharp.has(slot.id)}
-          <!-- Another photo chosen: a new image, not yet ready, not the last one's preview. -->
-          {#key shown.row}
-            <img class="sharp" src={api.previewUrl(shown.row)} alt="" decoding="async" draggable="false" onload={(e) => e.currentTarget.classList.add("ready")} />
-          {/key}
-        {/if}
         {#if st}<span class="badge">{shown?.state}</span>{/if}
         {#if k.stack.length > 1}
           <button
@@ -393,7 +348,6 @@
   ondragleave={leave}
   ondrop={drop}
   ondragend={() => { settle(); ondrag(null); }}
-  onscroll={() => moved++}
 >
   {#if pairs}
     <div class="spreads">
@@ -466,11 +420,8 @@
   .tile:focus-visible { box-shadow: 0 0 0 2px var(--queued); }
   .tile.picked { background: #2b3a4d; }
   .tile.cut { opacity: 0.45; border-style: dashed; border-color: var(--muted); }
+  /* The thumbnail (SlotThumb) scaled to the tile, the preview over it. */
   .box { position: relative; height: calc(var(--ts) - 8px); display: flex; align-items: center; justify-content: center; overflow: hidden; }
-  /* The thumbnail (SlotThumb) scaled to the tile; the preview over it, faded in once it has
-     arrived. */
-  .box img.sharp { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; transition: opacity 0.15s; }
-  .box img.sharp:global(.ready) { opacity: 1; }
   .tiny .tile { padding: 1px; }
   .tiny .box { height: calc(var(--ts) - 4px); }
   .gone { padding: 4px; font-size: 11px; color: var(--muted); text-align: center; overflow-wrap: anywhere; }

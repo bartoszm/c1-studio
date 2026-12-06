@@ -2,6 +2,7 @@
   // The Projects tab's toolbar: which project and version is open (each with its menu),
   // the view over it, the tile size, pairs, and undo and redo.
   import Menu from "./Menu.svelte";
+  import TileSize from "./TileSize.svelte";
   import type { ChapterStart, FirstPage, Project, VersionId, VersionStatus } from "./lib/api";
   import { STATUSES, statusLabel, type View } from "./lib/projects";
 
@@ -105,12 +106,8 @@
         <button class="toggle" class:on={!left} aria-pressed={!left} onclick={() => left && onfirstpage("right")}>Right</button>
       </span>
     {/if}
-    <label class="size" title="Tile size; at the far left the whole sequence fits on screen">
-      <span aria-hidden="true">▫</span>
-      <input type="range" min={min} max={max} step="1" value={Math.max(min, Math.min(max, size))} aria-label="Tile size" oninput={(e) => onsize(+e.currentTarget.value)} />
-      <span aria-hidden="true">◻</span>
-    </label>
-    <button class="toggle fit" title="Make the whole sequence fit on screen" onclick={() => onsize(fit)}>Fit</button>
+    <!-- Comparing, the strips have a size of their own, set in the comparison's head. -->
+    {#if !comparing}<TileSize {size} {min} {max} {fit} what="the whole sequence" {onsize} />{/if}
     <span class="undo">
       <button class="toggle" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!canUndo} onclick={onundo}>↶</button>
       <button class="toggle" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={!canRedo} onclick={onredo}>↷</button>
@@ -175,8 +172,6 @@
   .pick:hover { background: var(--hover); }
   .what { color: var(--muted); }
   .tabs button:disabled, .toggle:disabled { color: #666; cursor: default; }
-  .size { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
-  .size input { width: 140px; }
   .undo { display: inline-flex; gap: 4px; margin-left: auto; }
   .undo button { font-size: 15px; line-height: 1; padding: 3px 9px; }
   .undo button:disabled { opacity: 0.4; cursor: default; }

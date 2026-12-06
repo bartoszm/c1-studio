@@ -1311,6 +1311,17 @@ are still what they were; check them and apply again. Versions made from one ano
 are matched slot by slot; two that share no slot, by their photos. Changing A opens that
 version, ⇄ swaps the two, and Esc or *Compare* again goes back to the sequence.
 
+The strips zoom as the sequence does, to a size of their own (kept apart from the
+sequence's): the slider in the comparison's head, Ctrl+wheel over it, Ctrl+plus and
+Ctrl+minus, and *Fit* or Ctrl+0 for both strips across the view (or as near as tiles that
+still show their mark get). At most the two strips and the list under them fill the view;
+the list keeps a few lines and scrolls on its own. `F` (or *Focus*) gives the comparison
+the whole window, for bigger tiles still. Big tiles show the preview rather than
+the thumbnail, as the sequence's do. The strips scroll together (the wheel over one scrolls
+it across), so a position in A stays over the same position in B. The arrows move between
+tiles (↑ ↓ to the other strip), Space or a click ticks a marked tile's change, and Enter
+or a double-click opens the tile's photo in the viewer; Esc comes back to that tile.
+
 **What became of a photo.** A photo trashed, hidden or offline since it was added is marked
 so on its tile and in the pool. One no longer in the library keeps its file's name, shown
 in place of the thumbnail.
@@ -1358,7 +1369,7 @@ in place of the thumbnail.
 | `g` (cull) | Go to the suggested photo |
 | `r`, Shift+R (cull) | Have the local model look at this group; at every group, in the background |
 | `a`, Shift+A (cull) | Ask AI (Claude or Gemini) which frame of this group to keep; of every group, after saying what it takes |
-| Arrows, Home, End (projects) | Move the focus between slots; with Shift, pick a range |
+| Arrows, Home, End (projects) | Move the focus between slots; with Shift, pick a range. Comparing versions: between tiles, ↑ ↓ to the other strip |
 | Alt+← Alt+→ (projects) | Move the picked slots one place back or on |
 | `[` `]` (projects) | Show the focused slot's previous, next alternate |
 | `s` (projects) | Stack the picked photo slots into one, as alternates |
@@ -1366,11 +1377,11 @@ in place of the thumbnail.
 | `n` (projects) | Insert the pool's next unused photo after the focused slot |
 | Shift+Enter (projects) | In the pool: add the picked photos as alternates of the focused slot |
 | Delete, Backspace (projects) | Take the picked slots out of the sequence; their photos stay in the pool |
-| Enter (projects) | Open the focused slot's photo in the viewer |
+| Enter (projects) | Open the focused slot's photo in the viewer (comparing versions, the focused tile's); Esc comes back to it |
 | Ctrl+X, Ctrl+V (projects) | Cut the picked slots; put them after the focused slot |
 | Ctrl+A, Ctrl+Z, Ctrl+Y (projects) | Pick every slot; undo, redo in the version shown |
-| `f` (projects) | Focus: only the sequence, without the sidebar, the photo strip and the pool; `f` again or Esc brings them back |
-| Ctrl+wheel, Ctrl+plus, Ctrl+minus, Ctrl+0 (projects) | Bigger, smaller tiles; Ctrl+0 makes them fit the board |
+| `f` (projects) | Focus: only the sequence (or two versions compared), without the sidebar, the photo strip and the pool; `f` again or Esc brings them back |
+| Ctrl+wheel, Ctrl+plus, Ctrl+minus, Ctrl+0 (projects) | Bigger, smaller tiles; Ctrl+0 makes them fit the board. Comparing versions, the strips' tiles, a size of their own |
 | Ctrl+J (projects) | Show or hide the photo strip under the sequence |
 | Ctrl+Alt+B (projects) | Fold the pool to a rail, or unfold it |
 
