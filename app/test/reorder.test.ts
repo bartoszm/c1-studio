@@ -15,7 +15,8 @@ test("dropSide: the middle part drops onto the item when asked", () => {
   assert.equal(dropSide(r, 150, 0, "x", 0.4), "onto");
   assert.equal(dropSide(r, 125, 0, "x", 0.4), "before");
   assert.equal(dropSide(r, 175, 0, "x", 0.4), "after");
-  assert.equal(dropSide(r, 150, 0, "x"), "after");
+  assert.equal(dropSide(r, 150, 0, "x"), "before");
+  assert.equal(dropSide(r, 151, 0, "x"), "after");
 });
 
 test("insertionAt", () => {

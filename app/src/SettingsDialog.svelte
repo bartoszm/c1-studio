@@ -3,7 +3,7 @@
   import { onMount } from "svelte";
   import { source } from "./lib/source.svelte";
   import { defaultSections } from "./lib/sections";
-  import { dropSide, insertionAt, moveMany, step } from "./lib/reorder";
+  import { changesNothing, dropSide, insertionAt, moveMany, step } from "./lib/reorder";
   import { settings } from "./lib/settings.svelte";
   import { SESSION_GAP_MAX, sessionGap } from "./lib/around";
   import { KEEPER_CHOICES, REST_CHOICES, SUGGEST_CHOICES, type KeeperChoice, type RestChoice, type SuggestChoice } from "./lib/cull";
@@ -59,7 +59,7 @@
     settings.sections = step(settings.sections, i, dir);
   }
   function drop(to: number) {
-    if (from !== null) settings.sections = moveMany(settings.sections, [from], to);
+    if (from !== null && !changesNothing([from], to)) settings.sections = moveMany(settings.sections, [from], to);
     from = over = null;
   }
   let isDefault = $derived(
@@ -146,7 +146,7 @@
           class:over={over === i && from !== null && from !== i && from !== i - 1}
           ondragstart={(e) => { from = i; e.dataTransfer?.setData("text/plain", s.key); }}
           ondragend={() => (from = over = null)}
-          ondragover={(e) => { if (from === null) return; e.preventDefault(); over = insertionAt(i, dropSide(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY) as "before" | "after"); }}
+          ondragover={(e) => { if (from === null) return; e.preventDefault(); over = insertionAt(i, dropSide(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY)); }}
           ondrop={(e) => { e.preventDefault(); if (over !== null) drop(over); }}
         >
           <span class="grip" aria-hidden="true">⋮⋮</span>

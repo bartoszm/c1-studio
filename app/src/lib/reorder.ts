@@ -10,10 +10,13 @@ type Rect = { left: number; top: number; width: number; height: number };
  * half the pointer is in, along `axis` (`y` for a list, `x` for tiles in a row). With
  * `onto`, the middle part of that width (0.4 = 40%) drops onto the item instead.
  */
+export function dropSide(r: Rect, x: number, y: number, axis?: "x" | "y"): Exclude<Side, "onto">;
+export function dropSide(r: Rect, x: number, y: number, axis: "x" | "y", onto: number): Side;
 export function dropSide(r: Rect, x: number, y: number, axis: "x" | "y" = "y", onto = 0): Side {
   const f = axis === "x" ? (x - r.left) / (r.width || 1) : (y - r.top) / (r.height || 1);
   if (onto > 0 && f >= (1 - onto) / 2 && f <= (1 + onto) / 2) return "onto";
-  return f < 0.5 ? "before" : "after";
+  // The exact middle is before, as the sidebar's list always had it.
+  return f <= 0.5 ? "before" : "after";
 }
 
 /** The insertion point a drop beside the item at `i` stands for. */
