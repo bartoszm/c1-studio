@@ -1,0 +1,14 @@
+[package]
+name = "c1projects"
+description = "Projects: sequences of photos with their history, as plain data and pure operations"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+uuid = { workspace = true, features = ["serde"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+rand.workspace = true

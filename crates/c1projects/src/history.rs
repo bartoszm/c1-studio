@@ -1,0 +1,481 @@
+//! A document's history: a tree of revisions, each a batch of ops on its parent.
+//!
+//! Revisions are numbered from 0 (the document as made) in the order they were made, and
+//! nothing is ever taken out: undo, redo and restore only move the head, and an edit made
+//! after an undo starts a branch beside the revisions undone. A document is read
+//! ([`materialise`]) from the nearest snapshot on its path and the ops after it; a
+//! snapshot is kept at revision 0 and every [`SNAPSHOT_EVERY`] revisions down any path,
+//! so reading one replays at most that many batches.
+//!
+//! Small changes of one kind (a drag, a note typed) come one after another: a batch with
+//! the same `coalesce` key as the head, within [`COALESCE_MS`] of it, joins the head's
+//! revision instead of making a new one, so one undo takes back the whole gesture.
+//!
+//! Where revisions are kept is the caller's: it reads them through [`Revisions`] and
+//! writes what [`edit`] returns.
+
+use serde::{Deserialize, Serialize};
+
+use crate::ops::apply_in_place;
+use crate::{Doc, Error, Op};
+
+/// A revision's number within its document's history.
+pub type Rev = u64;
+
+/// A snapshot is kept every so many revisions down a path.
+pub const SNAPSHOT_EVERY: u32 = 64;
+
+/// A batch joins the head's revision when it comes this soon after it, with the same
+/// `coalesce` key.
+pub const COALESCE_MS: i64 = 2_000;
+
+/// One step of a document's history.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Revision {
+    /// The revision it was made on; none for revision 0.
+    pub parent: Option<Rev>,
+    /// When it was made (when it was last joined, for one batches joined), epoch ms.
+    pub at: i64,
+    /// What it did, in words, for the history list.
+    pub label: String,
+    pub ops: Vec<Op>,
+    /// The name the user gave it, to find it again.
+    pub name: Option<String>,
+    /// The kind of small change it is, which a batch of the same kind joins.
+    pub coalesce: Option<String>,
+    /// How many revisions there are between it and the nearest snapshot on its path: 0
+    /// when it has one itself.
+    pub depth: u32,
+}
+
+/// Where a document's history stands.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Head {
+    /// The revision shown.
+    pub rev: Rev,
+    /// The newest revision: the next one made is numbered after it.
+    pub last: Rev,
+    /// The revisions undone, the next to redo last. An edit or a restore empties it.
+    pub redo: Vec<Rev>,
+}
+
+impl Head {
+    /// Whether there is a revision before the head.
+    pub fn can_undo(&self) -> bool {
+        self.rev > 0
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+}
+
+/// A change to make to a document: ops applied together, and what to call them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Batch {
+    pub ops: Vec<Op>,
+    pub label: String,
+    /// See [`Revision::coalesce`].
+    pub coalesce: Option<String>,
+    /// When it is made, epoch ms.
+    pub at: i64,
+}
+
+/// What a history is read from.
+pub trait Revisions {
+    type Error: From<Error>;
+
+    /// The revision `rev`; an error if there is none.
+    fn revision(&self, rev: Rev) -> Result<Revision, Self::Error>;
+
+    /// The document at `rev`, if a snapshot of it was kept.
+    fn snapshot(&self, rev: Rev) -> Result<Option<Doc>, Self::Error>;
+}
+
+/// A document as read from its history.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Opened {
+    pub doc: Doc,
+    /// Why this build cannot change it, if it cannot: it was written by a newer build. It
+    /// is then shown as far as it could be read.
+    pub read_only: Option<String>,
+}
+
+/// The document at `rev`: the nearest snapshot on its path, and the ops after it. Where a
+/// revision on the way holds an op this build does not know (or one that no longer
+/// applies), the document is the one before it, and read-only.
+pub fn materialise<R: Revisions>(revisions: &R, rev: Rev) -> Result<Opened, R::Error> {
+    let mut path = Vec::new();
+    let mut at = rev;
+    let mut doc = loop {
+        if let Some(doc) = revisions.snapshot(at)? {
+            break doc;
+        }
+        let revision = revisions.revision(at)?;
+        match revision.parent {
+            Some(parent) if parent < at => {
+                path.push(revision);
+                at = parent;
+            }
+            _ => return Err(Error::Broken(format!("revision {at} has no snapshot and no earlier parent")).into()),
+        }
+    };
+    if let Some(why) = doc.unreadable() {
+        return Ok(Opened { doc, read_only: Some(why) });
+    }
+    path.reverse();
+    // Applied in place, with no copy per batch: one that fails leaves the document half
+    // changed, so it is read again from the snapshot up to the batch before.
+    for (done, revision) in path.iter().enumerate() {
+        if let Err(e) = apply_in_place(&mut doc, &revision.ops) {
+            let mut before = revisions.snapshot(at)?.unwrap_or_default();
+            for revision in &path[..done] {
+                apply_in_place(&mut before, &revision.ops)?;
+            }
+            let why = match e {
+                Error::Unknown => "holds a change only a newer C1 Studio knows".to_owned(),
+                e => format!("could not be read past a change that no longer applies ({e})"),
+            };
+            return Ok(Opened { doc: before, read_only: Some(why) });
+        }
+    }
+    Ok(Opened { doc, read_only: None })
+}
+
+/// A revision to keep: new, or the head's again with a batch joined to it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Write {
+    pub rev: Rev,
+    pub revision: Revision,
+    /// The document at `rev`, when a snapshot of it is kept.
+    pub snapshot: Option<Doc>,
+}
+
+/// What an edit came to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Edited {
+    /// The document now.
+    pub doc: Doc,
+    pub head: Head,
+    /// What to keep; none when the batch changed nothing (and the head stays).
+    pub write: Option<Write>,
+}
+
+/// Applies `batch` to the document at `head`, as a new revision on it or joined to it
+/// (see the module's notes). Nothing is kept: the caller writes [`Edited::write`] and the
+/// new head. A batch that fails, or a document this build cannot change, is an error.
+pub fn edit<R: Revisions>(revisions: &R, head: &Head, batch: Batch) -> Result<Edited, R::Error> {
+    edit_every(revisions, head, batch, SNAPSHOT_EVERY)
+}
+
+/// [`edit`], with a snapshot kept every `every` revisions.
+fn edit_every<R: Revisions>(revisions: &R, head: &Head, batch: Batch, every: u32) -> Result<Edited, R::Error> {
+    let Opened { doc, read_only } = materialise(revisions, head.rev)?;
+    if let Some(why) = read_only {
+        return Err(Error::ReadOnly(why).into());
+    }
+    let mut next = doc.clone();
+    apply_in_place(&mut next, &batch.ops)?;
+    if next == doc {
+        return Ok(Edited { doc, head: head.clone(), write: None });
+    }
+    let doc = next;
+    let current = revisions.revision(head.rev)?;
+    if joins(head, &current, &batch) {
+        let snapshot = (current.depth == 0).then(|| doc.clone());
+        let mut revision = current;
+        revision.ops.extend(batch.ops);
+        revision.at = batch.at;
+        let write = Write { rev: head.rev, revision, snapshot };
+        return Ok(Edited { doc, head: Head { redo: Vec::new(), ..head.clone() }, write: Some(write) });
+    }
+    let rev = head.last + 1;
+    let depth = if current.depth + 1 >= every { 0 } else { current.depth + 1 };
+    let revision = Revision {
+        parent: Some(head.rev),
+        at: batch.at,
+        label: batch.label,
+        ops: batch.ops,
+        name: None,
+        coalesce: batch.coalesce,
+        depth,
+    };
+    let snapshot = (depth == 0).then(|| doc.clone());
+    Ok(Edited { doc, head: Head { rev, last: rev, redo: Vec::new() }, write: Some(Write { rev, revision, snapshot }) })
+}
+
+/// Whether `batch` joins the head's revision `current`: it is of the same kind, comes
+/// soon after it, and the head is the newest revision (none was made on it, so nothing
+/// rests on its ops as they were). Revision 0 and a named revision are never joined.
+fn joins(head: &Head, current: &Revision, batch: &Batch) -> bool {
+    head.rev == head.last
+        && head.rev != 0
+        && current.name.is_none()
+        && batch.coalesce.is_some()
+        && batch.coalesce == current.coalesce
+        && (0..=COALESCE_MS).contains(&(batch.at - current.at))
+}
+
+/// The head moved back to the head's parent; none at revision 0.
+pub fn undo<R: Revisions>(revisions: &R, head: &Head) -> Result<Option<Head>, R::Error> {
+    if !head.can_undo() {
+        return Ok(None);
+    }
+    let parent =
+        revisions.revision(head.rev)?.parent.ok_or_else(|| Error::Broken(format!("{} has no parent", head.rev)))?;
+    let mut redo = head.redo.clone();
+    redo.push(head.rev);
+    Ok(Some(Head { rev: parent, last: head.last, redo }))
+}
+
+/// The head moved forward to the revision last undone; none when nothing was.
+pub fn redo(head: &Head) -> Option<Head> {
+    let mut redo = head.redo.clone();
+    let rev = redo.pop()?;
+    Some(Head { rev, last: head.last, redo })
+}
+
+/// The head moved to `rev`, any revision of the history; an error for one there is not.
+pub fn restore(head: &Head, rev: Rev) -> Result<Head, Error> {
+    if rev > head.last {
+        return Err(Error::Broken(format!("there is no revision {rev}")));
+    }
+    Ok(Head { rev, last: head.last, redo: Vec::new() })
+}
+
+/// A new document's history: revision 0, with its snapshot, and the head on it.
+pub fn start(doc: Doc, at: i64, label: impl Into<String>) -> (Write, Head) {
+    let revision = Revision { at, label: label.into(), ..Revision::default() };
+    (Write { rev: 0, revision, snapshot: Some(doc) }, Head::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use rand::rngs::SmallRng;
+    use rand::{RngExt, SeedableRng};
+
+    use super::*;
+    use crate::testing::{doc_with, random_ops};
+    use crate::{SectionId, SlotId, apply};
+
+    /// A history kept in memory.
+    #[derive(Default)]
+    struct Memory {
+        revisions: BTreeMap<Rev, Revision>,
+        snapshots: BTreeMap<Rev, Doc>,
+        head: Head,
+        every: u32,
+    }
+
+    impl Revisions for Memory {
+        type Error = Error;
+        fn revision(&self, rev: Rev) -> Result<Revision, Error> {
+            self.revisions.get(&rev).cloned().ok_or_else(|| Error::Broken(format!("no {rev}")))
+        }
+        fn snapshot(&self, rev: Rev) -> Result<Option<Doc>, Error> {
+            Ok(self.snapshots.get(&rev).cloned())
+        }
+    }
+
+    impl Memory {
+        fn new(doc: Doc, every: u32) -> Self {
+            let (write, head) = start(doc, 0, "made");
+            let mut memory = Memory { head, every, ..Memory::default() };
+            memory.keep(write);
+            memory
+        }
+
+        fn keep(&mut self, write: Write) {
+            if let Some(doc) = write.snapshot {
+                self.snapshots.insert(write.rev, doc);
+            }
+            self.revisions.insert(write.rev, write.revision);
+        }
+
+        fn edit(&mut self, ops: Vec<Op>, at: i64, coalesce: Option<&str>) -> Result<Doc, Error> {
+            let batch = Batch { ops, label: "edit".into(), coalesce: coalesce.map(str::to_owned), at };
+            let edited = edit_every(self, &self.head, batch, self.every)?;
+            if let Some(write) = edited.write {
+                self.keep(write);
+            }
+            self.head = edited.head;
+            Ok(edited.doc)
+        }
+
+        fn doc(&self) -> Doc {
+            materialise(self, self.head.rev).unwrap().doc
+        }
+
+        fn undo(&mut self) -> bool {
+            undo(self, &self.head).unwrap().map(|h| self.head = h).is_some()
+        }
+
+        fn redo(&mut self) -> bool {
+            redo(&self.head).map(|h| self.head = h).is_some()
+        }
+    }
+
+    #[test]
+    fn a_head_reads_back_as_its_batches_applied_one_after_another() {
+        for seed in 0..4 {
+            let mut rng = SmallRng::seed_from_u64(seed);
+            let start = doc_with(&mut rng, 60, 4);
+            let mut memory = Memory::new(start.clone(), SNAPSHOT_EVERY);
+            let mut plain = start;
+            for n in 0..300 {
+                let ops = random_ops(&mut rng, &plain);
+                apply(&mut plain, &ops).unwrap();
+                let edited = memory.edit(ops, n * 10_000, None).unwrap();
+                assert_eq!(edited, plain);
+            }
+            assert_eq!(memory.doc(), plain, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn snapshots_every_64_revisions_read_the_same_as_none() {
+        let mut rng = SmallRng::seed_from_u64(7);
+        let start = doc_with(&mut rng, 12, 2);
+        let mut snapped = Memory::new(start.clone(), SNAPSHOT_EVERY);
+        let mut bare = Memory::new(start, u32::MAX);
+        for n in 0..700 {
+            // Undo now and then, so the revisions branch.
+            if rng.random_bool(0.1) {
+                assert_eq!(snapped.undo(), bare.undo());
+                continue;
+            }
+            let ops = random_ops(&mut rng, &snapped.doc());
+            let (a, b) = (snapped.edit(ops.clone(), n * 10_000, None), bare.edit(ops, n * 10_000, None));
+            assert_eq!(a, b);
+        }
+        assert!(snapped.snapshots.len() > 5 && bare.snapshots.len() == 1, "{}", snapped.snapshots.len());
+        assert!(snapped.revisions.values().all(|r| r.depth < SNAPSHOT_EVERY));
+        // Read without snapshots, a revision replays every batch from 0: a sample of them.
+        for rev in (0..=snapped.head.last).step_by(7).chain([snapped.head.last]) {
+            assert_eq!(materialise(&snapped, rev).unwrap(), materialise(&bare, rev).unwrap(), "revision {rev}");
+        }
+    }
+
+    #[test]
+    fn undo_redo_and_restore_move_the_head_and_keep_every_revision() {
+        let mut rng = SmallRng::seed_from_u64(3);
+        let mut memory = Memory::new(doc_with(&mut rng, 20, 2), SNAPSHOT_EVERY);
+        let mut docs = vec![memory.doc()];
+        for n in 0..5 {
+            let ops = random_ops(&mut rng, &memory.doc());
+            docs.push(memory.edit(ops, n * 10_000, None).unwrap());
+        }
+        assert!(memory.undo() && memory.undo());
+        assert_eq!(memory.doc(), docs[3]);
+        assert!(memory.redo());
+        assert_eq!(memory.doc(), docs[4]);
+        // An edit after an undo branches: the revision undone stays, and is restored.
+        assert!(memory.undo());
+        let ops = random_ops(&mut rng, &memory.doc());
+        let branched = memory.edit(ops, 100_000, None).unwrap();
+        assert!(!memory.redo(), "an edit empties redo");
+        assert_eq!((memory.head.rev, memory.head.last), (6, 6));
+        assert_eq!(memory.revisions[&6].parent, Some(3));
+        memory.head = restore(&memory.head, 4).unwrap();
+        assert_eq!(memory.doc(), docs[4]);
+        memory.head = restore(&memory.head, 6).unwrap();
+        assert_eq!(memory.doc(), branched);
+        assert!(restore(&memory.head, 7).is_err());
+        while memory.undo() {}
+        assert_eq!((memory.head.rev, memory.doc()), (0, docs[0].clone()));
+        assert_eq!(memory.revisions.len(), 7, "nothing is taken out");
+    }
+
+    #[test]
+    fn small_changes_of_one_kind_join_into_one_revision() {
+        let mut rng = SmallRng::seed_from_u64(5);
+        let start = doc_with(&mut rng, 10, 1);
+        let slot = start.sequence.sections[0].slots[0].id;
+        let mut memory = Memory::new(start.clone(), SNAPSHOT_EVERY);
+        let note = |text: &str| vec![Op::NoteSlot { id: slot, note: text.into() }];
+        memory.edit(note("a"), 1_000, Some("note")).unwrap();
+        memory.edit(note("ab"), 2_500, Some("note")).unwrap();
+        memory.edit(note("abc"), 4_400, Some("note")).unwrap();
+        assert_eq!(memory.head.last, 1, "each within 2 s of the last");
+        assert_eq!(memory.revisions[&1].ops.len(), 3);
+        memory.edit(note("abcd"), 7_000, Some("note")).unwrap();
+        memory.edit(note("x"), 7_100, Some("other")).unwrap();
+        memory.edit(note("y"), 7_200, None).unwrap();
+        memory.edit(note("z"), 7_300, None).unwrap();
+        assert_eq!(memory.head.last, 5, "too late, another kind, or no kind: a revision each");
+        // Not onto a head with revisions made on it: an undo, then the same kind again.
+        assert!(memory.undo());
+        memory.edit(note("w"), 7_400, None).unwrap();
+        assert_eq!(memory.head.last, 6);
+        assert!(memory.undo() && memory.undo());
+        assert_eq!(memory.head.rev, 3);
+        memory.edit(note("v"), 7_500, Some("other")).unwrap();
+        assert_eq!((memory.head.rev, memory.head.last), (7, 7), "rev 3 has revisions on it");
+        // One undo takes back a joined gesture whole.
+        memory.edit(note("v1"), 7_600, Some("other")).unwrap();
+        assert!(memory.undo());
+        assert_eq!(memory.doc().sequence.slot(slot).unwrap().note, "x", "back at revision 3");
+        assert_eq!(memory.revisions[&7].ops.len(), 2);
+    }
+
+    #[test]
+    fn a_joined_revision_with_a_snapshot_keeps_its_snapshot_up_to_date() {
+        let start = Doc::new(SectionId::new());
+        let mut memory = Memory::new(start, 2);
+        let section = memory.doc().sequence.sections[0].id;
+        let title = |t: &str| vec![Op::RenameSection { id: section, title: t.into() }];
+        memory.edit(title("a"), 0, None).unwrap();
+        memory.edit(title("b"), 10_000, Some("title")).unwrap();
+        assert_eq!(memory.revisions[&2].depth, 0);
+        memory.edit(title("bc"), 10_500, Some("title")).unwrap();
+        assert_eq!(memory.snapshots[&2].sequence.sections[0].title, "bc");
+        assert_eq!(memory.doc().sequence.sections[0].title, "bc");
+    }
+
+    #[test]
+    fn a_batch_that_changes_nothing_or_fails_makes_no_revision() {
+        let mut memory = Memory::new(Doc::new(SectionId::new()), SNAPSHOT_EVERY);
+        let section = memory.doc().sequence.sections[0].id;
+        memory.edit(vec![Op::RenameSection { id: section, title: String::new() }], 0, None).unwrap();
+        assert!(memory.edit(vec![Op::RemoveSlots { ids: vec![SlotId::new()] }], 0, None).is_err());
+        assert_eq!(memory.head, Head::default());
+        assert_eq!(memory.revisions.len(), 1);
+    }
+
+    #[test]
+    fn a_history_with_an_op_of_a_newer_build_opens_read_only_where_it_starts() {
+        let mut memory = Memory::new(Doc::new(SectionId::new()), SNAPSHOT_EVERY);
+        let section = memory.doc().sequence.sections[0].id;
+        memory.edit(vec![Op::RenameSection { id: section, title: "kept".into() }], 0, None).unwrap();
+        let newer: Vec<Op> = serde_json::from_str(r#"[{"op":"pin_spread","spread":"s"}]"#).unwrap();
+        let revision = Revision { parent: Some(1), ops: newer, depth: 2, ..Revision::default() };
+        memory.revisions.insert(2, revision);
+        memory.head = Head { rev: 2, last: 2, redo: Vec::new() };
+        let opened = materialise(&memory, 2).unwrap();
+        assert_eq!(opened.doc.sequence.sections[0].title, "kept");
+        assert!(opened.read_only.unwrap().contains("newer"));
+        let refused = memory.edit(vec![Op::RenameSection { id: section, title: "no".into() }], 0, None);
+        assert!(matches!(refused, Err(Error::ReadOnly(_))));
+    }
+
+    #[test]
+    fn a_revision_reads_back_as_it_was_written() {
+        let revision = Revision {
+            parent: Some(3),
+            at: 12,
+            label: "Move 2 photos".into(),
+            ops: vec![Op::RemoveSlots { ids: vec![SlotId::new()] }],
+            name: Some("for the publisher".into()),
+            coalesce: Some("drag".into()),
+            depth: 4,
+        };
+        let json = serde_json::to_string(&revision).unwrap();
+        assert_eq!(serde_json::from_str::<Revision>(&json).unwrap(), revision);
+        assert_eq!(serde_json::from_str::<Revision>("{}").unwrap(), Revision::default());
+    }
+}

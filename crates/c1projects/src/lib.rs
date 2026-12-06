@@ -1,0 +1,312 @@
+//! Projects: books, exhibitions and photo stories put together from a catalog's photos.
+//!
+//! A project holds versions. Each version is a document ([`Doc`]): a pool of candidate
+//! photos, and a sequence of sections whose slots hold a photo (with its alternates), a
+//! placeholder or a text. A document changes only through [`Op`]s, applied as a batch
+//! that either applies whole or not at all ([`apply`]), and each batch is a revision in the
+//! document's history ([`history`]).
+//!
+//! Everything here is plain data and pure functions: storing it is `c1index`'s job. Photos
+//! are named by key (`PhotoId::key`), as the library's other books name them, and every
+//! part a user can point at (section, slot) has an id of its own that never changes, so a
+//! position is always "after this id", never an index.
+//!
+//! Every struct reads with its missing fields left at their defaults, and a document
+//! carries the [`SCHEMA`] it was written with: a newer build's document opens read-only
+//! instead of failing.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+pub mod history;
+mod ops;
+
+pub use ops::{Error, Op, apply};
+
+/// The version of the document's shape. A document written with a newer one opens
+/// read-only.
+pub const SCHEMA: u32 = 1;
+
+macro_rules! id {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(pub Uuid);
+
+        impl $name {
+            /// A new id, unlike any other.
+            pub fn new() -> Self {
+                Self(Uuid::new_v4())
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.fmt(f)
+            }
+        }
+    };
+}
+
+id!(
+    /// A project.
+    ProjectId
+);
+id!(
+    /// A version of a project: one document with a history of its own.
+    VersionId
+);
+id!(
+    /// A section of a sequence (a chapter, a wall's worth).
+    SectionId
+);
+id!(
+    /// A slot of a sequence. Kept by forks, so versions of one project can be compared
+    /// slot by slot.
+    SlotId
+);
+
+/// A photo, by key, with the name it had when it was added: what is shown when the
+/// library no longer has it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PhotoRef {
+    pub key: String,
+    pub name: String,
+}
+
+/// A candidate photo in the pool, with the user's note on it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PoolEntry {
+    pub photo: PhotoRef,
+    pub note: String,
+}
+
+/// One version of a project: its candidate photos and their order. Every photo a slot
+/// holds is in the pool ([`apply`] keeps it so), which is where its name is kept.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Doc {
+    /// The [`SCHEMA`] it was written with.
+    pub schema: u32,
+    /// The candidates, in the order they were added.
+    pub pool: Vec<PoolEntry>,
+    pub sequence: Sequence,
+}
+
+impl Default for Doc {
+    fn default() -> Self {
+        Self { schema: SCHEMA, pool: Vec::new(), sequence: Sequence::default() }
+    }
+}
+
+impl Doc {
+    /// A new document: an empty pool, and one untitled section, `section`, to put slots in.
+    pub fn new(section: SectionId) -> Self {
+        let first = Section { id: section, ..Section::default() };
+        Self { sequence: Sequence { sections: vec![first] }, ..Self::default() }
+    }
+
+    /// Why this build cannot change the document, if it cannot: it was written with a
+    /// newer schema, or holds a slot of a kind this build does not know.
+    pub fn unreadable(&self) -> Option<String> {
+        if self.schema > SCHEMA {
+            return Some(format!("written by a newer C1 Studio (schema {}, this build reads {SCHEMA})", self.schema));
+        }
+        let unknown = self.sequence.slots().any(|slot| {
+            matches!(slot.kind, SlotKind::Unknown)
+                || matches!(slot.kind, SlotKind::Placeholder { kind: PlaceholderKind::Unknown, .. })
+        });
+        unknown.then(|| "holds a slot of a kind only a newer C1 Studio knows".to_owned())
+    }
+
+    /// The pool's entry for the photo `key`.
+    pub fn pooled(&self, key: &str) -> Option<&PoolEntry> {
+        self.pool.iter().find(|entry| entry.photo.key == key)
+    }
+}
+
+/// The order of a version: sections, each with its slots.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sequence {
+    pub sections: Vec<Section>,
+}
+
+impl Sequence {
+    /// Every slot, section by section.
+    pub fn slots(&self) -> impl Iterator<Item = &Slot> {
+        self.sections.iter().flat_map(|section| &section.slots)
+    }
+
+    /// Where the slot `id` is: its section's index and its own within it.
+    pub fn find(&self, id: SlotId) -> Option<(usize, usize)> {
+        self.sections
+            .iter()
+            .enumerate()
+            .find_map(|(s, section)| section.slots.iter().position(|slot| slot.id == id).map(|i| (s, i)))
+    }
+
+    pub fn slot(&self, id: SlotId) -> Option<&Slot> {
+        self.find(id).map(|(s, i)| &self.sections[s].slots[i])
+    }
+
+    /// The index of the section `id`.
+    pub fn section(&self, id: SectionId) -> Option<usize> {
+        self.sections.iter().position(|section| section.id == id)
+    }
+
+    /// Whether a slot holds the photo `key`, chosen or as an alternate.
+    pub fn uses(&self, key: &str) -> bool {
+        self.slots().any(|slot| slot.kind.keys().any(|k| k == key))
+    }
+}
+
+/// A part of a sequence: a chapter of a book, a room of an exhibition.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Section {
+    pub id: SectionId,
+    pub title: String,
+    pub note: String,
+    pub slots: Vec<Slot>,
+}
+
+/// A place in a sequence, and what fills it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Slot {
+    pub id: SlotId,
+    pub kind: SlotKind,
+    pub note: String,
+}
+
+/// What fills a slot.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SlotKind {
+    /// A photo, with the alternates it was stacked with: `stack` holds them all (never
+    /// empty, no key twice) and `chosen` is the one shown.
+    Photo {
+        #[serde(default)]
+        stack: Vec<String>,
+        #[serde(default)]
+        chosen: String,
+    },
+    /// Room kept for something that is not a photo yet.
+    Placeholder {
+        #[serde(default)]
+        kind: PlaceholderKind,
+        #[serde(default)]
+        label: String,
+    },
+    /// Words in the sequence: a title page, a caption on its own.
+    Text {
+        #[serde(default)]
+        text: String,
+    },
+    /// A kind a newer build wrote: the document opens read-only.
+    #[serde(other)]
+    Unknown,
+}
+
+impl Default for SlotKind {
+    fn default() -> Self {
+        SlotKind::Placeholder { kind: PlaceholderKind::Wanted, label: String::new() }
+    }
+}
+
+impl SlotKind {
+    /// A photo with no alternates.
+    pub fn photo(key: impl Into<String>) -> Self {
+        let key = key.into();
+        SlotKind::Photo { stack: vec![key.clone()], chosen: key }
+    }
+
+    /// The photos it holds: the whole stack of a photo, none otherwise.
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        let stack = match self {
+            SlotKind::Photo { stack, .. } => stack.as_slice(),
+            _ => &[],
+        };
+        stack.iter().map(String::as_str)
+    }
+}
+
+/// What a placeholder keeps room for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaceholderKind {
+    /// A photo still to be found or taken.
+    #[default]
+    Wanted,
+    /// A page left blank on purpose.
+    BlankPage,
+    /// A breath between photos: a gap on a wall, an empty spread.
+    Pause,
+    /// A kind a newer build wrote: the document opens read-only.
+    #[serde(other)]
+    Unknown,
+}
+
+/// How far a version has got.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    #[default]
+    Draft,
+    Review,
+    Final,
+}
+
+/// What the user calls a project and says of it. Not part of any history.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectMeta {
+    pub name: String,
+    pub note: String,
+}
+
+/// What the user calls a version and says of it, and where it came from. Not part of any
+/// history.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VersionMeta {
+    pub name: String,
+    pub status: Status,
+    pub note: String,
+    /// The version and revision it was forked from; none for a project's first version.
+    pub from: Option<(VersionId, history::Rev)>,
+}
+
+/// A version of a project, as listed.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Version {
+    pub id: VersionId,
+    pub meta: VersionMeta,
+}
+
+/// A project, as listed: its documents are kept apart, one per version.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Project {
+    /// The [`SCHEMA`] it was written with.
+    pub schema: u32,
+    pub id: ProjectId,
+    pub meta: ProjectMeta,
+    /// When it was made, and last changed (its meta, or any of its versions), epoch ms.
+    pub created: i64,
+    pub modified: i64,
+    /// Never empty.
+    pub versions: Vec<Version>,
+    /// The version shown when the project is opened.
+    pub current: VersionId,
+}
+
+#[cfg(test)]
+mod testing;
