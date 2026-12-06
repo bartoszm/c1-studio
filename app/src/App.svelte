@@ -3628,7 +3628,7 @@
     />
   {/if}
   {#if tab === "projects" && loaded}
-    <ProjectsPane bind:this={projectsPane} dragRows={dragging && "rows" in dragging ? dragging.rows : null} {version} changed={projectsChanged} onerror={(text) => (editError = text)} onhide={(h) => (projectsHide = h)} />
+    <ProjectsPane bind:this={projectsPane} dragRows={dragging && "rows" in dragging ? dragging.rows : null} {version} changed={projectsChanged} blocked={dialogOpen || menuOpen} onerror={(text) => (editError = text)} onhide={(h) => (projectsHide = h)} />
   {/if}
   {#if stripped}
     <!-- A window splitter: a separator that can be focused and moved with the arrow keys. -->

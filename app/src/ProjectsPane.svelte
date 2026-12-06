@@ -23,13 +23,15 @@
     photoSlot, pos, slotName, stackOp, stepPlace, textSlot, tileSize, TILE_MIN, maxTile, unstackOp, usageOf, zoomStep, type Dragged, type Place, type Target,
   } from "./lib/storyboard";
 
-  let { dragRows, version: libVersion, changed, onerror, onhide }: {
+  let { dragRows, version: libVersion, changed, blocked, onerror, onhide }: {
     /** Grid photos being dragged, by row. */
     dragRows: number[] | null;
     /** Bumped after edits in the library: the photos' states are read again. */
     version: number;
     /** Bumped after projects were changed elsewhere (Add to project…): read again. */
     changed: number;
+    /** A dialog or menu of the window is open: its keys are its own. */
+    blocked: boolean;
     onerror: (text: string) => void;
     /** What of the window around the tab to hide, for room: the sidebar, the photo strip;
      *  `rail`: the strip hidden on its own, with a bar left to bring it back. */
@@ -64,9 +66,10 @@
   }
   const toggleStrip = () => showStrip(stripOff || focused);
   // Ctrl+J (the strip) and Ctrl+Alt+B (the pool) act from anywhere in the tab, the grid
-  // under it and its fields included.
+  // under it and its fields included; not while a dialog or menu of the window is open, or
+  // a key App or a field has handled already.
   function roomKey(e: KeyboardEvent) {
-    if (asking || viewing || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.repeat) return;
+    if (blocked || e.defaultPrevented || asking || viewing || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.repeat) return;
     const k = e.key.toLowerCase();
     if ((k === "j" || e.code === "KeyJ") && !e.altKey) toggleStrip();
     else if ((k === "b" || e.code === "KeyB") && e.altKey && doc) togglePool();

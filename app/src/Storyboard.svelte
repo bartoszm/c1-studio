@@ -5,7 +5,7 @@
   // (no state, no call) and a timer waits for the hold: one edit is made on the drop.
   // Clicks, drags and menus are caught once on the board.
   import { untrack } from "svelte";
-  import { SvelteSet } from "svelte/reactivity";
+  import type { SvelteSet } from "svelte/reactivity";
   import * as api from "./lib/api";
   import type { PhotoState, ProjectDoc, ProjectOp, ProjectPhoto, Section, SlotId } from "./lib/api";
   import { inCentre, nearestGap, type Box } from "./lib/reorder";
@@ -66,31 +66,48 @@
   let tiny = $derived(size < 56);
 
   // Thumbnails are 450 px wide: tiles bigger than that (in device pixels) take the preview,
-  // as the grid's do, once scrolling stops and only for the tiles on or near the screen,
-  // laid over the thumbnail when it arrives. Smaller tiles read nothing of this.
-  const sharp = new SvelteSet<SlotId>();
-  let wantSharp = $derived(size * devicePixelRatio > 560);
-  let scrolled = $state(0);
+  // as the grid's do, once scrolling or resizing stops and only for the tiles on or near the
+  // screen, laid over the thumbnail when it arrives. A tile that leaves goes back to its
+  // thumbnail (the preview stays in the HTTP cache). Smaller tiles read nothing of this.
+  let sharp = $state.raw<ReadonlySet<SlotId>>(new Set());
+  // The window moved to a screen of another density.
+  let dpr = $state(devicePixelRatio);
+  $effect(() => {
+    const q = matchMedia(`(resolution: ${dpr}dppx)`);
+    const change = () => (dpr = devicePixelRatio);
+    q.addEventListener("change", change);
+    return () => q.removeEventListener("change", change);
+  });
+  let wantSharp = $derived(size * dpr > 560);
+  /** Bumped when the board scrolls or changes size (the strip, the pool, the window). */
+  let moved = $state(0);
+  $effect(() => {
+    const seen = new ResizeObserver(() => moved++);
+    seen.observe(board);
+    return () => seen.disconnect();
+  });
   $effect(() => {
     if (!wantSharp) {
-      untrack(() => sharp.clear());
+      if (untrack(() => sharp.size)) sharp = new Set();
       return;
     }
-    void scrolled;
+    void moved;
     void size;
     void flat;
     void pairs;
     const wait = setTimeout(() => {
       const r = board.getBoundingClientRect();
-      const near = [...board.querySelectorAll<HTMLElement>("[data-slot]")].filter((t) => {
+      const near = new Set<SlotId>();
+      for (const t of board.querySelectorAll<HTMLElement>("[data-slot]")) {
         const b = t.getBoundingClientRect();
-        return b.bottom > r.top - r.height / 2 && b.top < r.bottom + r.height / 2;
-      });
-      if (sharp.size > 120) sharp.clear();
-      for (const t of near) sharp.add(t.dataset.slot!);
+        if (b.bottom > r.top - r.height / 2 && b.top < r.bottom + r.height / 2) near.add(t.dataset.slot!);
+      }
+      const was = untrack(() => sharp);
+      if (near.size !== was.size || [...near].some((id) => !was.has(id))) sharp = near;
     }, 300);
     return () => clearTimeout(wait);
   });
+
   const mark = dropMarker();
 
   const tileOf = (e: Event) => (e.target as Element | null)?.closest?.<HTMLElement>("[data-slot]") ?? null;
@@ -302,7 +319,10 @@
         {#if shown?.row != null}
           <img src={api.thumbUrl(shown.row)} alt="" loading="lazy" decoding="async" draggable="false" />
           {#if wantSharp && sharp.has(slot.id)}
-            <img class="sharp" src={api.previewUrl(shown.row)} alt="" decoding="async" draggable="false" onload={(e) => e.currentTarget.classList.add("ready")} />
+            <!-- Another photo chosen: a new image, not yet ready, not the last one's preview. -->
+            {#key shown.row}
+              <img class="sharp" src={api.previewUrl(shown.row)} alt="" decoding="async" draggable="false" onload={(e) => e.currentTarget.classList.add("ready")} />
+            {/key}
           {/if}
         {:else}
           <span class="gone">{name}</span>
@@ -382,7 +402,7 @@
   ondragleave={leave}
   ondrop={drop}
   ondragend={() => { settle(); ondrag(null); }}
-  onscroll={() => scrolled++}
+  onscroll={() => moved++}
 >
   {#if pairs}
     <div class="spreads">

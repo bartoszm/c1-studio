@@ -371,6 +371,16 @@ export default {
     const most = await tileSize();
 
     check("Ctrl+plus up to the end: a tile at least 60% of the board's height, the slider at its end, the preview over the thumbnail", most > 240 && zoomed.tileH >= 0.6 * zoomed.boardH && zoomed.tileW <= zoomed.boardW && zoomed.max === String(most) && zoomed.value === String(most) && /\/preview\//.test(sharp?.src ?? "") && sharp.ready, { presses, most, zoomed, sharp });
+    // Scrolled to the end: the first tiles go back to their thumbnails, the last take the
+    // preview; only what is near the screen has one.
+    const sharpness = `(() => { const t = [...document.querySelectorAll(".projects .board .tile.photo")]; return { tiles: t.length, first: !!t[0]?.querySelector("img.sharp"), last: !!t.at(-1)?.querySelector("img.sharp"), previews: document.querySelectorAll(".projects .board img.sharp").length }; })()`;
+    await d.evaluate(`(() => { const b = document.querySelector(".projects .board"); b.scrollTop = b.scrollHeight; })()`);
+    await d.sleep(900);
+    const scrolledAway = await d.evaluate(sharpness);
+    await d.evaluate(`document.querySelector(".projects .board").scrollTop = 0`);
+    await d.sleep(900);
+    const scrolledBack = await d.evaluate(sharpness);
+    check("scrolled away, a tile goes back to its thumbnail; the previews are those near the screen", scrolledAway.tiles >= 4 && !scrolledAway.first && scrolledAway.last && scrolledAway.previews < scrolledAway.tiles && scrolledBack.first && !scrolledBack.last, { scrolledAway, scrolledBack });
     await d.key("f");
     await d.sleep(300);
     await d.key("0", { modifiers: 2 });
@@ -399,6 +409,16 @@ export default {
     await d.key("j", { modifiers: 2 });
     await d.sleep(300);
     check("Ctrl+J hides the photo strip and shows it as tall as it was, from the board and from the grid", height0 > 0 && jOff.strip === 0 && jOff.bar && jOn === height0 && fromGrid === 0 && (await stripH()) === height0, { height0, jOff, jOn, fromGrid });
+    await d.press("button.toggle.settings");
+    await d.sleep(300);
+    const settingsOpen = await shownEl("[aria-labelledby=settings-title]");
+    await d.key("j", { modifiers: 2 });
+    await d.key("b", { modifiers: 3 });
+    await d.sleep(300);
+    const underSettings = { strip: await stripH(), pool: await shownEl(".projects .pool") };
+    await d.key("Escape");
+    await d.sleep(300);
+    check("with Settings open, Ctrl+J and Ctrl+Alt+B leave the strip and the pool alone", settingsOpen && underSettings.strip === height0 && underSettings.pool && !(await shownEl("[aria-labelledby=settings-title]")), { settingsOpen, underSettings, height0 });
     await d.click(".splitter .strip-fold");
     await d.sleep(300);
     const chevronOff = { strip: await stripH(), bar: await shownEl(".strip-rail") };
