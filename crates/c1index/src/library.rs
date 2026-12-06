@@ -34,6 +34,7 @@ use crate::looks::{Look, Looks, Record};
 use crate::marks::MarkBook;
 use crate::matching::{self, MatchSpec, Measures};
 use crate::places::{Coarse, GUESS_MARKS_STEP, Guessed, PlaceBook};
+use crate::projects::{PhotoState, ProjectBook, ProjectPhoto};
 use crate::schema::{self, Dim, Fields, SCHEMA_VERSION};
 use crate::store::Store;
 use crate::trips::{self, Home, Shot, Trip, TripBook, TripEdit, TripSettings};
@@ -324,6 +325,8 @@ pub struct Library {
     /// `cull_book`): they stand for the group when it is stacked.
     cull_book: CullBook,
     kept: RwLock<HashSet<String>>,
+    /// Projects (books, exhibitions, photo stories) and their history.
+    project_book: ProjectBook,
     /// What the History tab's picks and the log's days came to, for the log as last read.
     history: history::Cache,
     /// What a vision model suggested for photos, until accepted or rejected (stage 5).
@@ -452,6 +455,7 @@ impl Library {
         let binned = RwLock::new(bin_book.all()?);
         let cull_book = CullBook::open(&dir.join("cull.redb"), ctl)?;
         let kept = RwLock::new(cull_book.keepers()?);
+        let project_book = ProjectBook::open(&dir.join("projects.redb"), ctl)?;
         let suggestions = SuggestionBook::open(&dir.join("ai.redb"), ctl)?;
         let embeddings = crate::embeddings::Embeddings::open(&dir.join("embeddings.redb"), ctl)?;
         let coarse = ctl.timed("coarse places", || {
@@ -546,6 +550,7 @@ impl Library {
             binned,
             cull_book,
             kept,
+            project_book,
             history: history::Cache::default(),
             suggestions,
             embeddings,
@@ -2731,6 +2736,62 @@ impl Library {
     /// The photos at `rows` that exist, read together: for a selection's summaries.
     pub fn photos(&self, rows: &[u64], f: impl FnMut(u64, Photo)) -> anyhow::Result<()> {
         self.store.photos(rows, f)
+    }
+
+    /// The projects kept with this library.
+    pub fn projects(&self) -> &ProjectBook {
+        &self.project_book
+    }
+
+    /// The photos at `rows` as a project names them, in the same order: by key, with their
+    /// file's name. Rows the library does not have are left out.
+    pub fn photo_refs(&self, rows: &[u64]) -> anyhow::Result<Vec<c1projects::PhotoRef>> {
+        let mut names: HashMap<u64, String> = HashMap::new();
+        self.store.photos(rows, |row, photo| {
+            names.insert(row, photo.file.name);
+        })?;
+        let keys = self.keys.read().unwrap();
+        Ok(rows
+            .iter()
+            .filter_map(|row| {
+                let key = keys.get(*row as usize)?.clone()?;
+                Some(c1projects::PhotoRef { key, name: names.remove(row)? })
+            })
+            .collect())
+    }
+
+    /// What became of the photos `keys` a project holds, in the same order: whether the
+    /// library still shows each (and if not, why), and its row for the thumbnail. The
+    /// first reason that holds is given: gone from the library, in the source's trash, in
+    /// the app's, hidden, its file offline.
+    pub fn project_photos(&self, keys: &[String]) -> anyhow::Result<Vec<ProjectPhoto>> {
+        let rows: HashMap<&str, u64> =
+            self.store.rows_of(keys.iter().map(String::as_str))?.into_iter().map(|(row, key)| (key, row)).collect();
+        let mut photos: HashMap<u64, Photo> = HashMap::new();
+        self.store.photos(&rows.values().copied().collect::<Vec<_>>(), |row, photo| {
+            photos.insert(row, photo);
+        })?;
+        let (hidden, binned) = (self.hidden.read().unwrap(), self.binned.read().unwrap());
+        Ok(keys
+            .iter()
+            .map(|key| {
+                let found = rows.get(key.as_str()).and_then(|row| Some((*row, photos.get(row)?)));
+                let state = match found {
+                    None => PhotoState::Missing,
+                    Some((_, photo)) if photo.trashed => PhotoState::Trashed,
+                    Some(_) if binned.contains(key) => PhotoState::Binned,
+                    Some(_) if hidden.contains(key) => PhotoState::Hidden,
+                    Some((_, photo)) if photo.file.offline => PhotoState::Offline,
+                    Some(_) => PhotoState::Ok,
+                };
+                ProjectPhoto {
+                    key: key.clone(),
+                    row: found.map(|(row, _)| row),
+                    name: found.map(|(_, photo)| photo.file.name.clone()),
+                    state,
+                }
+            })
+            .collect())
     }
 
     /// The sources' albums, as they will be once queued album changes are written.

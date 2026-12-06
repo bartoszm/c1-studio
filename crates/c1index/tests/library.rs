@@ -3528,3 +3528,38 @@ fn a_lens_is_one_entry_however_files_name_it() {
     // A built-in lens's old name needs the camera to be found: it is no longer a name.
     assert!(search("23 mm").is_empty());
 }
+
+#[test]
+fn a_projects_photos_say_what_became_of_them() {
+    use c1index::projects::PhotoState::*;
+    let dir = tempfile::tempdir().unwrap();
+    let library = Library::open(dir.path()).unwrap();
+    let photos = (1..=6).map(|n| {
+        let mut p = Photo { trashed: n == 5, ..photo(n) };
+        p.file.offline = n == 4;
+        p
+    });
+    library.sync(&MemorySource::new("mem", photos.collect(), vec![])).unwrap();
+    let row = |n| row_of(&library, n);
+    let key = |n| library.photo_id(row_of(&library, n)).unwrap().key();
+    library.set_hidden(&[row(2)], true).unwrap();
+    library.set_binned(&[row(3)], true, false).unwrap();
+    let mut keys: Vec<String> = (1..=5).map(key).collect();
+    keys.push(PhotoId::new(&SourceId("mem".into()), "99").key());
+    let found = library.project_photos(&keys).unwrap();
+    let states: Vec<_> = found.iter().map(|p| p.state).collect();
+    assert_eq!(states, [Ok, Hidden, Binned, Offline, Trashed, Missing]);
+    assert_eq!((found[0].row, found[0].name.as_deref()), (Some(row(1)), Some("DSCF0001.RAF")));
+    assert_eq!((found[5].row, found[5].name.as_deref()), (None, None));
+
+    // Rows from the grid, as a project names them: by key, in the order given.
+    let refs = library.photo_refs(&[row(2), 9_999, row(1)]).unwrap();
+    let named: Vec<(String, String)> = refs.into_iter().map(|r| (r.key, r.name)).collect();
+    assert_eq!(named, [(key(2), "DSCF0002.RAF".to_owned()), (key(1), "DSCF0001.RAF".to_owned())]);
+
+    // Projects are kept with the library.
+    let made = library.projects().create("Walls", 1).unwrap();
+    drop(library);
+    let library = Library::open(dir.path()).unwrap();
+    assert_eq!(library.projects().list().unwrap(), [made]);
+}

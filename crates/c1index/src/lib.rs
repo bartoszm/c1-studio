@@ -17,6 +17,7 @@ pub mod looks;
 pub mod marks;
 pub mod matching;
 pub mod places;
+pub mod projects;
 pub mod schema;
 pub mod sessions;
 mod store;
