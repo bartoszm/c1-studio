@@ -104,6 +104,11 @@ pub trait Revisions {
 
     /// The document at `rev`, if a snapshot of it was kept.
     fn snapshot(&self, rev: Rev) -> Result<Option<Doc>, Self::Error>;
+
+    /// The parent of the revision `rev`: a store can read it without reading its ops.
+    fn parent(&self, rev: Rev) -> Result<Option<Rev>, Self::Error> {
+        Ok(self.revision(rev)?.parent)
+    }
 }
 
 /// A document as read from its history.
@@ -266,11 +271,34 @@ pub fn redo(head: &Head) -> Option<Head> {
 }
 
 /// The head moved to `rev`, any revision of the history; an error for one there is not.
-pub fn restore(head: &Head, rev: Rev) -> Result<Head, Error> {
+/// Nothing is taken out, and undo and redo go on from there as if the head had got there
+/// by them: a revision the head came from is restored as that many undos (redo walks
+/// forward to where the head was), one the head can redo to as that many redos. Any
+/// other, on another branch, empties redo; the revisions left stay in the history.
+pub fn restore<R: Revisions>(revisions: &R, head: &Head, rev: Rev) -> Result<Head, R::Error> {
     if rev > head.last {
-        return Err(Error::Broken(format!("there is no revision {rev}")));
+        return Err(Error::Broken(format!("there is no revision {rev}")).into());
     }
-    Ok(Head { rev, last: head.last, redo: Vec::new() })
+    if let Some(at) = head.redo.iter().position(|r| *r == rev) {
+        return Ok(Head { rev, last: head.last, redo: head.redo[..at].to_vec() });
+    }
+    // Back along the head's path: a parent is always older than its child, so the walk
+    // stops once it is past `rev`.
+    let mut redo = head.redo.clone();
+    let mut at = head.rev;
+    while at > rev {
+        match revisions.parent(at)? {
+            Some(parent) if parent < at => {
+                redo.push(at);
+                at = parent;
+            }
+            _ => return Err(Error::Broken(format!("revision {at} has no earlier parent")).into()),
+        }
+    }
+    if at != rev {
+        redo.clear();
+    }
+    Ok(Head { rev, last: head.last, redo })
 }
 
 /// A new document's history: revision 0, with its snapshot, and the head on it.
@@ -409,14 +437,46 @@ mod tests {
         assert!(!memory.redo(), "an edit empties redo");
         assert_eq!((memory.head.rev, memory.head.last), (6, 6));
         assert_eq!(memory.revisions[&6].parent, Some(3));
-        memory.head = restore(&memory.head, 4).unwrap();
+        memory.head = restore(&memory, &memory.head, 4).unwrap();
         assert_eq!(memory.doc(), docs[4]);
-        memory.head = restore(&memory.head, 6).unwrap();
+        assert!(!memory.redo(), "4 is on another branch than 6: nothing to redo");
+        memory.head = restore(&memory, &memory.head, 6).unwrap();
         assert_eq!(memory.doc(), branched);
-        assert!(restore(&memory.head, 7).is_err());
+        assert!(restore(&memory, &memory.head, 7).is_err());
         while memory.undo() {}
         assert_eq!((memory.head.rev, memory.doc()), (0, docs[0].clone()));
         assert_eq!(memory.revisions.len(), 7, "nothing is taken out");
+    }
+
+    #[test]
+    fn a_restore_back_or_forward_along_the_path_is_undone_and_redone_as_steps() {
+        let mut rng = SmallRng::seed_from_u64(21);
+        let mut memory = Memory::new(doc_with(&mut rng, 20, 2), SNAPSHOT_EVERY);
+        let mut docs = vec![memory.doc()];
+        let mut n = 0;
+        while memory.head.last < 6 {
+            let ops = random_ops(&mut rng, &memory.doc());
+            n += 1;
+            let doc = memory.edit(ops, n * 10_000, None).unwrap();
+            // A batch that changes nothing makes no revision.
+            if docs.len() <= memory.head.last as usize {
+                docs.push(doc);
+            }
+        }
+        // Back to 2: as four undos, so redo walks forward to 6 one step at a time.
+        memory.head = restore(&memory, &memory.head, 2).unwrap();
+        assert_eq!(memory.head.redo, [6, 5, 4, 3]);
+        assert_eq!(memory.doc(), docs[2]);
+        assert!(memory.redo());
+        assert_eq!(memory.doc(), docs[3]);
+        // Forward to 5, which redo reaches: as two redos.
+        memory.head = restore(&memory, &memory.head, 5).unwrap();
+        assert_eq!((memory.head.rev, memory.head.redo.clone()), (5, vec![6]));
+        assert!(memory.undo());
+        assert_eq!(memory.doc(), docs[4]);
+        // The head itself: nothing moves.
+        let head = memory.head.clone();
+        assert_eq!(restore(&memory, &head, head.rev).unwrap(), head);
     }
 
     #[test]

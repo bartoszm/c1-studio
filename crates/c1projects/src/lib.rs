@@ -4,7 +4,8 @@
 //! photos, and a sequence of sections whose slots hold a photo (with its alternates), a
 //! placeholder or a text. A document changes only through [`Op`]s, applied as a batch
 //! that either applies whole or not at all ([`apply`]), and each batch is a revision in the
-//! document's history ([`history`]).
+//! document's history ([`history`]). Two versions are compared, and changes carried from
+//! one into the other, by [`diff`].
 //!
 //! Everything here is plain data and pure functions: storing it is `c1index`'s job. Photos
 //! are named by key (`PhotoId::key`), as the library's other books name them, and every
@@ -20,6 +21,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub mod diff;
 pub mod history;
 mod ops;
 pub mod pool;

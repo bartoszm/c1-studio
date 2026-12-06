@@ -1491,8 +1491,82 @@ export const projectAddRows = (version: VersionId, rows: number[], to?: RowsPlac
  *  unless `overwrite`. */
 export const projectPoolEdit = (version: VersionId, scope: Scope, ops: ProjectOp[], label: string, overwrite = false) =>
   invoke<PoolEdited>("project_pool_edit", { version, scope, ops, label, overwrite });
-/** A new version, a copy of `version` as it is now (same slot ids); the project opens on it. */
-export const projectFork = (version: VersionId, name: string) =>
-  invoke<{ project: Project; version: VersionId }>("project_fork", { version, name });
+/** A new version, a copy of `version` as it is now, or as it was at the revision `rev` ("Branch
+ *  from here"), with the same slot ids; the project opens on it. */
+export const projectFork = (version: VersionId, name: string, rev?: number) =>
+  invoke<Forked>("project_fork", { version, name, rev: rev ?? null });
 /** How each photo pooled in any version of the project is used across its versions. */
 export const projectUsage = (id: ProjectId) => invoke<PhotoUsage[]>("project_usage", { id });
+
+/** A new version made of another: the project, now opening on it. */
+export type Forked = { project: Project; version: VersionId };
+/** A revision as a version's history lists it. `parent`: the one it was made on (null for 0). */
+export type RevisionInfo = {
+  rev: number;
+  parent: number | null;
+  at: number;
+  label: string;
+  name: string | null;
+  ops: number;
+  /** On the head's path: the head, or a revision undo reaches. */
+  on_path: boolean;
+};
+/** Which revisions `projectHistory` reads: after `after`, before `before`, the newest
+ *  `newest` of them, the named ones only. Every one when left out. */
+export type HistoryPage = { after?: number | null; before?: number | null; newest?: number | null; named?: boolean };
+/** Where a version's history stands: the revision shown, the newest, and those undone (the next to redo last). */
+export type Head = { rev: number; last: number; redo: number[] };
+/** Revisions of a version, oldest first, and its head. */
+export type HistoryView = { head: Head; revisions: RevisionInfo[] };
+/** One thing version B has that version A has not. `a` names a slot or chapter of A, `b` one of B;
+ *  `section` and `after` (a slot of A, the start for null) say where an added or moved slot goes. */
+export type VersionChange =
+  | { kind: "added"; b: SlotId; section: SectionId; after: SlotId | null }
+  | { kind: "removed"; a: SlotId }
+  | { kind: "moved"; a: SlotId; b: SlotId; section: SectionId; after: SlotId | null }
+  | { kind: "chosen" | "alternates" | "note" | "content"; a: SlotId; b: SlotId }
+  | { kind: "section_added"; b: SectionId; after: SectionId | null }
+  | { kind: "section_removed"; a: SectionId }
+  | { kind: "section_moved"; a: SectionId; b: SectionId; after: SectionId | null }
+  | { kind: "section_renamed" | "section_noted"; a: SectionId; b: SectionId };
+/** A change with the key it is picked by. */
+export type ChangeEntry = VersionChange & { key: string };
+/** Two versions at their heads and what B has that A has not; slots matched by id (forked
+ *  from one another) or, when they share none, by photo. */
+export type Comparison = {
+  a: DocView;
+  b: DocView;
+  /** Where A and B stood when compared: a pick from this comparison names them. */
+  heads: [ComparedAt, ComparedAt];
+  matching: "ids" | "photos";
+  changes: ChangeEntry[];
+};
+/** Where a version stood when compared: its head revision, and a stamp of what it held (an
+ *  edit joined to the head revision keeps its number, not its stamp). */
+export type ComparedAt = { version: VersionId; rev: number; stamp: string };
+/** What `projectCherryPick` fails with when a version changed since the comparison. */
+export const CHANGED_SINCE = "the versions changed since they were compared: compare them again";
+
+/** A new version with alternates promoted: a copy of `version` in which each slot picked shows
+ *  the photo picked, as its first revision. The project opens on it. */
+export const projectPromote = (version: VersionId, name: string, picks: { slot: SlotId; key: string }[]) =>
+  invoke<Forked>("project_promote", { version, name, picks });
+/** Deletes a version and its history; a project keeps one version at least. */
+export const projectDeleteVersion = (version: VersionId) => invoke<Project>("project_delete_version", { version });
+/** The revisions `page` asks for (every one for none), read from the newest end. */
+export const projectHistory = (version: VersionId, page?: HistoryPage) => invoke<HistoryView>("project_history", { version, page: page ?? null });
+/** Moves the head to `rev`: back along its path as that many undos (redo walks forward again),
+ *  forward as that many redos. Nothing is deleted. */
+export const projectRestore = (version: VersionId, rev: number) => invoke<DocView>("project_restore", { version, rev });
+/** A version as it was at `rev`, to look at; its head stays. */
+export const projectDocAt = (version: VersionId, rev: number) => invoke<DocView>("project_doc_at", { version, rev });
+/** Names a revision (null or blank takes the name off); not undone. Answers with that
+ *  revision as listed now, and the head. */
+export const projectNameRevision = (version: VersionId, rev: number, name: string | null) =>
+  invoke<HistoryView>("project_name_revision", { version, rev, name });
+/** What version `b` has that `a` has not. */
+export const projectCompare = (a: VersionId, b: VersionId) => invoke<Comparison>("project_compare", { a, b });
+/** Makes the changes `keys` of `source` in `target`, as one revision (one undo). `seen`: the
+ *  comparison's `heads`; an error (`CHANGED_SINCE`) when either version changed since. */
+export const projectCherryPick = (target: VersionId, source: VersionId, seen: [ComparedAt, ComparedAt], keys: string[]) =>
+  invoke<DocView>("project_cherry_pick", { target, source, seen, keys });

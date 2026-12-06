@@ -6,8 +6,11 @@ use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use c1index::edits::now_ms;
-use c1index::projects::{DocView, PhotoUsage, PoolEdit, PoolEdited, ProjectPhoto, ProjectUpdate, Scope};
-use c1projects::history::Batch;
+use c1index::projects::{
+    ComparedAt, Comparison, DocView, HistoryPage, HistoryView, PhotoUsage, PoolEdit, PoolEdited, ProjectPhoto,
+    ProjectUpdate, Scope,
+};
+use c1projects::history::{Batch, Rev};
 use c1projects::{Op, Project, ProjectId, SectionId, Slot, SlotId, SlotKind, Status, VersionId};
 use serde_json::Value;
 use tauri::State;
@@ -218,22 +221,138 @@ pub(crate) async fn project_pool_edit(
     .await
 }
 
-/// A new version of a project: a copy of `version` as it is now, called `name`, with the
-/// same slot ids. The project opens on it from now on.
+/// A new version of a project, with the same slot ids as the one it came from, and the
+/// project now opening on it.
 #[derive(serde::Serialize)]
 pub(crate) struct Forked {
     project: Project,
     version: VersionId,
 }
 
+/// A new version: a copy of `version` as it is now, or as it was at the revision `rev`
+/// ("Branch from here" in its history). The project opens on it.
 #[tauri::command]
-pub(crate) async fn project_fork(app: State<'_, App>, version: VersionId, name: String) -> Result<Forked, String> {
+pub(crate) async fn project_fork(
+    app: State<'_, App>,
+    version: VersionId,
+    name: String,
+    rev: Option<Rev>,
+) -> Result<Forked, String> {
+    blocking(app, move |s| forked(s, version, rev, &name, None)).await
+}
+
+/// A photo slot and the photo of its stack to show.
+#[derive(serde::Deserialize)]
+pub(crate) struct Pick {
+    slot: SlotId,
+    key: String,
+}
+
+/// A new version with alternates promoted: a copy of `version` as it is now in which each
+/// slot of `picks` shows the photo picked, as its first revision (one undo there shows the
+/// version it came from). The project opens on it.
+#[tauri::command]
+pub(crate) async fn project_promote(
+    app: State<'_, App>,
+    version: VersionId,
+    name: String,
+    picks: Vec<Pick>,
+) -> Result<Forked, String> {
+    blocking(app, move |s| {
+        let ops: Vec<Op> = picks.into_iter().map(|p| Op::Choose { id: p.slot, key: p.key }).collect();
+        let n = ops.len();
+        let label = format!("Promote {n} alternate{}", if n == 1 { "" } else { "s" });
+        let then = (!ops.is_empty()).then(|| Batch { ops, label, coalesce: None, at: now_ms() });
+        forked(s, version, None, &name, then)
+    })
+    .await
+}
+
+fn forked(
+    s: &Session,
+    version: VersionId,
+    rev: Option<Rev>,
+    name: &str,
+    then: Option<Batch>,
+) -> anyhow::Result<Forked> {
+    let book = s.library.projects();
+    let (project, id) = book.fork_with(version, rev, name, then, now_ms())?;
+    let project = book.update(project.id, ProjectUpdate { current: Some(id), ..ProjectUpdate::default() }, now_ms())?;
+    Ok(Forked { project, version: id })
+}
+
+/// Deletes a version and all its history; the project is left with one at least.
+#[tauri::command]
+pub(crate) async fn project_delete_version(app: State<'_, App>, version: VersionId) -> Result<Project, String> {
+    blocking(app, move |s| s.library.projects().delete_version(version, now_ms())).await
+}
+
+/// A version's history: its revisions (label, time, name) that `page` asks for (every one
+/// for none), oldest first, and its head.
+#[tauri::command]
+pub(crate) async fn project_history(
+    app: State<'_, App>,
+    version: VersionId,
+    page: Option<HistoryPage>,
+) -> Result<HistoryView, String> {
+    blocking(app, move |s| s.library.projects().history_page(version, &page.unwrap_or_default())).await
+}
+
+/// Moves a version's head to the revision `rev`: nothing is deleted, and undo and redo go
+/// on from there.
+#[tauri::command]
+pub(crate) async fn project_restore(app: State<'_, App>, version: VersionId, rev: Rev) -> Result<DocView, String> {
+    blocking(app, move |s| s.library.projects().restore(version, rev)).await
+}
+
+/// A version as it was at the revision `rev`, to look at; its head stays.
+#[tauri::command]
+pub(crate) async fn project_doc_at(app: State<'_, App>, version: VersionId, rev: Rev) -> Result<DocView, String> {
+    blocking(app, move |s| s.library.projects().doc_at(version, rev)).await
+}
+
+/// Names a revision, to find it again (a blank name takes it off). Not undone. Answers
+/// with that revision as the history lists it now, and the head.
+#[tauri::command]
+pub(crate) async fn project_name_revision(
+    app: State<'_, App>,
+    version: VersionId,
+    rev: Rev,
+    name: Option<String>,
+) -> Result<HistoryView, String> {
     blocking(app, move |s| {
         let book = s.library.projects();
-        let (project, id) = book.fork(version, None, &name, now_ms())?;
-        let project =
-            book.update(project.id, ProjectUpdate { current: Some(id), ..ProjectUpdate::default() }, now_ms())?;
-        Ok(Forked { project, version: id })
+        book.name_revision(version, rev, name)?;
+        let page = HistoryPage { after: rev.checked_sub(1), before: Some(rev + 1), ..HistoryPage::default() };
+        book.history_page(version, &page)
+    })
+    .await
+}
+
+/// Two versions at their heads, and what `b` has that `a` has not, change by change.
+#[tauri::command]
+pub(crate) async fn project_compare(app: State<'_, App>, a: VersionId, b: VersionId) -> Result<Comparison, String> {
+    blocking(app, move |s| s.library.projects().compare(a, b)).await
+}
+
+/// Makes in `target` the changes `keys` (from `project_compare`) that `source` has, as one
+/// revision: one undo takes them back. `seen`: the comparison's `heads`. An error
+/// (`CHANGED_SINCE`) when either version changed since: the window compares again.
+#[tauri::command]
+pub(crate) async fn project_cherry_pick(
+    app: State<'_, App>,
+    target: VersionId,
+    source: VersionId,
+    seen: (ComparedAt, ComparedAt),
+    keys: Vec<String>,
+) -> Result<DocView, String> {
+    blocking(app, move |s| {
+        let book = s.library.projects();
+        let project = book.project(book.doc(source)?.project)?;
+        let name = project.versions.iter().find(|v| v.id == source).map(|v| v.meta.name.clone()).unwrap_or_default();
+        let n = keys.len();
+        let label = format!("Bring {n} change{} from “{name}”", if n == 1 { "" } else { "s" });
+        book.cherry_pick(target, source, &seen, &keys, label, now_ms())
     })
     .await
 }

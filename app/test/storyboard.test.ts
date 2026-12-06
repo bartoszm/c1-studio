@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { ProjectDoc, Section, SlotId } from "../src/lib/api";
 import {
   BLANK, cycled, edgeSpeed, endOf, fitSize, flatten, movedText, movesNothing, nextUnused, otherUses, pagesOf, photoSlot, placeAt,
-  placeBeside, positionOf, slotName, spreads, stackOp, stepPlace, tileSize, maxTile, unstackOp, usageOf, zoomStep, type Page, type Place,
+  placeBeside, positionOf, slotName, spreads, stackOp, stepPlace, tileSize, maxTile, unstackOp, usageOf, zoomKey, zoomStep, type Page, type Place,
 } from "../src/lib/storyboard";
 
 /** A document of chapters, each a list of photo keys; slot ids are the keys. */
@@ -116,6 +116,19 @@ test("maxTile: one tile (or one spread) fills the board's tighter side, within t
   assert.equal(maxTile(4000, 3000), 1200);
   assert.equal(maxTile(120, 90), 96);
   assert.equal(maxTile(0, 0), 1200);
+  // Less drawn around it (the comparison's strip): more of the board for the tile.
+  assert.equal(maxTile(1600, 300, false, { w: 4, h: 30 }), 270);
+  assert.equal(maxTile(200, 300, false, { w: 4, h: 30 }), 196);
+});
+
+test("zoomKey: Ctrl+plus (or =), Ctrl+minus, Ctrl+0; nothing without Ctrl or with Alt", () => {
+  assert.equal(zoomKey({ key: "=", ctrlKey: true }), 1);
+  assert.equal(zoomKey({ key: "+", ctrlKey: true }), 1);
+  assert.equal(zoomKey({ key: "-", metaKey: true }), -1);
+  assert.equal(zoomKey({ key: "0", ctrlKey: true }), "fit");
+  assert.equal(zoomKey({ key: "0" }), null);
+  assert.equal(zoomKey({ key: "=", ctrlKey: true, altKey: true }), null);
+  assert.equal(zoomKey({ key: "z", ctrlKey: true }), null);
 });
 
 test("positionOf: a whole number within the sequence; nothing typed moves nothing", () => {

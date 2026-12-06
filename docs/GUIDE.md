@@ -1192,8 +1192,9 @@ label) or a text. Every change to a version is one step of its history: Ctrl+Z a
 
 **The bar.** *Project ▾* opens, makes, renames or deletes a project (deleting asks
 first). The version button (*Version 1 · Draft ▾*) switches versions, sets the status
-(*Draft*, *For review*, *Final*), renames the version, and makes **New version (copy of
-this one)**: a copy of the version as it is now, which then changes on its own. *Sequence
+(*Draft*, *For review*, *Final*), renames or deletes the version, and makes **New version
+(copy of this one)**: a copy of the version as it is now, which then changes on its own.
+*Versions* and *Compare* beside it are below. *Sequence
 · Spreads · Walls* are views of the same version; this release has the sequence only.
 *Pairs* (`p`) shows the sequence as facing pages. The first page is on the right, as a
 book opens, with a blank page facing it; *First page: Left | Right*, beside *Pairs*, puts
@@ -1267,6 +1268,60 @@ the pool or changing a photo's note asks which versions it is for, and:
 - a note reaches a version only where its note on the photo is still what this version's
   was; where it differs, the app asks before replacing it.
 
+**The versions and their history.** *Versions* in the bar shows a panel at the left. At
+its top is every version of the project, each under the version it was made from, with
+where it came from (*from “Version 1”, revision 12*) and its status, to change there.
+Click a version to open it; its ⋯ renames, deletes (asked first; a project keeps one
+version at least) or compares it with the open one. *Duplicate this version* is *New
+version (copy of this one)*.
+
+Under it is the open version's history, the newest change first, with its label and
+time. The change shown now is outlined; those undone (Ctrl+Y brings them back) and those
+on another branch are dimmed. On each change:
+
+- *Restore* makes the version as it was then the one shown. Nothing is deleted: going
+  back is as many undos, so Ctrl+Y walks forward again, and an edit from there starts a
+  branch, as after Ctrl+Z.
+- *Name…* names it (*before the printer*), to find it again with *named only*; Enter
+  keeps the name, an empty one takes it off. Setting a version to *For review* or *Final*
+  names the change it stands at so, unless it has a name already. Names and statuses are
+  not undone.
+- A click on the change shows the version as it was then, read-only, with *Restore it*
+  and *Back to now* (Esc) above the sequence. Read-only means the keys too: Ctrl+Z,
+  Ctrl+Y and the keys that edit do nothing there (the status line says so) until Esc.
+- *Branch from here…* makes a new version of the version as it was then; the version
+  itself stays as it is.
+
+**Alternates as a version.** *New version with alternates…* (in the panel or the version
+menu) lists the slots with alternates, each with its photos; click the one to show in
+the new version, name it and *Make the version*. It is a copy in which those slots show
+the photos picked; one Ctrl+Z there shows the ones of the version it came from.
+
+**Comparing two versions.** *Compare* in the bar puts two strips in place of the
+sequence: A, the open version, and B, the one it was made from at first (any other from
+the list). A tile B added is marked +, one it took out −, one it moved ↔ and one whose
+photo, alternates, text or note it changed ≈, on both strips. Under them, *What B has that
+A does not* lists each change; click a marked tile to tick its change. Tick the ones to
+bring over (or *select all*) and *Apply selected to A*: they become one change in A's
+history, which one Ctrl+Z takes back; B stays as it is. A slot leaves A only by its own
+*Removed* change: a chapter B removed, ticked alone, goes, and its slots stay, in the
+chapter before it. If A or B changed since they were compared (in another window, say),
+nothing is brought over: they are compared again, and the ticks stay only on changes that
+are still what they were; check them and apply again. Versions made from one another
+are matched slot by slot; two that share no slot, by their photos. Changing A opens that
+version, ⇄ swaps the two, and Esc or *Compare* again goes back to the sequence.
+
+The strips zoom as the sequence does, to a size of their own (kept apart from the
+sequence's): the slider in the comparison's head, Ctrl+wheel over it, Ctrl+plus and
+Ctrl+minus, and *Fit* or Ctrl+0 for both strips across the view (or as near as tiles that
+still show their mark get). At most the two strips and the list under them fill the view;
+the list keeps a few lines and scrolls on its own. `F` (or *Focus*) gives the comparison
+the whole window, for bigger tiles still. Big tiles show the preview rather than
+the thumbnail, as the sequence's do. The strips scroll together (the wheel over one scrolls
+it across), so a position in A stays over the same position in B. The arrows move between
+tiles (↑ ↓ to the other strip), Space or a click ticks a marked tile's change, and Enter
+or a double-click opens the tile's photo in the viewer; Esc comes back to that tile.
+
 **What became of a photo.** A photo trashed, hidden or offline since it was added is marked
 so on its tile and in the pool. One no longer in the library keeps its file's name, shown
 in place of the thumbnail.
@@ -1314,7 +1369,7 @@ in place of the thumbnail.
 | `g` (cull) | Go to the suggested photo |
 | `r`, Shift+R (cull) | Have the local model look at this group; at every group, in the background |
 | `a`, Shift+A (cull) | Ask AI (Claude or Gemini) which frame of this group to keep; of every group, after saying what it takes |
-| Arrows, Home, End (projects) | Move the focus between slots; with Shift, pick a range |
+| Arrows, Home, End (projects) | Move the focus between slots; with Shift, pick a range. Comparing versions: between tiles, ↑ ↓ to the other strip |
 | Alt+← Alt+→ (projects) | Move the picked slots one place back or on |
 | `[` `]` (projects) | Show the focused slot's previous, next alternate |
 | `s` (projects) | Stack the picked photo slots into one, as alternates |
@@ -1322,11 +1377,11 @@ in place of the thumbnail.
 | `n` (projects) | Insert the pool's next unused photo after the focused slot |
 | Shift+Enter (projects) | In the pool: add the picked photos as alternates of the focused slot |
 | Delete, Backspace (projects) | Take the picked slots out of the sequence; their photos stay in the pool |
-| Enter (projects) | Open the focused slot's photo in the viewer |
+| Enter (projects) | Open the focused slot's photo in the viewer (comparing versions, the focused tile's); Esc comes back to it |
 | Ctrl+X, Ctrl+V (projects) | Cut the picked slots; put them after the focused slot |
 | Ctrl+A, Ctrl+Z, Ctrl+Y (projects) | Pick every slot; undo, redo in the version shown |
-| `f` (projects) | Focus: only the sequence, without the sidebar, the photo strip and the pool; `f` again or Esc brings them back |
-| Ctrl+wheel, Ctrl+plus, Ctrl+minus, Ctrl+0 (projects) | Bigger, smaller tiles; Ctrl+0 makes them fit the board |
+| `f` (projects) | Focus: only the sequence (or two versions compared), without the sidebar, the photo strip and the pool; `f` again or Esc brings them back |
+| Ctrl+wheel, Ctrl+plus, Ctrl+minus, Ctrl+0 (projects) | Bigger, smaller tiles; Ctrl+0 makes them fit the board. Comparing versions, the strips' tiles, a size of their own |
 | Ctrl+J (projects) | Show or hide the photo strip under the sequence |
 | Ctrl+Alt+B (projects) | Fold the pool to a rail, or unfold it |
 

@@ -2,13 +2,14 @@
   // The Projects tab's toolbar: which project and version is open (each with its menu),
   // the view over it, the tile size, pairs, and undo and redo.
   import Menu from "./Menu.svelte";
+  import TileSize from "./TileSize.svelte";
   import type { ChapterStart, FirstPage, Project, VersionId, VersionStatus } from "./lib/api";
   import { STATUSES, statusLabel, type View } from "./lib/projects";
 
   let {
-    projects, project, version, view, pairs, size, max, fit, canUndo, canRedo, readOnly,
+    projects, project, version, view, pairs, size, max, fit, canUndo, canRedo, readOnly, versionsOn, comparing,
     onopen, oncreate, onrename, ondelete, onversion, onfork, onrenameversion, onstatus, onreceives,
-    onpairs, onchapterstart, onfirstpage, onsize, onundo, onredo,
+    onpromote, ondeleteversion, onversions, oncompare, onpairs, onchapterstart, onfirstpage, onsize, onundo, onredo,
   }: {
     projects: Project[];
     project: Project | null;
@@ -23,6 +24,10 @@
     canUndo: boolean;
     canRedo: boolean;
     readOnly: boolean;
+    /** The versions and history panel is shown. */
+    versionsOn: boolean;
+    /** Two versions are compared, in place of the sequence. */
+    comparing: boolean;
     onopen: (id: string) => void;
     oncreate: () => void;
     onrename: () => void;
@@ -30,6 +35,11 @@
     onversion: (id: VersionId) => void;
     onfork: () => void;
     onrenameversion: () => void;
+    /** A new version with other alternates shown. */
+    onpromote: () => void;
+    ondeleteversion: () => void;
+    onversions: () => void;
+    oncompare: () => void;
     onstatus: (status: VersionStatus) => void;
     onreceives: (on: boolean) => void;
     onpairs: () => void;
@@ -65,6 +75,15 @@
     <button class="pick" aria-haspopup="menu" title="Switch versions, copy this one, rename it, set its status" onclick={(e) => show("version", e)}>
       <b>{current.meta.name}</b> <span class="what">· {statusLabel(current.meta.status)}</span> ▾
     </button>
+    <button class="toggle" class:on={versionsOn} aria-pressed={versionsOn} title="The versions, each under the one it was made from, and this version's history" onclick={onversions}>Versions</button>
+    <button
+      class="toggle"
+      class:on={comparing}
+      aria-pressed={comparing}
+      disabled={project.versions.length < 2 && !comparing}
+      title={project.versions.length < 2 ? "Make a second version to compare: New version (copy of this one)" : "What another version has that this one has not, to bring over change by change"}
+      onclick={oncompare}
+    >Compare</button>
     <nav class="tabs" aria-label="View of the project">
       <button class:on={view === "sequence"} aria-pressed={view === "sequence"}>Sequence</button>
       <button disabled title="Book spreads laid out from the sequence: in a later version">Spreads</button>
@@ -87,12 +106,8 @@
         <button class="toggle" class:on={!left} aria-pressed={!left} onclick={() => left && onfirstpage("right")}>Right</button>
       </span>
     {/if}
-    <label class="size" title="Tile size; at the far left the whole sequence fits on screen">
-      <span aria-hidden="true">▫</span>
-      <input type="range" min={min} max={max} step="1" value={Math.max(min, Math.min(max, size))} aria-label="Tile size" oninput={(e) => onsize(+e.currentTarget.value)} />
-      <span aria-hidden="true">◻</span>
-    </label>
-    <button class="toggle fit" title="Make the whole sequence fit on screen" onclick={() => onsize(fit)}>Fit</button>
+    <!-- Comparing, the strips have a size of their own, set in the comparison's head. -->
+    {#if !comparing}<TileSize {size} {min} {max} {fit} what="the whole sequence" {onsize} />{/if}
     <span class="undo">
       <button class="toggle" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!canUndo} onclick={onundo}>↶</button>
       <button class="toggle" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={!canRedo} onclick={onredo}>↷</button>
@@ -124,7 +139,15 @@
     {/each}
     <div class="menu-sep" role="separator"></div>
     <button role="menuitem" onclick={act(onfork)}>New version (copy of this one)…</button>
+    <button role="menuitem" disabled={readOnly} onclick={act(onpromote)}>New version with alternates…</button>
     <button role="menuitem" onclick={act(onrenameversion)}>Rename “{current.meta.name}”…</button>
+    <button
+      role="menuitem"
+      class="danger"
+      disabled={project.versions.length <= 1}
+      title={project.versions.length <= 1 ? "A project keeps one version at least" : ""}
+      onclick={act(ondeleteversion)}
+    >Delete “{current.meta.name}”…</button>
     <div class="menu-note">Status</div>
     {#each STATUSES as s}
       <button role="menuitemradio" aria-checked={current.meta.status === s.value} onclick={act(() => onstatus(s.value))}>
@@ -148,9 +171,7 @@
   .pick { padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pick:hover { background: var(--hover); }
   .what { color: var(--muted); }
-  .tabs button:disabled { color: #666; cursor: default; }
-  .size { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
-  .size input { width: 140px; }
+  .tabs button:disabled, .toggle:disabled { color: #666; cursor: default; }
   .undo { display: inline-flex; gap: 4px; margin-left: auto; }
   .undo button { font-size: 15px; line-height: 1; padding: 3px 9px; }
   .undo button:disabled { opacity: 0.4; cursor: default; }

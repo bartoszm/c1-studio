@@ -9,9 +9,11 @@
 //! Records are JSON, as trips are: a document or op a newer build wrote still reads, and
 //! opens read-only.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use anyhow::{Context, anyhow, bail};
+use c1projects::diff::{self, Change, Entry, Matching};
 use c1projects::history::{self, Batch, Head, Rev, Revision, Revisions, Write};
 use c1projects::pool::{self, Use};
 use c1projects::{
@@ -67,6 +69,20 @@ pub struct RevisionInfo {
     pub name: Option<String>,
     /// How many ops it holds.
     pub ops: usize,
+    /// On the head's path: the head itself or a revision undo reaches.
+    pub on_path: bool,
+}
+
+/// Which revisions [`ProjectBook::history_page`] reads: those after `after` and before
+/// `before` (each left out when none), the newest `newest` of them (all for none), the
+/// named ones only when `named`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct HistoryPage {
+    pub after: Option<Rev>,
+    pub before: Option<Rev>,
+    pub newest: Option<usize>,
+    pub named: bool,
 }
 
 /// A version's history: every revision, oldest first, and where the head is.
@@ -230,6 +246,25 @@ impl<T: ReadableTable<(u128, u64), &'static [u8]>> Revisions for Stored<'_, T> {
         let Some(bytes) = self.snaps.get((self.version, rev))? else { return Ok(None) };
         Ok(Some(serde_json::from_slice(bytes.value()).with_context(|| format!("reading the snapshot at {rev}"))?))
     }
+
+    fn parent(&self, rev: Rev) -> anyhow::Result<Option<Rev>> {
+        let bytes = self.revs.get((self.version, rev))?.ok_or_else(|| anyhow!("revision {rev} is missing"))?;
+        let listed: Listed =
+            serde_json::from_slice(bytes.value()).with_context(|| format!("reading revision {rev}"))?;
+        Ok(listed.parent)
+    }
+}
+
+/// A revision as the history lists it, read without building its ops (they are skipped,
+/// and counted).
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Listed {
+    parent: Option<Rev>,
+    at: i64,
+    label: String,
+    name: Option<String>,
+    ops: Vec<serde::de::IgnoredAny>,
 }
 
 impl ProjectBook {
@@ -307,9 +342,12 @@ impl ProjectBook {
         Ok(project)
     }
 
-    /// Changes what `update` names of the project `id`. None of it is part of a history.
+    /// Changes what `update` names of the project `id`. None of it is part of a history:
+    /// but a version set *for review* or *final* names its head revision so (unless it has a
+    /// name already), to be found again in its history.
     pub fn update(&self, id: ProjectId, update: ProjectUpdate, at: i64) -> anyhow::Result<Project> {
         let tx = self.begin_write()?;
+        let mut named: Option<(VersionId, &str)> = None;
         let project = {
             let mut projects = tx.open_table(PROJECTS)?;
             let mut project = read_project(&projects, id)?;
@@ -342,6 +380,13 @@ impl ProjectBook {
                     .find(|v| v.id == change.id)
                     .ok_or_else(|| anyhow!("the project has no version {}", change.id))?;
                 let VersionUpdate { name, status, note, receives_pool_updates, .. } = change;
+                if status.is_some_and(|s| s != version.meta.status) {
+                    named = match status {
+                        Some(Status::Review) => Some((version.id, "For review")),
+                        Some(Status::Final) => Some((version.id, "Final")),
+                        _ => None,
+                    };
+                }
                 version.meta.name = name.unwrap_or_else(|| version.meta.name.clone());
                 version.meta.status = status.unwrap_or(version.meta.status);
                 version.meta.note = note.unwrap_or_else(|| version.meta.note.clone());
@@ -352,6 +397,19 @@ impl ProjectBook {
             write_project(&mut projects, &project)?;
             project
         };
+        if let Some((version, name)) = named {
+            let head = read_head(&tx.open_table(HEADS)?, version)?.head.rev;
+            let mut revs = tx.open_table(REVS)?;
+            let key = (version.0.as_u128(), head);
+            let mut revision: Revision = {
+                let bytes = revs.get(key)?.ok_or_else(|| anyhow!("version {version} has no revision {head}"))?;
+                serde_json::from_slice(bytes.value()).with_context(|| format!("reading revision {head}"))?
+            };
+            if revision.name.is_none() {
+                revision.name = Some(name.to_owned());
+                revs.insert(key, serde_json::to_vec(&revision)?.as_slice())?;
+            }
+        }
         tx.commit()?;
         Ok(project)
     }
@@ -498,9 +556,30 @@ impl ProjectBook {
         self.move_head(version, |_, head| Ok(history::redo(head)))
     }
 
-    /// Moves the head to the revision `rev`, any of the version's history.
+    /// Moves the head to the revision `rev`, any of the version's history: back along its
+    /// path as that many undos, forward as that many redos (see `history::restore`).
     pub fn restore(&self, version: VersionId, rev: Rev) -> anyhow::Result<DocView> {
-        self.move_head(version, |_, head| Ok(Some(history::restore(head, rev)?)))
+        self.move_head(version, |stored, head| Ok(Some(history::restore(stored, head, rev)?)))
+    }
+
+    /// The version `version` as it was at the revision `rev`, to look at: its head stays.
+    pub fn doc_at(&self, version: VersionId, rev: Rev) -> anyhow::Result<DocView> {
+        let tx = self.db.begin_read()?;
+        let stored = read_head(&tx.open_table(HEADS)?, version)?;
+        if rev > stored.head.last {
+            bail!("version {version} has no revision {rev}");
+        }
+        let (revs, snaps) = (tx.open_table(REVS)?, tx.open_table(SNAPS)?);
+        let opened = history::materialise(&Stored { version: version.0.as_u128(), revs: &revs, snaps: &snaps }, rev)?;
+        Ok(DocView {
+            project: stored.project,
+            version,
+            rev,
+            doc: opened.doc,
+            read_only: opened.read_only,
+            can_undo: false,
+            can_redo: false,
+        })
     }
 
     /// Moves a version's head where `to` says (nowhere for none), and reads it there.
@@ -546,23 +625,57 @@ impl ProjectBook {
 
     /// Every revision of the version `version`, oldest first, and where its head is.
     pub fn history(&self, version: VersionId) -> anyhow::Result<HistoryView> {
+        self.history_page(version, &HistoryPage::default())
+    }
+
+    /// Some of the revisions of the version `version` (see [`HistoryPage`]), oldest first,
+    /// and where its head is. Read from the newest end: the newest page of a long history
+    /// costs the page, not the history, so the panel reads it after every edit.
+    pub fn history_page(&self, version: VersionId, page: &HistoryPage) -> anyhow::Result<HistoryView> {
         let tx = self.db.begin_read()?;
         let stored = read_head(&tx.open_table(HEADS)?, version)?;
         let v = version.0.as_u128();
+        let revs = tx.open_table(REVS)?;
+        let lo = page.after.map_or(0, |a| a.saturating_add(1));
+        let hi = page.before.unwrap_or(u64::MAX);
         let mut revisions = Vec::new();
-        for entry in tx.open_table(REVS)?.range((v, 0)..=(v, u64::MAX))? {
-            let (k, bytes) = entry?;
-            let rev = k.value().1;
-            let r: Revision =
-                serde_json::from_slice(bytes.value()).with_context(|| format!("reading revision {rev}"))?;
-            revisions.push(RevisionInfo {
-                rev,
-                parent: r.parent,
-                at: r.at,
-                label: r.label,
-                name: r.name,
-                ops: r.ops.len(),
-            });
+        if lo < hi {
+            for entry in revs.range((v, lo)..(v, hi))?.rev() {
+                if revisions.len() >= page.newest.unwrap_or(usize::MAX) {
+                    break;
+                }
+                let (k, bytes) = entry?;
+                let rev = k.value().1;
+                let r: Listed =
+                    serde_json::from_slice(bytes.value()).with_context(|| format!("reading revision {rev}"))?;
+                if page.named && r.name.is_none() {
+                    continue;
+                }
+                revisions.push(RevisionInfo {
+                    rev,
+                    parent: r.parent,
+                    at: r.at,
+                    label: r.label,
+                    name: r.name,
+                    ops: r.ops.len(),
+                    on_path: false,
+                });
+            }
+        }
+        revisions.reverse();
+        // Which of them undo reaches: the head's path, walked down as far as the oldest.
+        if let Some(oldest) = revisions.first().map(|r| r.rev) {
+            let snaps = tx.open_table(SNAPS)?;
+            let stored_revs = Stored { version: v, revs: &revs, snaps: &snaps };
+            let mut path = HashSet::new();
+            let mut at = Some(stored.head.rev);
+            while let Some(rev) = at.filter(|r| *r >= oldest) {
+                path.insert(rev);
+                at = stored_revs.parent(rev)?;
+            }
+            for r in &mut revisions {
+                r.on_path = path.contains(&r.rev);
+            }
         }
         Ok(HistoryView { head: stored.head, revisions })
     }
@@ -571,11 +684,27 @@ impl ProjectBook {
     /// (at its head for none), with the same section and slot ids, so the two can be
     /// compared slot by slot. Its history starts there.
     pub fn fork(&self, from: VersionId, rev: Option<Rev>, name: &str, at: i64) -> anyhow::Result<(Project, VersionId)> {
+        self.fork_with(from, rev, name, None, at)
+    }
+
+    /// [`Self::fork`], and `then` made in the new version as its first revision, in the
+    /// same write: the alternates promoted (`Choose` ops), so one undo there shows the
+    /// version it came from.
+    pub fn fork_with(
+        &self,
+        from: VersionId,
+        rev: Option<Rev>,
+        name: &str,
+        then: Option<Batch>,
+        at: i64,
+    ) -> anyhow::Result<(Project, VersionId)> {
         let tx = self.begin_write()?;
         let out = {
             let source = read_head(&tx.open_table(HEADS)?, from)?;
             let rev = rev.unwrap_or(source.head.rev);
-            history::restore(&source.head, rev)?;
+            if rev > source.head.last {
+                bail!("version {from} has no revision {rev}");
+            }
             let (revs, snaps) = (tx.open_table(REVS)?, tx.open_table(SNAPS)?);
             let opened = history::materialise(&Stored { version: from.0.as_u128(), revs: &revs, snaps: &snaps }, rev)?;
             drop((revs, snaps));
@@ -584,6 +713,9 @@ impl ProjectBook {
             }
             let id = VersionId::new();
             start(&tx, source.project, id, opened.doc, at)?;
+            if let Some(batch) = then {
+                edit_in(&tx, id, batch)?;
+            }
             let mut projects = tx.open_table(PROJECTS)?;
             let mut project = read_project(&projects, source.project)?;
             let meta = VersionMeta { name: name.to_owned(), from: Some((from, rev)), ..VersionMeta::default() };
@@ -594,6 +726,146 @@ impl ProjectBook {
         };
         tx.commit()?;
         Ok(out)
+    }
+
+    /// Deletes the version `version` and all its history. A project keeps one version at
+    /// least; one opened on the version deleted opens on the version it came from (or the
+    /// one before it in the list). Versions forked from it keep where they came from, and
+    /// list as from a version deleted.
+    pub fn delete_version(&self, version: VersionId, at: i64) -> anyhow::Result<Project> {
+        let tx = self.begin_write()?;
+        let project = {
+            let mut heads = tx.open_table(HEADS)?;
+            let stored = read_head(&heads, version)?;
+            let mut projects = tx.open_table(PROJECTS)?;
+            let mut project = read_project(&projects, stored.project)?;
+            let i = project
+                .versions
+                .iter()
+                .position(|v| v.id == version)
+                .ok_or_else(|| anyhow!("the project has no version {version}"))?;
+            if project.versions.len() == 1 {
+                bail!("a project keeps one version at least: delete the project instead");
+            }
+            let gone = project.versions.remove(i);
+            if project.current == version {
+                let parent = gone.meta.from.map(|(v, _)| v).filter(|v| project.versions.iter().any(|x| x.id == *v));
+                project.current = parent.unwrap_or(project.versions[i.saturating_sub(1)].id);
+            }
+            project.modified = at;
+            write_project(&mut projects, &project)?;
+            let v = version.0.as_u128();
+            heads.remove(v)?;
+            tx.open_table(REVS)?.retain_in((v, 0)..=(v, u64::MAX), |_, _| false)?;
+            tx.open_table(SNAPS)?.retain_in((v, 0)..=(v, u64::MAX), |_, _| false)?;
+            project
+        };
+        tx.commit()?;
+        Ok(project)
+    }
+
+    /// The versions `a` and `b` at their heads, and what `b` has that `a` has not
+    /// (`c1projects::diff`).
+    pub fn compare(&self, a: VersionId, b: VersionId) -> anyhow::Result<Comparison> {
+        let tx = self.db.begin_read()?;
+        let heads = tx.open_table(HEADS)?;
+        let (revs, snaps) = (tx.open_table(REVS)?, tx.open_table(SNAPS)?);
+        let read = |version: VersionId| -> anyhow::Result<DocView> {
+            let stored = read_head(&heads, version)?;
+            view(&Stored { version: version.0.as_u128(), revs: &revs, snaps: &snaps }, version, &stored)
+        };
+        let (a, b) = (read(a)?, read(b)?);
+        if a.project != b.project {
+            bail!("the two versions are of different projects");
+        }
+        let d = diff::diff(&a.doc, &b.doc);
+        let heads = (ComparedAt::of(a.version, a.rev, &a.doc)?, ComparedAt::of(b.version, b.rev, &b.doc)?);
+        Ok(Comparison { heads, matching: d.matching, changes: d.entries(), a, b })
+    }
+
+    /// Makes in `target` the changes `keys` (from [`Self::compare`]) that `source` has and
+    /// it has not, as one revision called `label`: one undo takes them all back. `seen` is
+    /// where the two stood when they were compared ([`Comparison::heads`]): when it is not
+    /// `target` and `source`, when either version's head has moved or been changed in place
+    /// since (an edit joined to the head revision keeps its number), or when a key is no
+    /// longer among the changes, it is an error ([`CHANGED_SINCE`]) and nothing changes, as
+    /// a key alone (`chosen:<slot>`) does not say which photo was seen chosen.
+    pub fn cherry_pick(
+        &self,
+        target: VersionId,
+        source: VersionId,
+        seen: &(ComparedAt, ComparedAt),
+        keys: &[String],
+        label: String,
+        at: i64,
+    ) -> anyhow::Result<DocView> {
+        let tx = self.begin_write()?;
+        let (view, changed) = {
+            let (stored, a) = open_in(&tx, target)?;
+            let (theirs, b) = open_in(&tx, source)?;
+            if stored.project != theirs.project {
+                bail!("the two versions are of different projects");
+            }
+            let now =
+                (ComparedAt::of(target, stored.head.rev, &a.doc)?, ComparedAt::of(source, theirs.head.rev, &b.doc)?);
+            if &now != seen {
+                bail!("{CHANGED_SINCE}");
+            }
+            if let Some(why) = b.read_only {
+                bail!("changes cannot be taken from that version here: it {why}");
+            }
+            let d = diff::diff(&a.doc, &b.doc);
+            let known: HashSet<String> = d.changes.iter().map(Change::key).collect();
+            if keys.iter().any(|k| !known.contains(k)) {
+                bail!("{CHANGED_SINCE}");
+            }
+            let wanted: HashSet<&str> = keys.iter().map(String::as_str).collect();
+            let ops = d.to_ops(&a.doc, &b.doc, |c| wanted.contains(c.key().as_str()))?;
+            if ops.is_empty() {
+                (DocView::new(&stored, target, a.doc, a.read_only), false)
+            } else {
+                edit_in(&tx, target, Batch { ops, label, coalesce: None, at })?
+            }
+        };
+        if changed {
+            tx.commit()?;
+        }
+        Ok(view)
+    }
+}
+
+/// What [`ProjectBook::cherry_pick`] says when a version changed since the comparison the
+/// changes were picked from: the window compares again on it.
+pub const CHANGED_SINCE: &str = "the versions changed since they were compared: compare them again";
+
+/// Two versions at their heads, and what the second has that the first has not.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Comparison {
+    /// Where `a` and `b` stood when compared, for [`ProjectBook::cherry_pick`].
+    pub heads: (ComparedAt, ComparedAt),
+    pub a: DocView,
+    pub b: DocView,
+    pub matching: Matching,
+    pub changes: Vec<Entry>,
+}
+
+/// Where a version stood when it was compared: its head revision, and a stamp of what that
+/// held. An edit joined to the head revision (typing a note, a run of drags) keeps the
+/// revision's number but not its stamp.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComparedAt {
+    pub version: VersionId,
+    pub rev: Rev,
+    /// A hash of the document, in hex (a number this long would not survive JavaScript).
+    pub stamp: String,
+}
+
+impl ComparedAt {
+    fn of(version: VersionId, rev: Rev, doc: &Doc) -> anyhow::Result<Self> {
+        use std::hash::{DefaultHasher, Hasher};
+        let mut hash = DefaultHasher::new();
+        hash.write(&serde_json::to_vec(doc)?);
+        Ok(ComparedAt { version, rev, stamp: format!("{:016x}", hash.finish()) })
     }
 }
 
@@ -1141,6 +1413,238 @@ mod tests {
         assert!(book.undo(project.current).is_err());
         let tx = book.db.begin_read().unwrap();
         assert_eq!(tx.open_table(META).unwrap().get("schema").unwrap().unwrap().value(), "99", "the marker stays");
+    }
+
+    #[test]
+    fn a_status_for_review_or_final_names_the_head_revision() {
+        let (_dir, book) = book();
+        let project = book.create("Status", 1).unwrap();
+        let version = project.current;
+        let filled = fill(&book, version, &["a", "b"], 2);
+        let status = |status| ProjectUpdate {
+            version: Some(VersionUpdate { id: version, status: Some(status), ..VersionUpdate::default() }),
+            ..ProjectUpdate::default()
+        };
+        let names = |book: &ProjectBook| {
+            book.history(version).unwrap().revisions.into_iter().map(|r| r.name).collect::<Vec<_>>()
+        };
+        book.update(project.id, status(Status::Final), 3).unwrap();
+        assert_eq!(names(&book)[filled.rev as usize].as_deref(), Some("Final"));
+        // Undo leaves the status and the name: metadata is not part of the history.
+        book.undo(version).unwrap();
+        assert_eq!(book.project(project.id).unwrap().versions[0].meta.status, Status::Final);
+        // Back to draft names nothing; for review names the head now (revision 0).
+        book.update(project.id, status(Status::Draft), 4).unwrap();
+        book.update(project.id, status(Status::Review), 5).unwrap();
+        assert_eq!(names(&book), [Some("For review".to_owned()), Some("Final".to_owned())]);
+        // A name of the user's own stays.
+        book.redo(version).unwrap();
+        book.name_revision(version, filled.rev, Some("for the printer".into())).unwrap();
+        book.update(project.id, status(Status::Draft), 6).unwrap();
+        book.update(project.id, status(Status::Final), 7).unwrap();
+        assert_eq!(names(&book)[filled.rev as usize].as_deref(), Some("for the printer"));
+    }
+
+    #[test]
+    fn promoting_alternates_forks_with_them_chosen_as_one_revision() {
+        let (_dir, book) = book();
+        let project = book.create("Promote", 1).unwrap();
+        let a = project.current;
+        let filled = fill(&book, a, &["a", "b", "c"], 2);
+        let slots: Vec<SlotId> = filled.doc.sequence.slots().map(|s| s.id).collect();
+        book.edit(a, batch(vec![Op::Stack { into: slots[0], from: vec![slots[1]] }], 3)).unwrap();
+        let ops = vec![Op::Choose { id: slots[0], key: "b".into() }];
+        let then = Batch { ops, label: "Promote 1 alternate".into(), coalesce: None, at: 4 };
+        let (project, b) = book.fork_with(a, None, "Alternates", Some(then), 4).unwrap();
+        assert_eq!(project.versions[1].meta.from, Some((a, 2)));
+        let promoted = book.doc(b).unwrap();
+        assert_eq!(chosen(&promoted), ["b", "c"]);
+        assert_eq!((promoted.rev, promoted.can_undo), (1, true));
+        assert_eq!(chosen(&book.doc(a).unwrap()), ["a", "c"], "the source as it was");
+        assert_eq!(chosen(&book.undo(b).unwrap()), ["a", "c"], "one undo shows where it came from");
+        // A choice that cannot be made makes no version.
+        let wrong = Batch { ops: vec![Op::Choose { id: slots[0], key: "zzz".into() }], ..Batch::default() };
+        assert!(book.fork_with(a, None, "No", Some(wrong), 5).is_err());
+        assert_eq!(book.project(project.id).unwrap().versions.len(), 2);
+    }
+
+    #[test]
+    fn a_version_is_deleted_with_its_history_and_never_the_last() {
+        let (_dir, book) = book();
+        let project = book.create("Delete", 1).unwrap();
+        let a = project.current;
+        fill(&book, a, &["a"], 2);
+        let (_, b) = book.fork(a, None, "B", 3).unwrap();
+        let (_, c) = book.fork(b, None, "C", 4).unwrap();
+        book.update(project.id, ProjectUpdate { current: Some(b), ..ProjectUpdate::default() }, 5).unwrap();
+        let left = book.delete_version(b, 6).unwrap();
+        assert_eq!(left.versions.iter().map(|v| v.id).collect::<Vec<_>>(), [a, c]);
+        assert_eq!(left.current, a, "opened on the version it came from");
+        assert_eq!(left.versions[1].meta.from.map(|f| f.0), Some(b), "C still says where it came from");
+        assert!(book.doc(b).is_err());
+        let tx = book.db.begin_read().unwrap();
+        let v = b.0.as_u128();
+        assert_eq!(tx.open_table(REVS).unwrap().range((v, 0)..=(v, u64::MAX)).unwrap().count(), 0);
+        drop(tx);
+        book.delete_version(c, 7).unwrap();
+        assert!(book.delete_version(a, 8).unwrap_err().to_string().contains("one version at least"));
+    }
+
+    #[test]
+    fn changes_picked_from_another_version_are_one_revision() {
+        let (_dir, book) = book();
+        let project = book.create("Compare", 1).unwrap();
+        let a = project.current;
+        let filled = fill(&book, a, &["a", "b", "c", "d"], 2);
+        let slots: Vec<SlotId> = filled.doc.sequence.slots().map(|s| s.id).collect();
+        let section = filled.doc.sequence.sections[0].id;
+        let (_, b) = book.fork(a, None, "B", 3).unwrap();
+        // B: d first, b out, a note on c, and a new photo x at the end.
+        let x = Slot { id: SlotId::new(), kind: SlotKind::photo("x"), note: String::new() };
+        let ops = vec![
+            Op::MoveSlots { ids: vec![slots[3]], section, after: None },
+            Op::RemoveSlots { ids: vec![slots[1]] },
+            Op::NoteSlot { id: slots[2], note: "night".into() },
+            Op::AddPhotos { photos: refs(&["x"]) },
+            Op::InsertSlots { section, after: Some(slots[2]), slots: vec![x.clone()] },
+        ];
+        book.edit(b, batch(ops, 4)).unwrap();
+        let compared = book.compare(a, b).unwrap();
+        assert_eq!(compared.matching, Matching::Ids);
+        assert_eq!(compared.changes.len(), 4, "{:?}", compared.changes);
+        let key = |kind: &str| compared.changes.iter().find(|e| e.key.starts_with(kind)).unwrap().key.clone();
+        let picked = vec![key("moved:"), key("added:")];
+        let revs = book.history(a).unwrap().revisions.len();
+        let (ha, hb) = &compared.heads;
+        assert_eq!((ha.version, ha.rev, hb.version, hb.rev), (a, compared.a.rev, b, compared.b.rev));
+        let done = book.cherry_pick(a, b, &compared.heads, &picked, "Bring 2 changes from B".into(), 5).unwrap();
+        assert_eq!(chosen(&done), ["d", "a", "b", "c", "x"]);
+        assert!(done.doc.pooled("x").is_some());
+        assert_eq!(book.history(a).unwrap().revisions.len(), revs + 1, "one revision");
+        let left = book.compare(a, b).unwrap();
+        assert_eq!(left.changes.len(), 2, "the two left");
+        assert_eq!(chosen(&book.undo(a).unwrap()), ["a", "b", "c", "d"], "one undo takes both back");
+        // A key no longer there (the versions changed since): nothing changes.
+        book.redo(a).unwrap();
+        let err = book.cherry_pick(a, b, &left.heads, &picked, "again".into(), 6).unwrap_err();
+        assert_eq!(err.to_string(), CHANGED_SINCE);
+        assert_eq!(book.history(a).unwrap().revisions.len(), revs + 1);
+        let other = book.create("Other", 7).unwrap().current;
+        assert!(book.compare(a, other).is_err());
+    }
+
+    #[test]
+    fn the_history_is_read_a_page_at_a_time_from_the_newest() {
+        let (_dir, book) = book();
+        let version = book.create("Paged", 1).unwrap().current;
+        let filled = fill(&book, version, &["a"], 2);
+        let slot = filled.doc.sequence.slots().next().unwrap().id;
+        for n in 0..10 {
+            book.edit(version, batch(vec![Op::NoteSlot { id: slot, note: format!("{n}") }], 10 + n)).unwrap();
+        }
+        book.name_revision(version, 3, Some("three".into())).unwrap();
+        // 0 made, 1 filled, 2..=11 the notes; three undone: the head at 8.
+        for _ in 0..3 {
+            book.undo(version).unwrap();
+        }
+        let revs = |page: &HistoryPage| {
+            let h = book.history_page(version, page).unwrap();
+            assert_eq!(h.head.rev, 8);
+            h.revisions.iter().map(|r| (r.rev, r.on_path)).collect::<Vec<_>>()
+        };
+        let newest = HistoryPage { newest: Some(4), ..HistoryPage::default() };
+        assert_eq!(revs(&newest), [(8, true), (9, false), (10, false), (11, false)]);
+        let since = HistoryPage { after: Some(9), ..HistoryPage::default() };
+        assert_eq!(revs(&since), [(10, false), (11, false)]);
+        let older = HistoryPage { before: Some(3), newest: Some(2), ..HistoryPage::default() };
+        assert_eq!(revs(&older), [(1, true), (2, true)]);
+        let named = HistoryPage { named: true, ..HistoryPage::default() };
+        assert_eq!(revs(&named), [(3, true)]);
+        assert_eq!(revs(&HistoryPage { after: Some(5), before: Some(5), ..HistoryPage::default() }), []);
+        assert_eq!(book.history(version).unwrap().revisions.len(), 12, "every one");
+    }
+
+    #[test]
+    fn a_pick_from_a_comparison_one_version_changed_since_is_refused() {
+        let (_dir, book) = book();
+        let a = book.create("Stale", 1).unwrap().current;
+        let filled = fill(&book, a, &["a", "b"], 2);
+        let slot = filled.doc.sequence.slots().next().unwrap().id;
+        // The first slot holds a, x and y in both; B shows x: seen so. Then B shows y: the
+        // key `chosen:<slot>` is the same, the change is not.
+        let stacked = |at| {
+            let ops = vec![
+                Op::AddPhotos { photos: refs(&["x", "y"]) },
+                Op::AddAlternate { id: slot, key: "x".into() },
+                Op::AddAlternate { id: slot, key: "y".into() },
+            ];
+            batch(ops, at)
+        };
+        book.edit(a, stacked(3)).unwrap();
+        let (_, b) = book.fork(a, None, "B", 4).unwrap();
+        book.edit(b, batch(vec![Op::Choose { id: slot, key: "x".into() }], 5)).unwrap();
+        let seen = book.compare(a, b).unwrap();
+        let keys: Vec<String> = seen.changes.iter().map(|e| e.key.clone()).collect();
+        assert_eq!(keys, [format!("chosen:{slot}")]);
+        book.edit(b, batch(vec![Op::Choose { id: slot, key: "y".into() }], 6)).unwrap();
+        let now = book.compare(a, b).unwrap();
+        assert_eq!(now.changes.iter().map(|e| e.key.clone()).collect::<Vec<_>>(), keys, "the same key");
+        let rev = book.doc(a).unwrap().rev;
+        let err = book.cherry_pick(a, b, &seen.heads, &keys, "Bring".into(), 7).unwrap_err();
+        assert_eq!(err.to_string(), CHANGED_SINCE);
+        assert_eq!(
+            (book.doc(a).unwrap().rev, chosen(&book.doc(a).unwrap())),
+            (rev, vec!["a".to_owned(), "b".to_owned()])
+        );
+        // A change to the target since the comparison is refused too.
+        book.edit(a, batch(vec![Op::NoteSlot { id: slot, note: "n".into() }], 8)).unwrap();
+        assert_eq!(
+            book.cherry_pick(a, b, &now.heads, &keys, "Bring".into(), 9).unwrap_err().to_string(),
+            CHANGED_SINCE
+        );
+        let chosen_keys = |c: &Comparison| -> Vec<String> {
+            c.changes.iter().filter(|e| e.key.starts_with("chosen:")).map(|e| e.key.clone()).collect()
+        };
+        // The two the other way round are not what was compared, whatever their revisions.
+        let again = book.compare(a, b).unwrap();
+        let err = book.cherry_pick(b, a, &again.heads, &[], "Bring".into(), 10).unwrap_err();
+        assert_eq!(err.to_string(), CHANGED_SINCE);
+        // An edit joined to B's head revision (a note typed on) keeps its number, not its
+        // stamp: refused too.
+        let note = |text: &str, at| Batch {
+            ops: vec![Op::NoteSlot { id: slot, note: text.into() }],
+            label: "Note".into(),
+            coalesce: Some("note".into()),
+            at,
+        };
+        book.edit(b, note("da", 11_000)).unwrap();
+        let typed = book.compare(a, b).unwrap();
+        book.edit(b, note("dawn", 11_500)).unwrap();
+        assert_eq!(book.doc(b).unwrap().rev, typed.heads.1.rev, "joined to the head revision");
+        let err = book.cherry_pick(a, b, &typed.heads, &chosen_keys(&typed), "Bring".into(), 12).unwrap_err();
+        assert_eq!(err.to_string(), CHANGED_SINCE);
+        // Compared again: what is seen now is what is made.
+        let again = book.compare(a, b).unwrap();
+        assert_eq!(
+            chosen(&book.cherry_pick(a, b, &again.heads, &chosen_keys(&again), "Bring".into(), 13).unwrap()),
+            ["y", "b"]
+        );
+    }
+
+    #[test]
+    fn a_past_revision_is_read_without_moving_the_head() {
+        let (_dir, book) = book();
+        let version = book.create("Past", 1).unwrap().current;
+        fill(&book, version, &["a", "b"], 2);
+        let slot = book.doc(version).unwrap().doc.sequence.slots().next().unwrap().id;
+        book.edit(version, batch(vec![Op::RemoveSlots { ids: vec![slot] }], 3)).unwrap();
+        let past = book.doc_at(version, 1).unwrap();
+        assert_eq!((past.rev, chosen(&past)), (1, vec!["a".to_owned(), "b".to_owned()]));
+        assert_eq!(book.doc(version).unwrap().rev, 2);
+        assert!(book.doc_at(version, 3).is_err());
+        // Restoring it, then redo, walks forward again.
+        assert_eq!(chosen(&book.restore(version, 1).unwrap()), ["a", "b"]);
+        assert_eq!(chosen(&book.redo(version).unwrap()), ["b"]);
     }
 
     #[test]
