@@ -63,11 +63,13 @@
   import SettingsDialog from "./SettingsDialog.svelte";
   import ShortcutsDialog from "./ShortcutsDialog.svelte";
   import { MENU_ITEMS, keysFor } from "./lib/shortcuts";
-  import { findAlbums, fitMenu } from "./lib/menu";
+  import { findAlbums } from "./lib/menu";
   import Viewer from "./Viewer.svelte";
   import Compare from "./Compare.svelte";
   import { COMPARE_MAX, compareRows, removeRow } from "./lib/compare";
   import Cull from "./Cull.svelte";
+  import { pickAt, rangeOf } from "./lib/selection";
+  import Menu from "./Menu.svelte";
   import { SELECTION_MAX, afterPick, afterTurn, describePick, firstUnpicked, isSelection, keeperMark, placeAfter, restAction, selectionId } from "./lib/cull";
   import WriteDialog from "./WriteDialog.svelte";
 
@@ -304,26 +306,6 @@
   $effect(() => {
     if (!photoMenu) albumQuery = null;
   });
-  /** Puts a menu at `at` (the click), moved as far left or up as it needs to stay in the
-   *  window, again whenever it changes size (the album finder opening). */
-  function fitted(node: HTMLElement, at: { x: number; y: number }) {
-    const place = () => {
-      const { width, height } = node.getBoundingClientRect();
-      const { left, top } = fitMenu(at, { width, height }, { width: window.innerWidth, height: window.innerHeight });
-      node.style.left = `${left}px`;
-      node.style.top = `${top}px`;
-    };
-    place();
-    const watch = new ResizeObserver(place);
-    watch.observe(node);
-    return {
-      update(next: { x: number; y: number }) {
-        at = next;
-        place();
-      },
-      destroy: () => watch.disconnect(),
-    };
-  }
   async function photoContext(i: number, e: MouseEvent) {
     const row = rowAt(i);
     if (row === undefined) return;
@@ -1634,23 +1616,10 @@
     notice = null;
     carried = null;
     if (how?.range && anchor !== null) {
-      const [lo, hi] = anchor < i ? [anchor, i] : [i, anchor];
+      const [lo, hi] = rangeOf(anchor, i);
       await need(lo, hi + 1);
-      if (!how.add) picked.clear();
-      for (let k = lo; k <= hi; k++) {
-        const r = rowAt(k);
-        if (r !== undefined) picked.add(r);
-      }
-    } else if (how?.add && row !== undefined) {
-      if (picked.size === 0 && selected !== null && focusRow !== undefined) picked.add(focusRow);
-      if (picked.has(row)) picked.delete(row);
-      else picked.add(row);
-      anchor = i;
-    } else {
-      picked.clear();
-      if (row !== undefined) picked.add(row);
-      anchor = i;
     }
+    anchor = pickAt(picked, anchor, i, rowAt, how, selected !== null ? focusRow : undefined);
     selected = i;
     focusRow = row;
     mapRow = null;
@@ -3831,8 +3800,7 @@ Pick those among the photos shown, then have ${source.word} build their previews
 
 {#if sectionMenu}
   {@const key = sectionMenu.key}
-  <div class="menu-shield" role="presentation" onclick={() => (sectionMenu = null)} oncontextmenu={(e) => { e.preventDefault(); sectionMenu = null; }}></div>
-  <div class="menu" role="menu" style:left="{sectionMenu.x}px" style:top="{sectionMenu.y}px">
+  <Menu x={sectionMenu.x} y={sectionMenu.y} onclose={() => (sectionMenu = null)}>
     <div class="menu-title">{TITLES[key]}</div>
     {#if key === "keywords"}
       {#each [["name", "Sort by name"], ["count", "Sort by most used"]] as const as [sort, text]}
@@ -3850,13 +3818,12 @@ Pick those among the photos shown, then have ${source.word} build their previews
     {/if}
     <button role="menuitem" onclick={() => { hideSection(key); sectionMenu = null; }}>Hide this section</button>
     <button role="menuitem" onclick={() => { showSettings = true; sectionMenu = null; }}>Sidebar settings…</button>
-  </div>
+  </Menu>
 {/if}
 
 {#if keywordMenu}
   {@const node = keywordMenu.node}
-  <div class="menu-shield" role="presentation" onclick={() => (keywordMenu = null)} oncontextmenu={(e) => { e.preventDefault(); keywordMenu = null; }}></div>
-  <div class="menu" role="menu" style:left="{keywordMenu.x}px" style:top="{keywordMenu.y}px">
+  <Menu x={keywordMenu.x} y={keywordMenu.y} onclose={() => (keywordMenu = null)}>
     <div class="menu-title">{node.value}</div>
     {@render pickItems((mode) => { keywordMenu = null; pickKeyword(node.value, mode); }, true)}
     {#if targets().length}
@@ -3874,7 +3841,7 @@ Pick those among the photos shown, then have ${source.word} build their previews
     {#if node.children.length}
       <button role="menuitem" onclick={() => quickRemap({ Ungroup: { path: node.value } })}>Ungroup</button>
     {/if}
-  </div>
+  </Menu>
 {/if}
 
 {#if albumMenu}
@@ -3882,8 +3849,7 @@ Pick those among the photos shown, then have ${source.word} build their previews
   {@const holds = !c || ((c.kind === "Group" || c.kind === "Project") && !c.system)}
   {@const beside = !!c && !holds && !(c.parent && byId.get(c.parent)?.system)}
   {@const n = targets().length}
-  <div class="menu-shield" role="presentation" onclick={() => (albumMenu = null)} oncontextmenu={(e) => { e.preventDefault(); albumMenu = null; }}></div>
-  <div class="menu" role="menu" style:left="{albumMenu.x}px" style:top="{albumMenu.y}px">
+  <Menu x={albumMenu.x} y={albumMenu.y} onclose={() => (albumMenu = null)}>
     {#if c}<div class="menu-title">{c.path}</div>{/if}
     {#if albumMenu.node && (c?.kind === "Album" || c?.kind === "Smart")}
       {@const node = albumMenu.node}
@@ -3918,7 +3884,7 @@ Pick those among the photos shown, then have ${source.word} build their previews
     {:else if c?.system}
       <div class="menu-note">{source.owner ? `${source.owner}'s own: changed only there.` : `Made from ${source.word}: changed only on disk.`}</div>
     {/if}
-  </div>
+  </Menu>
 {/if}
 
 {#if albumDialog}
@@ -3946,25 +3912,23 @@ Pick those among the photos shown, then have ${source.word} build their previews
 
 {#if placeMenu}
   {@const node = placeMenu.node}
-  <div class="menu-shield" role="presentation" onclick={() => (placeMenu = null)} oncontextmenu={(e) => { e.preventDefault(); placeMenu = null; }}></div>
-  <div class="menu" role="menu" style:left="{placeMenu.x}px" style:top="{placeMenu.y}px">
+  <Menu x={placeMenu.x} y={placeMenu.y} onclose={() => (placeMenu = null)}>
     <div class="menu-title">{placeText(node.value)}</div>
     {@render pickItems((mode) => { placeMenu = null; onPlace(node.value, mode); }, true)}
     <button role="menuitem" onclick={() => { placeDialog = { mode: "rename", path: node.value }; placeMenu = null; }}>
       {node.value.endsWith("—") ? "Set a name…" : "Rename…"}
     </button>
     <button role="menuitem" onclick={() => { placeDialog = { mode: "join", path: node.value }; placeMenu = null; }}>Join into…</button>
-  </div>
+  </Menu>
 {/if}
 
 {#if photoMenu}
   {@const a = photoMenu.area}
   {@const n = photoMenu.rows.length}
-  <div class="menu-shield" role="presentation" onclick={() => { photoMenu = null; albumQuery = null; }} oncontextmenu={(e) => { e.preventDefault(); photoMenu = null; albumQuery = null; }}></div>
   {@const rows = photoMenu.rows}
   <!-- The action first: `rows` is read from the menu, gone once it closes. -->
   {@const act = (run: () => unknown) => () => { run(); photoMenu = null; albumQuery = null; }}
-  <div class="menu photo-menu" role="menu" use:fitted={{ x: photoMenu.x, y: photoMenu.y }}>
+  <Menu x={photoMenu.x} y={photoMenu.y} class="photo-menu" onclose={() => { photoMenu = null; albumQuery = null; }}>
     <div class="menu-title">{n === 1 ? "This photo" : `${n.toLocaleString()} photos`}</div>
     <div class="menu-row" role="group" aria-label="Rating">
       {#each [1, 2, 3, 4, 5] as s}
@@ -4039,7 +4003,7 @@ Pick those among the photos shown, then have ${source.word} build their previews
         <div class="menu-note">{a.unknown.toLocaleString()} of {n.toLocaleString()} with no position or known place: left out</div>
       {/if}
     {/if}
-  </div>
+  </Menu>
 {/if}
 
 {#if placeDialog}

@@ -100,6 +100,20 @@ export function panBy(v: View, dx: number, dy: number, w: number, h: number): Vi
   return clampView({ s: v.s, x: v.x + dx, y: v.y + dy }, w, h);
 }
 
+/** How far a press moves (px) before it is a drag rather than a click. */
+export const DRAG_SLOP = 3;
+
+/** The view after a wheel turn of `deltaY` over the point (`x`, `y`) of the screen, in a
+ *  pane at `r`: zoomed about that point, in fractions of the pane. */
+export function wheelZoom(v: View, deltaY: number, x: number, y: number, r: { left: number; top: number; width: number; height: number }): View {
+  return zoomAt(v, Math.exp(-deltaY * 0.0015), (x - r.left) / r.width, (y - r.top) / r.height, 1, 1);
+}
+
+/** The view after a drag of (`dx`, `dy`) screen pixels in a pane `r` wide and high. */
+export function dragPan(v: View, dx: number, dy: number, r: { width: number; height: number }): View {
+  return panBy(v, dx / r.width, dy / r.height, 1, 1);
+}
+
 /** The scale at which one pixel of an image (`nw` × `nh`) is one pixel of the screen, when
  *  it fits a pane of `w` × `h`: what `z` and a double-click zoom to. Never below 2, so a
  *  small preview still zooms in. */

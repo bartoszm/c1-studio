@@ -3,7 +3,7 @@
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import * as api from "./lib/api";
   import { COLORS, date, exposure } from "./lib/format";
-  import { FIT, MODES, compareKey, dropRow, oneToOne, panBy, zoomAt, type CompareMode, type View } from "./lib/compare";
+  import { FIT, MODES, compareKey, dropRow, DRAG_SLOP, dragPan, oneToOne, wheelZoom, zoomAt, type CompareMode, type View } from "./lib/compare";
 
   let { rows, active, version, blocked, album = false, message, failed, embedded = false, hint, onkeyfirst, badge, onclose, onactive, onrows }: {
     /** The photos compared, 2 to 4, in their order on screen. */
@@ -203,7 +203,7 @@
       e.preventDefault();
       const i = paneIndex(el);
       const r = rect(el);
-      setView(i, zoomAt(live[i], Math.exp(-e.deltaY * 0.0015), (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, 1, 1));
+      setView(i, wheelZoom(live[i], e.deltaY, e.clientX, e.clientY, r));
     };
     stage.addEventListener("wheel", wheel, { passive: false });
     return () => stage.removeEventListener("wheel", wheel);
@@ -223,7 +223,7 @@
     if (!drag || e.pointerId !== drag.id) return;
     const dx = e.clientX - drag.x;
     const dy = e.clientY - drag.y;
-    if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+    if (!drag.moved && Math.hypot(dx, dy) < DRAG_SLOP) return;
     drag.moved = true;
     const r = drag.r;
     if (drag.line) {
@@ -232,7 +232,7 @@
     }
     drag.x = e.clientX;
     drag.y = e.clientY;
-    setView(drag.i, panBy(live[drag.i], dx / r.width, dy / r.height, 1, 1));
+    setView(drag.i, dragPan(live[drag.i], dx, dy, r));
   }
   function up(e: PointerEvent) {
     if (!drag || e.pointerId !== drag.id) return;

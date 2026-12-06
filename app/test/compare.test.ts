@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { COMPARE_MAX, FIT, clampView, compareKey, compareRows, dropRow, oneToOne, panBy, removeRow, zoomAt } from "../src/lib/compare";
+import { COMPARE_MAX, FIT, clampView, compareKey, compareRows, dropRow, dragPan, oneToOne, panBy, removeRow, wheelZoom, zoomAt } from "../src/lib/compare";
 
 test("the focused photo is compared first, then the others in the order picked", () => {
   assert.deepEqual(compareRows([5, 9, 2], 2), { rows: [2, 5, 9], left: 0 });
@@ -86,6 +86,16 @@ test("panning stops at the photo's edges", () => {
   assert.deepEqual(panBy(v, 500, 500, 400, 200), { s: 2, x: 0, y: 0 });
   assert.deepEqual(panBy(v, -1000, -1000, 400, 200), { s: 2, x: -400, y: -200 });
   assert.deepEqual(clampView({ s: 1, x: -30, y: 20 }, 400, 200), FIT);
+});
+
+test("a wheel turn and a drag are the zoom and pan of the pane they happen in", () => {
+  const r = { left: 100, top: 50, width: 400, height: 200 };
+  // Over the pane's middle: the same as zooming about (0.5, 0.5).
+  assert.deepEqual(wheelZoom(FIT, -200, 300, 150, r), zoomAt(FIT, Math.exp(0.3), 0.5, 0.5, 1, 1));
+  // Turning back never zooms out past fit.
+  assert.deepEqual(wheelZoom(FIT, 500, 300, 150, r), FIT);
+  const v = { s: 2, x: -0.5, y: -0.5 };
+  assert.deepEqual(dragPan(v, 40, -20, r), panBy(v, 0.1, -0.1, 1, 1));
 });
 
 test("1:1 is where a preview pixel is a screen pixel, at least 2", () => {

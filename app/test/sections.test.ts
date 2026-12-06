@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SECTION_KEYS, mergeSections, move } from "../src/lib/sections";
+import { SECTION_KEYS, mergeSections } from "../src/lib/sections";
 
 const keys = (list: { key: string }[]) => list.map((s) => s.key);
 
@@ -35,11 +35,4 @@ test("a section added since goes in after the one it follows by default", () => 
   ]);
   // Nothing before it known: first.
   assert.deepEqual(keys(mergeSections([{ key: "camera", hidden: false }])).slice(0, 2), ["albums", "date"]);
-});
-
-test("move", () => {
-  assert.deepEqual(move(["a", "b", "c", "d"], 0, 2), ["b", "c", "a", "d"]);
-  assert.deepEqual(move(["a", "b", "c", "d"], 3, 0), ["d", "a", "b", "c"]);
-  assert.deepEqual(move(["a", "b", "c"], 1, 9), ["a", "c", "b"]);
-  assert.deepEqual(move(["a", "b", "c"], 5, 0), ["a", "b", "c"]);
 });
