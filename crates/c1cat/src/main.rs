@@ -312,7 +312,8 @@ enum BenchWhat {
         moves: usize,
         #[arg(long, default_value_t = 1)]
         seed: u64,
-        /// Folder for the project file; a temporary one when left out.
+        /// Folder for the bench's file (`bench-projects.redb`, which must not exist yet);
+        /// a temporary one when left out.
         #[arg(long)]
         dir: Option<PathBuf>,
     },

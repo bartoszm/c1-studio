@@ -8,8 +8,11 @@
 //! so reading one replays at most that many batches.
 //!
 //! Small changes of one kind (a drag, a note typed) come one after another: a batch with
-//! the same `coalesce` key as the head, within [`COALESCE_MS`] of it, joins the head's
-//! revision instead of making a new one, so one undo takes back the whole gesture.
+//! the same `coalesce` key as the head's revision, acting on the same slots, sections or
+//! photos, and coming within [`COALESCE_MS`] of the last batch joined to it, joins that
+//! revision instead of making a new one, so one undo takes back the whole gesture. The
+//! window slides, so typing stays one revision while its keys keep coming, up to
+//! [`COALESCE_MAX_MS`] after the revision's first batch: a new one starts then.
 //!
 //! Where revisions are kept is the caller's: it reads them through [`Revisions`] and
 //! writes what [`edit`] returns.
@@ -25,9 +28,12 @@ pub type Rev = u64;
 /// A snapshot is kept every so many revisions down a path.
 pub const SNAPSHOT_EVERY: u32 = 64;
 
-/// A batch joins the head's revision when it comes this soon after it, with the same
-/// `coalesce` key.
+/// A batch joins the head's revision when it comes this soon after the last batch joined
+/// to it, with the same `coalesce` key and acting on the same.
 pub const COALESCE_MS: i64 = 2_000;
+
+/// ... and no later than this after the revision's first batch.
+pub const COALESCE_MAX_MS: i64 = 10_000;
 
 /// One step of a document's history.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -37,12 +43,16 @@ pub struct Revision {
     pub parent: Option<Rev>,
     /// When it was made (when it was last joined, for one batches joined), epoch ms.
     pub at: i64,
+    /// When its first batch was made, epoch ms: batches join it until [`COALESCE_MAX_MS`]
+    /// after.
+    pub begun: i64,
     /// What it did, in words, for the history list.
     pub label: String,
     pub ops: Vec<Op>,
     /// The name the user gave it, to find it again.
     pub name: Option<String>,
-    /// The kind of small change it is, which a batch of the same kind joins.
+    /// The kind of small change it is and what it acts on (the batch's key, then the ids
+    /// of its ops: `note:<slot id>`), which a batch of the same kind on the same joins.
     pub coalesce: Option<String>,
     /// How many revisions there are between it and the nearest snapshot on its path: 0
     /// when it has one itself.
@@ -78,7 +88,8 @@ impl Head {
 pub struct Batch {
     pub ops: Vec<Op>,
     pub label: String,
-    /// See [`Revision::coalesce`].
+    /// The kind of small change it is (`note`, `drag`): what it acts on is added to it
+    /// from the ops (see [`Revision::coalesce`]).
     pub coalesce: Option<String>,
     /// When it is made, epoch ms.
     pub at: i64,
@@ -184,7 +195,8 @@ fn edit_every<R: Revisions>(revisions: &R, head: &Head, batch: Batch, every: u32
     }
     let doc = next;
     let current = revisions.revision(head.rev)?;
-    if joins(head, &current, &batch) {
+    let coalesce = batch.coalesce.as_deref().map(|kind| scoped(kind, &batch.ops));
+    if joins(head, &current, coalesce.as_deref(), batch.at) {
         let snapshot = (current.depth == 0).then(|| doc.clone());
         let mut revision = current;
         revision.ops.extend(batch.ops);
@@ -197,26 +209,41 @@ fn edit_every<R: Revisions>(revisions: &R, head: &Head, batch: Batch, every: u32
     let revision = Revision {
         parent: Some(head.rev),
         at: batch.at,
+        begun: batch.at,
         label: batch.label,
         ops: batch.ops,
         name: None,
-        coalesce: batch.coalesce,
+        coalesce,
         depth,
     };
     let snapshot = (depth == 0).then(|| doc.clone());
     Ok(Edited { doc, head: Head { rev, last: rev, redo: Vec::new() }, write: Some(Write { rev, revision, snapshot }) })
 }
 
-/// Whether `batch` joins the head's revision `current`: it is of the same kind, comes
-/// soon after it, and the head is the newest revision (none was made on it, so nothing
-/// rests on its ops as they were). Revision 0 and a named revision are never joined.
-fn joins(head: &Head, current: &Revision, batch: &Batch) -> bool {
+/// A batch's coalesce key: its kind, then what its ops act on (`note:<slot id>`).
+fn scoped(kind: &str, ops: &[Op]) -> String {
+    let mut targets: Vec<String> = Vec::new();
+    for target in ops.iter().map(Op::target) {
+        if !targets.contains(&target) {
+            targets.push(target);
+        }
+    }
+    format!("{kind}:{}", targets.join(";"))
+}
+
+/// Whether a batch with the key `coalesce`, made `at`, joins the head's revision
+/// `current`: it is of the same kind on the same, comes soon after the last batch joined
+/// and not too long after the first, and the head is the newest revision (none was made
+/// on it, so nothing rests on its ops as they were). Revision 0 and a named revision are
+/// never joined.
+fn joins(head: &Head, current: &Revision, coalesce: Option<&str>, at: i64) -> bool {
     head.rev == head.last
         && head.rev != 0
         && current.name.is_none()
-        && batch.coalesce.is_some()
-        && batch.coalesce == current.coalesce
-        && (0..=COALESCE_MS).contains(&(batch.at - current.at))
+        && coalesce.is_some()
+        && coalesce == current.coalesce.as_deref()
+        && (0..=COALESCE_MS).contains(&(at - current.at))
+        && at - current.begun <= COALESCE_MAX_MS
 }
 
 /// The head moved back to the head's parent; none at revision 0.
@@ -260,7 +287,7 @@ mod tests {
     use rand::{RngExt, SeedableRng};
 
     use super::*;
-    use crate::testing::{doc_with, random_ops};
+    use crate::testing::{check, doc_with, random_ops};
     use crate::{SectionId, SlotId, apply};
 
     /// A history kept in memory.
@@ -330,6 +357,7 @@ mod tests {
             for n in 0..300 {
                 let ops = random_ops(&mut rng, &plain);
                 apply(&mut plain, &ops).unwrap();
+                check(&plain);
                 let edited = memory.edit(ops, n * 10_000, None).unwrap();
                 assert_eq!(edited, plain);
             }
@@ -438,6 +466,38 @@ mod tests {
     }
 
     #[test]
+    fn changes_of_one_kind_to_different_slots_stay_apart() {
+        let mut rng = SmallRng::seed_from_u64(9);
+        let mut memory = Memory::new(doc_with(&mut rng, 4, 1), SNAPSHOT_EVERY);
+        let slots: Vec<SlotId> = memory.doc().sequence.slots().map(|s| s.id).collect();
+        let note = |id: SlotId, text: &str| vec![Op::NoteSlot { id, note: text.into() }];
+        memory.edit(note(slots[0], "a"), 1_000, Some("note")).unwrap();
+        memory.edit(note(slots[1], "b"), 1_500, Some("note")).unwrap();
+        memory.edit(note(slots[1], "bc"), 2_000, Some("note")).unwrap();
+        assert_eq!(memory.head.last, 2, "a note on another slot is a step of its own");
+        assert_eq!(memory.revisions[&2].coalesce, Some(format!("note:{}", slots[1])));
+        // A named revision is never joined.
+        memory.revisions.get_mut(&2).unwrap().name = Some("kept".into());
+        memory.edit(note(slots[1], "bcd"), 2_500, Some("note")).unwrap();
+        assert_eq!(memory.head.last, 3);
+    }
+
+    #[test]
+    fn a_long_gesture_joins_for_ten_seconds_then_starts_a_new_revision() {
+        let mut rng = SmallRng::seed_from_u64(13);
+        let mut memory = Memory::new(doc_with(&mut rng, 2, 1), SNAPSHOT_EVERY);
+        let slot = memory.doc().sequence.slots().next().unwrap().id;
+        // A key every second: each comes within 2 s of the last.
+        for n in 0..=15 {
+            let ops = vec![Op::NoteSlot { id: slot, note: "x".repeat(n + 1) }];
+            memory.edit(ops, 1_000 + n as i64 * 1_000, Some("note")).unwrap();
+        }
+        assert_eq!(memory.head.last, 2, "up to 10 s after the first key, then a new revision");
+        assert_eq!(memory.revisions[&1].ops.len(), 11);
+        assert_eq!((memory.revisions[&2].begun, memory.revisions[&2].at), (12_000, 16_000));
+    }
+
+    #[test]
     fn a_batch_that_changes_nothing_or_fails_makes_no_revision() {
         let mut memory = Memory::new(Doc::new(SectionId::new()), SNAPSHOT_EVERY);
         let section = memory.doc().sequence.sections[0].id;
@@ -445,6 +505,22 @@ mod tests {
         assert!(memory.edit(vec![Op::RemoveSlots { ids: vec![SlotId::new()] }], 0, None).is_err());
         assert_eq!(memory.head, Head::default());
         assert_eq!(memory.revisions.len(), 1);
+    }
+
+    #[test]
+    fn a_batch_that_fails_part_way_leaves_no_revision_and_no_change() {
+        let mut rng = SmallRng::seed_from_u64(11);
+        let mut memory = Memory::new(doc_with(&mut rng, 6, 2), SNAPSHOT_EVERY);
+        let slot = memory.doc().sequence.slots().next().unwrap().id;
+        memory.edit(vec![Op::NoteSlot { id: slot, note: "first".into() }], 0, None).unwrap();
+        let (head, revisions, before) = (memory.head.clone(), memory.revisions.clone(), memory.doc());
+        let batch = vec![
+            Op::NoteSlot { id: slot, note: "changed".into() },
+            Op::RenameSection { id: before.sequence.sections[1].id, title: "renamed".into() },
+            Op::Choose { id: slot, key: "not in its stack".into() },
+        ];
+        assert!(matches!(memory.edit(batch, 10_000, None), Err(Error::Invalid(_))));
+        assert_eq!((memory.head.clone(), memory.revisions.clone(), memory.doc()), (head, revisions, before));
     }
 
     #[test]
@@ -468,6 +544,7 @@ mod tests {
         let revision = Revision {
             parent: Some(3),
             at: 12,
+            begun: 10,
             label: "Move 2 photos".into(),
             ops: vec![Op::RemoveSlots { ids: vec![SlotId::new()] }],
             name: Some("for the publisher".into()),

@@ -10,7 +10,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, bail, ensure};
+use anyhow::{bail, ensure};
 use c1index::OpenControl;
 use c1index::projects::{DocView, ProjectBook};
 use c1projects::history::Batch;
@@ -24,13 +24,16 @@ pub struct Config {
     pub edits: usize,
     pub moves: usize,
     pub seed: u64,
-    /// Where the book goes; a new temporary folder for none.
+    /// Where the bench's own file ([`FILE`]) goes; a new temporary folder for none.
     pub dir: Option<PathBuf>,
 }
 
 /// The gate from the plan, in milliseconds.
 const EDIT_P95_MAX: f64 = 20.0;
 const OPEN_MAX: f64 = 50.0;
+/// The bench's own file: never `projects.redb`, so a library folder given as `--dir`
+/// keeps its projects.
+const FILE: &str = "bench-projects.redb";
 /// Every so many slots is a stack of this many photos.
 const STACK_EVERY: usize = 5;
 const STACK: usize = 3;
@@ -43,9 +46,9 @@ pub fn run(c: &Config) -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let dir = c.dir.clone().unwrap_or_else(|| temp.path().to_owned());
     std::fs::create_dir_all(&dir)?;
-    let path = dir.join("projects.redb");
+    let path = dir.join(FILE);
     if path.exists() {
-        std::fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
+        bail!("{} is there already: remove it, or give another --dir", path.display());
     }
     let mut rng = SmallRng::seed_from_u64(c.seed);
     let book = ProjectBook::open(&path, &OpenControl::default())?;

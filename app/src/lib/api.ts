@@ -1376,7 +1376,9 @@ export type Slot = { id: SlotId; kind: SlotKind; note: string };
 export type Section = { id: SectionId; title: string; note: string; slots: Slot[] };
 /** One version: its candidate photos (every photo of a slot is among them) and their order. */
 export type ProjectDoc = { schema: number; pool: PoolEntry[]; sequence: { sections: Section[] } };
-/** Changes to a document. `after: null` (or left out) is the start of the section or sequence. */
+/** Changes to a document. `after: null` (or left out) is the start of the section or sequence.
+ *  New ids (sections, slots, unstacked slots) are made here, never left empty. `move_slots`
+ *  with `after` among the slots moved goes after the nearest slot before it that stays. */
 export type ProjectOp =
   | { op: "add_photos"; photos: ProjectPhotoRef[] }
   | { op: "remove_photos"; keys: string[] }
@@ -1396,7 +1398,8 @@ export type ProjectOp =
   | { op: "add_alternate"; id: SlotId; key: string }
   | { op: "remove_alternate"; id: SlotId; key: string }
   | { op: "choose"; id: SlotId; key: string };
-export type VersionStatus = "draft" | "review" | "final";
+/** "unknown": a status only a newer build knows (shown, never sent). */
+export type VersionStatus = "draft" | "review" | "final" | "unknown";
 export type VersionMeta = {
   name: string;
   status: VersionStatus;
@@ -1444,8 +1447,10 @@ export const projectUpdate = (id: ProjectId, update: ProjectUpdate) =>
 export const projectDelete = (id: ProjectId) => invoke<void>("project_delete", { id });
 export const projectGet = (id: ProjectId) => invoke<Project>("project_get", { id });
 export const projectDoc = (version: VersionId) => invoke<DocView>("project_doc", { version });
-/** One revision; batches with the same `coalesce` key within 2 s of each other join into one.
- *  A batch that fails changes nothing. */
+/** One revision. Batches of one kind (`coalesce`: "note", "drag") on the same slots, sections
+ *  or photos, each within 2 s of the last, join into one: the backend adds the ids they act on to
+ *  the key, so notes on two slots stay two steps. A batch that fails changes nothing; an op
+ *  or field the backend does not know is an error. */
 export const projectEdit = (version: VersionId, ops: ProjectOp[], label: string, coalesce?: string) =>
   invoke<DocView>("project_edit", { version, ops, label, coalesce: coalesce ?? null });
 export const projectUndo = (version: VersionId) => invoke<DocView>("project_undo", { version });

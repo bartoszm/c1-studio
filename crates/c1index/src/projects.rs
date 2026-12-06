@@ -126,6 +126,8 @@ const FIRST_VERSION: &str = "Version 1";
 
 pub struct ProjectBook {
     db: Database,
+    /// The schema of a book a newer build wrote: it is read, and nothing is written to it.
+    newer: Option<u32>,
 }
 
 /// A version's revisions and snapshots, as one transaction sees them.
@@ -157,19 +159,42 @@ impl ProjectBook {
         tx.open_table(HEADS)?;
         tx.open_table(REVS)?;
         tx.open_table(SNAPS)?;
-        tx.open_table(META)?.insert("schema", SCHEMA.to_string().as_str())?;
+        let newer = {
+            let mut meta = tx.open_table(META)?;
+            let stored = meta.get("schema")?.map(|v| v.value().parse::<u32>().unwrap_or(u32::MAX));
+            match stored {
+                Some(schema) if schema > SCHEMA => Some(schema),
+                Some(schema) if schema == SCHEMA => None,
+                _ => {
+                    meta.insert("schema", SCHEMA.to_string().as_str())?;
+                    None
+                }
+            }
+        };
         tx.commit()?;
-        Ok(Self { db })
+        Ok(Self { db, newer })
+    }
+
+    /// A transaction to change the book in; an error for a book a newer build wrote.
+    fn begin_write(&self) -> anyhow::Result<redb::WriteTransaction> {
+        if let Some(schema) = self.newer {
+            bail!(
+                "the projects were saved by a newer C1 Studio (schema {schema}, this build reads {SCHEMA}): they can be looked at, not changed"
+            );
+        }
+        Ok(self.db.begin_write()?)
     }
 
     /// Every project, the one changed last first. One this build cannot read is left out
-    /// rather than failing the list.
+    /// (and logged) rather than failing the list; it can still be deleted.
     pub fn list(&self) -> anyhow::Result<Vec<Project>> {
         let tx = self.db.begin_read()?;
         let mut out: Vec<Project> = Vec::new();
         for entry in tx.open_table(PROJECTS)?.iter()? {
-            if let Ok(project) = serde_json::from_slice(entry?.1.value()) {
-                out.push(project);
+            let (id, bytes) = entry?;
+            match serde_json::from_slice(bytes.value()) {
+                Ok(project) => out.push(project),
+                Err(e) => eprintln!("project {} left out of the list: {e}", uuid::Uuid::from_u128(id.value())),
             }
         }
         out.sort_by_key(|p| std::cmp::Reverse(p.modified));
@@ -194,7 +219,7 @@ impl ProjectBook {
             current: version.id,
             versions: vec![version.clone()],
         };
-        let tx = self.db.begin_write()?;
+        let tx = self.begin_write()?;
         start(&tx, project.id, version.id, Doc::new(SectionId::new()), at)?;
         write_project(&mut tx.open_table(PROJECTS)?, &project)?;
         tx.commit()?;
@@ -203,7 +228,7 @@ impl ProjectBook {
 
     /// Changes what `update` names of the project `id`. None of it is part of a history.
     pub fn update(&self, id: ProjectId, update: ProjectUpdate, at: i64) -> anyhow::Result<Project> {
-        let tx = self.db.begin_write()?;
+        let tx = self.begin_write()?;
         let project = {
             let mut projects = tx.open_table(PROJECTS)?;
             let mut project = read_project(&projects, id)?;
@@ -239,20 +264,29 @@ impl ProjectBook {
         Ok(project)
     }
 
-    /// Deletes the project `id`, every version and all their history.
+    /// Deletes the project `id`, every version and all their history. Its versions are
+    /// found from their heads, so a project this build cannot read is deleted too.
     pub fn delete(&self, id: ProjectId) -> anyhow::Result<()> {
-        let tx = self.db.begin_write()?;
+        let tx = self.begin_write()?;
         {
             let mut projects = tx.open_table(PROJECTS)?;
-            let project = read_project(&projects, id)?;
+            if projects.remove(id.0.as_u128())?.is_none() {
+                bail!("no project {id}");
+            }
             let (mut heads, mut revs, mut snaps) = (tx.open_table(HEADS)?, tx.open_table(REVS)?, tx.open_table(SNAPS)?);
-            for version in &project.versions {
-                let v = version.id.0.as_u128();
+            let mut versions = Vec::new();
+            for entry in heads.iter()? {
+                let (version, bytes) = entry?;
+                let stored: Option<DocHead> = serde_json::from_slice(bytes.value()).ok();
+                if stored.is_some_and(|s| s.project == id) {
+                    versions.push(version.value());
+                }
+            }
+            for v in versions {
                 heads.remove(v)?;
                 revs.retain_in((v, 0)..=(v, u64::MAX), |_, _| false)?;
                 snaps.retain_in((v, 0)..=(v, u64::MAX), |_, _| false)?;
             }
-            projects.remove(id.0.as_u128())?;
         }
         tx.commit()?;
         Ok(())
@@ -270,7 +304,7 @@ impl ProjectBook {
     /// the head's: see `c1projects::history`). A batch that fails changes nothing.
     pub fn edit(&self, version: VersionId, batch: Batch) -> anyhow::Result<DocView> {
         let at = batch.at;
-        let tx = self.db.begin_write()?;
+        let tx = self.begin_write()?;
         let view = {
             let mut heads = tx.open_table(HEADS)?;
             let (mut revs, mut snaps) = (tx.open_table(REVS)?, tx.open_table(SNAPS)?);
@@ -312,7 +346,7 @@ impl ProjectBook {
         version: VersionId,
         to: impl FnOnce(&Stored<'_, Table<'_, (u128, u64), &'static [u8]>>, &Head) -> anyhow::Result<Option<Head>>,
     ) -> anyhow::Result<DocView> {
-        let tx = self.db.begin_write()?;
+        let tx = self.begin_write()?;
         let view = {
             let mut heads = tx.open_table(HEADS)?;
             let (revs, snaps) = (tx.open_table(REVS)?, tx.open_table(SNAPS)?);
@@ -326,6 +360,25 @@ impl ProjectBook {
         };
         tx.commit()?;
         Ok(view)
+    }
+
+    /// Names the revision `rev` of the version `version`, to find it again (a blank name, or
+    /// none, takes the name off). Later small changes never join a named revision; the
+    /// name is not part of the history, so naming is not undone.
+    pub fn name_revision(&self, version: VersionId, rev: Rev, name: Option<String>) -> anyhow::Result<()> {
+        let tx = self.begin_write()?;
+        {
+            let mut revs = tx.open_table(REVS)?;
+            let key = (version.0.as_u128(), rev);
+            let mut revision: Revision = {
+                let bytes = revs.get(key)?.ok_or_else(|| anyhow!("version {version} has no revision {rev}"))?;
+                serde_json::from_slice(bytes.value()).with_context(|| format!("reading revision {rev}"))?
+            };
+            revision.name = name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
+            revs.insert(key, serde_json::to_vec(&revision)?.as_slice())?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Every revision of the version `version`, oldest first, and where its head is.
@@ -355,7 +408,7 @@ impl ProjectBook {
     /// (at its head for none), with the same section and slot ids, so the two can be
     /// compared slot by slot. Its history starts there.
     pub fn fork(&self, from: VersionId, rev: Option<Rev>, name: &str, at: i64) -> anyhow::Result<(Project, VersionId)> {
-        let tx = self.db.begin_write()?;
+        let tx = self.begin_write()?;
         let out = {
             let source = read_head(&tx.open_table(HEADS)?, from)?;
             let rev = rev.unwrap_or(source.head.rev);
@@ -619,6 +672,28 @@ mod tests {
     }
 
     #[test]
+    fn a_named_revision_is_never_joined() {
+        let (_dir, book) = book();
+        let version = book.create("Named", 1).unwrap().current;
+        let slot = fill(&book, version, &["a"], 2).doc.sequence.slots().next().unwrap().id;
+        let note = |text: &str, at: i64| Batch {
+            ops: vec![Op::NoteSlot { id: slot, note: text.into() }],
+            label: "Note".into(),
+            coalesce: Some("note".into()),
+            at,
+        };
+        book.edit(version, note("a", 10_000)).unwrap();
+        book.name_revision(version, 2, Some(" for the publisher ".into())).unwrap();
+        book.edit(version, note("ab", 10_500)).unwrap();
+        let history = book.history(version).unwrap();
+        assert_eq!(history.revisions.len(), 4, "a new revision after the named one");
+        assert_eq!(history.revisions[2].name.as_deref(), Some("for the publisher"));
+        book.name_revision(version, 2, Some("  ".into())).unwrap();
+        assert_eq!(book.history(version).unwrap().revisions[2].name, None, "a blank name takes it off");
+        assert!(book.name_revision(version, 9, Some("none".into())).is_err());
+    }
+
+    #[test]
     fn a_version_with_an_op_of_a_newer_build_opens_read_only() {
         let (_dir, book) = book();
         let version = book.create("Newer", 1).unwrap().current;
@@ -643,5 +718,70 @@ mod tests {
         assert!(refused.unwrap_err().to_string().contains("cannot be changed"));
         // Undo still steps back to what this build can change.
         assert_eq!(book.undo(version).unwrap().read_only, None);
+    }
+
+    #[test]
+    fn an_edit_that_fails_part_way_keeps_nothing() {
+        let (_dir, book) = book();
+        let version = book.create("Atomic", 1).unwrap().current;
+        let filled = fill(&book, version, &["a", "b"], 2);
+        let slot = filled.doc.sequence.slots().next().unwrap().id;
+        let history = book.history(version).unwrap();
+        let ops = vec![
+            Op::NoteSlot { id: slot, note: "changed".into() },
+            Op::AddPhotos { photos: vec![PhotoRef { key: "c".into(), name: "c.raf".into() }] },
+            Op::Choose { id: slot, key: "not in its stack".into() },
+        ];
+        assert!(book.edit(version, batch(ops, 3)).is_err());
+        assert_eq!(book.history(version).unwrap(), history, "no revision, the head where it was");
+        assert_eq!(book.doc(version).unwrap(), filled);
+    }
+
+    #[test]
+    fn a_book_a_newer_build_wrote_is_read_and_not_changed() {
+        let (dir, book) = book();
+        let project = book.create("Later", 1).unwrap();
+        {
+            let tx = book.db.begin_write().unwrap();
+            tx.open_table(META).unwrap().insert("schema", "99").unwrap();
+            tx.commit().unwrap();
+        }
+        drop(book);
+        let book = reopen(&dir);
+        assert_eq!(book.list().unwrap(), std::slice::from_ref(&project));
+        assert!(book.doc(project.current).is_ok());
+        let refused = book.create("more", 2).unwrap_err().to_string();
+        assert!(refused.contains("newer C1 Studio"), "{refused}");
+        assert!(book.delete(project.id).is_err());
+        assert!(book.undo(project.current).is_err());
+        let tx = book.db.begin_read().unwrap();
+        assert_eq!(tx.open_table(META).unwrap().get("schema").unwrap().unwrap().value(), "99", "the marker stays");
+    }
+
+    #[test]
+    fn a_project_this_build_cannot_read_is_left_out_and_can_be_deleted() {
+        let (_dir, book) = book();
+        let kept = book.create("Kept", 1).unwrap();
+        let broken = book.create("Broken", 2).unwrap();
+        let later = book.create("Later", 3).unwrap();
+        {
+            let tx = book.db.begin_write().unwrap();
+            let mut projects = tx.open_table(PROJECTS).unwrap();
+            projects.insert(broken.id.0.as_u128(), br#"{"versions": 7}"#.as_slice()).unwrap();
+            // A status a newer build has: the project still reads.
+            let mut json = serde_json::to_value(&later).unwrap();
+            json["versions"][0]["meta"]["status"] = "archived".into();
+            projects.insert(later.id.0.as_u128(), serde_json::to_vec(&json).unwrap().as_slice()).unwrap();
+            drop(projects);
+            tx.commit().unwrap();
+        }
+        let listed: Vec<ProjectId> = book.list().unwrap().into_iter().map(|p| p.id).collect();
+        assert_eq!(listed, [later.id, kept.id]);
+        assert_eq!(book.project(later.id).unwrap().versions[0].meta.status, Status::Unknown);
+        book.delete(broken.id).unwrap();
+        assert!(book.doc(broken.current).is_err(), "its versions went with it");
+        assert!(book.doc(kept.current).is_ok());
+        book.delete(later.id).unwrap();
+        assert!(book.delete(later.id).is_err());
     }
 }

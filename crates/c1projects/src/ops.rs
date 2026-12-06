@@ -62,7 +62,9 @@ pub enum Op {
         slots: Vec<Slot>,
     },
     /// Moves slots, from wherever they are, into `section` after the slot `after` (at its
-    /// start for none), in the order of `ids`. `after` cannot be one of them.
+    /// start for none), in the order of `ids`. An `after` that is one of them (a drop
+    /// next to a slot that moves along) stands for the nearest slot before it in the
+    /// section that stays, or the start.
     MoveSlots {
         ids: Vec<SlotId>,
         section: SectionId,
@@ -115,6 +117,48 @@ pub enum Op {
     /// An op a newer build wrote: applying it fails, and the document opens read-only.
     #[serde(other)]
     Unknown,
+}
+
+impl Op {
+    /// Whether this build knows the op and every slot kind in it: one that does not was
+    /// written by a newer build, or misspelt.
+    pub fn is_known(&self) -> bool {
+        let known = |kind: &SlotKind| {
+            !matches!(kind, SlotKind::Unknown | SlotKind::Placeholder { kind: PlaceholderKind::Unknown, .. })
+        };
+        match self {
+            Op::Unknown => false,
+            Op::InsertSlots { slots, .. } => slots.iter().all(|s| known(&s.kind)),
+            Op::SetKind { kind, .. } => known(kind),
+            _ => true,
+        }
+    }
+
+    /// What the op acts on, by id or key: two batches join into one revision only when
+    /// they act on the same (see `history`), so notes typed on two slots stay two steps.
+    pub(crate) fn target(&self) -> String {
+        let ids = |ids: &[SlotId]| ids.iter().map(SlotId::to_string).collect::<Vec<_>>().join(",");
+        match self {
+            Op::AddPhotos { .. } => "pool".to_owned(),
+            Op::RemovePhotos { keys } => keys.join(","),
+            Op::NotePhoto { key, .. } => key.clone(),
+            Op::AddSection { id, .. }
+            | Op::RenameSection { id, .. }
+            | Op::NoteSection { id, .. }
+            | Op::MoveSection { id, .. }
+            | Op::RemoveSection { id } => id.to_string(),
+            Op::InsertSlots { section, .. } => section.to_string(),
+            Op::MoveSlots { ids: moved, .. } | Op::RemoveSlots { ids: moved } => ids(moved),
+            Op::NoteSlot { id, .. }
+            | Op::SetKind { id, .. }
+            | Op::Unstack { id, .. }
+            | Op::AddAlternate { id, .. }
+            | Op::RemoveAlternate { id, .. }
+            | Op::Choose { id, .. }
+            | Op::Stack { into: id, .. } => id.to_string(),
+            Op::Unknown => String::new(),
+        }
+    }
 }
 
 /// Why a batch of ops was not applied. The document is as it was.
@@ -183,6 +227,9 @@ fn apply_one(doc: &mut Doc, op: &Op) -> Result<(), Error> {
             Ok(())
         }
         Op::AddSection { id, title, after } => {
+            if id.0.is_nil() {
+                return Err(Error::Invalid("a new section needs an id"));
+            }
             if doc.sequence.section(*id).is_some() {
                 return Err(Error::Taken(id.to_string()));
             }
@@ -373,7 +420,7 @@ fn check_kind(doc: &Doc, kind: &SlotKind) -> Result<(), Error> {
 
 fn insert_slots(doc: &mut Doc, section: SectionId, after: Option<SlotId>, slots: &[Slot]) -> Result<(), Error> {
     let ids: Vec<SlotId> = slots.iter().map(|s| s.id).collect();
-    distinct(&ids)?;
+    fresh(&ids)?;
     for slot in slots {
         if doc.sequence.find(slot.id).is_some() {
             return Err(Error::Taken(slot.id.to_string()));
@@ -388,9 +435,7 @@ fn insert_slots(doc: &mut Doc, section: SectionId, after: Option<SlotId>, slots:
 
 fn move_slots(sequence: &mut Sequence, ids: &[SlotId], section: SectionId, after: Option<SlotId>) -> Result<(), Error> {
     distinct(ids)?;
-    if after.is_some_and(|a| ids.contains(&a)) {
-        return Err(Error::Invalid("slots cannot be moved after one of themselves"));
-    }
+    let after = staying_before(section_mut(sequence, section)?, ids, after)?;
     let mut moved = Vec::with_capacity(ids.len());
     for id in ids {
         moved.push(take_slot(sequence, *id)?);
@@ -399,6 +444,22 @@ fn move_slots(sequence: &mut Sequence, ids: &[SlotId], section: SectionId, after
     let at = slot_after(&target.slots, after)?;
     target.slots.splice(at..at, moved);
     Ok(())
+}
+
+/// `after` as a slot of `section` that does not move: itself, or when it is one of the
+/// slots `moving`, the nearest slot before it that is not (none: the start).
+fn staying_before(section: &crate::Section, moving: &[SlotId], after: Option<SlotId>) -> Result<Option<SlotId>, Error> {
+    let Some(after) = after else { return Ok(None) };
+    let at = section.slots.iter().position(|s| s.id == after).ok_or(Error::NoSlot(after))?;
+    Ok(section.slots[..=at].iter().rev().map(|s| s.id).find(|id| !moving.contains(id)))
+}
+
+/// An error unless `ids`, for new slots, are all set and none is named twice.
+fn fresh(ids: &[SlotId]) -> Result<(), Error> {
+    if ids.iter().any(|id| id.0.is_nil()) {
+        return Err(Error::Invalid("a new slot needs an id"));
+    }
+    distinct(ids)
 }
 
 fn stack(sequence: &mut Sequence, into: SlotId, from: &[SlotId]) -> Result<(), Error> {
@@ -434,7 +495,7 @@ fn stack(sequence: &mut Sequence, into: SlotId, from: &[SlotId]) -> Result<(), E
 }
 
 fn unstack(sequence: &mut Sequence, id: SlotId, new: &[SlotId]) -> Result<(), Error> {
-    distinct(new)?;
+    fresh(new)?;
     if let Some(taken) = new.iter().find(|n| **n == id || sequence.find(**n).is_some()) {
         return Err(Error::Taken(taken.to_string()));
     }
@@ -455,7 +516,7 @@ fn unstack(sequence: &mut Sequence, id: SlotId, new: &[SlotId]) -> Result<(), Er
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{doc_with, random_move, slot_ids};
+    use crate::testing::{KINDS, check, doc_with, random_move, random_ops, slot_ids};
     use crate::{PoolEntry, Section};
     use rand::SeedableRng;
     use rand::rngs::SmallRng;
@@ -541,6 +602,12 @@ mod tests {
         let json = r#"[{"op":"set_crop","slot":"x","crop":[0,0,1,1]},{"op":"note_photo","key":"a","note":"n"}]"#;
         let ops: Vec<Op> = serde_json::from_str(json).unwrap();
         assert_eq!(ops[0], Op::Unknown);
+        assert!(!ops[0].is_known() && ops[1].is_known());
+        let video = r#"{"op":"set_kind","id":"5b0e1f1e-8d6c-4a43-9a0c-7d1b2a3c4d5e","kind":{"type":"video"}}"#;
+        assert!(!serde_json::from_str::<Op>(video).unwrap().is_known());
+        // A newer build's status still reads: the project lists and opens.
+        let meta: crate::VersionMeta = serde_json::from_str(r#"{"name":"v","status":"archived"}"#).unwrap();
+        assert_eq!(meta.status, crate::Status::Unknown);
         let (mut doc, ..) = small();
         let before = doc.clone();
         assert_eq!(apply(&mut doc, &ops), Err(Error::Unknown));
@@ -593,7 +660,14 @@ mod tests {
             Op::InsertSlots { section: one, after: None, slots: vec![photo_slot("not pooled")] },
             Op::InsertSlots { section: one, after: Some(SlotId::new()), slots: vec![photo_slot("a")] },
             Op::MoveSlots { ids: vec![ids[0], ids[0]], section: one, after: None },
-            Op::MoveSlots { ids: vec![ids[0]], section: one, after: Some(ids[0]) },
+            Op::AddSection { id: SectionId::default(), title: String::new(), after: None },
+            Op::InsertSlots {
+                section: one,
+                after: None,
+                slots: vec![Slot { id: SlotId::default(), ..photo_slot("a") }],
+            },
+            Op::Unstack { id: ids[0], new: vec![SlotId::default()] },
+            Op::MoveSlots { ids: vec![ids[0]], section: one, after: Some(ids[2]) },
             Op::MoveSlots { ids: vec![ids[0]], section: SectionId::new(), after: None },
             Op::RemoveSlots { ids: vec![SlotId::new()] },
             Op::RemoveAlternate { id: ids[0], key: "a".into() },
@@ -616,6 +690,22 @@ mod tests {
         assert_eq!(order(&doc), [vec!["c", "b", "a"], vec![]]);
         apply(&mut doc, &[Op::MoveSlots { ids: vec![ids[0], ids[2]], section: two, after: None }]).unwrap();
         assert_eq!(order(&doc), [vec!["b"], vec!["a", "c"]]);
+    }
+
+    #[test]
+    fn a_move_after_a_slot_that_moves_along_goes_after_the_nearest_that_stays() {
+        let (mut doc, one, _, ids) = small();
+        let (a, b, c) = (ids[0], ids[1], ids[2]);
+        // [a b] [c]: b and c dropped "after b" land after a.
+        apply(&mut doc, &[Op::MoveSlots { ids: vec![c, b], section: one, after: Some(b) }]).unwrap();
+        assert_eq!(order(&doc), [vec!["a", "c", "b"], vec![]]);
+        // Nothing before it stays: the start.
+        apply(&mut doc, &[Op::MoveSlots { ids: vec![b, a], section: one, after: Some(a) }]).unwrap();
+        assert_eq!(order(&doc), [vec!["b", "a", "c"], vec![]]);
+        // A slot alone, "after itself", stays where it is.
+        let before = doc.clone();
+        apply(&mut doc, &[Op::MoveSlots { ids: vec![c], section: one, after: Some(c) }]).unwrap();
+        assert_eq!(doc, before);
     }
 
     #[test]
@@ -655,6 +745,22 @@ mod tests {
         assert_eq!(order(&doc), [vec!["b", "a", "d"], vec![]]);
         assert_eq!(slot_ids(&doc), [ids[0], new[0], new[1]]);
         assert!(apply(&mut doc, &[Op::RemovePhotos { keys: vec!["d".into()] }]).is_err(), "d is in a slot");
+    }
+
+    #[test]
+    fn random_changes_cover_every_op_and_keep_the_document_whole() {
+        let mut rng = SmallRng::seed_from_u64(17);
+        let mut doc = doc_with(&mut rng, 30, 3);
+        let mut seen = HashSet::new();
+        for _ in 0..3000 {
+            let ops = random_ops(&mut rng, &doc);
+            for op in &ops {
+                seen.insert(serde_json::to_value(op).unwrap()["op"].as_str().unwrap().to_owned());
+            }
+            apply(&mut doc, &ops).unwrap();
+            check(&doc);
+        }
+        assert_eq!(seen.len(), KINDS, "{seen:?}");
     }
 
     #[test]

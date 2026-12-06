@@ -3534,23 +3534,29 @@ fn a_projects_photos_say_what_became_of_them() {
     use c1index::projects::PhotoState::*;
     let dir = tempfile::tempdir().unwrap();
     let library = Library::open(dir.path()).unwrap();
+    // 2 hidden and in the source's trash, 3 in the app's trash and offline, 4 hidden and
+    // offline, 5 offline, 6 deleted by the source later.
     let photos = (1..=6).map(|n| {
-        let mut p = Photo { trashed: n == 5, ..photo(n) };
-        p.file.offline = n == 4;
+        let mut p = Photo { trashed: n == 2, ..photo(n) };
+        p.file.offline = matches!(n, 3..=5);
         p
     });
-    library.sync(&MemorySource::new("mem", photos.collect(), vec![])).unwrap();
+    let source = MemorySource::new("mem", photos.collect(), vec![]);
+    library.sync(&source).unwrap();
     let row = |n| row_of(&library, n);
     let key = |n| library.photo_id(row_of(&library, n)).unwrap().key();
-    library.set_hidden(&[row(2)], true).unwrap();
+    library.set_hidden(&[row(2), row(4)], true).unwrap();
     library.set_binned(&[row(3)], true, false).unwrap();
-    let mut keys: Vec<String> = (1..=5).map(key).collect();
+    let mut keys: Vec<String> = (1..=6).map(key).collect();
     keys.push(PhotoId::new(&SourceId("mem".into()), "99").key());
+    source.remove_externally(&PhotoId::new(&SourceId("mem".into()), "6"));
+    let deleted = library.sync(&source).unwrap();
+    assert_eq!(deleted.deleted, 1);
     let found = library.project_photos(&keys).unwrap();
     let states: Vec<_> = found.iter().map(|p| p.state).collect();
-    assert_eq!(states, [Ok, Hidden, Binned, Offline, Trashed, Missing]);
+    assert_eq!(states, [Ok, Trashed, Binned, Hidden, Offline, Missing, Missing]);
     assert_eq!((found[0].row, found[0].name.as_deref()), (Some(row(1)), Some("DSCF0001.RAF")));
-    assert_eq!((found[5].row, found[5].name.as_deref()), (None, None));
+    assert_eq!((found[5].row, found[5].name.as_deref()), (None, None), "deleted by the source");
 
     // Rows from the grid, as a project names them: by key, in the order given.
     let refs = library.photo_refs(&[row(2), 9_999, row(1)]).unwrap();

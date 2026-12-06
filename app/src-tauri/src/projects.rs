@@ -4,10 +4,12 @@
 
 use std::sync::Arc;
 
+use anyhow::{Context, bail};
 use c1index::edits::now_ms;
 use c1index::projects::{DocView, ProjectPhoto, ProjectUpdate};
 use c1projects::history::Batch;
-use c1projects::{Op, Project, ProjectId, SectionId, Slot, SlotId, SlotKind, VersionId};
+use c1projects::{Op, Project, ProjectId, SectionId, Slot, SlotId, SlotKind, Status, VersionId};
+use serde_json::Value;
 use tauri::State;
 
 use crate::{App, Session, text_of};
@@ -41,7 +43,13 @@ pub(crate) async fn project_update(
     id: ProjectId,
     update: ProjectUpdate,
 ) -> Result<Project, String> {
-    blocking(app, move |s| s.library.projects().update(id, update, now_ms())).await
+    blocking(app, move |s| {
+        if update.version.as_ref().is_some_and(|v| v.status == Some(Status::Unknown)) {
+            bail!("not a status this build knows");
+        }
+        s.library.projects().update(id, update, now_ms())
+    })
+    .await
 }
 
 /// Deletes a project with every version and all their history.
@@ -61,18 +69,52 @@ pub(crate) async fn project_doc(app: State<'_, App>, version: VersionId) -> Resu
     blocking(app, move |s| s.library.projects().doc(version)).await
 }
 
-/// Applies `ops` to a version as one revision, called `label`. Batches with the same
-/// `coalesce` key that follow one another closely (a drag, typing) join into one. A
-/// batch that fails changes nothing.
+/// Applies `ops` to a version as one revision, called `label`. Batches of the same kind
+/// (`coalesce`: `note`, `drag`) on the same slots that follow one another closely join
+/// into one. A batch that fails changes nothing. The ops are read strictly (see
+/// [`strict_ops`]): only a stored history reads an unknown op as one a newer build wrote.
 #[tauri::command]
 pub(crate) async fn project_edit(
     app: State<'_, App>,
     version: VersionId,
-    ops: Vec<Op>,
+    ops: Vec<Value>,
     label: String,
     coalesce: Option<String>,
 ) -> Result<DocView, String> {
+    let ops = strict_ops(ops).map_err(text_of)?;
     blocking(app, move |s| s.library.projects().edit(version, Batch { ops, label, coalesce, at: now_ms() })).await
+}
+
+/// The ops the window sent, read strictly: an op or slot kind this build does not know,
+/// or a field an op does not have (a misspelt `afer` would otherwise read as no `after`),
+/// is an error that names it.
+fn strict_ops(sent: Vec<Value>) -> anyhow::Result<Vec<Op>> {
+    sent.into_iter()
+        .enumerate()
+        .map(|(i, value)| {
+            let op: Op = serde_json::from_value(value.clone()).with_context(|| format!("op {i} does not read"))?;
+            if !op.is_known() {
+                bail!("op {i} is not one this build knows: {value}");
+            }
+            if let Some(field) = unknown_field(&value, &serde_json::to_value(&op)?) {
+                bail!("op {i} has no field {field}: {value}");
+            }
+            Ok(op)
+        })
+        .collect()
+}
+
+/// The first field `sent` has that `read` (the same value read, then written back) has
+/// not, as a path.
+fn unknown_field(sent: &Value, read: &Value) -> Option<String> {
+    match (sent, read) {
+        (Value::Object(sent), Value::Object(read)) => sent.iter().find_map(|(name, value)| match read.get(name) {
+            None => Some(name.clone()),
+            Some(back) => unknown_field(value, back).map(|inner| format!("{name}.{inner}")),
+        }),
+        (Value::Array(sent), Value::Array(read)) => sent.iter().zip(read).find_map(|(s, r)| unknown_field(s, r)),
+        _ => None,
+    }
 }
 
 #[tauri::command]
@@ -122,4 +164,30 @@ pub(crate) async fn project_add_rows(
         s.library.projects().edit(version, Batch { ops, label, coalesce: None, at: now_ms() })
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const SLOT: &str = "5b0e1f1e-8d6c-4a43-9a0c-7d1b2a3c4d5e";
+    const SECTION: &str = "0c9e2b1a-1111-4a43-9a0c-7d1b2a3c4d5e";
+
+    #[test]
+    fn ops_from_the_window_are_read_strictly() {
+        let good = json!({"op": "move_slots", "ids": [SLOT], "section": SECTION, "after": null});
+        let insert = json!({"op": "insert_slots", "section": SECTION,
+            "slots": [{"id": SLOT, "kind": {"type": "text", "text": "Title"}, "note": ""}]});
+        assert_eq!(strict_ops(vec![good.clone(), insert]).unwrap().len(), 2);
+        let error = |ops: Vec<Value>| strict_ops(ops).unwrap_err().to_string();
+        assert!(error(vec![good.clone(), json!({"op": "move_slot", "ids": []})]).contains("op 1 is not one"));
+        let video = json!({"op": "set_kind", "id": SLOT, "kind": {"type": "video"}});
+        assert!(error(vec![video]).contains("not one this build knows"));
+        let typo = json!({"op": "move_slots", "ids": [SLOT], "section": SECTION, "afer": SLOT});
+        assert!(error(vec![typo]).contains("no field afer"));
+        let deep = json!({"op": "insert_slots", "section": SECTION,
+            "slots": [{"id": SLOT, "kind": {"type": "text", "txt": "Title"}}]});
+        assert!(error(vec![deep]).contains("no field slots.kind.txt"));
+    }
 }

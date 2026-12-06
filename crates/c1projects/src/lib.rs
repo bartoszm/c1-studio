@@ -261,6 +261,9 @@ pub enum Status {
     Draft,
     Review,
     Final,
+    /// A status a newer build wrote: the project still lists, opens and deletes.
+    #[serde(other)]
+    Unknown,
 }
 
 /// What the user calls a project and says of it. Not part of any history.

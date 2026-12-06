@@ -183,28 +183,28 @@ Książki, wystawy i reportaże układane ze zdjęć katalogu. To nie są projek
   - `SlotKind = Photo { stack, chosen } | Placeholder { Wanted | BlankPage | Pause, label } | Text { text }`. `stack` to zdjęcie i jego alternatywy (niepusty, bez powtórzeń), `chosen` to to, które widać.
 - Niezmiennik: każde zdjęcie ze slotu jest w puli. Usunięcie z puli zdjęcia użytego w sekwencji to błąd.
 - Id (`ProjectId`, `VersionId`, `SectionId`, `SlotId`) to uuid. Sloty i sekcje zachowują id przy forku, więc wersje da się porównywać slot po slocie (P2).
-- Wszystkie struktury czytają się z `#[serde(default)]`. Dokument i projekt mają pole `schema` (`SCHEMA = 1`): dokument z nowszym schematem albo slotem nieznanego rodzaju otwiera się tylko do odczytu.
+- Wszystkie struktury czytają się z `#[serde(default)]`. Dokument i projekt mają pole `schema` (`SCHEMA = 1`): dokument z nowszym schematem albo slotem nieznanego rodzaju otwiera się tylko do odczytu. Nieznany status wersji czyta się jako `Status::Unknown`, więc projekt dalej się listuje, otwiera i usuwa.
 
 **Operacje (`Op`, tylko dopisywane).**
 - Pula: `AddPhotos` (już obecne zostają, gdzie były), `RemovePhotos`, `NotePhoto`.
 - Sekcje: `AddSection`, `RenameSection`, `NoteSection`, `MoveSection`, `RemoveSection` (razem ze slotami).
 - Sloty: `InsertSlots`, `MoveSlots` (kilka slotów, z dowolnych sekcji, do sekcji za id), `RemoveSlots`, `NoteSlot`, `SetKind`.
 - Stosy: `Stack` (sloty dołączone jako alternatywy do jednego), `Unstack` (każda alternatywa we własnym slocie, z id podanymi w operacji), `AddAlternate`, `RemoveAlternate`, `Choose`.
-- Pozycja to zawsze „za id” (`after: None` to początek), nigdy indeks. Nowe id są w operacji, więc odtworzenie daje to samo.
+- Pozycja to zawsze „za id” (`after: None` to początek), nigdy indeks. `MoveSlots` z `after` wśród przenoszonych slotów idzie za najbliższym wcześniejszym slotem, który zostaje. Nowe id są w operacji (puste, nil, to błąd), więc odtworzenie daje to samo.
 - `apply(doc, ops)` jest atomowe: cała paczka albo nic (praca na kopii dokumentu, podmiana na końcu).
-- Format to JSON z tagiem `op`. Nieznany wariant czyta się jako `Op::Unknown`: zastosowanie go to błąd, a dokument otwiera się do odczytu w stanie sprzed tej rewizji.
+- Format to JSON z tagiem `op`. Nieznany wariant w zapisanej historii czyta się jako `Op::Unknown`: zastosowanie go to błąd, a dokument otwiera się do odczytu w stanie sprzed tej rewizji. Operacje z okna (`project_edit`) są czytane ściśle: nieznana operacja, rodzaj slotu albo pole to błąd z nazwą.
 
 **Historia (`c1projects::history`, czysta).**
 - Drzewo rewizji na dokument: `Revision { parent, at, label, ops, name, coalesce, depth }`, numerowane od 0 w kolejności powstania. `Head { rev, last, redo }`.
 - Odczyt (`materialise`): najbliższy snapshot na ścieżce do korzenia i operacje po nim. Snapshot jest przy rewizji 0 i co 64 rewizje w dół każdej ścieżki (`depth` liczy rewizje od ostatniego snapshotu), więc odczyt odtwarza najwyżej 63 paczki.
 - Undo, redo i przywrócenie tylko przesuwają `head`; nic nie jest kasowane. Edycja po undo zaczyna gałąź obok cofniętych rewizji. Paczka, która niczego nie zmienia, nie tworzy rewizji.
-- Łączenie (`coalesce`): paczka z tym samym kluczem co rewizja w `head`, do 2 s po niej, dołącza do niej, jeśli `head` jest najnowszą rewizją (nic na niej nie zbudowano), nie jest rewizją 0 i nie ma nazwy. Dołączenie do rewizji ze snapshotem zapisuje snapshot od nowa.
+- Łączenie (`coalesce`): klucz to rodzaj zmiany z paczki plus id, na których działają jej operacje (`note:<slot>`), więc notatki w dwóch slotach to dwa kroki. Paczka z tym samym kluczem co rewizja w `head`, do 2 s po ostatniej dołączonej (okno się przesuwa, ale najwyżej do 10 s od pierwszej paczki rewizji), dołącza do niej, jeśli `head` jest najnowszą rewizją (nic na niej nie zbudowano), nie jest rewizją 0 i nie ma nazwy. Nazwę nadaje `ProjectBook::name_revision` (komenda Tauri przyjdzie z migawkami w P2). Dołączenie do rewizji ze snapshotem zapisuje snapshot od nowa.
 - Fork: nowy dokument, którego rewizja 0 to dokument źródła w danej rewizji, z tymi samymi id; `VersionMeta.from` mówi skąd.
 - Diff, cherry-pick, nazwane migawki, status nadający nazwę i awans alternatyw to faza P2; `flow`, szablony i arkusze to P4–P6.
 
 **Magazyn (`crates/c1index/src/projects.rs`, `ProjectBook`).**
 - Plik `library/projects.redb`, otwierany w `Library::open_with` jak inne „books”: to praca użytkownika, przeżywa przebudowę magazynu.
-- Tabele: `projects` (id projektu → `Project`), `heads` (id wersji → projekt i `Head`), `revs` ((wersja, rev) → `Revision`), `snaps` ((wersja, rev) → `Doc`), `meta`. Rekordy to JSON, jak wyprawy, bo `postcard` nie zniesie brakujących pól ani nieznanych wariantów.
+- Tabele: `projects` (id projektu → `Project`), `heads` (id wersji → projekt i `Head`), `revs` ((wersja, rev) → `Revision`), `snaps` ((wersja, rev) → `Doc`), `meta` (`schema` pliku: plik z nowszym schematem da się czytać, ale nie zmieniać). Projekt, którego nie da się odczytać, wypada z listy z wpisem w logu i da się go usunąć (wersje znajdowane po `heads`). Rekordy to JSON, jak wyprawy, bo `postcard` nie zniesie brakujących pól ani nieznanych wariantów.
 - Każda zmiana (edycja, undo, redo, przywrócenie, fork) to jedna transakcja zapisu: odczyt `head`, materializacja, `apply`, zapis rewizji, snapshotu i `head`. Wersja nigdy nie pokazuje połowy edycji.
 - `Library::project_photos(keys)` mówi, co się stało ze zdjęciami projektu: `Ok`, `Missing` (nie ma go w bibliotece), `Trashed` (kosz źródła), `Binned` (kosz aplikacji), `Hidden`, `Offline` (plik nieosiągalny), pierwszy pasujący stan, z wierszem do miniatury.
 - Komendy Tauri (`app/src-tauri/src/projects.rs`): `project_list`, `project_create`, `project_update`, `project_delete`, `project_get`, `project_doc`, `project_edit`, `project_undo`, `project_redo`, `project_photos`, `project_add_rows`; typy i wywołania w `app/src/lib/api.ts`.
