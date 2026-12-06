@@ -311,7 +311,8 @@
   /** The sidebar hidden (Ctrl+B), for more room, kept; and what the Projects tab hides of the
    *  window for its focus mode or its own room (the sidebar, the photo strip). */
   let sideOff = $state(readFlag("side-off"));
-  let projectsHide = $state.raw({ side: false, strip: false });
+  let projectsHide = $state.raw({ side: false, strip: false, rail: false });
+  let projectsPane = $state<ProjectsPane>();
   const toggleSide = () => keepFlag("side-off", (sideOff = !sideOff));
   // However the menu closes (an item, Show on map, an error), its finder goes with it.
   $effect(() => {
@@ -432,6 +433,32 @@
     handle.addEventListener("pointermove", move);
     handle.addEventListener("pointerup", end);
     handle.addEventListener("pointercancel", end);
+  }
+  /** The Projects tab's strip, hidden, opened by dragging up the bar left in its place. */
+  let railing = $state(false);
+  function railStart(e: PointerEvent) {
+    const bar = e.currentTarget as HTMLElement;
+    bar.setPointerCapture(e.pointerId);
+    const startY = e.clientY;
+    let opened = false;
+    railing = true;
+    const move = (ev: PointerEvent) => {
+      if (!opened && startY - ev.clientY > 4) {
+        opened = true;
+        projectsPane?.showStrip(true);
+      }
+      if (opened && paneEl) setStrip(paneEl.getBoundingClientRect().bottom - ev.clientY, false);
+    };
+    const end = () => {
+      bar.removeEventListener("pointermove", move);
+      bar.removeEventListener("pointerup", end);
+      bar.removeEventListener("pointercancel", end);
+      railing = false;
+      if (opened) setStrip(stripH);
+    };
+    bar.addEventListener("pointermove", move);
+    bar.addEventListener("pointerup", end);
+    bar.addEventListener("pointercancel", end);
   }
   function splitKey(e: KeyboardEvent) {
     const step = e.shiftKey ? 80 : 20;
@@ -3601,7 +3628,7 @@
     />
   {/if}
   {#if tab === "projects" && loaded}
-    <ProjectsPane dragRows={dragging && "rows" in dragging ? dragging.rows : null} {version} changed={projectsChanged} onerror={(text) => (editError = text)} onhide={(h) => (projectsHide = h)} />
+    <ProjectsPane bind:this={projectsPane} dragRows={dragging && "rows" in dragging ? dragging.rows : null} {version} changed={projectsChanged} onerror={(text) => (editError = text)} onhide={(h) => (projectsHide = h)} />
   {/if}
   {#if stripped}
     <!-- A window splitter: a separator that can be focused and moved with the arrow keys. -->
@@ -3618,7 +3645,16 @@
       onpointerdown={splitStart}
       onkeydown={splitKey}
       ondblclick={() => setStrip(STRIP_DEFAULT)}
-    ></div>
+    >
+      {#if tab === "projects"}
+        <button class="strip-fold" aria-label="Hide the photo strip" title="Hide the photo strip (Ctrl+J)" onpointerdown={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()} onclick={() => projectsPane?.showStrip(false)}>⌄</button>
+      {/if}
+    </div>
+  {/if}
+  {#if tab === "projects" && (projectsHide.rail || railing)}
+    <!-- The strip hidden: a bar in its place. A click brings it back as tall as it was;
+         dragging it up opens it to where the pointer is. -->
+    <button class="strip-rail" aria-label="Show the photo strip" title="Show the photo strip (Ctrl+J); drag up to open it to a height" onpointerdown={railStart} onclick={() => projectsPane?.showStrip(true)}>⌃</button>
   {/if}
   <Grid
     bind:this={grid}

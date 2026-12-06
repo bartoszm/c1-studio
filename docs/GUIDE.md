@@ -1195,14 +1195,19 @@ first). The version button (*Version 1 · Draft ▾*) switches versions, sets th
 (*Draft*, *For review*, *Final*), renames the version, and makes **New version (copy of
 this one)**: a copy of the version as it is now, which then changes on its own. *Sequence
 · Spreads · Walls* are views of the same version; this release has the sequence only.
-*Pairs* (`p`) shows the sequence as facing pages, the first page on the right. The slider
+*Pairs* (`p`) shows the sequence as facing pages, the first page on the right. Each
+chapter starts on a spread of its own: where one would start on a right-hand page, the
+page before it is left blank (a faint dashed page). *Chapters on new spreads*, beside
+*Pairs*, turns this off for the project, and the chapters run on. The slider
 sets the tile size, and so do Ctrl+wheel over the sequence, Ctrl+plus and Ctrl+minus; at
 its left end, with *Fit* or with Ctrl+0, the whole sequence is on screen.
 
 **Room to work.** Ctrl+B (or *Sidebar* in the top bar) hides the sidebar, in every tab.
-Here *Photo strip* at the bottom hides the grid under the sequence, » folds the pool to a
-narrow rail (click it to bring the pool back), and the bar between the sequence and the
-grid sets the grid's height. *Focus* (`f`) hides the sidebar, the grid and the pool at
+Here Ctrl+J (or *Photo strip* at the bottom, or the ⌄ on the bar above the grid) hides
+the grid under the sequence; a thin bar stays in its place: click it to bring the grid
+back as tall as it was, or drag it up to open it to a height. Ctrl+Alt+B (or ») folds the
+pool to a narrow rail; click the rail to bring the pool back. The bar between the
+sequence and the grid sets the grid's height. *Focus* (`f`) hides the sidebar, the grid and the pool at
 once; `f` again or Esc brings them back.
 
 **Adding photos.** Under the tab is the grid, with the filters as usual. Drag photos from
@@ -1317,6 +1322,8 @@ in place of the thumbnail.
 | Ctrl+A, Ctrl+Z, Ctrl+Y (projects) | Pick every slot; undo, redo in the version shown |
 | `f` (projects) | Focus: only the sequence, without the sidebar, the photo strip and the pool; `f` again or Esc brings them back |
 | Ctrl+wheel, Ctrl+plus, Ctrl+minus, Ctrl+0 (projects) | Bigger, smaller tiles; Ctrl+0 makes them fit the board |
+| Ctrl+J (projects) | Show or hide the photo strip under the sequence |
+| Ctrl+Alt+B (projects) | Fold the pool to a rail, or unfold it |
 
 Keys do not act while you type in a field. `?` shows this list in the app.
 

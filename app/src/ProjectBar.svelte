@@ -2,14 +2,14 @@
   // The Projects tab's toolbar: which project and version is open (each with its menu),
   // the view over it, the tile size, pairs, and undo and redo.
   import Menu from "./Menu.svelte";
-  import type { Project, VersionId, VersionStatus } from "./lib/api";
+  import type { ChapterStart, Project, VersionId, VersionStatus } from "./lib/api";
   import { STATUSES, statusLabel, type View } from "./lib/projects";
   import { TILE_MAX } from "./lib/storyboard";
 
   let {
     projects, project, version, view, pairs, size, fit, canUndo, canRedo, readOnly,
     onopen, oncreate, onrename, ondelete, onversion, onfork, onrenameversion, onstatus, onreceives,
-    onpairs, onsize, onundo, onredo,
+    onpairs, onchapterstart, onsize, onundo, onredo,
   }: {
     projects: Project[];
     project: Project | null;
@@ -32,6 +32,8 @@
     onstatus: (status: VersionStatus) => void;
     onreceives: (on: boolean) => void;
     onpairs: () => void;
+    /** Where chapters start in pairs: a project setting. */
+    onchapterstart: (start: ChapterStart) => void;
     onsize: (px: number) => void;
     onundo: () => void;
     onredo: () => void;
@@ -67,6 +69,16 @@
       <button disabled title="Exhibition walls to scale: in a later version">Walls</button>
     </nav>
     <button class="toggle" class:on={pairs} aria-pressed={pairs} title="Show the sequence as facing pages, the first on the right (P)" onclick={onpairs}>Pairs</button>
+    {#if pairs && project}
+      {@const own = (project.meta.chapter_start ?? "new_spread") !== "continuous"}
+      <button
+        class="toggle"
+        class:on={own}
+        aria-pressed={own}
+        title="Each chapter starts on a spread of its own, a blank page before it when needed; off, chapters run on (a setting of the project)"
+        onclick={() => onchapterstart(own ? "continuous" : "new_spread")}
+      >Chapters on new spreads</button>
+    {/if}
     <label class="size" title="Tile size; at the far left the whole sequence fits on screen">
       <span aria-hidden="true">▫</span>
       <input type="range" min={min} max={MAX} step="1" value={Math.max(min, Math.min(MAX, size))} aria-label="Tile size" oninput={(e) => onsize(+e.currentTarget.value)} />

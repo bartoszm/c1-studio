@@ -6,7 +6,10 @@
 // both, makes a pool photo an alternate with Shift+Enter, takes a photo that is in use out of the
 // pools (kept, and said so), drops 5 → 3 in the gap and on an edge, passes a tile's middle quickly
 // (inserts) and holds still on it or holds Alt (stacks), hides the sidebar (Ctrl+B), the photo
-// strip, the pool and all three (f, Esc), sizes the tiles by keys and Ctrl+wheel, and times
+// strip, the pool and all three (f, Esc), sizes the tiles by keys and Ctrl+wheel, hides and
+// brings back the strip (Ctrl+J, its ⌄, its bar by a click and a drag) and the pool
+// (Ctrl+Alt+B), lays out two chapters as pairs on new spreads and run on, drops on the blank
+// page and across the spine, and times
 // the storyboard of a 500-slot version. Real mouse
 // and key input on the page; the 500 slots are made through the app's own calls. Only the
 // test instance's library is written; the projects made are deleted at the end.
@@ -345,6 +348,102 @@ export default {
     const fitted = await tileSize();
     const slider = await d.evaluate(`document.querySelector(".projects .bar input[type=range]")?.value`);
     check("Ctrl+plus, Ctrl+minus, Ctrl+wheel and Ctrl+0 size the tiles; the slider follows", bigger > size0 && smaller < bigger && wheeled > smaller && fitted > 0 && String(fitted) === slider, { size0, bigger, smaller, wheeled, fitted, slider });
+
+    // The photo strip: Ctrl+J from the board and from the grid, the ⌄ on the splitter, the
+    // bar left in its place (a click, a drag up); its height comes back. Ctrl+Alt+B: the pool.
+    const stripH = () => d.evaluate(`(() => { const e = document.querySelector(".pane > main"); return e && e.getClientRects().length ? Math.round(e.getBoundingClientRect().height) : 0; })()`);
+    const height0 = await stripH();
+    a = await d.evaluate(TILE(0));
+    await d.clickAt(a.x, a.y);
+    await d.key("j", { modifiers: 2 });
+    await d.sleep(300);
+    const jOff = { strip: await stripH(), bar: await shownEl(".strip-rail") };
+    await d.key("j", { modifiers: 2 });
+    await d.sleep(300);
+    const jOn = await stripH();
+    p = await d.evaluate(CELL(0));
+    await d.clickAt(p.x, p.y);
+    await d.sleep(200);
+    await d.key("j", { modifiers: 2 });
+    await d.sleep(300);
+    const fromGrid = await stripH();
+    await d.key("j", { modifiers: 2 });
+    await d.sleep(300);
+    check("Ctrl+J hides the photo strip and shows it as tall as it was, from the board and from the grid", height0 > 0 && jOff.strip === 0 && jOff.bar && jOn === height0 && fromGrid === 0 && (await stripH()) === height0, { height0, jOff, jOn, fromGrid });
+    await d.click(".splitter .strip-fold");
+    await d.sleep(300);
+    const chevronOff = { strip: await stripH(), bar: await shownEl(".strip-rail") };
+    await d.click(".strip-rail");
+    await d.sleep(300);
+    const barOn = await stripH();
+    await d.click(".splitter .strip-fold");
+    await d.sleep(300);
+    const bar = await d.evaluate(BOX(".strip-rail"));
+    const pane = await d.evaluate(BOX(".pane"));
+    await d.drag(bar.x, bar.y, bar.x, bar.y - 260);
+    await d.sleep(400);
+    const dragged = await stripH();
+    const expectedH = Math.round(pane.bottom - (bar.y - 260));
+    check("the ⌄ on the splitter hides the strip; its bar brings it back on a click, and opens it to a height dragged up", chevronOff.strip === 0 && chevronOff.bar && barOn === height0 && Math.abs(dragged - expectedH) <= 16 && !(await shownEl(".strip-rail")), { chevronOff, barOn, dragged, expectedH });
+    await d.evaluate(`document.querySelector(".splitter").focus()`);
+    await d.key("Home");
+    a = await d.evaluate(TILE(0));
+    await d.clickAt(a.x, a.y);
+    await d.key("b", { modifiers: 3 });
+    await d.sleep(300);
+    const poolOff = { pool: await shownEl(".projects .pool"), rail: await shownEl(".projects .rail") };
+    await d.key("b", { modifiers: 3 });
+    await d.sleep(300);
+    check("Ctrl+Alt+B folds the pool to its rail and back", !poolOff.pool && poolOff.rail && (await shownEl(".projects .pool")), { poolOff });
+
+    // Pairs with two chapters, 2 and 3 slots: on new spreads the first chapter's last page
+    // is blank (4 spreads); run on, 3. Drops land with the blank in place, across the spine too.
+    const twoCh = await d.evaluate(`(async () => {
+      const inv = window.__TAURI_INTERNALS__.invoke;
+      const rows = (await inv("query", { filter: {}, options: { limit: 5 } })).rows;
+      const p = await inv("project_create", { name: "Check spreads" });
+      const doc = (await inv("project_doc", { version: p.current })).doc;
+      const first = doc.sequence.sections[0].id;
+      await inv("project_add_rows", { version: p.current, rows: rows.slice(0, 2), to: { section: first, after: null }, scope: "this" });
+      const second = crypto.randomUUID();
+      await inv("project_edit", { version: p.current, ops: [{ op: "add_section", id: second, title: "Two", after: first }], label: "chapter", coalesce: null });
+      await inv("project_add_rows", { version: p.current, rows: rows.slice(2), to: { section: second, after: null }, scope: "this" });
+      localStorage.setItem("project", p.id);
+      localStorage.setItem("project-tiles", "64");
+      localStorage.setItem("project-pairs", "1");
+      return { id: p.id, version: p.current };
+    })()`);
+    made.push(twoCh.id);
+    await d.click("nav.tabs button", "Photos");
+    await d.sleep(400);
+    await d.click("nav.tabs button", "Projects");
+    await d.waitFor(null, null, { fn: `${TILES}.length === 5`, timeout: 10000 }).catch(() => {});
+    const layout = () => d.evaluate(`({ spreads: document.querySelectorAll(".projects .spread").length, blanks: document.querySelectorAll(".projects .filler").length })`);
+    const sizes = () => d.evaluate(`window.__TAURI_INTERNALS__.invoke("project_doc", { version: ${JSON.stringify(twoCh.version)} }).then((v) => v.doc.sequence.sections.map((s) => s.slots.length))`);
+    const onNew = await layout();
+    await d.click(".projects .bar button", "Chapters on new spreads");
+    await d.sleep(600);
+    const runOn = await layout();
+    const startKept = await d.evaluate(`window.__TAURI_INTERNALS__.invoke("project_list").then((l) => l.find((p) => p.id === ${JSON.stringify(twoCh.id)})?.meta.chapter_start)`);
+    await d.click(".projects .bar button", "Chapters on new spreads");
+    await d.sleep(600);
+    check("pairs: each chapter on a new spread by default (a blank page), run on when turned off, kept with the project", onNew.spreads === 4 && onNew.blanks === 1 && runOn.spreads === 3 && runOn.blanks === 0 && startKept === "continuous" && (await layout()).spreads === 4, { onNew, runOn, startKept });
+    before = await tiles();
+    a = await d.evaluate(TILE(4));
+    const blank = await d.evaluate(BOX(".projects .filler"));
+    await d.dragDrop(a.x, a.y, blank.x, blank.y);
+    await d.sleep(800);
+    after = await tiles();
+    check("pairs: a drop on the blank page goes to the end of the chapter before it", after.join() === moveTo(before, 4, 2).join() && (await sizes()).join() === "3,2" && (await layout()).blanks === 0, { sizes: await sizes(), layout: await layout() });
+    before = after;
+    a = await d.evaluate(TILE(4));
+    b = await d.evaluate(TILE(1));
+    c = await d.evaluate(TILE(2));
+    await d.dragDrop(a.x, a.y, (b.right + c.left) / 2, c.y);
+    await d.sleep(800);
+    after = await tiles();
+    check("pairs: 5 → 3 dropped across the spine", Math.abs(b.y - c.y) < 2 && after.join() === moveTo(before, 4, 2).join() && (await sizes()).join() === "4,1", { before, after, sizes: await sizes() });
+    await d.evaluate(`localStorage.removeItem("project-pairs")`);
     // The 500 slots are timed at the tile size kept before the check.
     await d.evaluate(keptTiles === null ? `localStorage.removeItem("project-tiles")` : `localStorage.setItem("project-tiles", ${JSON.stringify(keptTiles)})`);
 

@@ -67,6 +67,8 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: "Ctrl+Z · Ctrl+Y · Ctrl+Shift+Z", what: "Undo; redo, in the version shown", where: "Projects" },
   { keys: "f", what: "Focus: only the sequence, without the sidebar, the photo strip and the pool; again to bring them back", where: "Projects" },
   { keys: "Ctrl+wheel · Ctrl+plus · Ctrl+minus · Ctrl+0", what: "Bigger, smaller tiles; tiles that fit the board", where: "Projects" },
+  { keys: "Ctrl+J", what: "Show or hide the photo strip under the sequence", where: "Projects" },
+  { keys: "Ctrl+Alt+B", what: "Fold the pool to a rail, or unfold it", where: "Projects" },
   { keys: "Esc", what: "Out of focus; back to the focused slot alone; close a menu", where: "Projects" },
 ];
 

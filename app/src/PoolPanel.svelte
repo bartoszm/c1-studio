@@ -131,7 +131,7 @@
   <div class="head">
     <b>Pool</b>
     <span class="muted">{doc.pool.length}</span>
-    <button class="fold" aria-label="Fold the pool" title="Fold the pool to a narrow rail, for room" onclick={onfold}>»</button>
+    <button class="fold" aria-label="Fold the pool" title="Fold the pool to a narrow rail, for room (Ctrl+Alt+B)" onclick={onfold}>»</button>
     <label class="unused" title="Only the photos this version's sequence does not use">
       <input type="checkbox" bind:checked={unusedOnly} /> unused only ({unusedCount})
     </label>

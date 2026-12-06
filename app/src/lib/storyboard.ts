@@ -145,11 +145,24 @@ export function nextUnused(doc: ProjectDoc): string | undefined {
   return doc.pool.find((e) => !used.has(e.photo.key))?.photo.key;
 }
 
-/** The sequence as facing pages: the first page on the right, so the first spread has
- *  none on its left; the last may have none on its right. */
-export function spreads<T>(items: readonly T[]): [T | null, T | null][] {
-  const pages: (T | null)[] = [null, ...items];
-  const out: [T | null, T | null][] = [];
+/** A page left blank so that the next chapter starts on a spread of its own. */
+export const BLANK: unique symbol = Symbol("blank page");
+export type Page<T> = T | typeof BLANK | null;
+
+/**
+ * The sequence as facing pages: the first page on the right, so the first spread has none
+ * on its left; the last may have none on its right. With `chapterOf` (where chapters start
+ * on a new spread), a chapter that would start on a right-hand page starts on the next
+ * spread instead, the page before it left `BLANK`. A chapter with no slots has no pages.
+ */
+export function spreads<T>(items: readonly T[], chapterOf?: (item: T) => unknown): [Page<T>, Page<T>][] {
+  const pages: Page<T>[] = [null];
+  items.forEach((item, i) => {
+    // Odd: the next page is a right-hand one.
+    if (chapterOf && i > 0 && pages.length % 2 === 1 && chapterOf(item) !== chapterOf(items[i - 1])) pages.push(BLANK);
+    pages.push(item);
+  });
+  const out: [Page<T>, Page<T>][] = [];
   for (let k = 0; k < pages.length; k += 2) out.push([pages[k], pages[k + 1] ?? null]);
   return out;
 }

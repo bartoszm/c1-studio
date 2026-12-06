@@ -281,7 +281,22 @@ pub enum PoolScope {
     All,
 }
 
-/// What the user calls a project and says of it. Not part of any history.
+/// Where a chapter starts when the sequence is laid out as facing pages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChapterStart {
+    /// Right after the chapter before, on the same spread if there is room.
+    Continuous,
+    /// On a spread of its own: a chapter of an odd number of pages leaves the last page of
+    /// its last spread blank. A way a newer build wrote (such as a right-hand page) reads
+    /// as this.
+    #[default]
+    #[serde(other)]
+    NewSpread,
+}
+
+/// What the user calls a project and says of it, and how it is laid out. Not part of any
+/// history.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProjectMeta {
@@ -289,6 +304,8 @@ pub struct ProjectMeta {
     pub note: String,
     /// Where new candidates go by default.
     pub pool_scope: PoolScope,
+    /// Where chapters start in pairs (facing pages).
+    pub chapter_start: ChapterStart,
 }
 
 /// What the user calls a version and says of it, and where it came from. Not part of any
@@ -368,5 +385,15 @@ mod tests {
         assert_eq!(this.pool_scope, PoolScope::This);
         let newer: ProjectMeta = serde_json::from_str(r#"{"pool_scope":"picked"}"#).unwrap();
         assert_eq!(newer.pool_scope, PoolScope::All, "a scope a newer build wrote");
+    }
+
+    #[test]
+    fn chapters_start_on_a_new_spread_unless_set_otherwise() {
+        let meta: ProjectMeta = serde_json::from_str(r#"{"name":"p"}"#).unwrap();
+        assert_eq!(meta.chapter_start, ChapterStart::NewSpread, "a project from before the setting");
+        let on: ProjectMeta = serde_json::from_str(r#"{"chapter_start":"continuous"}"#).unwrap();
+        assert_eq!(on.chapter_start, ChapterStart::Continuous);
+        let newer: ProjectMeta = serde_json::from_str(r#"{"chapter_start":"right_page"}"#).unwrap();
+        assert_eq!(newer.chapter_start, ChapterStart::NewSpread, "a way a newer build wrote");
     }
 }

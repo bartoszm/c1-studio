@@ -12,12 +12,12 @@
   import type { PickHow } from "./lib/selection";
   import { stateText } from "./lib/projects";
   import {
-    PLACEHOLDERS, edgeSpeed, endOf, newId, pagesOf, placeBeside, pos, slotName, spreads, stackable,
-    type Dragged, type Placed, type Target,
+    BLANK, PLACEHOLDERS, edgeSpeed, endOf, newId, pagesOf, placeBeside, pos, slotName, spreads, stackable,
+    type Dragged, type Page, type Placed, type Target,
   } from "./lib/storyboard";
 
   let {
-    doc, flat, photo, nameOf, picked, focus, size, pairs, readOnly, cut, dragged,
+    doc, flat, photo, nameOf, picked, focus, size, pairs, newSpreads, readOnly, cut, dragged,
     ondrag, onpick, onmenu, ondrop, onchoose, onunalternate, onunstack, onsection, onsectionmenu, onopen,
   }: {
     doc: ProjectDoc;
@@ -31,6 +31,8 @@
     /** The tiles' width, px. */
     size: number;
     pairs: boolean;
+    /** In pairs, each chapter starts on a spread of its own. */
+    newSpreads: boolean;
     readOnly: boolean;
     /** Slots cut, waiting to be pasted: shown faded. */
     cut: SlotId[];
@@ -173,6 +175,13 @@
     const near = nearestGap(boxes, x, y);
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = what.type === "slots" ? "move" : "copy";
+    // A blank page (pairs, chapters on new spreads) stands for the end of the chapter before
+    // it: after the page it faces.
+    const facing = (e.target as Element).closest?.(".filler")?.closest(".spread")?.querySelector<HTMLElement>("[data-slot]");
+    if (facing) {
+      stopDwell();
+      return mark.set(tiles.includes(facing) ? facing : null, "drop-after");
+    }
     if (!near) {
       // An empty chapter, or one whose every tile is being dragged.
       stopDwell();
@@ -300,6 +309,19 @@
     {/if}
   </div>
 {/snippet}
+{#snippet pageOf(page: Page<Placed>)}
+  <div class="page">
+    {#if page === BLANK}
+      <!-- Left blank: the next chapter starts on a spread of its own. -->
+      <span class="filler" title="Blank page: the next chapter starts on a new spread">blank</span>
+    {:else if page}
+      {#if chapterStarts.has(page.slot.id)}<span class="chap">{page.section.title || `Chapter ${page.s + 1}`}</span>{/if}
+      {@render tile(page)}
+    {:else}
+      <span class="blank">—</span>
+    {/if}
+  </div>
+{/snippet}
 <!-- The keys are the tab's (ProjectsPane), on the focused tile. -->
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -323,19 +345,11 @@
 >
   {#if pairs}
     <div class="spreads">
-      {#each spreads(flat) as [left, right], k}
+      {#each spreads(flat, newSpreads ? (p) => p.s : undefined) as [left, right], k}
         <div class="spread" role="group" aria-label={pagesOf(k, !!right && !!left)}>
           <div class="pages">
-            {#each [left, right] as page}
-              <div class="page">
-                {#if page}
-                  {#if chapterStarts.has(page.slot.id)}<span class="chap">{page.section.title || `Chapter ${page.s + 1}`}</span>{/if}
-                  {@render tile(page)}
-                {:else}
-                  <span class="blank">—</span>
-                {/if}
-              </div>
-            {/each}
+            {@render pageOf(left)}
+            {@render pageOf(right)}
           </div>
           <div class="folio">{pagesOf(k, !!left && !!right)}</div>
         </div>
@@ -457,5 +471,6 @@
   .page { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; min-height: 48px; }
   .chap { align-self: stretch; font-size: 10px; font-weight: 600; color: var(--queued); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .blank { color: #555; margin: auto; }
+  .filler { width: var(--ts); height: var(--ts); box-sizing: border-box; display: grid; place-items: center; border: 1px dashed #3d3d3d; border-radius: 4px; color: #4a4a4a; font-size: 10px; }
   .folio { margin-top: 4px; font-size: 11px; text-align: center; color: var(--muted); }
 </style>

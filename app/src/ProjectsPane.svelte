@@ -31,8 +31,9 @@
     /** Bumped after projects were changed elsewhere (Add to project…): read again. */
     changed: number;
     onerror: (text: string) => void;
-    /** What of the window around the tab to hide, for room: the sidebar, the photo strip. */
-    onhide: (hide: { side: boolean; strip: boolean }) => void;
+    /** What of the window around the tab to hide, for room: the sidebar, the photo strip;
+     *  `rail`: the strip hidden on its own, with a bar left to bring it back. */
+    onhide: (hide: { side: boolean; strip: boolean; rail: boolean }) => void;
   } = $props();
 
   let projects = $state.raw<Project[]>([]);
@@ -53,8 +54,24 @@
   let stripOff = $state(readFlag("project-strip-off"));
   let poolOff = $state(readFlag("project-pool-off"));
   let focused = $state(false);
-  $effect(() => onhide({ side: focused, strip: focused || stripOff }));
-  const toggleStrip = () => keepFlag("project-strip-off", (stripOff = !stripOff));
+  $effect(() => onhide({ side: focused, strip: focused || stripOff, rail: stripOff && !focused }));
+  /** Shows or hides the photo strip (kept); the window's splitter and the bar left in its
+   *  place call this too. Showing it ends focus. */
+  export function showStrip(on: boolean) {
+    if (on && focused) focused = false;
+    keepFlag("project-strip-off", (stripOff = !on));
+  }
+  const toggleStrip = () => showStrip(stripOff || focused);
+  // Ctrl+J (the strip) and Ctrl+Alt+B (the pool) act from anywhere in the tab, the grid
+  // under it and its fields included.
+  function roomKey(e: KeyboardEvent) {
+    if (asking || viewing || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.repeat) return;
+    const k = e.key.toLowerCase();
+    if ((k === "j" || e.code === "KeyJ") && !e.altKey) toggleStrip();
+    else if ((k === "b" || e.code === "KeyB") && e.altKey && doc) togglePool();
+    else return;
+    e.preventDefault();
+  }
   function togglePool() {
     keepFlag("project-pool-off", (poolOff = !poolOff));
     void keepKeys();
@@ -707,6 +724,8 @@
   }
 </script>
 
+<svelte:window onkeydown={roomKey} />
+
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (the keys of the focused tile or field inside) -->
 <section class="projects" aria-label="Projects" onkeydown={key}>
   <ProjectBar
@@ -730,6 +749,7 @@
     onstatus={(status) => view && update({ version: { id: view.version, status } })}
     onreceives={(on) => view && update({ version: { id: view.version, receives_pool_updates: on } })}
     onpairs={togglePairs}
+    onchapterstart={(start) => update({ chapter_start: start }).then(() => say(start === "continuous" ? "Chapters run on from one spread to the next" : "Each chapter starts on a spread of its own"))}
     onsize={resize}
     onundo={undo}
     onredo={redo}
@@ -756,6 +776,7 @@
           {focus}
           {size}
           {pairs}
+          newSpreads={(project?.meta.chapter_start ?? "new_spread") !== "continuous"}
           {readOnly}
           cut={clip}
           {dragged}
@@ -778,7 +799,7 @@
       {#if focused}
         <!-- Focus: the sequence alone. -->
       {:else if poolOff}
-        <button class="rail" aria-label="Show the pool ({doc.pool.length} photos)" title="Show the pool" onclick={togglePool}>
+        <button class="rail" aria-label="Show the pool ({doc.pool.length} photos)" title="Show the pool (Ctrl+Alt+B)" onclick={togglePool}>
           <span aria-hidden="true">«</span><b>Pool</b><span class="muted">{doc.pool.length}</span>
         </button>
       {:else}
@@ -813,7 +834,7 @@
     <span><kbd>Del</kbd> out of the sequence</span>
     <span class="said" role="status" aria-live="polite">{said}</span>
     <span class="room">
-      <button class="toggle" class:on={!stripOff && !focused} aria-pressed={!stripOff && !focused} disabled={focused} title="Show or hide the photo strip below" onclick={toggleStrip}>Photo strip</button>
+      <button class="toggle" class:on={!stripOff && !focused} aria-pressed={!stripOff && !focused} title="Show or hide the photo strip below (Ctrl+J)" onclick={toggleStrip}>Photo strip</button>
       <button class="toggle" class:on={focused} aria-pressed={focused} title="Only the sequence: no sidebar, photo strip or pool (F; Esc brings them back)" onclick={toggleFocus}>Focus</button>
     </span>
   </footer>

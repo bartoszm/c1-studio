@@ -1413,10 +1413,13 @@ export type VersionMeta = {
 export type PoolScope = "this" | "all";
 /** The versions a change to one version's pool reaches, besides that version. */
 export type Scope = "this" | "all" | { some: VersionId[] };
+/** Where a chapter starts in pairs: on a spread of its own (the default), or right after the
+ *  one before. A later build may add more (a right-hand page). */
+export type ChapterStart = "new_spread" | "continuous";
 export type Project = {
   schema: number;
   id: ProjectId;
-  meta: { name: string; note: string; pool_scope: PoolScope };
+  meta: { name: string; note: string; pool_scope: PoolScope; chapter_start?: ChapterStart };
   /** Unix ms. */
   created: number;
   modified: number;
@@ -1441,6 +1444,7 @@ export type ProjectUpdate = {
   current?: VersionId;
   version?: { id: VersionId; name?: string; status?: VersionStatus; note?: string; receives_pool_updates?: boolean };
   pool_scope?: PoolScope;
+  chapter_start?: ChapterStart;
 };
 export type PhotoState = "Ok" | "Missing" | "Trashed" | "Binned" | "Hidden" | "Offline";
 /** A project's photo as the library has it; `row` (for the thumbnail) and `name` are null when missing. */
