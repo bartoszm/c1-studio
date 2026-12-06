@@ -1406,11 +1406,17 @@ export type VersionMeta = {
   note: string;
   /** The version and revision it was forked from. */
   from: [VersionId, number] | null;
+  /** Whether changes made to another version's pool "for every version" reach this one. */
+  receives_pool_updates: boolean;
 };
+/** Where new candidates go by default: this version only, or every version taking pool updates. */
+export type PoolScope = "this" | "all";
+/** The versions a change to one version's pool reaches, besides that version. */
+export type Scope = "this" | "all" | { some: VersionId[] };
 export type Project = {
   schema: number;
   id: ProjectId;
-  meta: { name: string; note: string };
+  meta: { name: string; note: string; pool_scope: PoolScope };
   /** Unix ms. */
   created: number;
   modified: number;
@@ -1433,11 +1439,21 @@ export type ProjectUpdate = {
   name?: string;
   note?: string;
   current?: VersionId;
-  version?: { id: VersionId; name?: string; status?: VersionStatus; note?: string };
+  version?: { id: VersionId; name?: string; status?: VersionStatus; note?: string; receives_pool_updates?: boolean };
+  pool_scope?: PoolScope;
 };
 export type PhotoState = "Ok" | "Missing" | "Trashed" | "Binned" | "Hidden" | "Offline";
 /** A project's photo as the library has it; `row` (for the thumbnail) and `name` are null when missing. */
 export type ProjectPhoto = { key: string; row: number | null; name: string | null; state: PhotoState };
+/** What one version took of a change to the pool: `kept`, photos it was asked to take out and
+ *  kept as its sequence uses them; `conflicts`, photos whose note it kept as it differs. */
+export type PoolOutcome = { version: VersionId; changed: boolean; kept: string[]; conflicts: string[]; error: string | null };
+/** A change to the pool made: the version it was made in now, and every version's outcome (it first). */
+export type PoolEdited = { view: DocView; versions: PoolOutcome[] };
+/** How a photo is used across a project's versions; no uses: used by none. */
+export type PhotoUsage = { key: string; uses: [VersionId, "chosen" | "alternate"][] };
+/** Where grid rows go in the sequence: after a slot of a section, or onto a photo slot as its alternates. */
+export type RowsPlace = { section: SectionId; after: SlotId | null; onto?: SlotId };
 
 /** Every project, the one changed last first. */
 export const projectList = () => invoke<Project[]>("project_list");
@@ -1458,6 +1474,17 @@ export const projectRedo = (version: VersionId) => invoke<DocView>("project_redo
 /** What became of these photos (missing, trashed, hidden, …), in the same order. */
 export const projectPhotos = (keys: string[]) => invoke<ProjectPhoto[]>("project_photos", { keys });
 /** Adds grid rows to the pool and, with `to`, each in a slot of its own to the sequence
- *  after `to.after` (at the section's start for null). */
-export const projectAddRows = (version: VersionId, rows: number[], to?: { section: SectionId; after: SlotId | null }) =>
-  invoke<DocView>("project_add_rows", { version, rows, to: to ?? null });
+ *  after `to.after` (at the section's start for null), or onto `to.onto` as alternates. The
+ *  pools of the other versions `scope` reaches (the project's default for none) take them too. */
+export const projectAddRows = (version: VersionId, rows: number[], to?: RowsPlace | null, scope?: Scope) =>
+  invoke<PoolEdited>("project_add_rows", { version, rows, to: to ?? null, scope: scope ?? null });
+/** Pool ops (add, remove, note) made in `version` and spread by `scope`: a photo a version's
+ *  sequence uses stays in its pool; a note that differs from this version's before is left,
+ *  unless `overwrite`. */
+export const projectPoolEdit = (version: VersionId, scope: Scope, ops: ProjectOp[], label: string, overwrite = false) =>
+  invoke<PoolEdited>("project_pool_edit", { version, scope, ops, label, overwrite });
+/** A new version, a copy of `version` as it is now (same slot ids); the project opens on it. */
+export const projectFork = (version: VersionId, name: string) =>
+  invoke<{ project: Project; version: VersionId }>("project_fork", { version, name });
+/** How each photo pooled in any version of the project is used across its versions. */
+export const projectUsage = (id: ProjectId) => invoke<PhotoUsage[]>("project_usage", { id });

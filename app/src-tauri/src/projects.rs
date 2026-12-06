@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use c1index::edits::now_ms;
-use c1index::projects::{DocView, ProjectPhoto, ProjectUpdate};
+use c1index::projects::{DocView, PhotoUsage, PoolEdit, PoolEdited, ProjectPhoto, ProjectUpdate, Scope};
 use c1projects::history::Batch;
 use c1projects::{Op, Project, ProjectId, SectionId, Slot, SlotId, SlotKind, Status, VersionId};
 use serde_json::Value;
@@ -134,36 +134,114 @@ pub(crate) async fn project_photos(app: State<'_, App>, keys: Vec<String>) -> Re
 }
 
 /// Where photos added to a version also go in its sequence: a section, after a slot of it
-/// (at its start for none).
+/// (at its start for none), or onto a photo slot, as its alternates.
 #[derive(serde::Deserialize)]
 pub(crate) struct Place {
     section: SectionId,
     after: Option<SlotId>,
+    #[serde(default)]
+    onto: Option<SlotId>,
 }
 
-/// Adds the photos at `rows` (from the grid) to a version's pool, and with `to`, each
-/// in a slot of its own to the sequence, in the order given: one revision.
+/// Adds the photos at `rows` (from the grid) to a version's pool, and with `to`, each in a
+/// slot of its own to the sequence, in the order given, or as alternates of one slot: one
+/// revision. The pools of the other versions `scope` reaches (the project's default
+/// scope for none) take the photos too, one revision each; their sequences do not.
 #[tauri::command]
 pub(crate) async fn project_add_rows(
     app: State<'_, App>,
     version: VersionId,
     rows: Vec<u64>,
     to: Option<Place>,
-) -> Result<DocView, String> {
+    scope: Option<Scope>,
+) -> Result<PoolEdited, String> {
     blocking(app, move |s| {
+        let book = s.library.projects();
         let photos = s.library.photo_refs(&rows)?;
         let count = photos.len();
-        let mut ops = Vec::new();
-        if let Some(Place { section, after }) = to {
-            let slots =
-                photos.iter().map(|p| Slot { id: SlotId::new(), kind: SlotKind::photo(&p.key), note: String::new() });
-            ops.push(Op::InsertSlots { section, after, slots: slots.collect() });
+        let mut then = Vec::new();
+        match to {
+            Some(Place { onto: Some(id), .. }) => {
+                // Those already in its stack stay where they are.
+                let doc = book.doc(version)?.doc;
+                let stack: Vec<&str> = doc.sequence.slot(id).map(|s| s.kind.keys().collect()).unwrap_or_default();
+                let new = photos.iter().filter(|p| !stack.contains(&p.key.as_str()));
+                then.extend(new.map(|p| Op::AddAlternate { id, key: p.key.clone() }));
+            }
+            Some(Place { section, after, .. }) => {
+                let slots = photos.iter().map(|p| Slot {
+                    id: SlotId::new(),
+                    kind: SlotKind::photo(&p.key),
+                    note: String::new(),
+                });
+                then.push(Op::InsertSlots { section, after, slots: slots.collect() });
+            }
+            None => {}
         }
-        ops.insert(0, Op::AddPhotos { photos });
+        let scope = match scope {
+            Some(scope) => scope,
+            None => book.project(book.doc(version)?.project)?.meta.pool_scope.into(),
+        };
         let label = format!("Add {count} photo{}", if count == 1 { "" } else { "s" });
-        s.library.projects().edit(version, Batch { ops, label, coalesce: None, at: now_ms() })
+        let ops = vec![Op::AddPhotos { photos }];
+        book.edit_many(PoolEdit { source: version, scope, ops, then, overwrite: false, label, at: now_ms() })
     })
     .await
+}
+
+/// Changes the pool of a version (adds, takes out or notes photos) and of the other
+/// versions `scope` reaches, one revision in each version that changes. A photo a
+/// version's sequence uses stays in its pool, and a note that differs from this version's
+/// before is left as it is, unless `overwrite`: each version's outcome says which.
+#[tauri::command]
+pub(crate) async fn project_pool_edit(
+    app: State<'_, App>,
+    version: VersionId,
+    scope: Scope,
+    ops: Vec<Value>,
+    label: String,
+    overwrite: Option<bool>,
+) -> Result<PoolEdited, String> {
+    let ops = strict_ops(ops).map_err(text_of)?;
+    blocking(app, move |s| {
+        let edit = PoolEdit {
+            source: version,
+            scope,
+            ops,
+            then: Vec::new(),
+            overwrite: overwrite.unwrap_or(false),
+            label,
+            at: now_ms(),
+        };
+        s.library.projects().edit_many(edit)
+    })
+    .await
+}
+
+/// A new version of a project: a copy of `version` as it is now, called `name`, with the
+/// same slot ids. The project opens on it from now on.
+#[derive(serde::Serialize)]
+pub(crate) struct Forked {
+    project: Project,
+    version: VersionId,
+}
+
+#[tauri::command]
+pub(crate) async fn project_fork(app: State<'_, App>, version: VersionId, name: String) -> Result<Forked, String> {
+    blocking(app, move |s| {
+        let book = s.library.projects();
+        let (project, id) = book.fork(version, None, &name, now_ms())?;
+        let project =
+            book.update(project.id, ProjectUpdate { current: Some(id), ..ProjectUpdate::default() }, now_ms())?;
+        Ok(Forked { project, version: id })
+    })
+    .await
+}
+
+/// How each photo pooled in any version of a project is used across its versions.
+#[tauri::command]
+pub(crate) async fn project_usage(app: State<'_, App>, id: ProjectId) -> Result<Vec<PhotoUsage>, String> {
+    blocking(app, move |s| s.library.projects().usage(id)).await
 }
 
 #[cfg(test)]

@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 pub mod history;
 mod ops;
+pub mod pool;
 
 pub use ops::{Error, Op, apply};
 
@@ -266,17 +267,33 @@ pub enum Status {
     Unknown,
 }
 
+/// Which versions a photo added to one version's pool goes to as well, unless the user
+/// says otherwise when adding it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PoolScope {
+    /// Only the version it is added in.
+    This,
+    /// Every version that takes pool updates ([`VersionMeta::receives_pool_updates`]). A
+    /// scope a newer build wrote reads as this.
+    #[default]
+    #[serde(other)]
+    All,
+}
+
 /// What the user calls a project and says of it. Not part of any history.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProjectMeta {
     pub name: String,
     pub note: String,
+    /// Where new candidates go by default.
+    pub pool_scope: PoolScope,
 }
 
 /// What the user calls a version and says of it, and where it came from. Not part of any
 /// history.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VersionMeta {
     pub name: String,
@@ -284,6 +301,22 @@ pub struct VersionMeta {
     pub note: String,
     /// The version and revision it was forked from; none for a project's first version.
     pub from: Option<(VersionId, history::Rev)>,
+    /// Whether changes to another version's pool made for every version reach this one's
+    /// too. Each version keeps a pool of its own; this only says whether it follows the
+    /// others'. On unless the user turns it off, for a version kept as it was.
+    pub receives_pool_updates: bool,
+}
+
+impl Default for VersionMeta {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            status: Status::default(),
+            note: String::new(),
+            from: None,
+            receives_pool_updates: true,
+        }
+    }
 }
 
 /// A version of a project, as listed.
@@ -313,3 +346,27 @@ pub struct Project {
 
 #[cfg(test)]
 mod testing;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_version_from_before_pool_updates_takes_them() {
+        let meta: VersionMeta = serde_json::from_str(r#"{"name":"v","status":"draft"}"#).unwrap();
+        assert!(meta.receives_pool_updates, "on unless turned off");
+        assert!(VersionMeta::default().receives_pool_updates);
+        let off: VersionMeta = serde_json::from_str(r#"{"receives_pool_updates":false}"#).unwrap();
+        assert!(!off.receives_pool_updates);
+    }
+
+    #[test]
+    fn new_candidates_go_to_every_version_unless_set_otherwise() {
+        let meta: ProjectMeta = serde_json::from_str(r#"{"name":"p"}"#).unwrap();
+        assert_eq!(meta.pool_scope, PoolScope::All);
+        let this: ProjectMeta = serde_json::from_str(r#"{"pool_scope":"this"}"#).unwrap();
+        assert_eq!(this.pool_scope, PoolScope::This);
+        let newer: ProjectMeta = serde_json::from_str(r#"{"pool_scope":"picked"}"#).unwrap();
+        assert_eq!(newer.pool_scope, PoolScope::All, "a scope a newer build wrote");
+    }
+}

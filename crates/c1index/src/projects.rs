@@ -13,7 +13,10 @@ use std::path::Path;
 
 use anyhow::{Context, anyhow, bail};
 use c1projects::history::{self, Batch, Head, Rev, Revision, Revisions, Write};
-use c1projects::{Doc, Project, ProjectId, ProjectMeta, SCHEMA, SectionId, Status, Version, VersionId, VersionMeta};
+use c1projects::pool::{self, Use};
+use c1projects::{
+    Doc, Op, PoolScope, Project, ProjectId, ProjectMeta, SCHEMA, SectionId, Status, Version, VersionId, VersionMeta,
+};
 use redb::{Database, ReadableDatabase, ReadableTable, Table, TableDefinition};
 use serde::{Deserialize, Serialize};
 
@@ -109,6 +112,8 @@ pub struct ProjectUpdate {
     /// The version to open the project on.
     pub current: Option<VersionId>,
     pub version: Option<VersionUpdate>,
+    /// Where new candidates go by default.
+    pub pool_scope: Option<PoolScope>,
 }
 
 /// What to change of one version: what is left out stays.
@@ -119,6 +124,77 @@ pub struct VersionUpdate {
     pub name: Option<String>,
     pub status: Option<Status>,
     pub note: Option<String>,
+    pub receives_pool_updates: Option<bool>,
+}
+
+/// The versions a change to one version's pool reaches.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+    /// Only the version it is made in.
+    This,
+    /// Every version of the project that takes pool updates, and the one it is made in.
+    #[default]
+    All,
+    /// These versions, and the one it is made in.
+    Some(Vec<VersionId>),
+}
+
+impl From<PoolScope> for Scope {
+    fn from(scope: PoolScope) -> Self {
+        match scope {
+            PoolScope::This => Scope::This,
+            PoolScope::All => Scope::All,
+        }
+    }
+}
+
+/// A change to the pool made in one version and spread to others, as one write: see
+/// `c1projects::pool` for what each version takes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PoolEdit {
+    /// The version the change is made in.
+    pub source: VersionId,
+    pub scope: Scope,
+    /// Pool ops only: adding, taking out and noting photos.
+    pub ops: Vec<Op>,
+    /// Ops for the source alone, after its pool ops: the photos added put in its sequence.
+    pub then: Vec<Op>,
+    /// A note overwrites another version's note even where it differs from the source's
+    /// before.
+    pub overwrite: bool,
+    pub label: String,
+    pub at: i64,
+}
+
+/// What a version took of a [`PoolEdit`].
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PoolOutcome {
+    pub version: VersionId,
+    /// Whether it changed: one revision, undone on its own.
+    pub changed: bool,
+    /// Photos it was asked to take out of its pool and kept, as its sequence holds them.
+    pub kept: Vec<String>,
+    /// Photos whose note it kept, as it differs from the source's before.
+    pub conflicts: Vec<String>,
+    /// Why it took nothing, when it could not (a version a newer build wrote).
+    pub error: Option<String>,
+}
+
+/// A [`PoolEdit`] made: the source version now, and what every version reached took.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PoolEdited {
+    pub view: DocView,
+    /// The source first.
+    pub versions: Vec<PoolOutcome>,
+}
+
+/// How a photo is used across a project's versions ([`ProjectBook::usage`]).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PhotoUsage {
+    pub key: String,
+    /// The versions whose sequence holds it, and how; none for a photo no version uses.
+    pub uses: Vec<(VersionId, Use)>,
 }
 
 /// The name a project's first version gets.
@@ -213,7 +289,7 @@ impl ProjectBook {
         let project = Project {
             schema: SCHEMA,
             id: ProjectId::new(),
-            meta: ProjectMeta { name: name.to_owned(), note: String::new() },
+            meta: ProjectMeta { name: name.to_owned(), ..ProjectMeta::default() },
             created: at,
             modified: at,
             current: version.id,
@@ -232,12 +308,15 @@ impl ProjectBook {
         let project = {
             let mut projects = tx.open_table(PROJECTS)?;
             let mut project = read_project(&projects, id)?;
-            let ProjectUpdate { name, note, current, version } = update;
+            let ProjectUpdate { name, note, current, version, pool_scope } = update;
             if let Some(name) = name {
                 project.meta.name = name;
             }
             if let Some(note) = note {
                 project.meta.note = note;
+            }
+            if let Some(scope) = pool_scope {
+                project.meta.pool_scope = scope;
             }
             if let Some(current) = current {
                 if !project.versions.iter().any(|v| v.id == current) {
@@ -251,10 +330,12 @@ impl ProjectBook {
                     .iter_mut()
                     .find(|v| v.id == change.id)
                     .ok_or_else(|| anyhow!("the project has no version {}", change.id))?;
-                let VersionUpdate { name, status, note, .. } = change;
+                let VersionUpdate { name, status, note, receives_pool_updates, .. } = change;
                 version.meta.name = name.unwrap_or_else(|| version.meta.name.clone());
                 version.meta.status = status.unwrap_or(version.meta.status);
                 version.meta.note = note.unwrap_or_else(|| version.meta.note.clone());
+                version.meta.receives_pool_updates =
+                    receives_pool_updates.unwrap_or(version.meta.receives_pool_updates);
             }
             project.modified = at;
             write_project(&mut projects, &project)?;
@@ -303,26 +384,97 @@ impl ProjectBook {
     /// Applies `batch` to the version `version` at its head, as one revision (or joined to
     /// the head's: see `c1projects::history`). A batch that fails changes nothing.
     pub fn edit(&self, version: VersionId, batch: Batch) -> anyhow::Result<DocView> {
-        let at = batch.at;
         let tx = self.begin_write()?;
-        let view = {
-            let mut heads = tx.open_table(HEADS)?;
-            let (mut revs, mut snaps) = (tx.open_table(REVS)?, tx.open_table(SNAPS)?);
-            let mut stored = read_head(&heads, version)?;
-            let v = version.0.as_u128();
-            let edited = history::edit(&Stored { version: v, revs: &revs, snaps: &snaps }, &stored.head, batch)?;
-            let Some(write) = edited.write else {
-                // Nothing changed: nothing to keep.
-                return Ok(DocView::new(&stored, version, edited.doc, None));
-            };
-            keep(&mut revs, &mut snaps, v, &write)?;
-            stored.head = edited.head;
-            write_head(&mut heads, version, &stored)?;
-            touch(&mut tx.open_table(PROJECTS)?, stored.project, at)?;
-            DocView::new(&stored, version, edited.doc, None)
-        };
-        tx.commit()?;
+        let (view, changed) = edit_in(&tx, version, batch)?;
+        // Nothing changed: nothing to keep.
+        if changed {
+            tx.commit()?;
+        }
         Ok(view)
+    }
+
+    /// Makes a change to the pool of `edit.source` and of the other versions its scope
+    /// reaches, in one write: one revision in each version that changes, none in one that
+    /// does not. What each version takes follows `c1projects::pool`: a photo a version's
+    /// sequence uses stays in its pool, and a note that differs from the source's before
+    /// is left (a conflict) unless `edit.overwrite`. A version that cannot take it (one a
+    /// newer build wrote) is reported and the rest go ahead; the source failing fails all.
+    pub fn edit_many(&self, edit: PoolEdit) -> anyhow::Result<PoolEdited> {
+        let PoolEdit { source, scope, ops, then, overwrite, label, at } = edit;
+        if let Some(op) = ops.iter().find(|op| !pool::is_pool_op(op)) {
+            bail!("only changes to the pool reach other versions, not {op:?}");
+        }
+        let tx = self.begin_write()?;
+        let mut changed = false;
+        let edited = {
+            let (stored, opened) = open_in(&tx, source)?;
+            let project = read_project(&tx.open_table(PROJECTS)?, stored.project)?;
+            let before = pool::notes_before(&opened.doc, &ops);
+            let mut view = DocView::new(&stored, source, opened.doc.clone(), opened.read_only.clone());
+            let mut versions = Vec::new();
+            for version in reached(&project, source, &scope)? {
+                let mine = version == source;
+                let mut outcome =
+                    PoolOutcome { version, changed: false, kept: Vec::new(), conflicts: Vec::new(), error: None };
+                let doc = if mine { opened.doc.clone() } else { open_in(&tx, version)?.1.doc };
+                let spread = pool::spread(&doc, &ops, (!mine).then_some(&before), overwrite)?;
+                outcome.kept = spread.kept;
+                outcome.conflicts = spread.conflicts;
+                let mut batch = spread.ops;
+                if mine {
+                    batch.extend(then.iter().cloned());
+                }
+                if !batch.is_empty() {
+                    match edit_in(&tx, version, Batch { ops: batch, label: label.clone(), coalesce: None, at }) {
+                        Ok((now, made)) => {
+                            outcome.changed = made;
+                            changed |= made;
+                            if mine {
+                                view = now;
+                            }
+                        }
+                        // Nothing was written for it: the others go ahead.
+                        Err(e) if !mine => outcome.error = Some(format!("{e:#}")),
+                        Err(e) => return Err(e),
+                    }
+                }
+                versions.push(outcome);
+            }
+            PoolEdited { view, versions }
+        };
+        if changed {
+            tx.commit()?;
+        }
+        Ok(edited)
+    }
+
+    /// How each photo in the pool of any version of the project `id` is used across its
+    /// versions, read from their heads: which sequences hold it, chosen or as an alternate.
+    /// A photo no version uses has no uses. Photos are in the order the pools list them.
+    pub fn usage(&self, id: ProjectId) -> anyhow::Result<Vec<PhotoUsage>> {
+        let tx = self.db.begin_read()?;
+        let project = read_project(&tx.open_table(PROJECTS)?, id)?;
+        let (heads, revs, snaps) = (tx.open_table(HEADS)?, tx.open_table(REVS)?, tx.open_table(SNAPS)?);
+        let mut out: Vec<PhotoUsage> = Vec::new();
+        let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for version in &project.versions {
+            let stored = read_head(&heads, version.id)?;
+            let revisions = Stored { version: version.id.0.as_u128(), revs: &revs, snaps: &snaps };
+            // A version read only in part is counted as far as it reads.
+            let doc = history::materialise(&revisions, stored.head.rev)?.doc;
+            let uses = pool::uses(&doc);
+            for entry in &doc.pool {
+                let key = &entry.photo.key;
+                let i = *at.entry(key.clone()).or_insert_with(|| {
+                    out.push(PhotoUsage { key: key.clone(), uses: Vec::new() });
+                    out.len() - 1
+                });
+                if let Some(how) = uses.get(key.as_str()) {
+                    out[i].uses.push((version.id, *how));
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Moves the head back a revision; the version as it was when nothing is left to undo.
@@ -456,6 +608,58 @@ fn view<R: Revisions<Error = anyhow::Error>>(
 ) -> anyhow::Result<DocView> {
     let opened = history::materialise(revisions, stored.head.rev)?;
     Ok(DocView::new(stored, version, opened.doc, opened.read_only))
+}
+
+/// Applies `batch` to the version `version` at its head within `tx`, and says whether it
+/// changed: a batch that changes nothing keeps no revision.
+fn edit_in(tx: &redb::WriteTransaction, version: VersionId, batch: Batch) -> anyhow::Result<(DocView, bool)> {
+    let at = batch.at;
+    let mut heads = tx.open_table(HEADS)?;
+    let (mut revs, mut snaps) = (tx.open_table(REVS)?, tx.open_table(SNAPS)?);
+    let mut stored = read_head(&heads, version)?;
+    let v = version.0.as_u128();
+    let edited = history::edit(&Stored { version: v, revs: &revs, snaps: &snaps }, &stored.head, batch)?;
+    let Some(write) = edited.write else {
+        return Ok((DocView::new(&stored, version, edited.doc, None), false));
+    };
+    keep(&mut revs, &mut snaps, v, &write)?;
+    stored.head = edited.head;
+    write_head(&mut heads, version, &stored)?;
+    touch(&mut tx.open_table(PROJECTS)?, stored.project, at)?;
+    Ok((DocView::new(&stored, version, edited.doc, None), true))
+}
+
+/// The version `version` at its head, as `tx` sees it, with where its head is.
+fn open_in(tx: &redb::WriteTransaction, version: VersionId) -> anyhow::Result<(DocHead, history::Opened)> {
+    let stored = read_head(&tx.open_table(HEADS)?, version)?;
+    let (revs, snaps) = (tx.open_table(REVS)?, tx.open_table(SNAPS)?);
+    let opened =
+        history::materialise(&Stored { version: version.0.as_u128(), revs: &revs, snaps: &snaps }, stored.head.rev)?;
+    Ok((stored, opened))
+}
+
+/// The versions of `project` a change made in `source` reaches by `scope`: the source
+/// first, then the others in the project's order.
+fn reached(project: &Project, source: VersionId, scope: &Scope) -> anyhow::Result<Vec<VersionId>> {
+    let mut out = vec![source];
+    match scope {
+        Scope::This => {}
+        Scope::All => {
+            out.extend(project.versions.iter().filter(|v| v.id != source && v.meta.receives_pool_updates).map(|v| v.id))
+        }
+        // Picked by the user: they take it whether or not they take pool updates.
+        Scope::Some(ids) => {
+            for id in ids {
+                if !project.versions.iter().any(|v| v.id == *id) {
+                    bail!("the project has no version {id}");
+                }
+                if !out.contains(id) {
+                    out.push(*id);
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Starts the history of the version `version` of `project` with `doc` as revision 0.
@@ -735,6 +939,152 @@ mod tests {
         assert!(book.edit(version, batch(ops, 3)).is_err());
         assert_eq!(book.history(version).unwrap(), history, "no revision, the head where it was");
         assert_eq!(book.doc(version).unwrap(), filled);
+    }
+
+    fn refs(keys: &[&str]) -> Vec<PhotoRef> {
+        keys.iter().map(|k| PhotoRef { key: (*k).into(), name: format!("{k}.raf") }).collect()
+    }
+
+    fn pool_edit(source: VersionId, scope: Scope, ops: Vec<Op>, at: i64) -> PoolEdit {
+        PoolEdit { source, scope, ops, label: "pool".into(), at, ..PoolEdit::default() }
+    }
+
+    fn pooled(book: &ProjectBook, version: VersionId) -> Vec<String> {
+        book.doc(version).unwrap().doc.pool.into_iter().map(|e| e.photo.key).collect()
+    }
+
+    /// A project with three versions, A, B and C, the last two copies of the first with
+    /// photos `a` and `b` in their sequence; C takes no pool updates.
+    fn three(book: &ProjectBook) -> (Project, [VersionId; 3]) {
+        let project = book.create("Three", 1).unwrap();
+        let a = project.current;
+        fill(book, a, &["a", "b"], 2);
+        let (_, b) = book.fork(a, None, "B", 3).unwrap();
+        let (_, c) = book.fork(a, None, "C", 4).unwrap();
+        let off = VersionUpdate { id: c, receives_pool_updates: Some(false), ..VersionUpdate::default() };
+        let project = book.update(project.id, ProjectUpdate { version: Some(off), ..Default::default() }, 5).unwrap();
+        (project, [a, b, c])
+    }
+
+    #[test]
+    fn photos_added_for_all_reach_the_versions_that_take_pool_updates() {
+        let (_dir, book) = book();
+        let (project, [a, b, c]) = three(&book);
+        assert!(!project.versions[2].meta.receives_pool_updates && project.versions[1].meta.receives_pool_updates);
+        let revs = |v| book.history(v).unwrap().revisions.len();
+        let before = [revs(a), revs(b), revs(c)];
+
+        let add = vec![Op::AddPhotos { photos: refs(&["x", "y"]) }];
+        let edited = book.edit_many(pool_edit(a, Scope::All, add.clone(), 10)).unwrap();
+        assert_eq!(edited.versions.iter().map(|o| (o.version, o.changed)).collect::<Vec<_>>(), [(a, true), (b, true)]);
+        assert_eq!(edited.view.doc.pool.len(), 4);
+        assert_eq!(pooled(&book, b), ["a", "b", "x", "y"]);
+        assert_eq!(pooled(&book, c), ["a", "b"], "C takes no pool updates");
+        assert_eq!([revs(a), revs(b), revs(c)], [before[0] + 1, before[1] + 1, before[2]], "one revision each");
+
+        // Again: nothing changes anywhere, so no revision.
+        let again = book.edit_many(pool_edit(a, Scope::All, add, 11)).unwrap();
+        assert!(again.versions.iter().all(|o| !o.changed));
+        assert_eq!([revs(a), revs(b)], [before[0] + 1, before[1] + 1]);
+
+        // Picked by name, C takes it; this version alone, only it.
+        let z = vec![Op::AddPhotos { photos: refs(&["z"]) }];
+        book.edit_many(pool_edit(b, Scope::Some(vec![c]), z, 12)).unwrap();
+        assert!(pooled(&book, c).contains(&"z".to_owned()) && !pooled(&book, a).contains(&"z".to_owned()));
+        book.edit_many(pool_edit(a, Scope::This, vec![Op::AddPhotos { photos: refs(&["w"]) }], 13)).unwrap();
+        assert!(!pooled(&book, b).contains(&"w".to_owned()));
+        assert!(book.edit_many(pool_edit(a, Scope::Some(vec![VersionId::new()]), vec![], 14)).is_err());
+    }
+
+    #[test]
+    fn a_photo_taken_out_stays_where_a_sequence_uses_it() {
+        let (_dir, book) = book();
+        let (_, [a, b, c]) = three(&book);
+        book.edit_many(pool_edit(a, Scope::Some(vec![b, c]), vec![Op::AddPhotos { photos: refs(&["x"]) }], 10))
+            .unwrap();
+        // B drops `a` from its sequence; A and C still use it.
+        let b_slot = book.doc(b).unwrap().doc.sequence.slots().next().unwrap().id;
+        book.edit(b, batch(vec![Op::RemoveSlots { ids: vec![b_slot] }], 11)).unwrap();
+
+        let out = vec![Op::RemovePhotos { keys: vec!["a".into(), "x".into()] }];
+        let edited = book.edit_many(pool_edit(a, Scope::Some(vec![b, c]), out, 12)).unwrap();
+        let kept: Vec<(VersionId, Vec<String>)> = edited.versions.iter().map(|o| (o.version, o.kept.clone())).collect();
+        assert_eq!(kept, [(a, vec!["a".to_owned()]), (b, vec![]), (c, vec!["a".to_owned()])]);
+        assert_eq!(pooled(&book, a), ["a", "b"]);
+        assert_eq!(pooled(&book, b), ["b"]);
+        assert_eq!(pooled(&book, c), ["a", "b"]);
+        assert!(edited.versions.iter().all(|o| o.changed), "x went from all three");
+    }
+
+    #[test]
+    fn a_note_that_differs_is_reported_and_kept_unless_overwritten() {
+        let (_dir, book) = book();
+        let (_, [a, b, c]) = three(&book);
+        let note = |text: &str| vec![Op::NotePhoto { key: "a".into(), note: text.into() }];
+        book.edit_many(pool_edit(a, Scope::Some(vec![b, c]), note("dusk"), 10)).unwrap();
+        // C's note is its own now.
+        book.edit(c, batch(note("C's own"), 11)).unwrap();
+
+        let edited = book.edit_many(pool_edit(a, Scope::Some(vec![b, c]), note("dawn"), 12)).unwrap();
+        let conflicts: Vec<usize> = edited.versions.iter().map(|o| o.conflicts.len()).collect();
+        assert_eq!(conflicts, [0, 0, 1]);
+        let note_of = |v| book.doc(v).unwrap().doc.pooled("a").unwrap().note.clone();
+        assert_eq!([note_of(a), note_of(b), note_of(c)], ["dawn", "dawn", "C's own"]);
+
+        let forced = PoolEdit { overwrite: true, ..pool_edit(a, Scope::Some(vec![c]), note("dawn"), 13) };
+        let edited = book.edit_many(forced).unwrap();
+        assert_eq!(edited.versions.iter().map(|o| o.changed).collect::<Vec<_>>(), [false, true]);
+        assert_eq!(note_of(c), "dawn");
+    }
+
+    #[test]
+    fn the_photos_added_go_into_the_sources_sequence_only() {
+        let (_dir, book) = book();
+        let (_, [a, b, _]) = three(&book);
+        let section = book.doc(a).unwrap().doc.sequence.sections[0].id;
+        let slot = Slot { id: SlotId::new(), kind: SlotKind::photo("x"), note: String::new() };
+        let edit = PoolEdit {
+            then: vec![Op::InsertSlots { section, after: None, slots: vec![slot] }],
+            ..pool_edit(a, Scope::All, vec![Op::AddPhotos { photos: refs(&["x"]) }], 10)
+        };
+        let edited = book.edit_many(edit).unwrap();
+        assert_eq!(chosen(&edited.view), ["x", "a", "b"]);
+        assert_eq!(chosen(&book.doc(b).unwrap()), ["a", "b"]);
+        assert!(pooled(&book, b).contains(&"x".to_owned()));
+        // One revision: one undo takes the pool and the slot back.
+        assert_eq!(chosen(&book.undo(a).unwrap()), ["a", "b"]);
+        // Only pool ops spread; a sequence op among them fails it all.
+        let wrong = pool_edit(a, Scope::All, vec![Op::RemoveSlots { ids: vec![SlotId::new()] }], 11);
+        assert!(book.edit_many(wrong).is_err());
+    }
+
+    #[test]
+    fn usage_says_which_versions_use_each_photo_and_how() {
+        let (_dir, book) = book();
+        let (project, [a, b, c]) = three(&book);
+        book.edit_many(pool_edit(a, Scope::All, vec![Op::AddPhotos { photos: refs(&["x"]) }], 10)).unwrap();
+        // In B, `b` becomes an alternate of `a`'s slot; C drops `a`.
+        let slots: Vec<SlotId> = book.doc(b).unwrap().doc.sequence.slots().map(|s| s.id).collect();
+        book.edit(b, batch(vec![Op::Stack { into: slots[0], from: vec![slots[1]] }], 11)).unwrap();
+        book.edit(c, batch(vec![Op::RemoveSlots { ids: vec![slots[0]] }], 12)).unwrap();
+
+        let usage = book.usage(project.id).unwrap();
+        let of = |key: &str| usage.iter().find(|u| u.key == key).unwrap().uses.clone();
+        assert_eq!(usage.iter().map(|u| u.key.as_str()).collect::<Vec<_>>(), ["a", "b", "x"]);
+        assert_eq!(of("a"), [(a, Use::Chosen), (b, Use::Chosen)]);
+        assert_eq!(of("b"), [(a, Use::Chosen), (b, Use::Alternate), (c, Use::Chosen)]);
+        assert!(of("x").is_empty(), "pooled, used nowhere");
+    }
+
+    #[test]
+    fn the_default_scope_is_kept_with_the_project() {
+        let (_dir, book) = book();
+        let project = book.create("Scope", 1).unwrap();
+        assert_eq!(project.meta.pool_scope, PoolScope::All);
+        let changed = ProjectUpdate { pool_scope: Some(PoolScope::This), ..ProjectUpdate::default() };
+        assert_eq!(book.update(project.id, changed, 2).unwrap().meta.pool_scope, PoolScope::This);
+        assert_eq!(book.project(project.id).unwrap().meta.pool_scope, PoolScope::This);
+        assert_eq!(Scope::from(PoolScope::This), Scope::This);
     }
 
     #[test]
