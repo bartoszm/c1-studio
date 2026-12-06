@@ -35,7 +35,11 @@
   function create() {
     if (chosen.length) oncreate(name.trim() || initial, chosen);
   }
-  const focusIt = (el: HTMLInputElement) => el.select();
+  // Focus first: select() alone does not move the focus in every webview (WebKit).
+  const focusIt = (el: HTMLInputElement) => {
+    el.focus();
+    el.select();
+  };
 </script>
 
 <section class="promote" aria-label="New version with alternates">

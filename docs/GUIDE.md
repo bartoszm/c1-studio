@@ -1287,7 +1287,8 @@ on another branch are dimmed. On each change:
   names the change it stands at so, unless it has a name already. Names and statuses are
   not undone.
 - A click on the change shows the version as it was then, read-only, with *Restore it*
-  and *Back to now* (Esc) above the sequence.
+  and *Back to now* (Esc) above the sequence. Read-only means the keys too: Ctrl+Z,
+  Ctrl+Y and the keys that edit do nothing there (the status line says so) until Esc.
 - *Branch from here…* makes a new version of the version as it was then; the version
   itself stays as it is.
 
@@ -1302,7 +1303,11 @@ the list). A tile B added is marked +, one it took out −, one it moved ↔ and
 photo, alternates, text or note it changed ≈, on both strips. Under them, *What B has that
 A does not* lists each change; click a marked tile to tick its change. Tick the ones to
 bring over (or *select all*) and *Apply selected to A*: they become one change in A's
-history, which one Ctrl+Z takes back; B stays as it is. Versions made from one another
+history, which one Ctrl+Z takes back; B stays as it is. A slot leaves A only by its own
+*Removed* change: a chapter B removed, ticked alone, goes, and its slots stay, in the
+chapter before it. If A or B changed since they were compared (in another window, say),
+nothing is brought over: they are compared again, and the ticks stay only on changes that
+are still what they were; check them and apply again. Versions made from one another
 are matched slot by slot; two that share no slot, by their photos. Changing A opens that
 version, ⇄ swaps the two, and Esc or *Compare* again goes back to the sequence.
 

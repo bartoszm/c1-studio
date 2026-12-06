@@ -9,7 +9,7 @@
   import type { Comparison, DocView, Project, ProjectPhoto, SlotId, VersionId } from "./lib/api";
   import SlotThumb from "./SlotThumb.svelte";
   import { flatten, pos, slotName } from "./lib/storyboard";
-  import { TAGS, changeOf, changeText, marks, otherVersion, type Mark } from "./lib/versions";
+  import { TAGS, changeOf, changeSig, changeText, keptPicks, marks, otherVersion, type Mark } from "./lib/versions";
 
   let { project, view, first, photo, nameOf, readOnly, onopen, onapplied, say, onerror }: {
     project: Project;
@@ -31,7 +31,10 @@
   // svelte-ignore state_referenced_locally (B at first; picked by the user from then on)
   let b = $state<VersionId | null>(first && first !== view.version ? first : otherVersion(project, view.version));
   let cmp = $state.raw<Comparison | null>(null);
-  let picked = $state(new Set<string>());
+  /** The changes ticked: key → the change as it was seen (`changeSig`). */
+  let picked = $state.raw(new Map<string, string>());
+  /** Bumped to compare again (a pick refused: a version changed since). */
+  let again = $state(0);
   let busy = $state(false);
   /** B's photos the open version's pool has not: read here, for B's strip. */
   let theirs = $state.raw(new Map<string, ProjectPhoto>());
@@ -50,12 +53,16 @@
   $effect(() => {
     if (!b || b === view.version || !project.versions.some((v) => v.id === b)) b = otherVersion(project, view.version);
   });
-  // Compared again on every new view of A (an edit, undo, a cherry-pick) and another B.
+  // Compared again on every new view of A (an edit, undo, a cherry-pick), another B, and
+  // when a pick was refused.
   let comparing = 0;
+  /** The two versions the ticks were made on: other versions, other changes. */
+  let pickedFor = "";
   $effect(() => {
     const [x, y] = [view.version, b];
     void view.rev;
     void view;
+    void again;
     if (!y || x === y) {
       cmp = null;
       return;
@@ -66,9 +73,11 @@
       .then(async (c) => {
         if (n !== comparing) return;
         cmp = c;
-        // Picks still there stay picked.
-        const keys = new Set(c.changes.map((e) => e.key));
-        picked = new Set([...picked].filter((k) => keys.has(k)));
+        // Ticks stay only on the same two versions, and only where the change is still
+        // exactly the one ticked; another B (or A) starts with none.
+        const pair = `${x} ${y}`;
+        picked = pair === pickedFor ? keptPicks(picked, c) : new Map();
+        pickedFor = pair;
         const missing = c.b.doc.pool.map((e) => e.photo.key).filter((k) => !photo(k) && !theirs.has(k));
         if (missing.length) {
           const read = await api.projectPhotos(missing);
@@ -93,12 +102,15 @@
   const MARK_WORDS: Record<Mark, string> = { add: "added in B", rem: "not in B", mov: "moved in B", chg: "changed in B" };
 
   function toggle(key: string) {
-    const next = new Set(picked);
-    if (!next.delete(key)) next.add(key);
+    const c = cmp?.changes.find((x) => x.key === key);
+    if (!cmp || !c) return;
+    const next = new Map(picked);
+    if (!next.delete(key)) next.set(key, changeSig(c, cmp));
     picked = next;
   }
   function toggleAll() {
-    picked = all || !cmp ? new Set() : new Set(cmp.changes.map((c) => c.key));
+    const c = cmp;
+    picked = all || !c ? new Map() : new Map(c.changes.map((x) => [x.key, changeSig(x, c)]));
   }
   /** A marked tile: its change picked or not, and shown in the list. */
   function fromTile(side: "a" | "b", id: SlotId) {
@@ -120,14 +132,19 @@
     const keys = cmp.changes.filter((c) => picked.has(c.key)).map((c) => c.key);
     busy = true;
     try {
-      const next = await api.projectCherryPick(view.version, b, keys);
-      picked = new Set();
+      const next = await api.projectCherryPick(view.version, b, cmp.heads, keys);
+      picked = new Map();
       await onapplied(next);
       await tick();
       keepKeys();
       say(`Brought ${keys.length} change${keys.length === 1 ? "" : "s"} from “${nameB}” into “${nameA}”: one step, Ctrl+Z takes ${keys.length === 1 ? "it" : "them"} back`);
     } catch (e) {
-      onerror(String(e));
+      if (String(e).includes(api.CHANGED_SINCE)) {
+        // Compared again: the ticks stay where the change is still the one ticked.
+        const ticked = keys.length;
+        again++;
+        say(`“${nameA}” or “${nameB}” changed since they were compared: nothing was brought over. Compared again; check the ticks (${ticked} before) and apply again`);
+      } else onerror(String(e));
     } finally {
       busy = false;
     }

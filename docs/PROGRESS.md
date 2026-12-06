@@ -2048,13 +2048,23 @@ build's op or a broken history makes happen.
 ### Gate: passed (release build, i7-1365U, `c1cat bench projects`)
 
 The P1a version (1000 slots, 5417 revisions after the 5000 moves) and a copy of it
-changed by 300 random edits: 407 changes between them.
+changed by 300 random edits: 407 changes between them, by id and by photo alike. Run
+after the review of #148 (the machine busier than in P1a: compare the edit row).
 
 | | p50 | p95 | max | Budget |
 |---|---|---|---|---|
-| Diff of two versions of 1000 slots | 0.31 ms | 0.41 ms | 0.59 ms | < 50 ms ✓ |
-| Every change carried over (`to_ops`) | 0.72 ms | 1.00 ms | 1.37 ms | |
-| `project_compare` (both read at their heads, and the diff) | 2.27 ms | 2.76 ms | 2.81 ms | |
-| History panel opened (5418 revisions listed) | 2.43 ms | 3.59 ms | 4.74 ms | |
-| `project_edit`, as in P1a | 2.17 ms | 5.88 ms | 18.26 ms | p95 < 20 ms ✓ |
-| Open a version at its head | 1.10 ms | 4.47 ms | 10.71 ms | < 50 ms ✓ |
+| Diff of two versions of 1000 slots (ids) | 0.66 ms | 0.93 ms | 0.95 ms | < 50 ms ✓ |
+| The same, no id in common (matched by photo) | 1.44 ms | 1.56 ms | 1.79 ms | < 50 ms ✓ |
+| Every change carried over (`to_ops`) | 1.47 ms | 2.04 ms | 2.15 ms | |
+| `project_compare` (both read at their heads, and the diff) | 4.47 ms | 6.10 ms | 6.19 ms | |
+| `cherry_pick` of all 407 changes, one revision | 12.5 ms | 14.4 ms | 15.2 ms | |
+| History panel: the newest 100 revisions | 1.79 ms | 2.38 ms | 2.56 ms | < 20 ms ✓ |
+| History panel after an edit (what is new) | 1.60 ms | 2.06 ms | 2.89 ms | < 20 ms ✓ |
+| The whole history listed (5418 revisions) | 11.9 ms | 14.8 ms | 14.8 ms | |
+| Restore back to revision 1 (a path of 5417) | 14.8 ms | 20.4 ms | 20.5 ms | |
+| Restore forward to the head again | 2.05 ms | 5.14 ms | 5.63 ms | |
+| `project_edit`, as in P1a | 3.13 ms | 13.6 ms | 18.5 ms | p95 < 20 ms ✓ |
+| Open a version at its head | 1.35 ms | 10.4 ms | 15.1 ms | < 50 ms ✓ |
+
+The history panel read the whole history after every edit at first (14.8 ms p95 at this
+size, growing with it); it now reads the newest page once and then only what is new.

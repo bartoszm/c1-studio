@@ -298,7 +298,7 @@ impl Diff {
                 new_sections.insert(bs.id, id);
             } else if moved.contains(&bs.id) {
                 let id = self.sections[&bs.id];
-                if after != Some(id) {
+                if !section_sits(&plan.doc, after, id) {
                     plan.push(Op::MoveSection { id, after })?;
                 }
             }
@@ -380,14 +380,16 @@ impl Diff {
                 new_slots.insert(slot.id, id);
             } else {
                 let id = self.slots[&slot.id];
-                if after != Some(id) {
+                if !slot_sits(&plan.doc, section, after, id) {
                     plan.push(Op::MoveSlots { ids: vec![id], section, after })?;
                 }
             }
         }
 
-        // Slots removed, then chapters: the slots `b` keeps in a chapter it removes (their
-        // move not picked) go to the chapter beside it first, so none is lost unasked.
+        // Slots removed, then chapters. A slot leaves only by its own `Removed` change: every
+        // slot still in a chapter being removed (one `b` keeps elsewhere, its move not picked,
+        // or one `b` removed, its removal not picked) goes to the chapter beside it first,
+        // so none is lost unasked.
         let gone: Vec<SlotId> = picked
             .iter()
             .filter_map(|c| match c {
@@ -398,12 +400,11 @@ impl Diff {
         if !gone.is_empty() {
             plan.push(Op::RemoveSlots { ids: gone })?;
         }
-        let wanted: HashSet<SlotId> = self.slots.values().chain(new_slots.values()).copied().collect();
         for change in &picked {
             let Change::SectionRemoved { a: id } = change else { continue };
             let Some(at) = plan.doc.sequence.section(*id) else { continue };
             let sections = &plan.doc.sequence.sections;
-            let kept: Vec<SlotId> = sections[at].slots.iter().map(|s| s.id).filter(|s| wanted.contains(s)).collect();
+            let kept: Vec<SlotId> = sections[at].slots.iter().map(|s| s.id).collect();
             if !kept.is_empty() {
                 let (to, after) = match (at.checked_sub(1).map(|i| &sections[i]), sections.get(at + 1)) {
                     (Some(before), _) => (before.id, before.slots.last().map(|s| s.id)),
@@ -424,6 +425,20 @@ impl Diff {
         let mine = self.sections.get(&id).or_else(|| added.get(&id)).copied()?;
         doc.sequence.section(mine).map(|_| mine)
     }
+}
+
+/// Whether the slot `id` is in the chapter `section` right after `after` (first for none):
+/// moving it there would change nothing.
+fn slot_sits(doc: &Doc, section: SectionId, after: Option<SlotId>, id: SlotId) -> bool {
+    let Some(s) = doc.sequence.section(section) else { return false };
+    let slots = &doc.sequence.sections[s].slots;
+    slots.iter().position(|x| x.id == id).is_some_and(|i| i.checked_sub(1).map(|p| slots[p].id) == after)
+}
+
+/// Whether the chapter `id` is right after the chapter `after` (first for none).
+fn section_sits(doc: &Doc, after: Option<SectionId>, id: SectionId) -> bool {
+    let sections = &doc.sequence.sections;
+    doc.sequence.section(id).is_some_and(|i| i.checked_sub(1).map(|p| sections[p].id) == after)
 }
 
 /// The ids `of` finds among the changes.
@@ -653,16 +668,84 @@ mod tests {
         assert_eq!(shape(&out, true), shape(&b, true));
     }
 
+    /// The slots of `a` that `out` no longer has, and are not among the removals picked.
+    fn lost(a: &Doc, out: &Doc, picked: &HashSet<String>) -> Vec<SlotId> {
+        a.sequence
+            .slots()
+            .map(|s| s.id)
+            .filter(|id| out.sequence.slot(*id).is_none() && !picked.contains(&format!("removed:{id}")))
+            .collect()
+    }
+
     #[test]
-    fn any_changes_picked_apply() {
+    fn any_changes_picked_apply_and_lose_no_slot_unasked() {
         let mut rng = SmallRng::seed_from_u64(99);
+        let mut chapters_removed = 0;
         for seed in 0..80 {
             let (a, b) = apart(seed + 1000, 30, 20);
             let d = diff(&a, &b);
             for _ in 0..5 {
                 let keep: HashSet<String> =
                     d.changes.iter().filter(|_| rng.random_bool(0.4)).map(Change::key).collect();
-                carried(&a, &b, |c| keep.contains(&c.key()));
+                chapters_removed += keep.iter().filter(|k| k.starts_with("section_removed:")).count();
+                let out = carried(&a, &b, |c| keep.contains(&c.key()));
+                assert_eq!(lost(&a, &out, &keep), [], "seed {seed}: {keep:?}");
+            }
+            // Each chapter removal alone: its slots all stay, in the chapter beside it.
+            for c in d.changes.iter().filter(|c| matches!(c, Change::SectionRemoved { .. })) {
+                let keep = HashSet::from([c.key()]);
+                let out = carried(&a, &b, |x| keep.contains(&x.key()));
+                assert_eq!(lost(&a, &out, &keep), [], "seed {seed}: {c:?} alone");
+                assert_eq!(out.sequence.slots().count(), a.sequence.slots().count(), "seed {seed}");
+            }
+        }
+        assert!(chapters_removed > 20, "chapter removals were picked: {chapters_removed}");
+    }
+
+    #[test]
+    fn a_chapter_removed_alone_keeps_the_slots_b_removed_too() {
+        // The reviewer's case: b removes a chapter and the slot in it; only the chapter
+        // removal is picked, so the slot stays.
+        let (mut a, ids) = version(&["a", "b", "c"]);
+        let one = a.sequence.sections[0].id;
+        let two = SectionId::new();
+        apply(
+            &mut a,
+            &[
+                Op::AddSection { id: two, title: "Two".into(), after: Some(one) },
+                Op::MoveSlots { ids: vec![ids[2]], section: two, after: None },
+            ],
+        )
+        .unwrap();
+        let mut b = a.clone();
+        apply(&mut b, &[Op::RemoveSection { id: two }]).unwrap();
+        let d = diff(&a, &b);
+        assert_eq!(keys(&d.changes), ["section_removed", "removed"]);
+        let out = carried(&a, &b, |c| matches!(c, Change::SectionRemoved { .. }));
+        assert_eq!((out.sequence.sections.len(), chosen(&out)), (1, "abc".to_owned()), "c moved to the chapter before");
+        assert_eq!(chosen(&carried(&a, &b, |_| true)), "ab", "both picked: c goes");
+    }
+
+    #[test]
+    fn a_slot_already_in_place_is_not_moved_again() {
+        // A move is made only where the slot is not already: no op that changes nothing.
+        let (a, ids) = version(&["a", "b", "c", "d"]);
+        let section = a.sequence.sections[0].id;
+        let mut b = a.clone();
+        apply(&mut b, &[Op::MoveSlots { ids: vec![ids[3]], section, after: None }]).unwrap();
+        let ops = diff(&a, &b).to_ops(&a, &b, |_| true).unwrap();
+        assert_eq!(ops, [Op::MoveSlots { ids: vec![ids[3]], section, after: None }]);
+        // Each op of a full carry changes the document.
+        for seed in 0..30 {
+            let (a, b) = apart(seed + 3000, 25, 15);
+            let ops = diff(&a, &b).to_ops(&a, &b, |_| true).unwrap();
+            let mut doc = a.clone();
+            for op in &ops {
+                let before = doc.clone();
+                apply(&mut doc, std::slice::from_ref(op)).unwrap();
+                if matches!(op, Op::MoveSlots { .. } | Op::MoveSection { .. }) {
+                    assert_ne!(doc, before, "seed {seed}: {op:?} moves nothing");
+                }
             }
         }
     }

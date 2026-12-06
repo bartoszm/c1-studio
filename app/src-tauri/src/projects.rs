@@ -7,7 +7,7 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use c1index::edits::now_ms;
 use c1index::projects::{
-    Comparison, DocView, HistoryView, PhotoUsage, PoolEdit, PoolEdited, ProjectPhoto, ProjectUpdate, Scope,
+    Comparison, DocView, HistoryPage, HistoryView, PhotoUsage, PoolEdit, PoolEdited, ProjectPhoto, ProjectUpdate, Scope,
 };
 use c1projects::history::{Batch, Rev};
 use c1projects::{Op, Project, ProjectId, SectionId, Slot, SlotId, SlotKind, Status, VersionId};
@@ -286,10 +286,15 @@ pub(crate) async fn project_delete_version(app: State<'_, App>, version: Version
     blocking(app, move |s| s.library.projects().delete_version(version, now_ms())).await
 }
 
-/// A version's history: every revision (label, time, name), oldest first, and its head.
+/// A version's history: its revisions (label, time, name) that `page` asks for (every one
+/// for none), oldest first, and its head.
 #[tauri::command]
-pub(crate) async fn project_history(app: State<'_, App>, version: VersionId) -> Result<HistoryView, String> {
-    blocking(app, move |s| s.library.projects().history(version)).await
+pub(crate) async fn project_history(
+    app: State<'_, App>,
+    version: VersionId,
+    page: Option<HistoryPage>,
+) -> Result<HistoryView, String> {
+    blocking(app, move |s| s.library.projects().history_page(version, &page.unwrap_or_default())).await
 }
 
 /// Moves a version's head to the revision `rev`: nothing is deleted, and undo and redo go
@@ -305,7 +310,8 @@ pub(crate) async fn project_doc_at(app: State<'_, App>, version: VersionId, rev:
     blocking(app, move |s| s.library.projects().doc_at(version, rev)).await
 }
 
-/// Names a revision, to find it again (a blank name takes it off). Not undone.
+/// Names a revision, to find it again (a blank name takes it off). Not undone. Answers
+/// with that revision as the history lists it now, and the head.
 #[tauri::command]
 pub(crate) async fn project_name_revision(
     app: State<'_, App>,
@@ -316,7 +322,8 @@ pub(crate) async fn project_name_revision(
     blocking(app, move |s| {
         let book = s.library.projects();
         book.name_revision(version, rev, name)?;
-        book.history(version)
+        let page = HistoryPage { after: rev.checked_sub(1), before: Some(rev + 1), ..HistoryPage::default() };
+        book.history_page(version, &page)
     })
     .await
 }
@@ -328,12 +335,14 @@ pub(crate) async fn project_compare(app: State<'_, App>, a: VersionId, b: Versio
 }
 
 /// Makes in `target` the changes `keys` (from `project_compare`) that `source` has, as one
-/// revision: one undo takes them back. An error when the versions changed since.
+/// revision: one undo takes them back. `seen`: the comparison's `heads`. An error
+/// (`CHANGED_SINCE`) when either version changed since: the window compares again.
 #[tauri::command]
 pub(crate) async fn project_cherry_pick(
     app: State<'_, App>,
     target: VersionId,
     source: VersionId,
+    seen: (Rev, Rev),
     keys: Vec<String>,
 ) -> Result<DocView, String> {
     blocking(app, move |s| {
@@ -342,7 +351,7 @@ pub(crate) async fn project_cherry_pick(
         let name = project.versions.iter().find(|v| v.id == source).map(|v| v.meta.name.clone()).unwrap_or_default();
         let n = keys.len();
         let label = format!("Bring {n} change{} from “{name}”", if n == 1 { "" } else { "s" });
-        book.cherry_pick(target, source, &keys, label, now_ms())
+        book.cherry_pick(target, source, seen, &keys, label, now_ms())
     })
     .await
 }

@@ -171,13 +171,23 @@ export default {
     await d.evaluate(`[...document.querySelectorAll(".versions .hist li")].find((l) => l.querySelector(".label")?.innerText === ${JSON.stringify(poolLabel)})?.querySelector(".what")?.click()`);
     await d.waitFor(".projects .past", null);
     const looking = { tiles: (await tiles()).length, banner: await d.evaluate(`document.querySelector(".projects .past")?.innerText ?? ""`) };
+    // Read-only means the keys too: Ctrl+Z, Ctrl+Y and Delete move nothing, and say why;
+    // the bar's ↶ ↷ are off as well.
+    await d.key("z", { modifiers: 2 });
+    await d.key("y", { modifiers: 2 });
+    await d.key("Delete");
+    await d.sleep(500);
+    const keysSaid = await said();
+    const buttonsOff = await d.evaluate(`[...document.querySelectorAll(".projects .bar .undo button")].every((b) => b.disabled)`);
     const stillHead = (await d.evaluate(invoke("project_doc", { version: made.version }))).rev;
+    const stillLooking = await d.evaluate(`!!document.querySelector(".projects .past")`);
     await d.key("Escape");
     await d.sleep(400);
     check(
-      "a revision looked at is shown read-only, the head stays; Esc goes back",
-      looking.tiles === 0 && looking.banner.includes("read-only") && stillHead === 2 && (await tiles()).length === 6 && !(await d.evaluate(`!!document.querySelector(".projects .past")`)),
-      { looking, stillHead },
+      "a revision looked at is shown read-only (Ctrl+Z, Ctrl+Y, Delete do nothing, ↶ ↷ off), the head stays; Esc goes back",
+      looking.tiles === 0 && looking.banner.includes("read-only") && stillHead === 2 && stillLooking && keysSaid.includes("read-only") && buttonsOff &&
+        (await tiles()).length === 6 && !(await d.evaluate(`!!document.querySelector(".projects .past")`)),
+      { looking, stillHead, stillLooking, keysSaid, buttonsOff },
     );
 
     // New version with alternates: the first slot shows its other photo; one undo there
@@ -272,6 +282,73 @@ export default {
       reverted.join() === before.join() && (await d.evaluate(`document.querySelector(".compare .count")?.innerText.toLowerCase()`)) === "4 differences",
       { reverted },
     );
+    await d.key("Escape");
+    await d.sleep(300);
+
+    // A chapter another version removed with its slots, picked alone: the chapter goes, its
+    // slots stay (in the chapter before). First, the first version gets a chapter "Night"
+    // of its last two slots, and a copy of it ("No night") loses that chapter and them,
+    // through the app's calls; the tab is opened again to read them.
+    const night = await d.evaluate(`(async () => {
+      const inv = window.__TAURI_INTERNALS__.invoke;
+      const a = (await inv("project_doc", { version: ${JSON.stringify(made.version)} })).doc;
+      const ids = a.sequence.sections[0].slots.map((s) => s.id);
+      const section = "c0000000-0000-4000-8000-0000000000a1";
+      await inv("project_edit", { version: ${JSON.stringify(made.version)}, ops: [
+        { op: "add_section", id: section, title: "Night", after: a.sequence.sections[0].id },
+        { op: "move_slots", ids: ids.slice(-2), section, after: null },
+      ], label: "Night", coalesce: null });
+      const c = await inv("project_fork", { version: ${JSON.stringify(made.version)}, name: "No night", rev: null });
+      await inv("project_update", { id: ${JSON.stringify(made.id)}, update: { current: ${JSON.stringify(made.version)} } });
+      await inv("project_edit", { version: c.version, ops: [{ op: "remove_section", id: section }], label: "No night", coalesce: null });
+      return { c: c.version, ids, section };
+    })()`);
+    await d.click("nav.tabs button", "Photos");
+    await d.sleep(300);
+    await d.click("nav.tabs button", "Projects");
+    await d.waitFor(".projects .bar .pick b", /^Version 1$/);
+    await d.waitFor(".projects .board [data-slot]", null);
+    await d.click(".projects .bar .toggle", "Compare");
+    await d.waitFor(".compare .head select", null);
+    await d.choose(".compare select[aria-label='Version B']", night.c);
+    await d.waitFor(".compare .count", /^3 differences$/i, { timeout: 8000 }).catch(() => {});
+    const tags = await d.evaluate(`[...document.querySelectorAll(".compare li .tag")].map((t) => t.innerText.toLowerCase())`);
+    const chapterAt = tags.indexOf("chapter removed");
+    let box = await d.evaluate(BOX(".compare li input[type=checkbox]", chapterAt));
+    await d.clickAt(box.x, box.y);
+    await d.sleep(200);
+
+    // "No night" changed after the comparison (a note on a slot): the pick is refused,
+    // nothing changes, and the two are compared again, the tick kept (its change is the same).
+    await d.evaluate(invoke("project_edit", { version: night.c, ops: [{ op: "note_slot", id: night.ids[0], note: "later" }], label: "Note", coalesce: null }));
+    const aRev = (await d.evaluate(invoke("project_doc", { version: made.version }))).rev;
+    await d.click(".compare .apply .toggle", "Apply selected");
+    await d.waitFor(".compare .count", /^4 differences$/i, { timeout: 8000 }).catch(() => {});
+    const refused = {
+      said: await said(),
+      count: await d.evaluate(`document.querySelector(".compare .count")?.innerText.toLowerCase()`),
+      rev: (await d.evaluate(invoke("project_doc", { version: made.version }))).rev,
+      ticked: await d.evaluate(`[...document.querySelectorAll(".compare li")].filter((li) => li.querySelector("input").checked).map((li) => li.querySelector(".tag").innerText.toLowerCase())`),
+    };
+    check(
+      "a pick from a comparison the other version changed since is refused, compared again, the same change still ticked",
+      chapterAt >= 0 && refused.said.includes("changed since") && refused.count === "4 differences" && refused.rev === aRev && refused.ticked.join() === "chapter removed",
+      { tags, refused },
+    );
+
+    // Applied now: the chapter is gone, its two slots are not.
+    await d.click(".compare .apply .toggle", "Apply selected");
+    await d.waitFor(".compare .count", /^3 differences$/i, { timeout: 8000 }).catch(() => {});
+    const kept = (await d.evaluate(invoke("project_doc", { version: made.version }))).doc.sequence;
+    check(
+      "the chapter removal picked alone: the chapter goes, its slots stay in the chapter before",
+      kept.sections.length === 1 && kept.sections[0].slots.map((s) => s.id).join() === night.ids.join(),
+      { sections: kept.sections.map((s) => [s.title, s.slots.length]) },
+    );
+    await d.key("z", { modifiers: 2 });
+    await d.sleep(600);
+    const back2 = (await d.evaluate(invoke("project_doc", { version: made.version }))).doc.sequence.sections.map((s) => s.slots.length);
+    check("one Ctrl+Z brings the chapter back with its slots", back2.join() === `${night.ids.length - 2},2`, back2);
     await d.key("Escape");
     await d.sleep(300);
 

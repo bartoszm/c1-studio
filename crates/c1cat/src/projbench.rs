@@ -7,14 +7,17 @@
 //! a section and across sections, are kept one by one; the book is opened again and must
 //! hold every slot once. Last, the history of those thousands of revisions is listed, as
 //! the history panel does, and the version is compared with a copy of it changed hundreds
-//! of times (`c1projects::diff`: two versions of 1000 slots), every change carried over.
+//! of times (`c1projects::diff`: two versions of 1000 slots), every change carried over;
+//! the same two with no id in common (matched by photo); every change cherry-picked as one
+//! revision; the history panel's page reads; and a restore back over the whole history
+//! and forward again.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, ensure};
 use c1index::OpenControl;
-use c1index::projects::{DocView, ProjectBook};
+use c1index::projects::{DocView, HistoryPage, ProjectBook};
 use c1projects::history::Batch;
 use c1projects::{Doc, Op, PhotoRef, SectionId, Slot, SlotId, SlotKind, VersionId, diff};
 use rand::rngs::SmallRng;
@@ -35,6 +38,10 @@ const EDIT_P95_MAX: f64 = 20.0;
 const OPEN_MAX: f64 = 50.0;
 /// Two versions of 1000 slots each compared.
 const DIFF_MAX: f64 = 50.0;
+/// The history panel's read after an edit: a page of the newest revisions.
+const PAGE_MAX: f64 = 20.0;
+/// The revisions the panel reads at first.
+const HISTORY_PAGE: usize = 100;
 /// Times the history, the diff and the comparison are timed.
 const TIMES: usize = 30;
 /// Edits made to the copy compared with the version.
@@ -139,23 +146,90 @@ pub fn run(c: &Config) -> anyhow::Result<()> {
         compares.push(started.elapsed());
     }
 
+    // The same two, as versions made apart (no slot id in common): matched by photo.
+    let mut apart = theirs.clone();
+    for section in &mut apart.sequence.sections {
+        section.id = SectionId::new();
+        for slot in &mut section.slots {
+            slot.id = SlotId::new();
+        }
+    }
+    let mut by_photo = Vec::with_capacity(TIMES);
+    let mut photo_changes = 0;
+    for _ in 0..TIMES {
+        let started = Instant::now();
+        let d = diff::diff(&doc, &apart);
+        by_photo.push(started.elapsed());
+        ensure!(d.matching == diff::Matching::Photos, "versions with no id in common are matched by photo");
+        photo_changes = d.changes.len();
+    }
+
+    // Every change of the copy brought into the version, as one revision, then undone.
+    let mut picks = Vec::with_capacity(TIMES);
+    for n in 0..TIMES {
+        let seen = book.compare(version, copy)?;
+        let keys: Vec<String> = seen.changes.iter().map(|e| e.key.clone()).collect();
+        let started = Instant::now();
+        let picked = book.cherry_pick(version, copy, seen.heads, &keys, "bench".into(), 20_000 + n as i64)?;
+        picks.push(started.elapsed());
+        ensure!(diff::diff(&picked.doc, &theirs).is_empty(), "every change picked makes the two the same");
+        book.undo(version)?;
+    }
+
+    // The history panel after an edit: the newest page, and what is new since.
+    let (mut pages, mut since) = (Vec::with_capacity(TIMES), Vec::with_capacity(TIMES));
+    let last = book.doc(version)?.rev;
+    for _ in 0..TIMES {
+        let started = Instant::now();
+        let page = book.history_page(version, &HistoryPage { newest: Some(HISTORY_PAGE), ..HistoryPage::default() })?;
+        pages.push(started.elapsed());
+        ensure!(page.revisions.len() == HISTORY_PAGE, "a page of the newest");
+        let started = Instant::now();
+        book.history_page(
+            version,
+            &HistoryPage { after: Some(last - 1), newest: Some(HISTORY_PAGE), ..HistoryPage::default() },
+        )?;
+        since.push(started.elapsed());
+    }
+
+    // Restore back to the first revisions of the long history and forward to the head
+    // again: the head's path walked revision by revision, then the version read there.
+    let head = book.doc(version)?.rev;
+    let (mut backs, mut forwards) = (Vec::with_capacity(TIMES), Vec::with_capacity(TIMES));
+    for _ in 0..TIMES {
+        let started = Instant::now();
+        book.restore(version, 1)?;
+        backs.push(started.elapsed());
+        let started = Instant::now();
+        let at = book.restore(version, head)?;
+        forwards.push(started.elapsed());
+        ensure!(at.doc == doc, "restored forward, the version as it was");
+    }
+
     println!("history   {} revisions, {:.1} MB on disk", reopened.rev, size as f64 / 1e6);
     println!(
-        "compare   {} slots against a copy changed {COPY_EDITS} times: {changes} changes",
+        "compare   {} slots against a copy changed {COPY_EDITS} times: {changes} changes ({photo_changes} by photo)",
         doc.sequence.slots().count()
     );
     println!();
     println!("{:<12} {:>6} {:>8} {:>8} {:>8}  gate", "", "count", "p50", "p95", "max");
     let edit_ok = percentile(&edits, 95.0) < EDIT_P95_MAX;
     let open_ok = percentile(&opens, 100.0) < OPEN_MAX;
-    let diff_ok = percentile(&diffs, 100.0) < DIFF_MAX;
+    let diff_ok = percentile(&diffs, 100.0) < DIFF_MAX && percentile(&by_photo, 100.0) < DIFF_MAX;
+    let page_ok = percentile(&pages, 100.0) < PAGE_MAX && percentile(&since, 100.0) < PAGE_MAX;
     row("edit", &edits, &format!("p95 < {EDIT_P95_MAX:.0} ms {}", verdict(edit_ok)));
     row("open", &opens, &format!("max < {OPEN_MAX:.0} ms {}", verdict(open_ok)));
     row("open, cold", &[cold], "(the book opened again)");
     row("history", &histories, "(every revision listed)");
+    row("hist page", &pages, &format!("max < {PAGE_MAX:.0} ms {}", verdict(page_ok)));
+    row("hist since", &since, "(the panel after an edit)");
     row("diff", &diffs, &format!("max < {DIFF_MAX:.0} ms {}", verdict(diff_ok)));
+    row("diff photo", &by_photo, "(no id in common: matched by photo)");
     row("carry all", &carries, "(to_ops of every change)");
     row("compare", &compares, "(both read at their heads, and the diff)");
+    row("cherry-pick", &picks, "(every change, one revision)");
+    row("restore back", &backs, &format!("(to revision 1 over {head} revisions)"));
+    row("restore fwd", &forwards, "(to the head again)");
     println!(
         "\n{} random moves in {:.1} s ({:.2} ms each): {} slots after opening again, {}",
         c.moves,
@@ -165,7 +239,7 @@ pub fn run(c: &Config) -> anyhow::Result<()> {
         if kept { "none lost or repeated PASS" } else { "FAIL" }
     );
     println!("times in ms");
-    if !edit_ok || !open_ok || !diff_ok || !kept {
+    if !edit_ok || !open_ok || !diff_ok || !page_ok || !kept {
         bail!("the projects gate failed");
     }
     Ok(())

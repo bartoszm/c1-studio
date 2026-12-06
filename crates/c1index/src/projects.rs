@@ -69,6 +69,20 @@ pub struct RevisionInfo {
     pub name: Option<String>,
     /// How many ops it holds.
     pub ops: usize,
+    /// On the head's path: the head itself or a revision undo reaches.
+    pub on_path: bool,
+}
+
+/// Which revisions [`ProjectBook::history_page`] reads: those after `after` and before
+/// `before` (each left out when none), the newest `newest` of them (all for none), the
+/// named ones only when `named`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct HistoryPage {
+    pub after: Option<Rev>,
+    pub before: Option<Rev>,
+    pub newest: Option<usize>,
+    pub named: bool,
 }
 
 /// A version's history: every revision, oldest first, and where the head is.
@@ -611,22 +625,57 @@ impl ProjectBook {
 
     /// Every revision of the version `version`, oldest first, and where its head is.
     pub fn history(&self, version: VersionId) -> anyhow::Result<HistoryView> {
+        self.history_page(version, &HistoryPage::default())
+    }
+
+    /// Some of the revisions of the version `version` (see [`HistoryPage`]), oldest first,
+    /// and where its head is. Read from the newest end: the newest page of a long history
+    /// costs the page, not the history, so the panel reads it after every edit.
+    pub fn history_page(&self, version: VersionId, page: &HistoryPage) -> anyhow::Result<HistoryView> {
         let tx = self.db.begin_read()?;
         let stored = read_head(&tx.open_table(HEADS)?, version)?;
         let v = version.0.as_u128();
+        let revs = tx.open_table(REVS)?;
+        let lo = page.after.map_or(0, |a| a.saturating_add(1));
+        let hi = page.before.unwrap_or(u64::MAX);
         let mut revisions = Vec::new();
-        for entry in tx.open_table(REVS)?.range((v, 0)..=(v, u64::MAX))? {
-            let (k, bytes) = entry?;
-            let rev = k.value().1;
-            let r: Listed = serde_json::from_slice(bytes.value()).with_context(|| format!("reading revision {rev}"))?;
-            revisions.push(RevisionInfo {
-                rev,
-                parent: r.parent,
-                at: r.at,
-                label: r.label,
-                name: r.name,
-                ops: r.ops.len(),
-            });
+        if lo < hi {
+            for entry in revs.range((v, lo)..(v, hi))?.rev() {
+                if revisions.len() >= page.newest.unwrap_or(usize::MAX) {
+                    break;
+                }
+                let (k, bytes) = entry?;
+                let rev = k.value().1;
+                let r: Listed =
+                    serde_json::from_slice(bytes.value()).with_context(|| format!("reading revision {rev}"))?;
+                if page.named && r.name.is_none() {
+                    continue;
+                }
+                revisions.push(RevisionInfo {
+                    rev,
+                    parent: r.parent,
+                    at: r.at,
+                    label: r.label,
+                    name: r.name,
+                    ops: r.ops.len(),
+                    on_path: false,
+                });
+            }
+        }
+        revisions.reverse();
+        // Which of them undo reaches: the head's path, walked down as far as the oldest.
+        if let Some(oldest) = revisions.first().map(|r| r.rev) {
+            let snaps = tx.open_table(SNAPS)?;
+            let stored_revs = Stored { version: v, revs: &revs, snaps: &snaps };
+            let mut path = HashSet::new();
+            let mut at = Some(stored.head.rev);
+            while let Some(rev) = at.filter(|r| *r >= oldest) {
+                path.insert(rev);
+                at = stored_revs.parent(rev)?;
+            }
+            for r in &mut revisions {
+                r.on_path = path.contains(&r.rev);
+            }
         }
         Ok(HistoryView { head: stored.head, revisions })
     }
@@ -730,17 +779,20 @@ impl ProjectBook {
             bail!("the two versions are of different projects");
         }
         let d = diff::diff(&a.doc, &b.doc);
-        Ok(Comparison { matching: d.matching, changes: d.entries(), a, b })
+        Ok(Comparison { heads: (a.rev, b.rev), matching: d.matching, changes: d.entries(), a, b })
     }
 
     /// Makes in `target` the changes `keys` (from [`Self::compare`]) that `source` has and
-    /// it has not, as one revision called `label`: one undo takes them all back. An error,
-    /// and nothing changed, when a key is no longer among the changes (either version
-    /// changed since they were compared).
+    /// it has not, as one revision called `label`: one undo takes them all back. `seen` is
+    /// the two heads they were compared at ([`Comparison::heads`]): when either version's
+    /// head has moved since, or a key is no longer among the changes, it is an error
+    /// ([`CHANGED_SINCE`]) and nothing changes, as a key alone (`chosen:<slot>`) does not
+    /// say which photo was seen chosen.
     pub fn cherry_pick(
         &self,
         target: VersionId,
         source: VersionId,
+        seen: (Rev, Rev),
         keys: &[String],
         label: String,
         at: i64,
@@ -752,13 +804,16 @@ impl ProjectBook {
             if stored.project != theirs.project {
                 bail!("the two versions are of different projects");
             }
+            if (stored.head.rev, theirs.head.rev) != seen {
+                bail!("{CHANGED_SINCE}");
+            }
             if let Some(why) = b.read_only {
                 bail!("changes cannot be taken from that version here: it {why}");
             }
             let d = diff::diff(&a.doc, &b.doc);
             let known: HashSet<String> = d.changes.iter().map(Change::key).collect();
             if keys.iter().any(|k| !known.contains(k)) {
-                bail!("the versions changed since they were compared: compare them again");
+                bail!("{CHANGED_SINCE}");
             }
             let wanted: HashSet<&str> = keys.iter().map(String::as_str).collect();
             let ops = d.to_ops(&a.doc, &b.doc, |c| wanted.contains(c.key().as_str()))?;
@@ -775,9 +830,15 @@ impl ProjectBook {
     }
 }
 
+/// What [`ProjectBook::cherry_pick`] says when a version changed since the comparison the
+/// changes were picked from: the window compares again on it.
+pub const CHANGED_SINCE: &str = "the versions changed since they were compared: compare them again";
+
 /// Two versions at their heads, and what the second has that the first has not.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Comparison {
+    /// The revisions `a` and `b` were compared at, for [`ProjectBook::cherry_pick`].
+    pub heads: (Rev, Rev),
     pub a: DocView,
     pub b: DocView,
     pub matching: Matching,
@@ -1430,18 +1491,94 @@ mod tests {
         let key = |kind: &str| compared.changes.iter().find(|e| e.key.starts_with(kind)).unwrap().key.clone();
         let picked = vec![key("moved:"), key("added:")];
         let revs = book.history(a).unwrap().revisions.len();
-        let done = book.cherry_pick(a, b, &picked, "Bring 2 changes from B".into(), 5).unwrap();
+        assert_eq!(compared.heads, (compared.a.rev, compared.b.rev));
+        let done = book.cherry_pick(a, b, compared.heads, &picked, "Bring 2 changes from B".into(), 5).unwrap();
         assert_eq!(chosen(&done), ["d", "a", "b", "c", "x"]);
         assert!(done.doc.pooled("x").is_some());
         assert_eq!(book.history(a).unwrap().revisions.len(), revs + 1, "one revision");
-        assert_eq!(book.compare(a, b).unwrap().changes.len(), 2, "the two left");
+        let left = book.compare(a, b).unwrap();
+        assert_eq!(left.changes.len(), 2, "the two left");
         assert_eq!(chosen(&book.undo(a).unwrap()), ["a", "b", "c", "d"], "one undo takes both back");
         // A key no longer there (the versions changed since): nothing changes.
         book.redo(a).unwrap();
-        assert!(book.cherry_pick(a, b, &picked, "again".into(), 6).unwrap_err().to_string().contains("compare"));
+        let err = book.cherry_pick(a, b, left.heads, &picked, "again".into(), 6).unwrap_err();
+        assert_eq!(err.to_string(), CHANGED_SINCE);
         assert_eq!(book.history(a).unwrap().revisions.len(), revs + 1);
         let other = book.create("Other", 7).unwrap().current;
         assert!(book.compare(a, other).is_err());
+    }
+
+    #[test]
+    fn the_history_is_read_a_page_at_a_time_from_the_newest() {
+        let (_dir, book) = book();
+        let version = book.create("Paged", 1).unwrap().current;
+        let filled = fill(&book, version, &["a"], 2);
+        let slot = filled.doc.sequence.slots().next().unwrap().id;
+        for n in 0..10 {
+            book.edit(version, batch(vec![Op::NoteSlot { id: slot, note: format!("{n}") }], 10 + n)).unwrap();
+        }
+        book.name_revision(version, 3, Some("three".into())).unwrap();
+        // 0 made, 1 filled, 2..=11 the notes; three undone: the head at 8.
+        for _ in 0..3 {
+            book.undo(version).unwrap();
+        }
+        let revs = |page: &HistoryPage| {
+            let h = book.history_page(version, page).unwrap();
+            assert_eq!(h.head.rev, 8);
+            h.revisions.iter().map(|r| (r.rev, r.on_path)).collect::<Vec<_>>()
+        };
+        let newest = HistoryPage { newest: Some(4), ..HistoryPage::default() };
+        assert_eq!(revs(&newest), [(8, true), (9, false), (10, false), (11, false)]);
+        let since = HistoryPage { after: Some(9), ..HistoryPage::default() };
+        assert_eq!(revs(&since), [(10, false), (11, false)]);
+        let older = HistoryPage { before: Some(3), newest: Some(2), ..HistoryPage::default() };
+        assert_eq!(revs(&older), [(1, true), (2, true)]);
+        let named = HistoryPage { named: true, ..HistoryPage::default() };
+        assert_eq!(revs(&named), [(3, true)]);
+        assert_eq!(revs(&HistoryPage { after: Some(5), before: Some(5), ..HistoryPage::default() }), []);
+        assert_eq!(book.history(version).unwrap().revisions.len(), 12, "every one");
+    }
+
+    #[test]
+    fn a_pick_from_a_comparison_one_version_changed_since_is_refused() {
+        let (_dir, book) = book();
+        let a = book.create("Stale", 1).unwrap().current;
+        let filled = fill(&book, a, &["a", "b"], 2);
+        let slot = filled.doc.sequence.slots().next().unwrap().id;
+        // The first slot holds a, x and y in both; B shows x: seen so. Then B shows y: the
+        // key `chosen:<slot>` is the same, the change is not.
+        let stacked = |at| {
+            let ops = vec![
+                Op::AddPhotos { photos: refs(&["x", "y"]) },
+                Op::AddAlternate { id: slot, key: "x".into() },
+                Op::AddAlternate { id: slot, key: "y".into() },
+            ];
+            batch(ops, at)
+        };
+        book.edit(a, stacked(3)).unwrap();
+        let (_, b) = book.fork(a, None, "B", 4).unwrap();
+        book.edit(b, batch(vec![Op::Choose { id: slot, key: "x".into() }], 5)).unwrap();
+        let seen = book.compare(a, b).unwrap();
+        let keys: Vec<String> = seen.changes.iter().map(|e| e.key.clone()).collect();
+        assert_eq!(keys, [format!("chosen:{slot}")]);
+        book.edit(b, batch(vec![Op::Choose { id: slot, key: "y".into() }], 6)).unwrap();
+        let now = book.compare(a, b).unwrap();
+        assert_eq!(now.changes.iter().map(|e| e.key.clone()).collect::<Vec<_>>(), keys, "the same key");
+        let rev = book.doc(a).unwrap().rev;
+        let err = book.cherry_pick(a, b, seen.heads, &keys, "Bring".into(), 7).unwrap_err();
+        assert_eq!(err.to_string(), CHANGED_SINCE);
+        assert_eq!(
+            (book.doc(a).unwrap().rev, chosen(&book.doc(a).unwrap())),
+            (rev, vec!["a".to_owned(), "b".to_owned()])
+        );
+        // A change to the target since the comparison is refused too.
+        book.edit(a, batch(vec![Op::NoteSlot { id: slot, note: "n".into() }], 8)).unwrap();
+        assert_eq!(book.cherry_pick(a, b, now.heads, &keys, "Bring".into(), 9).unwrap_err().to_string(), CHANGED_SINCE);
+        // Compared again: what is seen now is what is made.
+        let again = book.compare(a, b).unwrap();
+        let keys: Vec<String> =
+            again.changes.iter().filter(|e| e.key.starts_with("chosen:")).map(|e| e.key.clone()).collect();
+        assert_eq!(chosen(&book.cherry_pick(a, b, again.heads, &keys, "Bring".into(), 10).unwrap()), ["y", "b"]);
     }
 
     #[test]

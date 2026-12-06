@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ChangeEntry, DocView, HistoryView, Project, ProjectDoc, Section } from "../src/lib/api";
-import { changeOf, changeText, historyRows, marks, otherVersion, promotable, promotePicks, variantName, versionTree, whenText } from "../src/lib/versions";
+import { changeOf, changeSig, changeText, historyRows, keptPicks, latestOnly, marks, mergeHistory, otherVersion, promotable, promotePicks, variantName, versionTree, whenText } from "../src/lib/versions";
 
 const version = (id: string, name: string, from: [string, number] | null = null) => ({
   id,
@@ -40,7 +40,7 @@ test("historyRows: newest first, each placed against the head", () => {
   // 0 ─ 1 ─ 2 ─ 3, and 4 made on 1 after undoing 2 and 3; then undo to 1 (4 to redo).
   const history: HistoryView = {
     head: { rev: 1, last: 4, redo: [4] },
-    revisions: [0, 1, 2, 3, 4].map((rev) => ({ rev, parent: rev === 0 ? null : rev === 4 ? 1 : rev - 1, at: rev * 1000, label: `step ${rev}`, name: rev === 2 ? "kept" : null, ops: 1 })),
+    revisions: [0, 1, 2, 3, 4].map((rev) => ({ rev, parent: rev === 0 ? null : rev === 4 ? 1 : rev - 1, at: rev * 1000, label: `step ${rev}`, name: rev === 2 ? "kept" : null, ops: 1, on_path: rev <= 1 })),
   };
   const rows = historyRows(history);
   assert.deepEqual(rows.map((r) => [r.rev, r.state]), [[4, "undone"], [3, "branch"], [2, "branch"], [1, "head"], [0, "before"]]);
@@ -112,4 +112,62 @@ test("changeText: each change in words, with positions in A", () => {
   assert.equal(text({ key: "", kind: "alternates", a: "d", b: "d" }), "04 “d.raf”: 1 → 2 photos, showing “y.raf”");
   assert.equal(text({ key: "", kind: "section_renamed", a: "s1", b: "s1" }), "“Night” → “Night, later”");
   assert.equal(text({ key: "", kind: "section_added", b: "s1", after: "s0" }), "“Night, later”, after “Chapter 1”");
+});
+
+/** Revisions `revs` of a line 0 ─ 1 ─ 2 …, each on the path up to `head`. */
+const line = (revs: number[], head: number, redo: number[] = []): HistoryView => ({
+  head: { rev: head, last: Math.max(...revs, head), redo },
+  revisions: revs.map((rev) => ({ rev, parent: rev === 0 ? null : rev - 1, at: rev, label: `step ${rev}`, name: null, ops: 1, on_path: rev <= head })),
+});
+
+test("mergeHistory: a page read since over the run held, the path walked again from the head", () => {
+  const held = line([7, 8, 9, 10], 10);
+  // An edit: 11 on 10, and 10 read again (the next change could have joined it).
+  const edited = mergeHistory(held, line([10, 11], 11), (r) => r > 9);
+  assert.deepEqual(edited.revisions.map((r) => r.rev), [7, 8, 9, 10, 11]);
+  assert.equal(edited.head.rev, 11);
+  // Two undos: the page has only the newest again, the head at 9; 10 and 11 are off the path now.
+  const undone = mergeHistory(edited, { ...line([11], 9, [10, 11]), revisions: [{ ...line([11], 9).revisions[0], on_path: false }] }, (r) => r > 10);
+  assert.deepEqual(undone.revisions.map((r) => [r.rev, r.on_path]), [[7, true], [8, true], [9, true], [10, false], [11, false]]);
+  assert.deepEqual(historyRows(undone).map((r) => r.state), ["undone", "undone", "head", "before", "before"]);
+  // A name given: that revision alone, read again.
+  const page = line([8], 9);
+  page.revisions[0] = { ...page.revisions[0], name: "kept" };
+  assert.equal(mergeHistory(undone, page, (r) => r === 8).revisions.find((r) => r.rev === 8)?.name, "kept");
+  assert.equal(mergeHistory(null, page, () => true), page);
+});
+
+test("changeSig and keptPicks: a tick stays only on the change as it was seen", () => {
+  const a = doc(["a+x+y", "b"]);
+  const b = doc(["a+x+y", "b"]);
+  b.sequence.sections[0].slots[0].kind = { type: "photo", stack: ["a", "x", "y"], chosen: "x" };
+  const change: ChangeEntry = { key: "chosen:a", kind: "chosen", a: "a", b: "a" };
+  const seen = { a: view(a), b: view(b), heads: [1, 1] as [number, number], matching: "ids" as const, changes: [change] };
+  const picked = new Map([["chosen:a", changeSig(change, seen)]]);
+  assert.deepEqual([...keptPicks(picked, seen).keys()], ["chosen:a"], "the same comparison again");
+  // B shows y now: the same key, another change.
+  const b2 = structuredClone(b);
+  b2.sequence.sections[0].slots[0].kind = { type: "photo", stack: ["a", "x", "y"], chosen: "y" };
+  assert.deepEqual([...keptPicks(picked, { ...seen, b: view(b2) }).keys()], [], "unticked");
+  // Gone from the comparison: unticked too.
+  assert.deepEqual([...keptPicks(picked, { ...seen, changes: [] }).keys()], []);
+  // An added slot placed elsewhere since is another change.
+  const added: ChangeEntry = { key: "added:x", kind: "added", b: "x", section: "s0", after: "a" };
+  assert.notEqual(changeSig(added, seen), changeSig({ ...added, after: null }, seen));
+});
+
+test("latestOnly: an answer coming after a later ask, or after drop, is dropped", async () => {
+  const waiting: ((v: string) => void)[] = [];
+  const ask = (v: string) => new Promise<string>((done) => waiting.push(() => done(v)));
+  const looking = latestOnly(ask);
+  const five = looking.run("5");
+  const three = looking.run("3");
+  waiting[1]("3");
+  waiting[0]("5");
+  assert.equal(await three, "3");
+  assert.equal(await five, null, "5 answered last but was asked first");
+  const again = looking.run("2");
+  looking.drop();
+  waiting[2]("2");
+  assert.equal(await again, null, "Esc while it was on its way");
 });

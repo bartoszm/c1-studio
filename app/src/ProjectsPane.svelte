@@ -17,7 +17,7 @@
   import CompareView from "./CompareView.svelte";
   import PromotePanel from "./PromotePanel.svelte";
   import Viewer from "./Viewer.svelte";
-  import { variantName } from "./lib/versions";
+  import { latestOnly, variantName } from "./lib/versions";
   import { leftToControl, typingIn } from "./lib/keys";
   import { inOrder, pickAt, type PickHow } from "./lib/selection";
   import { keepChoice, keepFlag, readChoice, readFlag, readKept } from "./lib/stored";
@@ -217,6 +217,7 @@
     if (opened !== opening) return;
     view = next;
     preview = null;
+    looking.drop();
     promoting = false;
     picked.clear();
     focus = null;
@@ -256,6 +257,7 @@
     if (view?.version !== next.version) return false;
     view = next;
     preview = null;
+    looking.drop();
     const there = new Set(flatten(next.doc).map((p) => p.slot.id));
     for (const id of [...picked]) if (!there.has(id)) picked.delete(id);
     if (focus && !there.has(focus)) focus = null;
@@ -320,7 +322,7 @@
   }
 
   async function undo() {
-    if (!view?.can_undo || busy) return;
+    if (!view?.can_undo || busy || preview) return;
     busy = true;
     try {
       if (await shown(await api.projectUndo(view.version))) say("Undone");
@@ -331,7 +333,7 @@
     }
   }
   async function redo() {
-    if (!view?.can_redo || busy) return;
+    if (!view?.can_redo || busy || preview) return;
     busy = true;
     try {
       if (await shown(await api.projectRedo(view.version))) say("Redone");
@@ -516,18 +518,22 @@
       },
     });
   }
+  /** Reads of a past revision: only the last asked counts; Esc, an edit, another version
+   *  drop one still on its way. */
+  const looking = latestOnly(api.projectDocAt);
   /** Shows a past revision, read-only; null: the version as it is now again. */
   async function lookAt(rev: number | null) {
     if (!view) return;
     if (rev === null || rev === view.rev) {
+      looking.drop();
       if (preview) say("Back to the version as it is now");
       preview = null;
       void keepKeys();
       return;
     }
     try {
-      const then = await api.projectDocAt(view.version, rev);
-      if (then.version !== view.version) return;
+      const then = await looking.run(view.version, rev);
+      if (!then || then.version !== view?.version) return;
       preview = then;
       promoting = false;
       comparing = false;
@@ -782,6 +788,21 @@
       e.preventDefault();
       return;
     }
+    // A past revision looked at is read-only: undo, redo and every key that edits do
+    // nothing (the head is not moved under another picture), as the bar's ↶ ↷ do; the keys
+    // that look (arrows, zoom, pairs, the viewer) still work.
+    if (preview) {
+      const edits = ctrl
+        ? !e.altKey && ["z", "y", "x", "v"].includes(k)
+        : e.altKey
+          ? e.key.startsWith("Arrow")
+          : ["[", "]", "s", "n", "delete", "backspace"].includes(k);
+      if (edits) {
+        say("Looking at a past revision, read-only: Esc goes back to the version as it is now, Restore makes this one it");
+        e.preventDefault();
+        return;
+      }
+    }
     if (comparing || promoting) {
       if (!ctrl || e.altKey) return;
       if (k === "z" && !e.shiftKey) undo();
@@ -901,7 +922,7 @@
     max={maxSize}
     {fit}
     canUndo={!!view?.can_undo && !readOnly}
-    canRedo={!!view?.can_redo}
+    canRedo={!!view?.can_redo && !preview}
     {readOnly}
     onopen={(id) => open(id).catch(fail)}
     oncreate={createProject}

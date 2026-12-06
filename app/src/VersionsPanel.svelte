@@ -9,7 +9,7 @@
   import * as api from "./lib/api";
   import type { DocView, HistoryView, Project, VersionId, VersionStatus } from "./lib/api";
   import { STATUSES } from "./lib/projects";
-  import { historyRows, versionTree, whenText, type HistoryRow } from "./lib/versions";
+  import { historyRows, mergeHistory, versionTree, whenText, type HistoryRow } from "./lib/versions";
 
   let {
     project, view, previewing, readOnly, onopen, onstatus, onrename, ondelete, onduplicate, onpromote, oncompare,
@@ -41,41 +41,113 @@
     onerror: (text: string) => void;
   } = $props();
 
-  /** The newest revisions shown at first; more on asking. */
+  /** The newest revisions read at first; older ones on asking. */
   const PAGE = 100;
+  /** The revisions read of the open version: a run from the newest down, with no gap. */
   let history = $state.raw<HistoryView | null>(null);
+  /** How many of the newest revisions are held: a page, more once older ones are asked for. */
+  let keep = PAGE;
+  /** The run held, cut to the newest `keep` (it stays a run with no gap). */
+  const kept = (h: HistoryView): HistoryView => (h.revisions.length > keep ? { head: h.head, revisions: h.revisions.slice(-keep) } : h);
+  /** The named revisions older than that run, for *named only*. */
+  let named = $state.raw<HistoryView | null>(null);
   let onlyNamed = $state(false);
-  let count = $state(PAGE);
   let naming = $state<number | null>(null);
   let nameValue = $state("");
   let menu = $state<{ id: VersionId; x: number; y: number } | null>(null);
 
   let tree = $derived(versionTree(project));
-  let rows = $derived(history ? historyRows(history, onlyNamed) : []);
+  let oldest = $derived(history?.revisions[0]?.rev ?? 0);
+  let shown = $derived.by(() => {
+    if (!history || !onlyNamed || !named) return history;
+    const older = named.revisions.filter((r) => r.rev < oldest);
+    return { head: history.head, revisions: [...older, ...history.revisions] };
+  });
+  let rows = $derived(shown ? historyRows(shown, onlyNamed) : []);
   let current = $derived(project.versions.find((v) => v.id === view.version));
 
-  // Read again on every new view of the version (an edit, undo, redo, restore) and every
-  // change to the project (a status naming its head revision).
+  /** The version `history` is of. */
+  let heldFor: VersionId | null = null;
+  /** Counts the reads of what is new: one answering after a later one is dropped. */
   let reading = 0;
-  $effect(() => {
+  const fail = (e: unknown) => onerror(String(e));
+
+  /** What is new since the newest revision read (that one again too: the next change may
+   *  have joined it), and where the head is: a page, not the whole history, after every
+   *  edit, undo or redo. Another version: its newest page. */
+  async function readNew() {
     const version = view.version;
+    const n = ++reading;
+    if (heldFor !== version || !history) {
+      const page = await api.projectHistory(version, { newest: PAGE });
+      if (n !== reading) return;
+      history = page;
+      heldFor = version;
+      keep = PAGE;
+      named = null;
+      if (onlyNamed) await readNamed();
+      return;
+    }
+    const newest = history.revisions.at(-1)?.rev ?? 0;
+    const after = newest > 0 ? newest - 1 : null;
+    const page = await api.projectHistory(version, { after, newest: PAGE });
+    if (n !== reading || heldFor !== version || !history) return;
+    // More new than a page: the newest page alone, as for another version.
+    history = page.revisions.length >= PAGE ? page : kept(mergeHistory(history, page, (r) => after === null || r > after));
+    // The head moved back or across (undo, redo, restore): which older named revisions
+    // undo reaches may have changed. A new revision on top changes none of them.
+    if (onlyNamed && page.head.rev !== history.revisions.at(-1)?.rev) await readNamed();
+  }
+  /** One revision again (its name, given by a status), as it is now. */
+  async function readOne(rev: number) {
+    const version = view.version;
+    if (heldFor !== version || !history) return;
+    const page = await api.projectHistory(version, { after: rev > 0 ? rev - 1 : null, before: rev + 1 });
+    if (heldFor === version && history) history = mergeHistory(history, page, (r) => r === rev);
+    if (onlyNamed) await readNamed();
+  }
+  /** The named revisions of the whole history, for *named only*. */
+  async function readNamed() {
+    const version = view.version;
+    const page = await api.projectHistory(version, { named: true });
+    if (heldFor === version) named = page;
+  }
+  /** The next older revisions. */
+  async function readOlder() {
+    const version = view.version;
+    if (!history || oldest <= 0) return;
+    const before = oldest;
+    try {
+      const page = await api.projectHistory(version, { before, newest: PAGE * 5 });
+      if (heldFor !== version || !history) return;
+      keep = history.revisions.length + page.revisions.length;
+      history = mergeHistory(history, page, (r) => r < before);
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  // Every new view of the version (an edit, undo, redo, restore): what is new.
+  $effect(() => {
+    void view.version;
     void view.rev;
     void view;
-    void project;
-    const read = ++reading;
-    api
-      .projectHistory(version)
-      .then((h) => {
-        if (read === reading) history = h;
-      })
-      .catch((e) => onerror(String(e)));
+    untrack(() => readNew().catch(fail));
   });
-  // Another version: its newest revisions first again.
+  // A change to the project (a status naming the head revision): that revision again.
+  $effect(() => {
+    void project;
+    untrack(() => history && readOne(history.head.rev).catch(fail));
+  });
+  // Named only: the older named revisions, once asked.
+  $effect(() => {
+    if (onlyNamed) untrack(() => !named && readNamed().catch(fail));
+  });
+  // Another version: no name being typed.
   let shownFor = untrack(() => view.version);
   $effect(() => {
     if (view.version !== shownFor) {
       shownFor = view.version;
-      count = PAGE;
       naming = null;
     }
   });
@@ -88,7 +160,9 @@
     const name = nameValue.trim() || null;
     naming = null;
     try {
-      history = await api.projectNameRevision(view.version, rev, name);
+      const page = await api.projectNameRevision(view.version, rev, name);
+      if (heldFor === view.version && history) history = mergeHistory(history, page, (r) => r === rev);
+      if (named) await readNamed();
       onnamed(rev, name);
     } catch (e) {
       onerror(String(e));
@@ -158,7 +232,7 @@
     <label class="chk"><input type="checkbox" bind:checked={onlyNamed} /> named only</label>
   </div>
   <ol class="hist" aria-label="History of the open version, newest first">
-    {#each rows.slice(0, count) as row (row.rev)}
+    {#each rows as row (row.rev)}
       <li class="{row.state}" class:named={!!row.name} class:looking={previewing === row.rev}>
         <button
           class="what"
@@ -185,8 +259,8 @@
     {:else}
       <li class="empty muted">{onlyNamed ? "No revision has a name yet: Name… one to find it again." : "Nothing yet."}</li>
     {/each}
-    {#if rows.length > count}
-      <li class="more-rows"><button class="mini" onclick={() => (count += PAGE * 5)}>Show older ({rows.length - count})</button></li>
+    {#if oldest > 0 && !onlyNamed}
+      <li class="more-rows"><button class="mini" onclick={readOlder}>Show older ({oldest} more)</button></li>
     {/if}
   </ol>
 </aside>

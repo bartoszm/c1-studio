@@ -42,6 +42,24 @@ export function versionTree(project: Project): TreeRow[] {
   return out;
 }
 
+/** Asks of which only the last answer counts: `run` resolves to `null` when another `run`
+ *  or a `drop` came after it (a revision looked at, then another, or Esc, while the first
+ *  was still being read). */
+export function latestOnly<A extends unknown[], R>(ask: (...args: A) => Promise<R>) {
+  let n = 0;
+  return {
+    async run(...args: A): Promise<R | null> {
+      const mine = ++n;
+      const answer = await ask(...args);
+      return mine === n ? answer : null;
+    },
+    /** Whatever is on its way is dropped. */
+    drop() {
+      n++;
+    },
+  };
+}
+
 /** A name for a new version made of `name`, with `what` after it: "Version 1 (alternates)",
  *  "Version 1 (alternates 2)" when that is taken. */
 export function variantName(project: Project, name: string, what: string): string {
@@ -67,20 +85,36 @@ export function otherVersion(project: Project, current: VersionId): VersionId | 
 export type RevState = "head" | "before" | "undone" | "branch";
 export type HistoryRow = { rev: number; label: string; name: string | null; at: number; state: RevState };
 
-/** A version's history as the panel lists it: the newest first, each with where it is. */
+/** A version's history as the panel lists it: the newest first, each with where it is (on
+ *  the head's path as the store says; the revisions read are what is listed). */
 export function historyRows(history: HistoryView, onlyNamed = false): HistoryRow[] {
-  const parent = new Map(history.revisions.map((r) => [r.rev, r.parent]));
-  const path = new Set<number>();
-  for (let at: number | null | undefined = history.head.rev; at != null && !path.has(at); at = parent.get(at)) path.add(at);
   const redo = new Set(history.head.redo);
   const out: HistoryRow[] = [];
   for (let i = history.revisions.length - 1; i >= 0; i--) {
     const r = history.revisions[i];
     if (onlyNamed && !r.name) continue;
-    const state: RevState = r.rev === history.head.rev ? "head" : path.has(r.rev) ? "before" : redo.has(r.rev) ? "undone" : "branch";
+    const state: RevState = r.rev === history.head.rev ? "head" : r.on_path ? "before" : redo.has(r.rev) ? "undone" : "branch";
     out.push({ rev: r.rev, label: r.rev === 0 ? "Made" : r.label || "Change", name: r.name, at: r.at, state });
   }
   return out;
+}
+
+/** The revisions held (a run of them, newest to oldest with no gap) and a page read since,
+ *  as one: the page's head, and its revisions in place of those it `covers` (the range it
+ *  asked for: a name given, a revision the next change joined). Which are on the head's
+ *  path is walked again over what is held, from the page's head: parents are older, and
+ *  the run has no gap, so it is exact for every revision held. */
+export function mergeHistory(held: HistoryView | null, page: HistoryView, covers: (rev: number) => boolean): HistoryView {
+  if (!held) return page;
+  const byRev = new Map(held.revisions.filter((r) => !covers(r.rev)).map((r) => [r.rev, r]));
+  for (const r of page.revisions) byRev.set(r.rev, r);
+  const parent = new Map([...byRev.values()].map((r) => [r.rev, r.parent]));
+  const path = new Set<number>();
+  for (let at: number | null | undefined = page.head.rev; at != null && !path.has(at); at = parent.get(at)) path.add(at);
+  const revisions = [...byRev.values()]
+    .sort((x, y) => x.rev - y.rev)
+    .map((r) => (r.on_path === path.has(r.rev) ? r : { ...r, on_path: path.has(r.rev) }));
+  return { head: page.head, revisions };
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -153,6 +187,31 @@ export function changeOf(changes: readonly ChangeEntry[], side: "a" | "b", id: S
   return changes.find((c) => (side === "a" ? "a" in c && c.a === id : "b" in c && c.b === id));
 }
 
+/** A change as it was seen: the change itself and what it is about in A and in B (the slot
+ *  or chapter as each has it). Two changes with one key (`chosen:<slot>`) but another photo
+ *  shown, another note or another place differ here. */
+export function changeSig(c: ChangeEntry, cmp: Pick<Comparison, "a" | "b">): string {
+  const part = (doc: ProjectDoc, id: string | undefined) => {
+    if (!id) return null;
+    for (const s of doc.sequence.sections) {
+      if (s.id === id) return { title: s.title, note: s.note, n: s.slots.length };
+      const slot = s.slots.find((x) => x.id === id);
+      if (slot) return { kind: slot.kind, note: slot.note, in: s.id };
+    }
+    return null;
+  };
+  const a = "a" in c ? c.a : undefined;
+  const b = "b" in c ? c.b : undefined;
+  return JSON.stringify([c, part(cmp.a.doc, a), part(cmp.b.doc, b)]);
+}
+
+/** The changes ticked (key → as seen, `changeSig`) that a new comparison of the same two
+ *  versions still has exactly as they were seen; the others are unticked. */
+export function keptPicks(picked: ReadonlyMap<string, string>, cmp: Comparison): Map<string, string> {
+  const now = new Map(cmp.changes.map((c) => [c.key, changeSig(c, cmp)]));
+  return new Map([...picked].filter(([key, sig]) => now.get(key) === sig));
+}
+
 /** The tag a change is listed with. */
 export const TAGS: Record<ChangeEntry["kind"], { tag: string; mark: Mark | "sec" }> = {
   added: { tag: "Added", mark: "add" },
@@ -216,7 +275,8 @@ export function changeText(c: ChangeEntry, cmp: Pick<Comparison, "a" | "b">, nam
       return `${chapter(cmp.b.doc.sequence.sections, c.b)}, ${after}`;
     }
     case "section_removed":
-      return chapter(cmp.a.doc.sequence.sections, c.a);
+      // Its slots leave only by their own removals: the others move to the chapter beside it.
+      return `${chapter(cmp.a.doc.sequence.sections, c.a)}; its slots stay, in the chapter beside it, unless taken out too`;
     case "section_moved": {
       const after = c.after ? `after ${chapter(cmp.a.doc.sequence.sections, c.after)}` : "first";
       return `${chapter(cmp.a.doc.sequence.sections, c.a)} → ${after}`;
