@@ -1,8 +1,9 @@
 // Every key the app answers to, in one table: the `?` list and the hints in menus are read
-// from here. The keys themselves are handled in App.svelte's `onkey`: a key added there
-// goes here too, and in the guide's Keyboard section (a test checks the two agree).
+// from here. The keys themselves are handled in App.svelte's `onkey` (the Projects tab's in
+// ProjectsPane.svelte's `key`): a key added there goes here too, and in the guide's Keyboard
+// section (a test checks the two agree).
 
-export type Place = "Photos" | "Viewer" | "Compare" | "Cull" | "Anywhere";
+export type Place = "Photos" | "Viewer" | "Compare" | "Cull" | "Projects" | "Anywhere";
 
 export type Shortcut = {
   /** As shown: `Ctrl+K`, `0–5`. Several ways to do it are split by " · ". */
@@ -32,6 +33,7 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: "Ctrl+K", what: "Add keywords (opens the details panel)", where: "Anywhere" },
   { keys: "Ctrl+F", what: "Go to the search box", where: "Photos" },
   { keys: "i", what: "Show or hide the details panel", where: "Anywhere" },
+  { keys: "Ctrl+B", what: "Show or hide the sidebar", where: "Anywhere" },
   { keys: "Ctrl+C · Ctrl+Shift+C", what: "Copy… from the focused photo", where: "Anywhere" },
   { keys: "Ctrl+V · Ctrl+Alt+V · Ctrl+Shift+V", what: "Paste (overwrite), merge, Paste… (choose)", where: "Anywhere" },
   { keys: "Ctrl+Shift+S", what: "Copy the focused photo's fields onto the other picked photos", where: "Anywhere" },
@@ -50,9 +52,27 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: "g", what: "Go back to the suggested photo, with the others suggested marked to keep", where: "Cull" },
   { keys: "r · Shift+R", what: "Have the local model look at this group; at every group, in the background", where: "Cull" },
   { keys: "a · Shift+A", what: "Ask AI (Claude or Gemini) which frame of this group to keep; of every group, after saying what it takes", where: "Cull" },
+  { keys: "Click · Ctrl+click · Shift+click", what: "Focus a slot; add or remove one; add a range", where: "Projects" },
+  { keys: "Arrows · Home · End", what: "Move the focus between slots; with Shift, pick a range", where: "Projects" },
+  { keys: "Alt+← · Alt+→", what: "Move the picked slots one place back or on", where: "Projects" },
+  { keys: "[ · ]", what: "Show the focused slot's previous, next alternate", where: "Projects" },
+  { keys: "s", what: "Stack the picked photo slots into one, as alternates", where: "Projects" },
+  { keys: "p", what: "Pairs: the sequence as facing pages", where: "Projects" },
+  { keys: "n", what: "Insert the pool's next unused photo after the focused slot", where: "Projects" },
+  { keys: "Shift+Enter", what: "In the pool: add the picked photos as alternates of the focused slot", where: "Projects" },
+  { keys: "Delete · Backspace", what: "Take the picked slots out of the sequence (their photos stay in the pool)", where: "Projects" },
+  { keys: "Enter", what: "Open the focused slot's photo in the viewer", where: "Projects" },
+  { keys: "Ctrl+X · Ctrl+V", what: "Cut the picked slots; put them after the focused slot", where: "Projects" },
+  { keys: "Ctrl+A", what: "Pick every slot", where: "Projects" },
+  { keys: "Ctrl+Z · Ctrl+Y · Ctrl+Shift+Z", what: "Undo; redo, in the version shown", where: "Projects" },
+  { keys: "f", what: "Focus: only the sequence, without the sidebar, the photo strip and the pool; again to bring them back", where: "Projects" },
+  { keys: "Ctrl+wheel · Ctrl+plus · Ctrl+minus · Ctrl+0", what: "Bigger, smaller tiles; tiles that fit the board", where: "Projects" },
+  { keys: "Ctrl+J", what: "Show or hide the photo strip under the sequence", where: "Projects" },
+  { keys: "Ctrl+Alt+B", what: "Fold the pool to a rail, or unfold it", where: "Projects" },
+  { keys: "Esc", what: "Out of focus; back to the focused slot alone; close a menu", where: "Projects" },
 ];
 
-export const PLACES: Place[] = ["Photos", "Anywhere", "Viewer", "Compare", "Cull"];
+export const PLACES: Place[] = ["Photos", "Anywhere", "Viewer", "Compare", "Cull", "Projects"];
 
 /** What the photo menu's items do, as the table above says it (its start): their key hints
  *  are found by these, and a test checks each still finds one. */

@@ -1,0 +1,1009 @@
+<script lang="ts">
+  // The Projects tab: a project's version as views over one set of data (only the
+  // sequence for now), with its pool docked beside it. A project here is the app's own (a
+  // book, an exhibition, a story), not one of Capture One's projects, and nothing here
+  // changes the catalog. Every change is one edit of the version (one step for Ctrl+Z);
+  // the pool's changes can reach the other versions too (see `projectPoolEdit`).
+  import { onMount, tick, untrack } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
+  import * as api from "./lib/api";
+  import type { DocView, PhotoUsage, PoolEdited, PoolScope, Project, ProjectOp, ProjectPhoto, Scope, Section, SlotId, VersionId } from "./lib/api";
+  import Ask from "./Ask.svelte";
+  import Menu from "./Menu.svelte";
+  import ProjectBar from "./ProjectBar.svelte";
+  import Storyboard from "./Storyboard.svelte";
+  import PoolPanel from "./PoolPanel.svelte";
+  import Viewer from "./Viewer.svelte";
+  import { leftToControl, typingIn } from "./lib/keys";
+  import { inOrder, pickAt, type PickHow } from "./lib/selection";
+  import { keepChoice, keepFlag, readChoice, readFlag, readKept } from "./lib/stored";
+  import { conflicted, copyName, outcomeText, reachedCount, scopeText, versionNames, type View } from "./lib/projects";
+  import {
+    PLACEHOLDERS, cycled, fitSize, flatten, movedText, movesNothing, newId, nextUnused, otherUses, placeAt, placeholderSlot, positionOf,
+    photoSlot, pos, slotName, stackOp, stepPlace, textSlot, tileSize, TILE_MIN, maxTile, unstackOp, usageOf, zoomStep, type Dragged, type Place, type Target,
+  } from "./lib/storyboard";
+
+  let { dragRows, version: libVersion, changed, blocked, onerror, onhide }: {
+    /** Grid photos being dragged, by row. */
+    dragRows: number[] | null;
+    /** Bumped after edits in the library: the photos' states are read again. */
+    version: number;
+    /** Bumped after projects were changed elsewhere (Add to project…): read again. */
+    changed: number;
+    /** A dialog or menu of the window is open: its keys are its own. */
+    blocked: boolean;
+    onerror: (text: string) => void;
+    /** What of the window around the tab to hide, for room: the sidebar, the photo strip;
+     *  `rail`: the strip hidden on its own, with a bar left to bring it back. */
+    onhide: (hide: { side: boolean; strip: boolean; rail: boolean }) => void;
+  } = $props();
+
+  let projects = $state.raw<Project[]>([]);
+  let project = $state.raw<Project | null>(null);
+  let view = $state.raw<DocView | null>(null);
+  let usage = $state.raw<PhotoUsage[]>([]);
+  let loaded = $state(false);
+  /** Replaced whole when read: 500 tiles then follow one change, not one per photo. */
+  let photos = $state.raw(new Map<string, ProjectPhoto>());
+  const picked = new SvelteSet<SlotId>();
+  let anchor: number | null = null;
+  let focus = $state<SlotId | null>(null);
+  let mode = $state<View>("sequence");
+  let pairs = $state(readFlag("project-pairs"));
+  /** The tile size asked for (kept); shown within what the board can hold (`size`). */
+  let wanted = $state(tileSize(readKept("project-tiles")));
+  /** Room for the sequence: the photo strip below and the pool folded away (kept), or
+   *  everything but the sequence hidden at once (focus, `F`; for the moment only). */
+  let stripOff = $state(readFlag("project-strip-off"));
+  let poolOff = $state(readFlag("project-pool-off"));
+  let focused = $state(false);
+  $effect(() => onhide({ side: focused, strip: focused || stripOff, rail: stripOff && !focused }));
+  /** Shows or hides the photo strip (kept); the window's splitter and the bar left in its
+   *  place call this too. Showing it ends focus. */
+  export function showStrip(on: boolean) {
+    if (on && focused) focused = false;
+    keepFlag("project-strip-off", (stripOff = !on));
+  }
+  const toggleStrip = () => showStrip(stripOff || focused);
+  // Ctrl+J (the strip) and Ctrl+Alt+B (the pool) act from anywhere in the tab, the grid
+  // under it and its fields included; not while a dialog or menu of the window is open, or
+  // a key App or a field has handled already.
+  function roomKey(e: KeyboardEvent) {
+    if (blocked || e.defaultPrevented || asking || viewing || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.repeat) return;
+    const k = e.key.toLowerCase();
+    if ((k === "j" || e.code === "KeyJ") && !e.altKey) toggleStrip();
+    else if ((k === "b" || e.code === "KeyB") && e.altKey && doc) togglePool();
+    else return;
+    e.preventDefault();
+  }
+  function togglePool() {
+    keepFlag("project-pool-off", (poolOff = !poolOff));
+    void keepKeys();
+  }
+  /** The keys stay the tab's when what had the focus (the pool, its rail) is gone. */
+  async function keepKeys() {
+    await tick();
+    const at = document.activeElement;
+    if (focus && (!at || at === document.body)) storyboard?.reveal(focus);
+  }
+  let seqEl = $state<HTMLElement>();
+  // Ctrl+wheel over the sequence scales its tiles. Not a passive listener: the page must
+  // not zoom.
+  $effect(() => {
+    const el = seqEl;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || !e.deltaY) return;
+      e.preventDefault();
+      resize(zoomStep(untrack(() => size), e.deltaY < 0 ? 1 : -1, untrack(() => maxSize)));
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  });
+  function toggleFocus() {
+    focused = !focused;
+    say(focused ? "Focus: only the sequence (F or Esc brings the rest back)" : "The sidebar, the photo strip and the pool are back");
+    void keepKeys();
+  }
+  /** The last thing done, said in the status line and to a screen reader. */
+  let said = $state("");
+  /** Slots cut (Ctrl+X), waiting for Ctrl+V. */
+  let clip = $state.raw<SlotId[]>([]);
+  let viewing = $state<SlotId | null>(null);
+  let boardW = $state(0);
+  let boardH = $state(0);
+  let storyboard = $state<Storyboard>();
+  /** What is dragged from here; grid photos come as `dragRows`. */
+  let drag: Dragged | null = null;
+  /** An edit is on its way: a key held down or a drop meanwhile does nothing, rather than
+   *  act on the version as it was before the edit. */
+  let busy = false;
+
+  type SlotMenu = { kind: "slot"; x: number; y: number; id: SlotId; page: "main" | "chapters" | "insert" };
+  type PoolMenu = { kind: "pool"; x: number; y: number; keys: string[] };
+  type ChapterMenu = { kind: "chapter"; x: number; y: number; section: Section };
+  let menu = $state.raw<SlotMenu | PoolMenu | ChapterMenu | null>(null);
+  type Asking = { text: string; note?: string; value?: string; verb: string; danger?: boolean; scope?: boolean; ok: (value: string) => unknown };
+  let asking = $state.raw<Asking | null>(null);
+  let askValue = $state<string | undefined>(undefined);
+  let askScope = $state<"this" | "all">("all");
+
+  let doc = $derived(view?.doc ?? null);
+  let flat = $derived(doc ? flatten(doc) : []);
+  let byId = $derived(new Map(flat.map((p) => [p.slot.id, p])));
+  let ids = $derived(flat.map((p) => p.slot.id));
+  let names = $derived(project ? versionNames(project) : new Map<VersionId, string>());
+  let used = $derived(doc ? usageOf(doc) : new Map<string, "chosen" | "alternate">());
+  let others = $derived(view ? otherUses(usage, view.version, names) : new Map<string, string[]>());
+  let readOnly = $derived(!!view?.read_only);
+  let stored = $derived(new Map(doc?.pool.map((e) => [e.photo.key, e.photo.name]) ?? []));
+  /** The biggest tile: one (in pairs, one spread) as big as the board. */
+  let maxSize = $derived(maxTile(boardW, boardH, pairs));
+  let size = $derived(Math.min(wanted, maxSize));
+  let fit = $derived(doc ? fitSize(doc.sequence.sections.map((s) => s.slots.length), boardW - 40, boardH - 40, { max: maxSize }) : 120);
+  let poolScope = $derived<PoolScope>(project?.meta.pool_scope ?? "all");
+
+  const photo = (key: string) => photos.get(key);
+  /** A photo's file name now, or the one kept with it when the library no longer has it. */
+  const nameOf = (key: string) => photos.get(key)?.name ?? stored.get(key) ?? key;
+  /** The slots an action takes: those picked, in order, else the focused one. */
+  const targets = (): SlotId[] => (picked.size ? inOrder(ids, picked) : focus ? [focus] : []);
+  const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  function say(text: string) {
+    // Said again when the same: a screen reader repeats only a change.
+    said = said === text ? `${text}​` : text;
+  }
+  const fail = (e: unknown) => onerror(String(e));
+
+  onMount(async () => {
+    try {
+      projects = await api.projectList();
+      const last = readChoice("project", projects.map((p) => p.id), projects[0]?.id ?? "");
+      if (last) await open(last);
+    } catch (e) {
+      fail(e);
+    }
+    loaded = true;
+  });
+
+  // Edits in the library (a photo trashed, hidden) change what the tiles say of it.
+  $effect(() => {
+    void libVersion;
+    untrack(() => readPhotos(true));
+  });
+  // Photos added from another tab's menu: the list, the project and its version again.
+  let seen = untrack(() => changed);
+  $effect(() => {
+    if (changed === seen) return;
+    seen = changed;
+    untrack(async () => {
+      try {
+        projects = await api.projectList();
+        if (!project) return;
+        project = projects.find((p) => p.id === project!.id) ?? null;
+        if (view && project?.versions.some((v) => v.id === view!.version)) await shown(await api.projectDoc(view.version));
+        readUsage();
+      } catch (e) {
+        fail(e);
+      }
+    });
+  });
+
+  async function open(id: string) {
+    const opened = ++opening;
+    const p = await api.projectGet(id);
+    if (opened !== opening) return;
+    project = p;
+    keepChoice("project", id);
+    await openVersion(p.current);
+  }
+  /** Counts the projects and versions opened: one opened later wins over one still read. */
+  let opening = 0;
+  async function openVersion(v: VersionId) {
+    const opened = ++opening;
+    const next = await api.projectDoc(v);
+    if (opened !== opening) return;
+    view = next;
+    picked.clear();
+    focus = null;
+    anchor = null;
+    clip = [];
+    // What the other versions use: the one left may have changed since it was read. Edits
+    // here need not read it again, as the pool reads this version's own use from its doc.
+    readUsage();
+    await readPhotos();
+  }
+  /** Counts the reads of `usage`: an older one answering late is dropped. */
+  let reading = 0;
+  async function readUsage() {
+    if (!project) return;
+    const read = ++reading;
+    const next = await api.projectUsage(project.id).catch(() => null);
+    if (next && read === reading) usage = next;
+  }
+  /** Reads the state of the pool's photos: those not read yet, or all. */
+  async function readPhotos(all = false) {
+    if (!doc) return;
+    const keys = doc.pool.map((e) => e.photo.key).filter((k) => all || !photos.has(k));
+    if (!keys.length) return;
+    try {
+      const read = await api.projectPhotos(keys);
+      const next = new Map(photos);
+      for (const p of read) next.set(p.key, p);
+      photos = next;
+    } catch (e) {
+      fail(e);
+    }
+  }
+  /** Shows the version as an edit left it, keeps the picks that are still there, and brings
+   *  the focus back to its tile. An edit of a version no longer shown (another was opened
+   *  while it was on its way) is not shown: false then. */
+  async function shown(next: DocView): Promise<boolean> {
+    if (view?.version !== next.version) return false;
+    view = next;
+    const there = new Set(flatten(next.doc).map((p) => p.slot.id));
+    for (const id of [...picked]) if (!there.has(id)) picked.delete(id);
+    if (focus && !there.has(focus)) focus = null;
+    readPhotos();
+    await refocus();
+    return true;
+  }
+  /** The focused slot's tile takes the keyboard focus again, when an edit took the tile
+   *  that had it (the keys would go nowhere), but not from a field being typed in. */
+  async function refocus() {
+    await tick();
+    const at = document.activeElement;
+    if (focus && (!at || at === document.body || at.closest("[data-slot]"))) storyboard?.reveal(focus);
+  }
+
+  async function edit(ops: ProjectOp[], label: string, then?: (v: DocView) => void, coalesce?: string) {
+    if (!view || readOnly || busy || !ops.length) return;
+    busy = true;
+    try {
+      const next = await api.projectEdit(view.version, ops, label, coalesce);
+      if (!(await shown(next))) return;
+      if (then) {
+        then(next);
+        await refocus();
+      }
+    } catch (e) {
+      fail(e);
+    } finally {
+      busy = false;
+    }
+  }
+  /** A change to the pool, made here and in the versions `scope` reaches. */
+  async function poolEdit(ops: ProjectOp[], label: string, scope: Scope, overwrite = false): Promise<PoolEdited | null> {
+    if (!view || readOnly || busy) return null;
+    busy = true;
+    try {
+      const done = await api.projectPoolEdit(view.version, scope, ops, label, overwrite);
+      // Pools are not sequences: what the other versions use is as it was.
+      return (await shown(done.view)) ? done : null;
+    } catch (e) {
+      fail(e);
+      return null;
+    } finally {
+      busy = false;
+    }
+  }
+  /** Grid photos into the pool (and the other pools the project's default reaches), and to
+   *  `to` in the sequence. */
+  async function addRows(rows: number[], to: api.RowsPlace | null) {
+    if (!view || readOnly || busy || !rows.length) return;
+    busy = true;
+    try {
+      const done = await api.projectAddRows(view.version, rows, to);
+      if (!(await shown(done.view))) return;
+      const also = reachedCount(done.versions);
+      say(`Added ${plural(rows.length, "photo")}${to ? "" : " to the pool"}${also ? `, and to the pools of ${plural(also, "other version")}` : ""}`);
+    } catch (e) {
+      fail(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function undo() {
+    if (!view?.can_undo || busy) return;
+    busy = true;
+    try {
+      if (await shown(await api.projectUndo(view.version))) say("Undone");
+    } catch (e) {
+      fail(e);
+    } finally {
+      busy = false;
+    }
+  }
+  async function redo() {
+    if (!view?.can_redo || busy) return;
+    busy = true;
+    try {
+      if (await shown(await api.projectRedo(view.version))) say("Redone");
+    } catch (e) {
+      fail(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  // Projects and versions.
+  function ask(a: Asking) {
+    askValue = a.value;
+    askScope = poolScope;
+    asking = a;
+  }
+  function createProject() {
+    ask({
+      text: "Name of the new project",
+      note: "A book, an exhibition, a photo story: this app's own, not a Capture One project. Nothing in it changes the catalog.",
+      value: "",
+      verb: "Create",
+      ok: async (name) => {
+        try {
+          const made = await api.projectCreate(name.trim() || "Untitled project");
+          projects = await api.projectList();
+          await open(made.id);
+          say(`Made “${made.meta.name}”`);
+        } catch (e) {
+          fail(e);
+        }
+      },
+    });
+  }
+  async function update(change: api.ProjectUpdate) {
+    if (!project) return;
+    try {
+      project = await api.projectUpdate(project.id, change);
+      projects = projects.map((p) => (p.id === project!.id ? project! : p));
+    } catch (e) {
+      fail(e);
+    }
+  }
+  function renameProject() {
+    if (project) ask({ text: "New name of the project", value: project.meta.name, verb: "Rename", ok: (name) => name.trim() && update({ name: name.trim() }) });
+  }
+  function deleteProject() {
+    const p = project;
+    if (!p) return;
+    ask({
+      text: `Delete “${p.meta.name}”, with its ${plural(p.versions.length, "version")} and all their history?`,
+      note: "This cannot be undone. The photos stay in the catalog.",
+      verb: "Delete",
+      danger: true,
+      ok: async () => {
+        try {
+          await api.projectDelete(p.id);
+          projects = await api.projectList();
+          project = null;
+          view = null;
+          if (projects[0]) await open(projects[0].id);
+          say(`Deleted “${p.meta.name}”`);
+        } catch (e) {
+          fail(e);
+        }
+      },
+    });
+  }
+  async function switchVersion(id: VersionId) {
+    await update({ current: id });
+    await openVersion(id).catch(fail);
+  }
+  function forkVersion() {
+    const v = project?.versions.find((x) => x.id === view?.version);
+    if (!project || !v || !view) return;
+    const from = view.version;
+    ask({
+      text: "New version, a copy of this one as it is now",
+      note: "It starts with this version's pool and sequence, and changes on its own from there.",
+      value: copyName(project, v.meta.name),
+      verb: "Make the copy",
+      ok: async (name) => {
+        try {
+          const called = name.trim() || copyName(project!, v.meta.name);
+          const made = await api.projectFork(from, called);
+          project = made.project;
+          projects = projects.map((p) => (p.id === made.project.id ? made.project : p));
+          await openVersion(made.version);
+          say(`Made “${called}”, a copy of “${v.meta.name}”`);
+        } catch (e) {
+          fail(e);
+        }
+      },
+    });
+  }
+  function renameVersion() {
+    const v = project?.versions.find((x) => x.id === view?.version);
+    if (v) ask({ text: "New name of the version", value: v.meta.name, verb: "Rename", ok: (name) => name.trim() && update({ version: { id: v.id, name: name.trim() } }) });
+  }
+
+  // The sequence.
+  function pick(n: number, how?: PickHow) {
+    anchor = pickAt(picked, anchor, n, (k) => ids[k], how, focus ?? undefined);
+    focus = ids[n] ?? null;
+  }
+  function focusAt(n: number, range = false) {
+    if (!ids.length) return;
+    const to = Math.max(0, Math.min(ids.length - 1, n));
+    if (range && anchor !== null) pickAt(picked, anchor, to, (k) => ids[k], { add: false, range: true });
+    else pick(to);
+    focus = ids[to];
+    storyboard?.reveal(ids[to]);
+  }
+  /** The place right after the focused slot; the end of the sequence when none is. */
+  function afterFocus(): Place | null {
+    const p = focus ? byId.get(focus) : undefined;
+    if (p) return { section: p.section.id, after: p.slot.id };
+    const last = doc?.sequence.sections.at(-1);
+    return last ? { section: last.id, after: last.slots.at(-1)?.id ?? null } : null;
+  }
+
+  function move(moving: SlotId[], place: Place | null, label = "Move") {
+    if (!doc || !place || !moving.length || movesNothing(doc, moving, place)) return;
+    const before = doc;
+    edit([{ op: "move_slots", ids: moving, section: place.section, after: place.after }], `${label} ${plural(moving.length, "slot")}`, (v) =>
+      say(movedText(before, v.doc, moving)),
+    );
+  }
+  function step(dir: -1 | 1) {
+    if (!doc) return;
+    const moving = targets();
+    move(moving, stepPlace(doc, moving, dir));
+  }
+  function insert(slots: api.Slot[], label: string, place = afterFocus()) {
+    if (!place || !slots.length) return;
+    edit([{ op: "insert_slots", section: place.section, after: place.after, slots }], label, () => {
+      picked.clear();
+      picked.add(slots[0].id);
+      focus = slots[0].id;
+      storyboard?.reveal(slots[0].id);
+      say(`${label}: now ${pos(byId.get(slots[0].id)?.n ?? 0)}`);
+    });
+  }
+  function insertNext() {
+    const key = doc && nextUnused(doc);
+    if (!key) return say("Every photo of the pool is in the sequence");
+    insert([photoSlot(key)], `Insert ${nameOf(key)}`);
+  }
+  function takeOut(moving = targets()) {
+    if (!moving.length) return;
+    const last = byId.get(moving.at(-1)!);
+    const next = last ? ids.slice(last.n + 1).find((id) => !moving.includes(id)) : undefined;
+    edit([{ op: "remove_slots", ids: moving }], `Take ${plural(moving.length, "slot")} out of the sequence`, () => {
+      picked.clear();
+      focus = next ?? null;
+      if (next) picked.add(next);
+      say(`Took ${plural(moving.length, "slot")} out of the sequence; ${moving.length === 1 ? "its photo stays" : "their photos stay"} in the pool`);
+    });
+  }
+  function stack() {
+    if (!doc) return;
+    const op = stackOp(doc, targets());
+    if (!op) return say("Pick two photo slots or more to stack them");
+    edit([op], `Stack ${plural(op.from.length + 1, "slot")}`, () => {
+      picked.clear();
+      picked.add(op.into);
+      focus = op.into;
+      say(`Stacked ${op.from.length + 1} photos onto ${pos(byId.get(op.into)?.n ?? 0)}`);
+    });
+  }
+  function unstack(id: SlotId) {
+    const p = byId.get(id);
+    const op = p && unstackOp(p.slot);
+    if (op) edit([op], "Unstack", () => say(`Unstacked ${pos(p.n)} into ${plural(op.new.length + 1, "slot")}`));
+  }
+  function choose(id: SlotId, key: string) {
+    const p = byId.get(id);
+    if (p?.slot.kind.type !== "photo" || p.slot.kind.chosen === key) return;
+    const stackOf = p.slot.kind.stack;
+    edit([{ op: "choose", id, key }], "Choose an alternate", () => say(`${pos(p.n)} shows ${stackOf.indexOf(key) + 1} of ${stackOf.length}: ${nameOf(key)}`));
+  }
+  function cycle(dir: -1 | 1) {
+    const p = focus ? byId.get(focus) : undefined;
+    const key = p && cycled(p.slot, dir);
+    if (p && key) choose(p.slot.id, key);
+  }
+  function cut() {
+    clip = targets();
+    if (clip.length) say(`Cut ${plural(clip.length, "slot")}: Ctrl+V puts them after the focused slot`);
+  }
+  function paste() {
+    const moving = clip.filter((id) => byId.has(id));
+    clip = [];
+    move(moving, afterFocus(), "Paste");
+  }
+  function splitHere(id: SlotId) {
+    const p = byId.get(id);
+    if (!p || p.i === 0) return;
+    const section = newId();
+    const moving = p.section.slots.slice(p.i).map((s) => s.id);
+    edit(
+      [
+        { op: "add_section", id: section, title: "New chapter", after: p.section.id },
+        { op: "move_slots", ids: moving, section, after: null },
+      ],
+      "New chapter",
+      () => say(`A new chapter starts at ${pos(p.n)}`),
+    );
+  }
+  function openViewer(id: SlotId | null) {
+    const p = id ? byId.get(id) : undefined;
+    if (p?.slot.kind.type !== "photo") return;
+    if (photos.get(p.slot.kind.chosen)?.row == null) return say("This photo is not in the library");
+    viewing = p.slot.id;
+  }
+  /** The photo slots, for the viewer to step through. */
+  let photoSlots = $derived(flat.filter((p) => p.slot.kind.type === "photo" && photos.get(p.slot.kind.chosen)?.row != null));
+  const rowOf = (id: SlotId | undefined) => {
+    const k = id ? byId.get(id)?.slot.kind : undefined;
+    return k?.type === "photo" ? (photos.get(k.chosen)?.row ?? undefined) : undefined;
+  };
+
+  // Drops.
+  const dragged = (): Dragged | null => drag ?? (dragRows?.length ? { type: "rows", rows: dragRows } : null);
+  function dropped(what: Dragged, to: Target) {
+    if (!doc) return;
+    if ("onto" in to) {
+      const target = byId.get(to.onto);
+      if (target?.slot.kind.type !== "photo") return;
+      const label = target ? pos(target.n) : "";
+      if (what.type === "slots") {
+        const from = what.ids.filter((id) => id !== to.onto);
+        if (from.length) edit([{ op: "stack", into: to.onto, from }], "Stack as alternates", () => say(`Stacked ${plural(from.length, "slot")} onto ${label}`));
+      } else if (what.type === "photos") {
+        const stackKeys = target.slot.kind.stack;
+        const keys = what.keys.filter((k) => !stackKeys.includes(k));
+        edit(keys.map((key) => ({ op: "add_alternate" as const, id: to.onto, key })), "Add alternates", () => say(`Added ${plural(keys.length, "alternate")} to ${label}`));
+      } else addRows(what.rows, { section: target.section.id, after: null, onto: to.onto });
+      return;
+    }
+    if (what.type === "slots") move(what.ids, to);
+    else if (what.type === "photos") insert(what.keys.map(photoSlot), `Add ${plural(what.keys.length, "photo")} to the sequence`, to);
+    else addRows(what.rows, to);
+  }
+  function droppedOnPool(what: Dragged) {
+    if (what.type === "slots") takeOut(what.ids);
+    else if (what.type === "rows") addRows(what.rows, null);
+  }
+
+  // The pool.
+  function removeFromPool(keys: string[]) {
+    ask({
+      text: keys.length === 1 ? `Remove ${nameOf(keys[0])} from the pool?` : `Remove ${keys.length} photos from the pool?`,
+      note: "A photo a version's sequence uses stays in that version's pool, and you are told where. Ctrl+Z undoes it here.",
+      verb: "Remove",
+      scope: true,
+      ok: async () => {
+        const done = await poolEdit([{ op: "remove_photos", keys }], `Remove ${plural(keys.length, "photo")} from the pool`, askScope);
+        if (!done) return;
+        const told = outcomeText(done.versions, names);
+        say(told || `Removed ${plural(keys.length, "photo")} from the pool of ${project ? scopeText(project, done.view.version, askScope) : "this version"}`);
+      },
+    });
+  }
+  function notePool(key: string) {
+    const entry = doc?.pool.find((e) => e.photo.key === key);
+    ask({
+      text: `Note on ${nameOf(key)}`,
+      value: entry?.note ?? "",
+      verb: "Keep the note",
+      scope: true,
+      ok: async (note) => {
+        const op = { op: "note_photo" as const, key, note };
+        const done = await poolEdit([op], "Note on a photo", askScope);
+        // Not made (an edit on its way, an error said already): nothing to tell.
+        if (!done) return;
+        const theirs = conflicted(done.versions);
+        if (!theirs.length) return say("Note kept");
+        ask({
+          text: `${theirs.map((v) => names.get(v)).join(", ")} ${theirs.length === 1 ? "has" : "have"} a note of ${theirs.length === 1 ? "its" : "their"} own on this photo. Replace it with this one?`,
+          verb: "Replace",
+          ok: async () => {
+            if (await poolEdit([op], "Note on a photo", { some: theirs }, true)) say("Note kept in every version");
+          },
+        });
+      },
+    });
+  }
+  /** Pool photos as alternates of the focused slot: the drop on a tile's middle, from the
+   *  keyboard (Shift+Enter) or the pool's menu. */
+  function alternateFromPool(keys: string[]) {
+    const p = focus ? byId.get(focus) : undefined;
+    if (p?.slot.kind.type !== "photo") return say("Focus a photo slot first: the photos become its alternates");
+    const stackKeys = p.slot.kind.stack;
+    if (keys.every((k) => stackKeys.includes(k))) return say(`${keys.length === 1 ? "It is" : "They are"} in ${pos(p.n)} already`);
+    dropped({ type: "photos", keys }, { onto: p.slot.id });
+  }
+  function insertFromPool(keys: string[], end = false) {
+    const last = doc?.sequence.sections.at(-1);
+    const place = end && last ? { section: last.id, after: last.slots.at(-1)?.id ?? null } : afterFocus();
+    insert(keys.map(photoSlot), `Add ${plural(keys.length, "photo")} to the sequence`, place);
+  }
+
+  function key(e: KeyboardEvent) {
+    if (!view || viewing || asking) return;
+    if (menu) {
+      if (e.key === "Escape") {
+        menu = null;
+        e.preventDefault();
+      }
+      return;
+    }
+    // Enter on the tile's counter, the bar's buttons or a chapter's ⋯ presses that button;
+    // Delete there takes nothing out of the sequence.
+    if (typingIn(e) || leftToControl(e)) return;
+    const ctrl = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    const inPool = !!(e.target as Element | null)?.closest?.(".pool");
+    if (ctrl && !e.altKey) {
+      if (k === "z" && !e.shiftKey) undo();
+      else if (k === "y" || (k === "z" && e.shiftKey)) redo();
+      else if (k === "=" || k === "+") resize(zoomStep(size, 1, maxSize));
+      else if (k === "-") resize(zoomStep(size, -1, maxSize));
+      else if (k === "0") resize(fit);
+      else if (inPool) return;
+      else if (k === "x") cut();
+      else if (k === "v") paste();
+      else if (k === "a") {
+        picked.clear();
+        for (const id of ids) picked.add(id);
+      } else return;
+      e.preventDefault();
+      return;
+    }
+    if (!e.altKey && !e.repeat && (k === "f" || (e.key === "Escape" && focused))) {
+      toggleFocus();
+      e.preventDefault();
+      return;
+    }
+    if (inPool) return;
+    if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      if (!readOnly) step(e.key === "ArrowLeft" ? -1 : 1);
+      e.preventDefault();
+      return;
+    }
+    if (e.altKey) return;
+    const at = focus ? (byId.get(focus)?.n ?? -1) : -1;
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") focusAt(at < 0 ? 0 : at + (e.key === "ArrowLeft" ? -1 : 1), e.shiftKey);
+    else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      const to = focus ? storyboard?.vertical(focus, e.key === "ArrowUp" ? -1 : 1) : ids[0];
+      if (to) focusAt(byId.get(to)?.n ?? 0, e.shiftKey);
+    } else if (e.key === "Home") focusAt(0, e.shiftKey);
+    else if (e.key === "End") focusAt(ids.length - 1, e.shiftKey);
+    else if (e.key === "[" || e.key === "]") cycle(e.key === "]" ? 1 : -1);
+    else if (k === "s" && !e.repeat) stack();
+    else if (k === "p" && !e.repeat) togglePairs();
+    else if (k === "n") insertNext();
+    else if (e.key === "Delete" || e.key === "Backspace") takeOut();
+    else if (e.key === "Enter") openViewer(focus);
+    else if (e.key === "Escape") {
+      picked.clear();
+      if (focus) picked.add(focus);
+    } else return;
+    e.preventDefault();
+  }
+  function togglePairs() {
+    pairs = !pairs;
+    keepFlag("project-pairs", pairs);
+  }
+  function resize(px: number) {
+    wanted = Math.max(TILE_MIN, Math.min(maxSize, Math.round(px)));
+    keepChoice("project-tiles", String(wanted));
+  }
+  const atMenu = (e: MouseEvent) => ({ x: e.clientX, y: e.clientY });
+  // The menu's item runs before the menu closes: what the menu shows is read from `menu`,
+  // and is gone once it is null. A question it asks gets plain values (below), for the same
+  // reason.
+  const closeAnd = (run: () => unknown) => () => {
+    run();
+    menu = null;
+  };
+  function askPosition(moving: SlotId[], at: number) {
+    ask({
+      text: `Move to position (1–${ids.length})`,
+      value: String(at + 1),
+      verb: "Move",
+      ok: (v) => {
+        const to = positionOf(v, ids.length);
+        if (to === null) return say("No position given: nothing moved");
+        if (doc) move(moving, placeAt(doc, moving, to));
+      },
+    });
+  }
+  function askText(id: SlotId, text: string) {
+    ask({ text: "Text", value: text, verb: "Keep", ok: (t) => edit([{ op: "set_kind", id, kind: { type: "text", text: t } }], "Edit text") });
+  }
+  function askLabel(id: SlotId, kind: api.PlaceholderKind, label: string) {
+    ask({
+      text: "What the placeholder keeps room for",
+      value: label,
+      verb: "Keep",
+      ok: (t) => edit([{ op: "set_kind", id, kind: { type: "placeholder", kind, label: t } }], "Edit placeholder"),
+    });
+  }
+  function askNote(id: SlotId, note: string) {
+    ask({ text: "Note on this slot", value: note, verb: "Keep", ok: (t) => edit([{ op: "note_slot", id, note: t }], "Note on a slot") });
+  }
+  function deleteChapter(section: Section) {
+    const go = () => edit([{ op: "remove_section", id: section.id }], "Delete a chapter");
+    if (!section.slots.length) go();
+    else ask({ text: `Delete this chapter and its ${plural(section.slots.length, "slot")}?`, note: "Their photos stay in the pool. Ctrl+Z brings it back.", verb: "Delete", danger: true, ok: go });
+  }
+</script>
+
+<svelte:window onkeydown={roomKey} />
+
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions (the keys of the focused tile or field inside) -->
+<section class="projects" aria-label="Projects" onkeydown={key}>
+  <ProjectBar
+    {projects}
+    {project}
+    version={view?.version ?? null}
+    view={mode}
+    {pairs}
+    {size}
+    max={maxSize}
+    {fit}
+    canUndo={!!view?.can_undo && !readOnly}
+    canRedo={!!view?.can_redo}
+    {readOnly}
+    onopen={(id) => open(id).catch(fail)}
+    oncreate={createProject}
+    onrename={renameProject}
+    ondelete={deleteProject}
+    onversion={switchVersion}
+    onfork={forkVersion}
+    onrenameversion={renameVersion}
+    onstatus={(status) => view && update({ version: { id: view.version, status } })}
+    onreceives={(on) => view && update({ version: { id: view.version, receives_pool_updates: on } })}
+    onpairs={togglePairs}
+    onfirstpage={(page) => update({ first_page: page }).then(() => say(page === "left" ? "The first page is on the left: the first spread is two pages" : "The first page is on the right, a blank page facing it, as a book opens"))}
+    onchapterstart={(start) => update({ chapter_start: start }).then(() => say(start === "continuous" ? "Chapters run on from one spread to the next" : "Each chapter starts on a spread of its own"))}
+    onsize={resize}
+    onundo={undo}
+    onredo={redo}
+  />
+  {#if view?.read_only}<p class="read-only">This version cannot be changed here: it {view.read_only}.</p>{/if}
+  {#if !project || !doc}
+    {#if loaded}
+      <div class="intro">
+        <p><b>Projects</b> put photos in order: a book, an exhibition, a photo story. Each has a pool of candidate photos and versions of their sequence, with chapters, alternates and placeholders.</p>
+        <p class="muted">They are this app's own, not Capture One's projects, and nothing in them changes the catalog.</p>
+        <button class="toggle on" onclick={createProject}>New project…</button>
+      </div>
+    {/if}
+  {:else}
+    <div class="body">
+      <div class="seq" bind:this={seqEl} bind:clientWidth={boardW} bind:clientHeight={boardH}>
+        <Storyboard
+          bind:this={storyboard}
+          {doc}
+          {flat}
+          {photo}
+          {nameOf}
+          {picked}
+          {focus}
+          {size}
+          {pairs}
+          newSpreads={(project?.meta.chapter_start ?? "new_spread") !== "continuous"}
+          firstLeft={project?.meta.first_page === "left"}
+          {readOnly}
+          cut={clip}
+          {dragged}
+          ondrag={(what) => (drag = what)}
+          onpick={pick}
+          onmenu={(id, e) => {
+            if (!picked.has(id)) pick(byId.get(id)?.n ?? 0);
+            focus = id;
+            menu = { kind: "slot", ...atMenu(e), id, page: "main" };
+          }}
+          ondrop={dropped}
+          onchoose={choose}
+          onunalternate={(id, k) => edit([{ op: "remove_alternate", id, key: k }], "Take out an alternate", () => say(`Took ${nameOf(k)} out of the slot`))}
+          onunstack={unstack}
+          onsection={(ops, label) => edit(ops, label)}
+          onsectionmenu={(section, e) => (menu = { kind: "chapter", ...atMenu(e), section })}
+          onopen={openViewer}
+        />
+      </div>
+      {#if focused}
+        <!-- Focus: the sequence alone. -->
+      {:else if poolOff}
+        <button class="rail" aria-label="Show the pool ({doc.pool.length} photos)" title="Show the pool (Ctrl+Alt+B)" onclick={togglePool}>
+          <span aria-hidden="true">«</span><b>Pool</b><span class="muted">{doc.pool.length}</span>
+        </button>
+      {:else}
+      <PoolPanel
+        {doc}
+        {photo}
+        {nameOf}
+        {used}
+        {others}
+        {readOnly}
+        scope={poolScope}
+        {dragged}
+        ondrag={(what) => (drag = what)}
+        ondrop={droppedOnPool}
+        onmenu={(keys, e) => (menu = { kind: "pool", ...atMenu(e), keys })}
+        oninsert={(keys) => insertFromPool(keys)}
+        onalternate={alternateFromPool}
+        onremove={removeFromPool}
+        onscope={(scope) => update({ pool_scope: scope })}
+        onfold={togglePool}
+      />
+      {/if}
+    </div>
+  {/if}
+  <footer class="hints">
+    <span><kbd>Alt</kbd>+<kbd>←</kbd><kbd>→</kbd> move</span>
+    <span><kbd>[</kbd><kbd>]</kbd> alternate</span>
+    <span><kbd>S</kbd> stack</span>
+    <span><kbd>P</kbd> pairs</span>
+    <span><kbd>N</kbd> next unused</span>
+    <span><kbd>F</kbd> focus</span>
+    <span><kbd>Del</kbd> out of the sequence</span>
+    <span class="said" role="status" aria-live="polite">{said}</span>
+    <span class="room">
+      <button class="toggle" class:on={!stripOff && !focused} aria-pressed={!stripOff && !focused} title="Show or hide the photo strip below (Ctrl+J)" onclick={toggleStrip}>Photo strip</button>
+      <button class="toggle" class:on={focused} aria-pressed={focused} title="Only the sequence: no sidebar, photo strip or pool (F; Esc brings them back)" onclick={toggleFocus}>Focus</button>
+    </span>
+  </footer>
+</section>
+
+{#if menu?.kind === "slot" && doc}
+  {@const m = menu}
+  {@const p = byId.get(m.id)}
+  {@const k = p?.slot.kind}
+  {@const many = targets()}
+  {#if p && k}
+    <Menu x={m.x} y={m.y} title={many.length > 1 ? `${many.length} slots` : `${pos(p.n)}. ${slotName(p.slot, nameOf)}`} onclose={() => (menu = null)}>
+      {#if m.page === "chapters"}
+        {#each doc.sequence.sections as section, s (section.id)}
+          <button role="menuitem" onclick={closeAnd(() => move(many, { section: section.id, after: section.slots.filter((x) => !many.includes(x.id)).at(-1)?.id ?? null }))}>
+            {section.title || `Chapter ${s + 1}`}<span class="key">{plural(section.slots.length, "slot")}</span>
+          </button>
+        {/each}
+      {:else if m.page === "insert"}
+        <button role="menuitem" onclick={closeAnd(insertNext)}>Next unused photo<span class="key">N</span></button>
+        {#each Object.entries(PLACEHOLDERS) as [kind, label]}
+          <button role="menuitem" onclick={closeAnd(() => insert([placeholderSlot(kind as keyof typeof PLACEHOLDERS)], `Insert ${label.toLowerCase()}`))}>{label} (placeholder)</button>
+        {/each}
+        <button role="menuitem" onclick={closeAnd(() => ask({ text: "Text to put in the sequence", value: "", verb: "Insert", ok: (t) => insert([textSlot(t)], "Insert text") }))}>Text…</button>
+      {:else}
+        {#if k.type === "photo"}
+          <button role="menuitem" onclick={closeAnd(() => openViewer(p.slot.id))}>Open in the viewer<span class="key">Enter</span></button>
+        {/if}
+        {#if !readOnly}
+          {#if many.length > 1}
+            <button role="menuitem" onclick={closeAnd(stack)}>Stack as alternates<span class="key">S</span></button>
+          {/if}
+          {#if k.type === "photo" && k.stack.length > 1}
+            <button role="menuitem" onclick={closeAnd(() => unstack(p.slot.id))}>Unstack ({k.stack.length})</button>
+          {/if}
+          <div class="menu-sep" role="separator"></div>
+          <button role="menuitem" onclick={closeAnd(() => askPosition(many, p.n))}>Move to position…</button>
+          <button role="menuitem" onclick={() => (menu = { ...m, page: "chapters" })}>Move to chapter ▸</button>
+          <button role="menuitem" onclick={closeAnd(cut)}>Cut<span class="key">Ctrl+X</span></button>
+          {#if clip.length}
+            <button role="menuitem" onclick={closeAnd(paste)}>Paste after this<span class="key">Ctrl+V</span></button>
+          {/if}
+          <div class="menu-sep" role="separator"></div>
+          <button role="menuitem" onclick={() => (menu = { ...m, page: "insert" })}>Insert after this ▸</button>
+          {#if k.type === "text"}
+            <button role="menuitem" onclick={closeAnd(() => askText(p.slot.id, k.text))}>Edit text…</button>
+          {:else if k.type === "placeholder" && k.kind !== "unknown"}
+            <button role="menuitem" onclick={closeAnd(() => askLabel(p.slot.id, k.kind, k.label))}>Edit label…</button>
+          {/if}
+          <button role="menuitem" onclick={closeAnd(() => askNote(p.slot.id, p.slot.note))}>Note…</button>
+          {#if p.i > 0}
+            <button role="menuitem" onclick={closeAnd(() => splitHere(p.slot.id))}>New chapter from here</button>
+          {/if}
+          <div class="menu-sep" role="separator"></div>
+          <button role="menuitem" class="danger" onclick={closeAnd(() => takeOut(many))}>Take out of the sequence<span class="key">Del</span></button>
+        {/if}
+      {/if}
+    </Menu>
+  {/if}
+{:else if menu?.kind === "pool"}
+  {@const m = menu}
+  <Menu x={m.x} y={m.y} title={m.keys.length === 1 ? nameOf(m.keys[0]) : `${m.keys.length} photos`} onclose={() => (menu = null)}>
+    {#if !readOnly}
+      <button role="menuitem" onclick={closeAnd(() => insertFromPool(m.keys))}>Add after the focused slot<span class="key">Enter</span></button>
+      <button role="menuitem" onclick={closeAnd(() => insertFromPool(m.keys, true))}>Add at the end of the sequence</button>
+      <button
+        role="menuitem"
+        disabled={!focus || byId.get(focus)?.slot.kind.type !== "photo"}
+        title={focus && byId.get(focus)?.slot.kind.type === "photo" ? "" : "Focus a photo slot in the sequence first"}
+        onclick={closeAnd(() => alternateFromPool(m.keys))}
+      >Add as alternates of {focus && byId.has(focus) ? pos(byId.get(focus)!.n) : "the focused slot"}<span class="key">Shift+Enter</span></button>
+      {#if m.keys.length === 1}
+        <button role="menuitem" onclick={closeAnd(() => notePool(m.keys[0]))}>Note…</button>
+      {/if}
+      <div class="menu-sep" role="separator"></div>
+      <button role="menuitem" class="danger" onclick={closeAnd(() => removeFromPool(m.keys))}>Remove from the pool…<span class="key">Del</span></button>
+    {:else}
+      <div class="menu-note">This version cannot be changed here.</div>
+    {/if}
+  </Menu>
+{:else if menu?.kind === "chapter" && doc}
+  {@const m = menu}
+  {@const s = doc.sequence.sections.findIndex((x) => x.id === m.section.id)}
+  {@const sections = doc.sequence.sections}
+  <Menu x={m.x} y={m.y} title={m.section.title || `Chapter ${s + 1}`} onclose={() => (menu = null)}>
+    {#if !readOnly}
+      <button role="menuitem" disabled={s <= 0} onclick={closeAnd(() => edit([{ op: "move_section", id: m.section.id, after: s >= 2 ? sections[s - 2].id : null }], "Move a chapter"))}>Move up</button>
+      <button role="menuitem" disabled={s < 0 || s >= sections.length - 1} onclick={closeAnd(() => edit([{ op: "move_section", id: m.section.id, after: sections[s + 1].id }], "Move a chapter"))}>Move down</button>
+      <button role="menuitem" onclick={closeAnd(() => edit([{ op: "add_section", id: newId(), title: "New chapter", after: m.section.id }], "New chapter"))}>New chapter after it</button>
+      <button
+        role="menuitem"
+        class="danger"
+        disabled={sections.length <= 1}
+        onclick={closeAnd(() => deleteChapter(m.section))}
+      >Delete chapter…</button>
+    {/if}
+  </Menu>
+{/if}
+
+{#if asking}
+  {@const a = asking}
+  <Ask text={a.text} note={a.note} bind:value={askValue} verb={a.verb} danger={a.danger} onok={a.ok} onclose={() => (asking = null)}>
+    {#if a.scope}{@render scopeChoice()}{/if}
+  </Ask>
+{/if}
+
+{#snippet scopeChoice()}
+  {#if project && project.versions.length > 1 && view}
+    <fieldset class="scope">
+      <legend>In</legend>
+      <label><input type="radio" bind:group={askScope} value="this" /> this version only</label>
+      <label><input type="radio" bind:group={askScope} value="all" /> every version taking pool updates ({scopeText(project, view.version, "all")})</label>
+    </fieldset>
+  {/if}
+{/snippet}
+
+{#if viewing}
+  {@const row = rowOf(viewing)}
+  {@const at = photoSlots.findIndex((p) => p.slot.id === viewing)}
+  {#if row !== undefined}
+    <Viewer
+      {row}
+      next={rowOf(photoSlots[at + 1]?.slot.id)}
+      version={libVersion}
+      blocked={false}
+      onclose={() => {
+        const id = viewing;
+        viewing = null;
+        if (id) tick().then(() => storyboard?.reveal(id));
+      }}
+      onstep={(d) => {
+        const p = photoSlots[at + d];
+        if (p) {
+          viewing = p.slot.id;
+          focus = p.slot.id;
+          picked.clear();
+          picked.add(p.slot.id);
+        }
+      }}
+    />
+  {/if}
+{/if}
+
+<style>
+  .projects { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+  .body { flex: 1 1 auto; display: flex; min-height: 0; }
+  .seq { flex: 1 1 auto; min-width: 0; display: flex; }
+  .read-only { margin: 0; padding: 4px 12px; color: #f0c674; background: #2a2618; font-size: 12px; }
+  .intro { padding: 24px; max-width: 560px; }
+  .intro p { margin: 0 0 10px; }
+  .muted { color: var(--muted); }
+  .hints { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 4px 12px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }
+  kbd { font: inherit; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; color: var(--text); }
+  .said { margin-left: auto; color: var(--text); }
+  .room { display: flex; gap: 4px; }
+  .room .toggle { padding: 1px 8px; font-size: 11px; }
+  .rail { flex: none; width: 30px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 0; border-left: 1px solid var(--line); background: #222; color: var(--text); font-size: 12px; }
+  .rail b { writing-mode: vertical-rl; }
+  .rail:hover { background: var(--hover); }
+  .scope { margin: 4px 0 0; padding: 4px 8px; border: 1px solid var(--line); border-radius: 4px; font-size: 12px; }
+  .scope label { display: block; padding: 2px 0; }
+</style>

@@ -1,8 +1,25 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { activatesCell, typingIn, viewerKey } from "../src/lib/keys";
+import { activatesCell, leftToControl, typingIn, viewerKey } from "../src/lib/keys";
 
 const on = (target: object | null) => ({ target: target as EventTarget | null });
+
+test("Enter, Delete and the arrows on a focused control are the control's, not a list's", () => {
+  // A stand-in element: `closest` matches when it is, or sits in, one of `inside`.
+  const el = (...inside: string[]) => ({ closest: (sel: string) => (sel.split(", ").some((s) => inside.includes(s)) ? {} : null) }) as unknown as EventTarget;
+  const tile = el();
+  const countButton = el("button");
+  assert.ok(leftToControl({ key: "Enter", target: countButton }));
+  assert.ok(leftToControl({ key: "Delete", target: countButton }));
+  assert.ok(leftToControl({ key: "ArrowLeft", target: el("select") }));
+  assert.ok(leftToControl({ key: " ", target: el("input") }));
+  assert.ok(leftToControl({ key: "Enter", target: el("[role^=menuitem]") }));
+  assert.ok(!leftToControl({ key: "Enter", target: tile }));
+  assert.ok(!leftToControl({ key: "Delete", target: tile }));
+  // Shortcuts no control answers stay the list's, even on a button.
+  assert.ok(!leftToControl({ key: "s", target: countButton }));
+  assert.ok(!leftToControl({ key: "Enter", target: null }));
+});
 
 test("keys typed into a text field belong to the field", () => {
   assert.ok(typingIn(on({ tagName: "INPUT", type: "text" })));

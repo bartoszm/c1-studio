@@ -11,6 +11,15 @@ export function readChoice<T extends string>(key: string, allowed: readonly T[],
   }
 }
 
+/** Whatever is kept under `key`, for the caller to read; null when nothing is. */
+export function readKept(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 /** Keeps `value` under `key`, if it can. */
 export function keepChoice(key: string, value: string): void {
   try {

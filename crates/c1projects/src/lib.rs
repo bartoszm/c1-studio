@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 pub mod history;
 mod ops;
+pub mod pool;
 
 pub use ops::{Error, Op, apply};
 
@@ -266,17 +267,66 @@ pub enum Status {
     Unknown,
 }
 
-/// What the user calls a project and says of it. Not part of any history.
+/// Which versions a photo added to one version's pool goes to as well, unless the user
+/// says otherwise when adding it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PoolScope {
+    /// Only the version it is added in.
+    This,
+    /// Every version that takes pool updates ([`VersionMeta::receives_pool_updates`]). A
+    /// scope a newer build wrote reads as this.
+    #[default]
+    #[serde(other)]
+    All,
+}
+
+/// Where a chapter starts when the sequence is laid out as facing pages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChapterStart {
+    /// Right after the chapter before, on the same spread if there is room.
+    Continuous,
+    /// On a spread of its own: a chapter of an odd number of pages leaves the last page of
+    /// its last spread blank. A way a newer build wrote (such as a right-hand page) reads
+    /// as this.
+    #[default]
+    #[serde(other)]
+    NewSpread,
+}
+
+/// Which page of the first spread the first slot is on, when the sequence is laid out as
+/// facing pages. A book opens on a right-hand page, the inside cover facing it. P4's book
+/// layout reads this setting; it must not add a `first_page_right` of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FirstPage {
+    /// The first spread is two pages of the sequence.
+    Left,
+    /// The first spread has a blank left page. A way a newer build wrote reads as this.
+    #[default]
+    #[serde(other)]
+    Right,
+}
+
+/// What the user calls a project and says of it, and how it is laid out. Not part of any
+/// history.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProjectMeta {
     pub name: String,
     pub note: String,
+    /// Where new candidates go by default.
+    pub pool_scope: PoolScope,
+    /// Where chapters start in pairs (facing pages).
+    pub chapter_start: ChapterStart,
+    /// Which page of the first spread the sequence starts on, in pairs.
+    pub first_page: FirstPage,
 }
 
 /// What the user calls a version and says of it, and where it came from. Not part of any
 /// history.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VersionMeta {
     pub name: String,
@@ -284,6 +334,22 @@ pub struct VersionMeta {
     pub note: String,
     /// The version and revision it was forked from; none for a project's first version.
     pub from: Option<(VersionId, history::Rev)>,
+    /// Whether changes to another version's pool made for every version reach this one's
+    /// too. Each version keeps a pool of its own; this only says whether it follows the
+    /// others'. On unless the user turns it off, for a version kept as it was.
+    pub receives_pool_updates: bool,
+}
+
+impl Default for VersionMeta {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            status: Status::default(),
+            note: String::new(),
+            from: None,
+            receives_pool_updates: true,
+        }
+    }
 }
 
 /// A version of a project, as listed.
@@ -313,3 +379,48 @@ pub struct Project {
 
 #[cfg(test)]
 mod testing;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_version_from_before_pool_updates_takes_them() {
+        let meta: VersionMeta = serde_json::from_str(r#"{"name":"v","status":"draft"}"#).unwrap();
+        assert!(meta.receives_pool_updates, "on unless turned off");
+        assert!(VersionMeta::default().receives_pool_updates);
+        let off: VersionMeta = serde_json::from_str(r#"{"receives_pool_updates":false}"#).unwrap();
+        assert!(!off.receives_pool_updates);
+    }
+
+    #[test]
+    fn new_candidates_go_to_every_version_unless_set_otherwise() {
+        let meta: ProjectMeta = serde_json::from_str(r#"{"name":"p"}"#).unwrap();
+        assert_eq!(meta.pool_scope, PoolScope::All);
+        let this: ProjectMeta = serde_json::from_str(r#"{"pool_scope":"this"}"#).unwrap();
+        assert_eq!(this.pool_scope, PoolScope::This);
+        let newer: ProjectMeta = serde_json::from_str(r#"{"pool_scope":"picked"}"#).unwrap();
+        assert_eq!(newer.pool_scope, PoolScope::All, "a scope a newer build wrote");
+    }
+
+    #[test]
+    fn chapters_start_on_a_new_spread_unless_set_otherwise() {
+        let meta: ProjectMeta = serde_json::from_str(r#"{"name":"p"}"#).unwrap();
+        assert_eq!(meta.chapter_start, ChapterStart::NewSpread, "a project from before the setting");
+        let on: ProjectMeta = serde_json::from_str(r#"{"chapter_start":"continuous"}"#).unwrap();
+        assert_eq!(on.chapter_start, ChapterStart::Continuous);
+        let newer: ProjectMeta = serde_json::from_str(r#"{"chapter_start":"right_page"}"#).unwrap();
+        assert_eq!(newer.chapter_start, ChapterStart::NewSpread, "a way a newer build wrote");
+    }
+
+    #[test]
+    fn the_first_page_is_on_the_right_unless_set_otherwise() {
+        let meta: ProjectMeta = serde_json::from_str(r#"{"name":"p"}"#).unwrap();
+        assert_eq!(meta.first_page, FirstPage::Right, "a project from before the setting");
+        let left: ProjectMeta = serde_json::from_str(r#"{"first_page":"left"}"#).unwrap();
+        assert_eq!(left.first_page, FirstPage::Left);
+        assert_eq!(serde_json::to_string(&FirstPage::Left).unwrap(), r#""left""#);
+        let newer: ProjectMeta = serde_json::from_str(r#"{"first_page":"cover"}"#).unwrap();
+        assert_eq!(newer.first_page, FirstPage::Right, "a page a newer build wrote");
+    }
+}
