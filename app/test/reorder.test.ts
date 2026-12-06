@@ -1,8 +1,39 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { changesNothing, dropSide, insertionAt, moveMany, step } from "../src/lib/reorder";
+import { changesNothing, dropSide, inCentre, insertionAt, moveMany, nearestGap, step } from "../src/lib/reorder";
 
 const r = { left: 100, top: 10, width: 100, height: 40 };
+
+// Two rows of tiles 100 wide with gaps of 10: 0 1 2 / 3 4.
+const tiles = [0, 1, 2, 3, 4].map((i) => {
+  const left = (i % 3) * 110;
+  const top = Math.floor(i / 3) * 130;
+  return { left, top, right: left + 100, bottom: top + 120 };
+});
+
+test("nearestGap: the gap between two tiles lands between them, not at the end", () => {
+  // In the gap between 1 and 2 (x 210..220), on their row.
+  assert.deepEqual(nearestGap(tiles, 215, 60), { i: 2, side: "before" });
+  // On tile 2's left edge, and on its right half.
+  assert.deepEqual(nearestGap(tiles, 222, 60), { i: 2, side: "before" });
+  assert.deepEqual(nearestGap(tiles, 300, 60), { i: 2, side: "after" });
+  // Right of the last tile of a row, and past the last tile of all.
+  assert.deepEqual(nearestGap(tiles, 400, 60), { i: 2, side: "after" });
+  assert.deepEqual(nearestGap(tiles, 300, 190), { i: 4, side: "after" });
+  // Between the rows (y 120..130): the nearer row.
+  assert.deepEqual(nearestGap(tiles, 5, 124), { i: 0, side: "before" });
+  assert.deepEqual(nearestGap(tiles, 5, 127), { i: 3, side: "before" });
+  assert.equal(nearestGap([], 0, 0), null);
+});
+
+test("inCentre: only the narrow middle of the tile, inside it", () => {
+  const b = tiles[0];
+  assert.ok(inCentre(b, 50, 60, 0.22));
+  assert.ok(inCentre(b, 60, 60, 0.22));
+  assert.ok(!inCentre(b, 62, 60, 0.22));
+  assert.ok(!inCentre(b, 35, 60, 0.22));
+  assert.ok(!inCentre(b, 50, 125, 0.22));
+});
 
 test("dropSide: the half the pointer is in, along the axis", () => {
   assert.equal(dropSide(r, 0, 20), "before");

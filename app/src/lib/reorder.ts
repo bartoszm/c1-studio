@@ -19,6 +19,36 @@ export function dropSide(r: Rect, x: number, y: number, axis: "x" | "y" = "y", o
   return f <= 0.5 ? "before" : "after";
 }
 
+/** An item's box, as `getBoundingClientRect` gives it (or relative to its list). */
+export type Box = { left: number; top: number; right: number; bottom: number };
+
+/**
+ * Where a drop at (`x`, `y`) lands among items laid out in rows that wrap (tiles): beside
+ * the nearest item of the row the pointer is in, or of the nearest row when it is between
+ * rows, before it when the pointer is left of its middle, else after it. A pointer in the
+ * gap between two items lands between them, not past the list's end. `i` indexes `boxes`;
+ * null when there are none.
+ */
+export function nearestGap(boxes: readonly Box[], x: number, y: number): { i: number; side: "before" | "after" } | null {
+  if (!boxes.length) return null;
+  const away = (b: Box) => (y < b.top ? b.top - y : y > b.bottom ? y - b.bottom : 0);
+  const least = Math.min(...boxes.map(away));
+  const row = boxes
+    .map((b, i) => ({ b, i }))
+    .filter(({ b }) => away(b) <= least + 1)
+    .sort((a, z) => a.b.left - z.b.left);
+  for (const { b, i } of row) if (x < (b.left + b.right) / 2) return { i, side: "before" };
+  return { i: row[row.length - 1].i, side: "after" };
+}
+
+/** Whether (`x`, `y`) is in the middle `zone` (0.22 = 22%) of the box's width, and inside
+ *  the box: where holding a drag still stacks onto the item instead of beside it. */
+export function inCentre(b: Box, x: number, y: number, zone: number): boolean {
+  if (y < b.top || y > b.bottom || x < b.left || x > b.right) return false;
+  const f = (x - b.left) / (b.right - b.left || 1);
+  return Math.abs(f - 0.5) <= zone / 2;
+}
+
 /** The insertion point a drop beside the item at `i` stands for. */
 export const insertionAt = (i: number, side: Exclude<Side, "onto">): number => (side === "after" ? i + 1 : i);
 

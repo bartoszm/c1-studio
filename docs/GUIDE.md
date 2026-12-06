@@ -1196,7 +1196,14 @@ first). The version button (*Version 1 · Draft ▾*) switches versions, sets th
 this one)**: a copy of the version as it is now, which then changes on its own. *Sequence
 · Spreads · Walls* are views of the same version; this release has the sequence only.
 *Pairs* (`p`) shows the sequence as facing pages, the first page on the right. The slider
-sets the tile size; at its left end, or with *Fit*, the whole sequence is on screen.
+sets the tile size, and so do Ctrl+wheel over the sequence, Ctrl+plus and Ctrl+minus; at
+its left end, with *Fit* or with Ctrl+0, the whole sequence is on screen.
+
+**Room to work.** Ctrl+B (or *Sidebar* in the top bar) hides the sidebar, in every tab.
+Here *Photo strip* at the bottom hides the grid under the sequence, » folds the pool to a
+narrow rail (click it to bring the pool back), and the bar between the sequence and the
+grid sets the grid's height. *Focus* (`f`) hides the sidebar, the grid and the pool at
+once; `f` again or Esc brings them back.
 
 **Adding photos.** Under the tab is the grid, with the filters as usual. Drag photos from
 it into the sequence (between two tiles, or onto a chapter's end) or onto the pool. Or
@@ -1205,10 +1212,12 @@ whether they also go at the end of its sequence, and which other versions' pools
 too. An album's right-click menu has *Add its photos to a project…*.
 
 **The sequence.** Click, Ctrl+click and Shift+click pick tiles; the arrows move the focus.
-Drag tiles to move them: near a tile's left or right edge they go before or after it, a
-bar shows where; on its middle they stack onto it as alternates, a ring shows it. Several
-picked tiles move together and keep their order. The list scrolls when you drag near its
-top or bottom. Without the mouse:
+Drag tiles to move them: a drop always goes between two tiles, the ones nearest the
+pointer (in the gap between them too), and a thick bar there, with the two tiles moved
+apart, shows where. To stack them onto a photo as alternates instead, hold the pointer
+still on the middle of its tile for half a second, or hold Alt: the tile dims under
+*+ Alternate*. Several picked tiles move together and keep their order. The list scrolls
+when you drag near its top or bottom. Without the mouse:
 
 - Alt+← Alt+→ move the picked slots one place; at a chapter's edge they cross into the
   next one first.
@@ -1273,6 +1282,7 @@ in place of the thumbnail.
 | `c` | Compare the picked photos |
 | `b` | Choose the best of each series or duplicate group among the photos shown |
 | `i` | Show or hide the details panel |
+| Ctrl+B | Show or hide the sidebar, for more room (the Sidebar button in the top bar too) |
 | `h` | Hide the picked photos from every view; with hidden photos shown, unhide them |
 | `0`–`5` | Rating (0 clears) |
 | `-` `+` `*` | Red, green, yellow tag |
@@ -1305,6 +1315,8 @@ in place of the thumbnail.
 | Enter (projects) | Open the focused slot's photo in the viewer |
 | Ctrl+X, Ctrl+V (projects) | Cut the picked slots; put them after the focused slot |
 | Ctrl+A, Ctrl+Z, Ctrl+Y (projects) | Pick every slot; undo, redo in the version shown |
+| `f` (projects) | Focus: only the sequence, without the sidebar, the photo strip and the pool; `f` again or Esc brings them back |
+| Ctrl+wheel, Ctrl+plus, Ctrl+minus, Ctrl+0 (projects) | Bigger, smaller tiles; Ctrl+0 makes them fit the board |
 
 Keys do not act while you type in a field. `?` shows this list in the app.
 

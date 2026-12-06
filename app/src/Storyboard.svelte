@@ -1,12 +1,13 @@
 <script lang="ts">
   // The Projects tab's sequence: chapters as blocks of tiles, or facing pairs (`P`). A
-  // drop near a tile's edge puts what is dragged before or after it, in its middle stacks
-  // it onto a photo as alternates. While dragging only a class moves (no state, no call):
-  // one edit is made on the drop. Clicks, drags and menus are caught once on the board.
+  // drop puts what is dragged beside the tile nearest the pointer; held still on a photo's
+  // middle (or with Alt) it stacks onto it as alternates. While dragging only classes move
+  // (no state, no call) and a timer waits for the hold: one edit is made on the drop.
+  // Clicks, drags and menus are caught once on the board.
   import type { SvelteSet } from "svelte/reactivity";
   import * as api from "./lib/api";
   import type { PhotoState, ProjectDoc, ProjectOp, ProjectPhoto, Section, SlotId } from "./lib/api";
-  import { dropSide } from "./lib/reorder";
+  import { inCentre, nearestGap, type Box } from "./lib/reorder";
   import { dropMarker, ghost } from "./lib/drag";
   import type { PickHow } from "./lib/selection";
   import { stateText } from "./lib/projects";
@@ -109,36 +110,92 @@
     if (img) ghost(e.dataTransfer, img);
   }
 
+  // Where a drag lands. Every drop inserts, beside the tile nearest the pointer in its row
+  // (a pointer in a gap lands in that gap); it stacks onto a photo as an alternate only on
+  // purpose: held still in the tile's narrow middle for a moment, or with Alt held.
+  const ONTO_ZONE = 0.22;
+  const DWELL_MS = 500;
+  /** The tiles of a list (a chapter's, or the pairs'), less those dragged, with their boxes
+   *  relative to the list: read once per drag, so tiles moved aside to show the gap do not
+   *  move what the pointer is matched against. */
+  let laid = new Map<Element, { tiles: HTMLElement[]; boxes: Box[] }>();
+  function layoutOf(list: Element, moving: readonly string[]) {
+    let l = laid.get(list);
+    if (!l) {
+      const at = list.getBoundingClientRect();
+      const tiles = [...list.querySelectorAll<HTMLElement>("[data-slot]")].filter((t) => !moving.includes(t.dataset.slot!));
+      const boxes = tiles.map((t) => {
+        const r = t.getBoundingClientRect();
+        return { left: r.left - at.left, top: r.top - at.top, right: r.right - at.left, bottom: r.bottom - at.top };
+      });
+      laid.set(list, (l = { tiles, boxes }));
+    }
+    return l;
+  }
+  /** The pointer held still over a tile's middle: after `DWELL_MS` a drop there stacks. A
+   *  timer, so nothing is done on each dragover while it waits. */
+  let dwell: { tile: HTMLElement; x: number; y: number; ready: boolean; timer: ReturnType<typeof setTimeout> } | null = null;
+  function dwelt(tile: HTMLElement, e: DragEvent): boolean {
+    if (dwell && dwell.tile === tile && Math.hypot(e.clientX - dwell.x, e.clientY - dwell.y) <= 6) return dwell.ready;
+    stopDwell();
+    const d: NonNullable<typeof dwell> = { tile, x: e.clientX, y: e.clientY, ready: false, timer: setTimeout(() => {
+      d.ready = true;
+      if (dwell === d) mark.set(tile, "drop-onto");
+    }, DWELL_MS) };
+    dwell = d;
+    return false;
+  }
+  function stopDwell() {
+    if (dwell) clearTimeout(dwell.timer);
+    dwell = null;
+  }
+  /** The drag is over or gone: no mark, no timer, the layout read again next time. */
+  function settle() {
+    mark.set(null);
+    stopDwell();
+    laid = new Map();
+  }
+
   function over(e: DragEvent) {
     const what = dragged();
     if (!what || readOnly) return;
     const r = board.getBoundingClientRect();
     const v = edgeSpeed(e.clientY, r.top, r.bottom);
     if (v) board.scrollTop += v;
-    const target = e.target as Element;
-    const tile = tileOf(e);
-    let el: Element | null = null;
-    let cls = "";
-    if (tile) {
-      const p = byId.get(tile.dataset.slot!);
-      if (!p || (what.type === "slots" && what.ids.includes(p.slot.id))) return mark.set(null);
-      const onto = p.slot.kind.type === "photo" && stackable(what, byId) ? 0.4 : 0;
-      el = tile;
-      cls = `drop-${dropSide(tile.getBoundingClientRect(), e.clientX, e.clientY, "x", onto)}`;
-    } else {
-      el = target.closest?.("[data-end]") ?? target.closest?.(".tiles")?.querySelector(":scope > [data-end]") ?? null;
-      cls = "drop-end";
+    const list = (e.target as Element).closest?.(".tiles, .spreads");
+    if (!list) {
+      stopDwell();
+      return mark.set(null);
     }
-    if (!el) return mark.set(null);
+    const { tiles, boxes } = layoutOf(list, what.type === "slots" ? what.ids : []);
+    const at = list.getBoundingClientRect();
+    const [x, y] = [e.clientX - at.left, e.clientY - at.top];
+    const near = nearestGap(boxes, x, y);
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = what.type === "slots" ? "move" : "copy";
-    mark.set(el, cls);
+    if (!near) {
+      // An empty chapter, or one whose every tile is being dragged.
+      stopDwell();
+      return mark.set(list.querySelector(":scope > [data-end]"), "drop-end");
+    }
+    const tile = tiles[near.i];
+    // The tile whose middle the pointer is on: the one the gap is before, or (on the right
+    // half of a middle) the one before that.
+    const mid = inCentre(boxes[near.i], x, y, ONTO_ZONE) ? near.i : near.side === "before" && near.i > 0 && inCentre(boxes[near.i - 1], x, y, ONTO_ZONE) ? near.i - 1 : -1;
+    const under = mid < 0 ? null : tiles[mid];
+    const middle = !!under && byId.get(under.dataset.slot!)?.slot.kind.type === "photo" && stackable(what, byId);
+    if (middle && under && (e.altKey || dwelt(under, e))) return mark.set(under, "drop-onto");
+    if (!middle) stopDwell();
+    // The bar in the gap, and the tiles either side of it moved apart.
+    const k = near.side === "before" ? near.i - 1 : near.i + 1;
+    const beside = tiles[k] && Math.abs(boxes[k].top - boxes[near.i].top) < 2 ? tiles[k] : null;
+    mark.set(tile, `drop-${near.side}`, ...(beside ? [[beside, near.side === "before" ? "nudge-left" : "nudge-right"] as [Element, string]] : []));
   }
 
   function drop(e: DragEvent) {
     const what = dragged();
     const at = mark.get();
-    mark.set(null);
+    settle();
     ondrag(null);
     if (!what || !at) return;
     e.preventDefault();
@@ -152,7 +209,11 @@
   }
 
   function leave(e: DragEvent) {
-    if (!board.contains(e.relatedTarget as Node | null)) mark.set(null);
+    // Out of the board, not from one of its tiles to the next (where the browser may not
+    // say where the pointer went).
+    const r = board.getBoundingClientRect();
+    const out = e.clientX <= r.left || e.clientX >= r.right || e.clientY <= r.top || e.clientY >= r.bottom;
+    if (out && !board.contains(e.relatedTarget as Node | null)) settle();
   }
 
   function context(e: MouseEvent) {
@@ -186,6 +247,7 @@
     class:picked={picked.has(slot.id)}
     class:focus={focus === slot.id}
     class:cut={cutSet.has(slot.id)}
+    class:open={openAlt === slot.id}
     data-slot={slot.id}
     role="option"
     aria-selected={picked.has(slot.id)}
@@ -257,7 +319,7 @@
   ondragover={over}
   ondragleave={leave}
   ondrop={drop}
-  ondragend={() => { mark.set(null); ondrag(null); }}
+  ondragend={() => { settle(); ondrag(null); }}
 >
   {#if pairs}
     <div class="spreads">
@@ -353,11 +415,28 @@
   .badge { position: absolute; right: 3px; bottom: 3px; padding: 0 4px; font-size: 10px; border-radius: 3px; background: rgb(0 0 0 / 75%); color: #f0c674; }
   .state img { opacity: 0.45; }
   .state.missing .box { outline: 1px dashed var(--error); outline-offset: -1px; }
-  /* Where a drop lands: a bar before or after a tile, a ring onto it, the chapter's end. */
-  .tile:global(.drop-before)::before, .tile:global(.drop-after)::after { content: ""; position: absolute; top: 0; bottom: 0; width: 3px; background: var(--queued); border-radius: 2px; z-index: 3; }
-  .tile:global(.drop-before)::before { left: -6px; }
-  .tile:global(.drop-after)::after { right: -6px; }
-  .tile:global(.drop-onto) { outline: 2px solid var(--queued); outline-offset: 1px; }
+  /* A tile that draws outside itself (the alternates strip, the bar of a drop beside it)
+     is laid out and painted as usual: off-screen skipping would clip it. */
+  .tile.open, .tile:global(.drop-before), .tile:global(.drop-after) { content-visibility: visible; }
+  .tile.open { z-index: 12; }
+  /* Where a drop lands. Beside a tile (insert, the default): a thick bar in the gap, the
+     tiles either side moved apart. Onto it (an alternate, held or with Alt): the tile dims
+     under a label, no bar. The chapter's end: its cell outlined. */
+  .tile { transition: transform 80ms ease-out; }
+  .tile:global(.drop-before) { transform: translateX(5px); }
+  .tile:global(.drop-after), .tile:global(.nudge-left) { transform: translateX(-5px); }
+  .tile:global(.nudge-right) { transform: translateX(5px); }
+  .tile:global(.drop-before)::before, .tile:global(.drop-after)::after {
+    content: ""; position: absolute; top: -4px; bottom: -4px; width: 5px; border-radius: 3px; z-index: 3;
+    background: var(--queued); box-shadow: 0 0 0 1px rgb(0 0 0 / 60%);
+  }
+  .tile:global(.drop-before)::before { left: -12px; }
+  .tile:global(.drop-after)::after { right: -12px; }
+  .tile:global(.drop-onto) .box img { opacity: 0.35; }
+  .tile:global(.drop-onto) .box::after {
+    content: "⧉ + Alternate"; position: absolute; inset: 0; display: grid; place-items: center; z-index: 3;
+    background: rgb(0 0 0 / 45%); color: #fff; font-size: 12px; font-weight: 600; border: 2px dashed var(--queued); border-radius: 3px;
+  }
   .end { min-height: 32px; border: 1px dashed transparent; border-radius: 4px; display: grid; place-items: center; color: var(--muted); font-size: 11px; }
   .end:global(.drop-end) { border-color: var(--queued); }
   .alts { position: absolute; z-index: 12; top: calc(100% + 4px); left: 0; display: flex; align-items: center; gap: 6px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 10px 30px rgb(0 0 0 / 60%); cursor: default; }

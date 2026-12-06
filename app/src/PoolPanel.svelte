@@ -13,7 +13,7 @@
   import type { Dragged } from "./lib/storyboard";
 
   let {
-    doc, photo, nameOf, used, others, readOnly, scope, dragged, ondrag, ondrop, onmenu, oninsert, onalternate, onremove, onscope,
+    doc, photo, nameOf, used, others, readOnly, scope, dragged, ondrag, ondrop, onmenu, oninsert, onalternate, onremove, onscope, onfold,
   }: {
     doc: ProjectDoc;
     photo: (key: string) => ProjectPhoto | undefined;
@@ -37,6 +37,8 @@
     /** Delete: out of the pool, once asked. */
     onremove: (keys: string[]) => void;
     onscope: (scope: PoolScope) => void;
+    /** Fold the pool to a narrow rail, for room. */
+    onfold: () => void;
   } = $props();
 
   let unusedOnly = $state(false);
@@ -129,6 +131,7 @@
   <div class="head">
     <b>Pool</b>
     <span class="muted">{doc.pool.length}</span>
+    <button class="fold" aria-label="Fold the pool" title="Fold the pool to a narrow rail, for room" onclick={onfold}>»</button>
     <label class="unused" title="Only the photos this version's sequence does not use">
       <input type="checkbox" bind:checked={unusedOnly} /> unused only ({unusedCount})
     </label>
@@ -190,6 +193,8 @@
   .pool { width: 268px; flex: none; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); background: #222; }
   .pool:global(.drop-pool) { box-shadow: inset 0 0 0 2px var(--queued); }
   .head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  .fold { order: -1; padding: 0 6px; border-radius: 3px; color: var(--muted); }
+  .fold:hover { background: var(--hover); color: var(--text); }
   .muted { color: var(--muted); }
   .unused, .scope { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
   .scope select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; }

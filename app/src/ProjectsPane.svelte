@@ -20,10 +20,10 @@
   import { conflicted, copyName, outcomeText, reachedCount, scopeText, versionNames, type View } from "./lib/projects";
   import {
     PLACEHOLDERS, cycled, fitSize, flatten, movedText, movesNothing, newId, nextUnused, otherUses, placeAt, placeholderSlot, positionOf,
-    photoSlot, pos, slotName, stackOp, stepPlace, textSlot, tileSize, unstackOp, usageOf, type Dragged, type Place, type Target,
+    photoSlot, pos, slotName, stackOp, stepPlace, textSlot, tileSize, unstackOp, usageOf, zoomStep, type Dragged, type Place, type Target,
   } from "./lib/storyboard";
 
-  let { dragRows, version: libVersion, changed, onerror }: {
+  let { dragRows, version: libVersion, changed, onerror, onhide }: {
     /** Grid photos being dragged, by row. */
     dragRows: number[] | null;
     /** Bumped after edits in the library: the photos' states are read again. */
@@ -31,6 +31,8 @@
     /** Bumped after projects were changed elsewhere (Add to project…): read again. */
     changed: number;
     onerror: (text: string) => void;
+    /** What of the window around the tab to hide, for room: the sidebar, the photo strip. */
+    onhide: (hide: { side: boolean; strip: boolean }) => void;
   } = $props();
 
   let projects = $state.raw<Project[]>([]);
@@ -46,6 +48,42 @@
   let mode = $state<View>("sequence");
   let pairs = $state(readFlag("project-pairs"));
   let size = $state(tileSize(readKept("project-tiles")));
+  /** Room for the sequence: the photo strip below and the pool folded away (kept), or
+   *  everything but the sequence hidden at once (focus, `F`; for the moment only). */
+  let stripOff = $state(readFlag("project-strip-off"));
+  let poolOff = $state(readFlag("project-pool-off"));
+  let focused = $state(false);
+  $effect(() => onhide({ side: focused, strip: focused || stripOff }));
+  const toggleStrip = () => keepFlag("project-strip-off", (stripOff = !stripOff));
+  function togglePool() {
+    keepFlag("project-pool-off", (poolOff = !poolOff));
+    void keepKeys();
+  }
+  /** The keys stay the tab's when what had the focus (the pool, its rail) is gone. */
+  async function keepKeys() {
+    await tick();
+    const at = document.activeElement;
+    if (focus && (!at || at === document.body)) storyboard?.reveal(focus);
+  }
+  let seqEl = $state<HTMLElement>();
+  // Ctrl+wheel over the sequence scales its tiles. Not a passive listener: the page must
+  // not zoom.
+  $effect(() => {
+    const el = seqEl;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || !e.deltaY) return;
+      e.preventDefault();
+      resize(zoomStep(untrack(() => size), e.deltaY < 0 ? 1 : -1));
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  });
+  function toggleFocus() {
+    focused = !focused;
+    say(focused ? "Focus: only the sequence (F or Esc brings the rest back)" : "The sidebar, the photo strip and the pool are back");
+    void keepKeys();
+  }
   /** The last thing done, said in the status line and to a screen reader. */
   let said = $state("");
   /** Slots cut (Ctrl+X), waiting for Ctrl+V. */
@@ -576,6 +614,9 @@
     if (ctrl && !e.altKey) {
       if (k === "z" && !e.shiftKey) undo();
       else if (k === "y" || (k === "z" && e.shiftKey)) redo();
+      else if (k === "=" || k === "+") resize(zoomStep(size, 1));
+      else if (k === "-") resize(zoomStep(size, -1));
+      else if (k === "0") resize(fit);
       else if (inPool) return;
       else if (k === "x") cut();
       else if (k === "v") paste();
@@ -583,6 +624,11 @@
         picked.clear();
         for (const id of ids) picked.add(id);
       } else return;
+      e.preventDefault();
+      return;
+    }
+    if (!e.altKey && !e.repeat && (k === "f" || (e.key === "Escape" && focused))) {
+      toggleFocus();
       e.preventDefault();
       return;
     }
@@ -699,7 +745,7 @@
     {/if}
   {:else}
     <div class="body">
-      <div class="seq" bind:clientWidth={boardW} bind:clientHeight={boardH}>
+      <div class="seq" bind:this={seqEl} bind:clientWidth={boardW} bind:clientHeight={boardH}>
         <Storyboard
           bind:this={storyboard}
           {doc}
@@ -729,6 +775,13 @@
           onopen={openViewer}
         />
       </div>
+      {#if focused}
+        <!-- Focus: the sequence alone. -->
+      {:else if poolOff}
+        <button class="rail" aria-label="Show the pool ({doc.pool.length} photos)" title="Show the pool" onclick={togglePool}>
+          <span aria-hidden="true">«</span><b>Pool</b><span class="muted">{doc.pool.length}</span>
+        </button>
+      {:else}
       <PoolPanel
         {doc}
         {photo}
@@ -745,7 +798,9 @@
         onalternate={alternateFromPool}
         onremove={removeFromPool}
         onscope={(scope) => update({ pool_scope: scope })}
+        onfold={togglePool}
       />
+      {/if}
     </div>
   {/if}
   <footer class="hints">
@@ -754,8 +809,13 @@
     <span><kbd>S</kbd> stack</span>
     <span><kbd>P</kbd> pairs</span>
     <span><kbd>N</kbd> next unused</span>
+    <span><kbd>F</kbd> focus</span>
     <span><kbd>Del</kbd> out of the sequence</span>
     <span class="said" role="status" aria-live="polite">{said}</span>
+    <span class="room">
+      <button class="toggle" class:on={!stripOff && !focused} aria-pressed={!stripOff && !focused} disabled={focused} title="Show or hide the photo strip below" onclick={toggleStrip}>Photo strip</button>
+      <button class="toggle" class:on={focused} aria-pressed={focused} title="Only the sequence: no sidebar, photo strip or pool (F; Esc brings them back)" onclick={toggleFocus}>Focus</button>
+    </span>
   </footer>
 </section>
 
@@ -908,6 +968,11 @@
   .hints { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 4px 12px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }
   kbd { font: inherit; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; color: var(--text); }
   .said { margin-left: auto; color: var(--text); }
+  .room { display: flex; gap: 4px; }
+  .room .toggle { padding: 1px 8px; font-size: 11px; }
+  .rail { flex: none; width: 30px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 0; border-left: 1px solid var(--line); background: #222; color: var(--text); font-size: 12px; }
+  .rail b { writing-mode: vertical-rl; }
+  .rail:hover { background: var(--hover); }
   .scope { margin: 4px 0 0; padding: 4px 8px; border: 1px solid var(--line); border-radius: 4px; font-size: 12px; }
   .scope label { display: block; padding: 2px 0; }
 </style>

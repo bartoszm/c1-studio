@@ -308,6 +308,11 @@
   let addingToProject = $state.raw<{ rows: number[] | (() => Promise<number[]>); what: string } | null>(null);
   /** Bumped after it added photos: the Projects tab reads its project again. */
   let projectsChanged = $state(0);
+  /** The sidebar hidden (Ctrl+B), for more room, kept; and what the Projects tab hides of the
+   *  window for its focus mode or its own room (the sidebar, the photo strip). */
+  let sideOff = $state(readFlag("side-off"));
+  let projectsHide = $state.raw({ side: false, strip: false });
+  const toggleSide = () => keepFlag("side-off", (sideOff = !sideOff));
   // However the menu closes (an item, Show on map, an error), its finder goes with it.
   $effect(() => {
     if (!photoMenu) albumQuery = null;
@@ -2474,6 +2479,11 @@
       e.preventDefault();
       return;
     }
+    if (e.key.toLowerCase() === "b" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !typingIn(e)) {
+      toggleSide();
+      e.preventDefault();
+      return;
+    }
     // In the Projects tab, keys are the tab's own: they act on its slots, not the grid's photos.
     if (tab === "projects" && (e.target as Element | null)?.closest?.(".projects")) return;
     /** A comparison or the choosing of a group's best covers the grid. */
@@ -3094,7 +3104,7 @@
 
 <svelte:window onkeydown={onkey} ondragend={() => (dragging = null)} />
 
-<div class="app" class:with-info={showInfo} class:busy={!!busy} aria-busy={!!busy}>
+<div class="app" class:with-info={showInfo} class:side-off={sideOff || (tab === "projects" && projectsHide.side)} class:busy={!!busy} aria-busy={!!busy}>
   <header>
     <SourceMenu bind:open={choosingSource} onbackups={() => (showBackups = true)} onchanged={() => refresh(true)} />
     <span class="trail">
@@ -3225,6 +3235,7 @@
         onclick={toggleShowHidden}
       >Hidden</button>
       <button class="toggle" class:on={showTimeline} title="Photos over time, with trips: drag across it to pick days" onclick={() => (showTimeline = !showTimeline)}>Timeline</button>
+      <button class="toggle" class:on={!sideOff} aria-pressed={!sideOff} aria-label="Sidebar" title="Show or hide the sidebar (Ctrl+B)" onclick={toggleSide}>Sidebar</button>
       <button class="toggle" class:on={showInfo} title="Details (i)" onclick={() => (showInfo = !showInfo)}>Details</button>
       <button class="toggle settings" title="Settings: the sidebar's sections, online map services, the History tab, AI" aria-label="Settings" onclick={() => (showSettings = true)}>
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3">
@@ -3491,7 +3502,7 @@
     </div>
   {/if}
 
-  <div class="pane" class:strip={stripped} class:splitting bind:this={paneEl} bind:clientHeight={paneH} style:--strip="{stripShown}px">
+  <div class="pane" class:strip={stripped} class:strip-off={tab === "projects" && projectsHide.strip} class:splitting bind:this={paneEl} bind:clientHeight={paneH} style:--strip="{stripShown}px">
   {#if showTimeline && tab !== "analysis" && tab !== "history" && tab !== "ai" && status}
     <Timeline
       filter={eff}
@@ -3590,7 +3601,7 @@
     />
   {/if}
   {#if tab === "projects" && loaded}
-    <ProjectsPane dragRows={dragging && "rows" in dragging ? dragging.rows : null} {version} changed={projectsChanged} onerror={(text) => (editError = text)} />
+    <ProjectsPane dragRows={dragging && "rows" in dragging ? dragging.rows : null} {version} changed={projectsChanged} onerror={(text) => (editError = text)} onhide={(h) => (projectsHide = h)} />
   {/if}
   {#if stripped}
     <!-- A window splitter: a separator that can be focused and moved with the arrow keys. -->

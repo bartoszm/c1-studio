@@ -24,14 +24,17 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .app {
   display: grid;
   /* The filters row is empty, so no height, until something is filtered. */
-  grid-template: "head head" 44px "side filters" auto "side main" 1fr "foot foot" 24px / 248px 1fr;
+  grid-template: "head head" 44px "side filters" auto "side main" 1fr "foot foot" 24px / var(--side, 248px) 1fr;
   height: 100vh;
 }
 .app.with-info {
   grid-template:
     "head head head" 44px "side filters info" auto "side main info" 1fr "foot foot foot" 24px
-    / 248px 1fr 300px;
+    / var(--side, 248px) 1fr 300px;
 }
+/* The sidebar hidden (Ctrl+B, or the Projects tab's focus mode): its column gone. */
+.app.side-off { --side: 0px; }
+.app.side-off > aside { display: none; }
 
 header {
   grid-area: head;
@@ -285,6 +288,8 @@ aside section { padding: 4px 0; }
 .pane { grid-area: main; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .pane > main { flex: 1 1 45%; min-height: 120px; }
 .pane.strip > main { flex: 0 0 var(--strip, 190px); min-height: 0; }
+/* The Projects tab folding the strip away, for room. */
+.pane.strip-off > main, .pane.strip-off > .splitter { display: none; }
 /* The handle between the map (or the charts) and the strip of photos. */
 .splitter { flex: none; height: 7px; margin: -3px 0; position: relative; z-index: 5; cursor: row-resize; touch-action: none; }
 .splitter::after { content: ""; position: absolute; left: 0; right: 0; top: 3px; height: 1px; background: var(--line); }

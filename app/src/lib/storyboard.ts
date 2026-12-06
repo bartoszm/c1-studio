@@ -222,6 +222,13 @@ export function tileSize(kept: string | null, fallback = 120): number {
   return Number.isFinite(n) ? Math.max(TILE_MIN, Math.min(TILE_MAX, Math.round(n))) : fallback;
 }
 
+/** The tile size one zoom step (Ctrl+wheel, Ctrl+plus, Ctrl+minus) bigger (`dir` 1) or
+ *  smaller (-1): a sixth of it, at least 4 px, within the slider's range. */
+export function zoomStep(size: number, dir: 1 | -1): number {
+  const by = Math.max(4, Math.round(size / 6));
+  return Math.max(TILE_MIN, Math.min(TILE_MAX, Math.round(size) + dir * by));
+}
+
 /** The position typed into *Move to position…*, as a whole number within 1..`count`; null
  *  when nothing usable was typed, so nothing moves. */
 export function positionOf(typed: string, count: number): number | null {

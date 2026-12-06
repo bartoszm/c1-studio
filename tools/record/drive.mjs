@@ -83,7 +83,7 @@ const KEYS = {
   ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40,
 };
 // Their Windows key codes: "]" read as its character code would be 93, the menu key.
-const PUNCT = { "-": ["Minus", 189], "+": ["Equal", 187], "*": ["Digit8", 56], "[": ["BracketLeft", 219], "]": ["BracketRight", 221] };
+const PUNCT = { "-": ["Minus", 189], "+": ["Equal", 187], "=": ["Equal", 187], "*": ["Digit8", 56], "[": ["BracketLeft", 219], "]": ["BracketRight", 221] };
 
 const d = {
   send,
@@ -166,9 +166,11 @@ const d = {
    * Drags a draggable element at (x0, y0) and drops it at (x1, y1): the page's own drag
    * and drop (dragstart, dragover, drop), which `drag` cannot start, as the browser's
    * drag loop does not see synthetic mouse moves. The drag the page starts is caught
-   * and its events are sent at each step; `modifiers` as for `key`.
+   * and its events are sent at each step; `modifiers` as for `key`. With `hold` (ms), the
+   * pointer stays still at (x1, y1) that long before the drop, as a hand holding it there;
+   * `beforeDrop` (async) runs just before the drop, as for a screenshot of the drop marks.
    */
-  async dragDrop(x0, y0, x1, y1, { ms = 700, modifiers = 0 } = {}) {
+  async dragDrop(x0, y0, x1, y1, { ms = 700, modifiers = 0, hold = 0, beforeDrop } = {}) {
     let data = null;
     handlers.set("Input.dragIntercepted", (p) => (data = p.data));
     await send("Input.setInterceptDrags", { enabled: true });
@@ -193,6 +195,12 @@ const d = {
         await send("Input.dispatchDragEvent", { type: "dragOver", x, y, data, modifiers });
         await sleep(16);
       }
+      // Browsers keep sending dragover while the pointer is still: about every 50 ms.
+      for (let t = 0; t < hold; t += 50) {
+        await send("Input.dispatchDragEvent", { type: "dragOver", x: x1, y: y1, data, modifiers });
+        await sleep(50);
+      }
+      await beforeDrop?.();
       await send("Input.dispatchDragEvent", { type: "drop", x: x1, y: y1, data, modifiers });
       await mouse(x1, y1, "mouseReleased", { modifiers });
       d._at = { x: x1, y: y1 };
@@ -201,11 +209,12 @@ const d = {
       await send("Input.setInterceptDrags", { enabled: false });
     }
   },
-  /** Scrolls the wheel at (x, y); negative `dy` scrolls up (zooms the map in). */
-  async wheel(x, y, dy, { steps = 6 } = {}) {
+  /** Scrolls the wheel at (x, y); negative `dy` scrolls up (zooms the map in); `modifiers`
+   *  as for `key` (2: Ctrl+wheel). */
+  async wheel(x, y, dy, { steps = 6, modifiers = 0 } = {}) {
     await d.move(x, y);
     for (let i = 0; i < steps; i++) {
-      await send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: dy / steps });
+      await send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: dy / steps, modifiers });
       await sleep(40);
     }
   },

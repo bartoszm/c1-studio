@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { ProjectDoc, Section, SlotId } from "../src/lib/api";
 import {
   cycled, edgeSpeed, endOf, fitSize, flatten, movedText, movesNothing, nextUnused, otherUses, pagesOf, photoSlot, placeAt,
-  placeBeside, positionOf, slotName, spreads, stackOp, stepPlace, tileSize, unstackOp, usageOf, type Place,
+  placeBeside, positionOf, slotName, spreads, stackOp, stepPlace, tileSize, unstackOp, usageOf, zoomStep, type Place,
 } from "../src/lib/storyboard";
 
 /** A document of chapters, each a list of photo keys; slot ids are the keys. */
@@ -175,4 +175,13 @@ test("edgeSpeed: faster nearer an edge, none in the middle", () => {
   assert.equal(edgeSpeed(500, 0, 1000), 0);
   assert.ok(edgeSpeed(2, 0, 1000) < edgeSpeed(40, 0, 1000) && edgeSpeed(40, 0, 1000) < 0);
   assert.ok(edgeSpeed(998, 0, 1000) > edgeSpeed(960, 0, 1000) && edgeSpeed(960, 0, 1000) > 0);
+});
+
+test("zoomStep: a sixth bigger or smaller, at least 4 px, within the slider's range", () => {
+  assert.equal(zoomStep(120, 1), 140);
+  assert.equal(zoomStep(120, -1), 100);
+  assert.equal(zoomStep(16, -1), 12);
+  assert.equal(zoomStep(12, -1), 12);
+  assert.equal(zoomStep(230, 1), 240);
+  assert.equal(zoomStep(240, 1), 240);
 });

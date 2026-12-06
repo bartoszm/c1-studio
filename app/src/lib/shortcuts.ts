@@ -33,6 +33,7 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: "Ctrl+K", what: "Add keywords (opens the details panel)", where: "Anywhere" },
   { keys: "Ctrl+F", what: "Go to the search box", where: "Photos" },
   { keys: "i", what: "Show or hide the details panel", where: "Anywhere" },
+  { keys: "Ctrl+B", what: "Show or hide the sidebar", where: "Anywhere" },
   { keys: "Ctrl+C · Ctrl+Shift+C", what: "Copy… from the focused photo", where: "Anywhere" },
   { keys: "Ctrl+V · Ctrl+Alt+V · Ctrl+Shift+V", what: "Paste (overwrite), merge, Paste… (choose)", where: "Anywhere" },
   { keys: "Ctrl+Shift+S", what: "Copy the focused photo's fields onto the other picked photos", where: "Anywhere" },
@@ -64,7 +65,9 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: "Ctrl+X · Ctrl+V", what: "Cut the picked slots; put them after the focused slot", where: "Projects" },
   { keys: "Ctrl+A", what: "Pick every slot", where: "Projects" },
   { keys: "Ctrl+Z · Ctrl+Y · Ctrl+Shift+Z", what: "Undo; redo, in the version shown", where: "Projects" },
-  { keys: "Esc", what: "Back to the focused slot alone; close a menu", where: "Projects" },
+  { keys: "f", what: "Focus: only the sequence, without the sidebar, the photo strip and the pool; again to bring them back", where: "Projects" },
+  { keys: "Ctrl+wheel · Ctrl+plus · Ctrl+minus · Ctrl+0", what: "Bigger, smaller tiles; tiles that fit the board", where: "Projects" },
+  { keys: "Esc", what: "Out of focus; back to the focused slot alone; close a menu", where: "Projects" },
 ];
 
 export const PLACES: Place[] = ["Photos", "Anywhere", "Viewer", "Compare", "Cull", "Projects"];

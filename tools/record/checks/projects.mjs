@@ -4,7 +4,10 @@
 // tile's counter button (the button's, not the board's), leaves *Move to position…* empty
 // (nothing moves), copies the version, adds a photo to every version's pool and finds it in
 // both, makes a pool photo an alternate with Shift+Enter, takes a photo that is in use out of the
-// pools (kept, and said so), and times the storyboard of a 500-slot version. Real mouse
+// pools (kept, and said so), drops 5 → 3 in the gap and on an edge, passes a tile's middle quickly
+// (inserts) and holds still on it or holds Alt (stacks), hides the sidebar (Ctrl+B), the photo
+// strip, the pool and all three (f, Esc), sizes the tiles by keys and Ctrl+wheel, and times
+// the storyboard of a 500-slot version. Real mouse
 // and key input on the page; the 500 slots are made through the app's own calls. Only the
 // test instance's library is written; the projects made are deleted at the end.
 // Expected: every step ok, the timings, and "ALL OK" at the end.
@@ -53,9 +56,19 @@ export default {
     const name = `Check ${new Date().toISOString().slice(0, 19).replace("T", " ")}`;
 
     // A project, its storyboard as tiles in chapters (not pairs).
-    await d.evaluate(`localStorage.removeItem("project-pairs")`);
+    const ROOM = `["project-pairs", "side-off", "project-strip-off", "project-pool-off"].forEach((k) => localStorage.removeItem(k))`;
+    await d.evaluate(ROOM);
+    await d.click("nav.tabs button", "Photos");
+    await d.sleep(300);
+    // Small tiles: a chapter of seven is one row, all on screen however short the board.
+    const keptTiles = await d.evaluate(`localStorage.getItem("project-tiles")`);
+    await d.evaluate(`localStorage.setItem("project-tiles", "64")`);
     await d.click("nav.tabs button", "Projects");
     await d.waitFor(".projects .bar .pick", "Project");
+    // The photo strip at its usual height (Home on the splitter), so the tab has room.
+    const keptStrip = await d.evaluate(`localStorage.getItem("strip")`);
+    await d.evaluate(`document.querySelector(".splitter").focus()`);
+    await d.key("Home");
     await d.click(".projects .bar .pick", "Project");
     await menuItem("New project…");
     await answer(name);
@@ -223,6 +236,118 @@ export default {
     const told = await d.evaluate(SAID);
     check("a photo in use stays in the pool, and where is said", (await pool()).includes(usedKey) && /kept in .*Version 1.*sequences? uses? it/.test(told), told);
 
+    // Drops land between tiles: in the gap, on an edge, across a middle passed quickly; only
+    // a hold (or Alt) on a photo's middle stacks. 5 → 3 is the fifth tile put third.
+    const moveTo = (list, from, to) => {
+      const l = list.filter((_, k) => k !== from);
+      l.splice(to, 0, list[from]);
+      return l;
+    };
+    /** How many photos a slot holds: its counter's “1/3”, else 1. */
+    const held = (id) => d.evaluate(`Number((document.querySelector('.projects .board [data-slot="${id}"] .count')?.innerText ?? "1/1").split("/")[1])`);
+    before = await tiles();
+    a = await d.evaluate(TILE(4));
+    b = await d.evaluate(TILE(1));
+    let c = await d.evaluate(TILE(2));
+    await d.dragDrop(a.x, a.y, (b.right + c.left) / 2, c.y);
+    await d.sleep(800);
+    after = await tiles();
+    check("5 → 3 dropped in the gap between two tiles", Math.abs(b.y - c.y) < 2 && after.join() === moveTo(before, 4, 2).join(), { before, after });
+    before = after;
+    a = await d.evaluate(TILE(4));
+    c = await d.evaluate(TILE(2));
+    await d.dragDrop(a.x, a.y, c.left + 3, c.y);
+    await d.sleep(800);
+    after = await tiles();
+    check("5 → 3 dropped on the third tile's left edge", after.join() === moveTo(before, 4, 2).join(), { before, after });
+    before = after;
+    a = await d.evaluate(TILE(4));
+    c = await d.evaluate(TILE(1));
+    const stackedBefore = await held(before[1]);
+    await d.dragDrop(a.x, a.y, c.x - 4, c.y);
+    await d.sleep(800);
+    after = await tiles();
+    check("a quick drop on a tile's middle inserts, it does not stack", after.length === before.length && after.join() === moveTo(before, 4, 1).join() && (await held(before[1])) === stackedBefore, { before, after });
+    before = after;
+    a = await d.evaluate(TILE(4));
+    c = await d.evaluate(TILE(2));
+    const onto = before[2];
+    const ontoHeld = await held(onto);
+    await d.dragDrop(a.x, a.y, c.x, c.y, { hold: 900 });
+    await d.sleep(800);
+    after = await tiles();
+    check("held still on a tile's middle, the drop stacks onto it", after.length === before.length - 1 && !after.includes(before[4]) && (await held(onto)) === ontoHeld + 1, { before, after, held: await held(onto) });
+    before = after;
+    a = await d.evaluate(TILE(3));
+    c = await d.evaluate(TILE(0));
+    const altOnto = before[0];
+    const altHeld = await held(altOnto);
+    await d.dragDrop(a.x, a.y, c.x, c.y, { modifiers: 1 });
+    await d.sleep(800);
+    after = await tiles();
+    check("with Alt held, a drop on a tile's middle stacks at once", after.length === before.length - 1 && (await held(altOnto)) === altHeld + 1, { before, after });
+
+    // Room: the sidebar (Ctrl+B), the photo strip, the pool folded, focus (f, Esc), zoom.
+    const shownEl = (selector) => d.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); return !!e && e.getClientRects().length > 0; })()`);
+    const tileSize = () => d.evaluate(`parseInt(getComputedStyle(document.querySelector(".projects .board")).getPropertyValue("--ts"))`);
+    a = await d.evaluate(TILE(0));
+    await d.clickAt(a.x, a.y);
+    await d.sleep(200);
+    await d.key("b", { modifiers: 2 });
+    await d.sleep(300);
+    const sideHidden = !(await shownEl(".app > aside")) && (await d.evaluate(`localStorage.getItem("side-off")`)) === "1";
+    await d.click("header button[aria-label=Sidebar]");
+    await d.sleep(300);
+    check("Ctrl+B hides the sidebar (kept), its button shows it again", sideHidden && (await shownEl(".app > aside")), { sideHidden, shown: await shownEl(".app > aside") });
+    await d.click(".projects .room button", "Photo strip");
+    await d.sleep(300);
+    const stripHidden = !(await shownEl(".pane > main"));
+    await d.click(".projects .room button", "Photo strip");
+    await d.sleep(300);
+    check("Photo strip hides the grid under the sequence and shows it again", stripHidden && (await shownEl(".pane > main")), { stripHidden });
+    await d.click(".projects .pool .fold");
+    await d.sleep(300);
+    const rail = await d.evaluate(`document.querySelector(".projects .rail")?.innerText.replace(/\\s+/g, " ") ?? ""`);
+    const folded = !(await shownEl(".projects .pool"));
+    await d.click(".projects .rail");
+    await d.sleep(300);
+    const back = await shownEl(".projects .pool");
+    check("» folds the pool to a rail with its count, the rail brings it back", folded && back && /Pool/.test(rail) && rail.includes(String((await pool()).length)), { folded, rail, back });
+    a = await d.evaluate(TILE(0));
+    await d.clickAt(a.x, a.y);
+    await d.sleep(200);
+    await d.key("f");
+    await d.sleep(400);
+    const focusOn = { side: await shownEl(".app > aside"), strip: await shownEl(".pane > main"), pool: await shownEl(".projects .pool"), rail: await shownEl(".projects .rail") };
+    await d.key("Escape");
+    await d.sleep(400);
+    const focusOff = { side: await shownEl(".app > aside"), strip: await shownEl(".pane > main"), pool: await shownEl(".projects .pool") };
+    await d.key("f");
+    await d.sleep(300);
+    await d.key("f");
+    await d.sleep(300);
+    const again = await shownEl(".projects .pool");
+    check("f hides the sidebar, the strip and the pool; Esc and f bring them back", !focusOn.side && !focusOn.strip && !focusOn.pool && !focusOn.rail && focusOff.side && focusOff.strip && focusOff.pool && again, { focusOn, focusOff, again });
+    const size0 = await tileSize();
+    await d.key("=", { modifiers: 2 });
+    await d.sleep(200);
+    const bigger = await tileSize();
+    await d.key("-", { modifiers: 2 });
+    await d.key("-", { modifiers: 2 });
+    await d.sleep(200);
+    const smaller = await tileSize();
+    const seq = await d.evaluate(BOX(".projects .seq"));
+    await d.wheel(seq.x, seq.y, -120, { steps: 1, modifiers: 2 });
+    await d.sleep(200);
+    const wheeled = await tileSize();
+    await d.key("0", { modifiers: 2 });
+    await d.sleep(200);
+    const fitted = await tileSize();
+    const slider = await d.evaluate(`document.querySelector(".projects .bar input[type=range]")?.value`);
+    check("Ctrl+plus, Ctrl+minus, Ctrl+wheel and Ctrl+0 size the tiles; the slider follows", bigger > size0 && smaller < bigger && wheeled > smaller && fitted > 0 && String(fitted) === slider, { size0, bigger, smaller, wheeled, fitted, slider });
+    // The 500 slots are timed at the tile size kept before the check.
+    await d.evaluate(keptTiles === null ? `localStorage.removeItem("project-tiles")` : `localStorage.setItem("project-tiles", ${JSON.stringify(keptTiles)})`);
+
     // 500 slots: made through the app's own calls, then the tab opened on them.
     const big = await d.evaluate(`(async () => {
       const inv = window.__TAURI_INTERNALS__.invoke;
@@ -273,7 +398,8 @@ export default {
     check("500 slots: laid out again as pairs in under 300 ms", paired >= 0 && paired < 300, { paired });
 
     for (const id of made) await d.evaluate(`${invoke("project_delete", { id })}.catch(() => {})`);
-    await d.evaluate(`localStorage.removeItem("project"); localStorage.removeItem("project-pairs")`);
+    await d.evaluate(`localStorage.removeItem("project"); ${ROOM}`);
+    if (keptStrip !== null) await d.evaluate(`localStorage.setItem("strip", ${JSON.stringify(keptStrip)})`);
     console.log(results.every((r) => r.ok) ? "ALL OK" : `FAILED: ${results.filter((r) => !r.ok).map((r) => r.step).join("; ")}`);
   },
 };
