@@ -7,7 +7,8 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use c1index::edits::now_ms;
 use c1index::projects::{
-    Comparison, DocView, HistoryPage, HistoryView, PhotoUsage, PoolEdit, PoolEdited, ProjectPhoto, ProjectUpdate, Scope,
+    ComparedAt, Comparison, DocView, HistoryPage, HistoryView, PhotoUsage, PoolEdit, PoolEdited, ProjectPhoto,
+    ProjectUpdate, Scope,
 };
 use c1projects::history::{Batch, Rev};
 use c1projects::{Op, Project, ProjectId, SectionId, Slot, SlotId, SlotKind, Status, VersionId};
@@ -342,7 +343,7 @@ pub(crate) async fn project_cherry_pick(
     app: State<'_, App>,
     target: VersionId,
     source: VersionId,
-    seen: (Rev, Rev),
+    seen: (ComparedAt, ComparedAt),
     keys: Vec<String>,
 ) -> Result<DocView, String> {
     blocking(app, move |s| {
@@ -351,7 +352,7 @@ pub(crate) async fn project_cherry_pick(
         let name = project.versions.iter().find(|v| v.id == source).map(|v| v.meta.name.clone()).unwrap_or_default();
         let n = keys.len();
         let label = format!("Bring {n} change{} from “{name}”", if n == 1 { "" } else { "s" });
-        book.cherry_pick(target, source, seen, &keys, label, now_ms())
+        book.cherry_pick(target, source, &seen, &keys, label, now_ms())
     })
     .await
 }

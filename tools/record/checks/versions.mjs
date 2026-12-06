@@ -494,6 +494,43 @@ export default {
     await d.key("Escape");
     await d.sleep(300);
 
+    // An old revision renamed in *named only*: the history held stays the newest hundred,
+    // with no gap, and *Show older* still counts from its oldest. Version 1 gets 110 notes
+    // and its revision 3 a name, through the app's calls.
+    await d.evaluate(`(async () => {
+      const inv = window.__TAURI_INTERNALS__.invoke;
+      const v = ${JSON.stringify(made.version)};
+      const slot = (await inv("project_doc", { version: v })).doc.sequence.sections[0].slots[0].id;
+      for (let i = 0; i < 110; i++) await inv("project_edit", { version: v, ops: [{ op: "note_slot", id: slot, note: "n" + i }], label: "Note " + i, coalesce: null });
+      await inv("project_name_revision", { version: v, rev: 3, name: "Old one" });
+    })()`);
+    await d.click("nav.tabs button", "Photos");
+    await d.sleep(300);
+    await d.click("nav.tabs button", "Projects");
+    await d.waitFor(".projects .bar .pick b", /^Version 1$/);
+    if (!(await d.evaluate(`!!document.querySelector(".versions")`))) await d.click(".projects .bar .toggle", "Versions");
+    await d.waitFor(".versions .hist li .label", "Note 109");
+    const RUN = `(() => { const revs = [...document.querySelectorAll(".versions .hist li:not(.empty):not(.more-rows)")]; return { rows: revs.length, more: document.querySelector(".versions .more-rows")?.innerText ?? null, named: [...document.querySelectorAll(".versions .hist .name")].map((n) => n.innerText) }; })()`;
+    const runBefore = await d.evaluate(RUN);
+    await d.click(".versions label.chk", /named only/i);
+    await d.waitFor(".versions .hist li .name", "Old one");
+    await clickRow("Add an alternate", "Rename");
+    await d.waitFor(".versions .hist input.nm", null);
+    await d.key("a", { modifiers: 2 });
+    await d.type("Older one", 10);
+    await d.key("Enter");
+    await d.waitFor(".versions .hist li .name", "Older one", { timeout: 5000 }).catch(() => {});
+    const namedList = await d.evaluate(RUN);
+    await d.click(".versions label.chk", /named only/i);
+    await d.sleep(500);
+    const runAfter = await d.evaluate(RUN);
+    check(
+      "an old revision renamed in “named only”: renamed there, the history held still the newest hundred with no gap",
+      runBefore.rows === 100 && /Show older \(\d+ more\)/.test(runBefore.more ?? "") && namedList.named.includes("Older one") &&
+        runAfter.rows === runBefore.rows && runAfter.more === runBefore.more,
+      { runBefore, namedList: namedList.named, runAfter },
+    );
+
     await d.evaluate(`${invoke("project_delete", { id: made.id })}.catch(() => {})`);
     await d.evaluate(`localStorage.removeItem("project"); ${ROOM}`);
     console.log(results.every((r) => r.ok) ? "ALL OK" : `FAILED: ${results.filter((r) => !r.ok).map((r) => r.step).join("; ")}`);

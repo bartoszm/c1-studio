@@ -43,12 +43,12 @@
 {/if}
 
 <style>
-  /* The thumbnail scaled to the box, bigger than it too; the preview over it, unseen until
-     it has arrived (so what the box's own rules do to its images, such as fading a tile,
-     still applies to it). */
+  /* The thumbnail scaled to the box, bigger than it too; the preview over it, faded in once
+     it has arrived. Until then it is hidden whatever the box's own rules set its images'
+     opacity to (a tile faded: removed, missing), hence !important; once in, those apply. */
   img { width: 100%; height: 100%; object-fit: contain; }
-  img.sharp { position: absolute; inset: 0; }
-  img.sharp:not(:global(.ready)) { visibility: hidden; }
+  img.sharp { position: absolute; inset: 0; transition: opacity 0.15s; }
+  img.sharp:not(:global(.ready)) { opacity: 0 !important; }
   .gone { padding: 4px; font-size: 11px; color: var(--muted); text-align: center; overflow-wrap: anywhere; }
   .hold { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 100%; height: 100%; justify-content: center; border: 1px dashed #555; border-radius: 3px; color: var(--muted); font-size: 12px; text-align: center; }
   .hold small { font-size: 11px; color: var(--text); overflow-wrap: anywhere; }

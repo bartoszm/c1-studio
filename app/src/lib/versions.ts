@@ -101,13 +101,37 @@ export function historyRows(history: HistoryView, onlyNamed = false): HistoryRow
 
 /** The revisions held (a run of them, newest to oldest with no gap) and a page read since,
  *  as one: the page's head, and its revisions in place of those it `covers` (the range it
- *  asked for: a name given, a revision the next change joined). Which are on the head's
- *  path is walked again over what is held, from the page's head: parents are older, and
- *  the run has no gap, so it is exact for every revision held. */
+ *  asked for: a name given, a revision the next change joined). A page revision outside the
+ *  run joins it only next to it (older ones read, new ones made): one further off (an older
+ *  revision named, an older head) would leave a gap, and is left out. Which are on the
+ *  head's path is walked again over what is held, from the page's head: parents are older,
+ *  and the run has no gap, so it is exact for every revision held. */
 export function mergeHistory(held: HistoryView | null, page: HistoryView, covers: (rev: number) => boolean): HistoryView {
   if (!held) return page;
   const byRev = new Map(held.revisions.filter((r) => !covers(r.rev)).map((r) => [r.rev, r]));
-  for (const r of page.revisions) byRev.set(r.rev, r);
+  const revs = [...byRev.keys()];
+  let [low, high] = revs.length ? [Math.min(...revs), Math.max(...revs)] : [Infinity, -Infinity];
+  const sorted = [...page.revisions].sort((x, y) => x.rev - y.rev);
+  if (!revs.length) {
+    // Nothing kept to join: the page's own run, from its newest down.
+    for (const r of sorted.reverse()) {
+      if (byRev.size && r.rev !== low - 1) break;
+      byRev.set(r.rev, r);
+      low = r.rev;
+    }
+  } else {
+    for (const r of sorted) if (r.rev >= low && r.rev <= high) byRev.set(r.rev, r);
+    for (const r of sorted.filter((r) => r.rev < low).reverse()) {
+      if (r.rev !== low - 1) break;
+      byRev.set(r.rev, r);
+      low = r.rev;
+    }
+    for (const r of sorted.filter((r) => r.rev > high)) {
+      if (r.rev !== high + 1) break;
+      byRev.set(r.rev, r);
+      high = r.rev;
+    }
+  }
   const parent = new Map([...byRev.values()].map((r) => [r.rev, r.parent]));
   const path = new Set<number>();
   for (let at: number | null | undefined = page.head.rev; at != null && !path.has(at); at = parent.get(at)) path.add(at);
@@ -115,6 +139,14 @@ export function mergeHistory(held: HistoryView | null, page: HistoryView, covers
     .sort((x, y) => x.rev - y.rev)
     .map((r) => (r.on_path === path.has(r.rev) ? r : { ...r, on_path: path.has(r.rev) }));
   return { head: page.head, revisions };
+}
+
+/** Whether which older revisions are on the head's path may have changed, from a head at
+ *  `was` to the one `page` says: the head moved (undo, redo, a restore, onto another
+ *  branch), unless only onto a new revision made on top of it, which keeps the path below. */
+export function pathMoved(was: number, page: HistoryView): boolean {
+  if (page.head.rev === was) return false;
+  return page.revisions.find((r) => r.rev === page.head.rev)?.parent !== was;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -288,6 +320,13 @@ export function changeText(c: ChangeEntry, cmp: Pick<Comparison, "a" | "b">, nam
       return `${chapter(cmp.a.doc.sequence.sections, c.a)}: ${note ? `“${cut(note)}”` : "no note"}`;
     }
   }
+}
+
+/** Whether the comparison shown is of `a` and `b` at their heads now (`rev`: A's), so that
+ *  what is ticked on it may be brought over: not while it is of the two before another B
+ *  was chosen, a swap or an edit, until they are compared again. */
+export function comparedAs(cmp: Pick<Comparison, "a" | "b"> | null, a: VersionId, rev: number, b: VersionId | null): boolean {
+  return !!cmp && cmp.a.version === a && cmp.a.rev === rev && cmp.b.version === b;
 }
 
 /** The comparison's tiles: the size they have at first, and the smallest, at which a mark

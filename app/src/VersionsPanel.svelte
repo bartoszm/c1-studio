@@ -9,7 +9,7 @@
   import * as api from "./lib/api";
   import type { DocView, HistoryView, Project, VersionId, VersionStatus } from "./lib/api";
   import { STATUSES } from "./lib/projects";
-  import { historyRows, mergeHistory, versionTree, whenText, type HistoryRow } from "./lib/versions";
+  import { historyRows, mergeHistory, pathMoved, versionTree, whenText, type HistoryRow } from "./lib/versions";
 
   let {
     project, view, previewing, readOnly, onopen, onstatus, onrename, ondelete, onduplicate, onpromote, oncompare,
@@ -92,11 +92,13 @@
     const after = newest > 0 ? newest - 1 : null;
     const page = await api.projectHistory(version, { after, newest: PAGE });
     if (n !== reading || heldFor !== version || !history) return;
+    const was = history.head.rev;
     // More new than a page: the newest page alone, as for another version.
     history = page.revisions.length >= PAGE ? page : kept(mergeHistory(history, page, (r) => after === null || r > after));
     // The head moved back or across (undo, redo, restore): which older named revisions
-    // undo reaches may have changed. A new revision on top changes none of them.
-    if (onlyNamed && page.head.rev !== history.revisions.at(-1)?.rev) await readNamed();
+    // are on its path may have changed. A new revision on top changes none of them. Not
+    // shown now: read again when *named only* is turned on.
+    if (onlyNamed && pathMoved(was, page)) await readNamed();
   }
   /** One revision again (its name, given by a status), as it is now. */
   async function readOne(rev: number) {
@@ -139,9 +141,10 @@
     void project;
     untrack(() => history && readOne(history.head.rev).catch(fail));
   });
-  // Named only: the older named revisions, once asked.
+  // Named only: the named revisions, read each time it is turned on (where the head is may
+  // have moved meanwhile).
   $effect(() => {
-    if (onlyNamed) untrack(() => !named && readNamed().catch(fail));
+    if (onlyNamed) untrack(() => readNamed().catch(fail));
   });
   // Another version: no name being typed.
   let shownFor = untrack(() => view.version);
@@ -161,8 +164,10 @@
     naming = null;
     try {
       const page = await api.projectNameRevision(view.version, rev, name);
+      // One older than the run held (listed by *named only*) is not added to it
+      // (`mergeHistory`): the run keeps no gap, and the named list is read again.
       if (heldFor === view.version && history) history = mergeHistory(history, page, (r) => r === rev);
-      if (named) await readNamed();
+      if (onlyNamed) await readNamed();
       onnamed(rev, name);
     } catch (e) {
       onerror(String(e));

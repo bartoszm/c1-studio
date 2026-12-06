@@ -18,7 +18,7 @@
   import Viewer from "./Viewer.svelte";
   import { flatten, maxTile, pos, slotName, type Placed } from "./lib/storyboard";
   import { sharpTiles, tileZoom } from "./lib/tiles.svelte";
-  import { STRIP_MIN, STRIP_TILE, TAGS, changeOf, changeSig, changeText, keptPicks, marks, otherVersion, stripFit, type Mark } from "./lib/versions";
+  import { STRIP_MIN, STRIP_TILE, TAGS, changeOf, comparedAs, changeSig, changeText, keptPicks, marks, otherVersion, stripFit, type Mark } from "./lib/versions";
 
   let { project, view, first, photo, nameOf, readOnly, version, viewing = $bindable(false), onopen, onapplied, say, onerror }: {
     project: Project;
@@ -49,6 +49,8 @@
   /** Bumped to compare again (a pick refused: a version changed since). */
   let again = $state(0);
   let busy = $state(false);
+  /** A comparison on its way: until it is in, the one shown is of what was before. */
+  let pending = $state(false);
   /** B's photos the open version's pool has not: read here, for B's strip. */
   let theirs = $state.raw(new Map<string, ProjectPhoto>());
   let listEl = $state<HTMLElement>();
@@ -81,11 +83,13 @@
       return;
     }
     const n = ++comparing;
+    pending = true;
     api
       .projectCompare(x, y)
       .then(async (c) => {
         if (n !== comparing) return;
         cmp = c;
+        pending = false;
         // Ticks stay only on the same two versions, and only where the change is still
         // exactly the one ticked; another B (or A) starts with none.
         const pair = `${x} ${y}`;
@@ -99,8 +103,13 @@
           theirs = next;
         }
       })
-      .catch((e) => onerror(String(e)));
+      .catch((e) => {
+        if (n === comparing) pending = false;
+        onerror(String(e));
+      });
   });
+  /** What is ticked may be brought over: the comparison shown is of A and B as they are. */
+  let current = $derived(!pending && comparedAs(cmp, view.version, view.rev, b));
 
   const photoOf = (key: string) => photo(key) ?? theirs.get(key);
   const bNames = $derived(new Map(cmp?.b.doc.pool.map((e) => [e.photo.key, e.photo.name]) ?? []));
@@ -141,7 +150,7 @@
     b = was;
   }
   async function apply() {
-    if (!cmp || !b || busy || readOnly || !picked.size) return;
+    if (!cmp || !b || !current || busy || readOnly || !picked.size) return;
     const keys = cmp.changes.filter((c) => picked.has(c.key)).map((c) => c.key);
     busy = true;
     try {
@@ -237,9 +246,13 @@
     const [side, ...id] = t.dataset.tile!.split(":");
     return { el: t, side: side as Side, id: id.join(":") };
   };
-  function focusTile(side: Side, id: SlotId) {
-    const el = root?.querySelector<HTMLElement>(`[data-tile="${CSS.escape(tileKey(side, id))}"]`);
-    if (!el) return;
+  /** Focuses the tile `id` of a strip; gone, the one now at its place there (`n`), the
+   *  strip's last, or the comparison itself, so the keys stay the tab's. */
+  function focusTile(side: Side, id: SlotId, n?: number) {
+    const strip = stripOf(side);
+    const near = strip.some((p) => p.slot.id === id) ? id : n !== undefined ? strip[Math.min(n, strip.length - 1)]?.slot.id : undefined;
+    const el = near ? root?.querySelector<HTMLElement>(`[data-tile="${CSS.escape(tileKey(side, near))}"]`) : null;
+    if (!el) return root?.focus();
     el.focus({ preventScroll: true });
     el.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
@@ -268,7 +281,8 @@
   }
 
   // The viewer, over a tile's photo; it steps through the photos of that tile's strip.
-  let looking = $state<{ side: Side; id: SlotId } | null>(null);
+  /** The tile whose photo is shown, and where it was in its strip (`n`). */
+  let looking = $state<{ side: Side; id: SlotId; n: number } | null>(null);
   $effect(() => {
     viewing = looking !== null;
   });
@@ -277,18 +291,25 @@
     return k?.type === "photo" ? (photoOf(k.chosen)?.row ?? undefined) : undefined;
   };
   let lookable = $derived(looking ? stripOf(looking.side).filter((p) => rowOf(p) !== undefined) : []);
+  // The photo shown gone (out of the library, its slot out of the strip, the comparison
+  // gone): the viewer closes, and the keys are the tab's again.
+  $effect(() => {
+    const at = looking;
+    if (at && rowOf(lookable.find((p) => p.slot.id === at.id)) === undefined) void closeViewer();
+  });
   function open(side: Side, id: SlotId) {
-    const p = stripOf(side).find((x) => x.slot.id === id);
-    if (p?.slot.kind.type !== "photo") return;
-    if (rowOf(p) === undefined) return say("This photo is not in the library");
-    looking = { side, id };
+    const strip = stripOf(side);
+    const n = strip.findIndex((x) => x.slot.id === id);
+    if (strip[n]?.slot.kind.type !== "photo") return;
+    if (rowOf(strip[n]) === undefined) return say("This photo is not in the library");
+    looking = { side, id, n };
   }
   async function closeViewer() {
     const was = looking;
     looking = null;
     if (!was) return;
     await tick();
-    focusTile(was.side, was.id);
+    focusTile(was.side, was.id, was.n);
   }
 </script>
 
@@ -381,7 +402,7 @@
       </ul>
       {#if cmp.changes.length}
         <div class="apply">
-          <button class="toggle on" disabled={!picked.size || busy || readOnly} onclick={apply}>Apply selected to “{nameA}” ({picked.size})</button>
+          <button class="toggle on" disabled={!picked.size || !current || busy || readOnly} title={current ? "" : "Comparing again…"} onclick={apply}>Apply selected to “{nameA}” ({picked.size})</button>
           <span class="muted">One change in “{nameA}”'s history: Ctrl+Z takes it back. “{nameB}” stays as it is.</span>
         </div>
       {/if}
@@ -404,7 +425,7 @@
       onstep={(d) => {
         const p = lookable[at + d];
         if (p && looking) {
-          looking = { side: looking.side, id: p.slot.id };
+          looking = { side: looking.side, id: p.slot.id, n: p.n };
           focusOf[looking.side] = p.slot.id;
         }
       }}

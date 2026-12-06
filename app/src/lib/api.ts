@@ -1536,11 +1536,14 @@ export type ChangeEntry = VersionChange & { key: string };
 export type Comparison = {
   a: DocView;
   b: DocView;
-  /** The revisions A and B were compared at: a pick from this comparison names them. */
-  heads: [number, number];
+  /** Where A and B stood when compared: a pick from this comparison names them. */
+  heads: [ComparedAt, ComparedAt];
   matching: "ids" | "photos";
   changes: ChangeEntry[];
 };
+/** Where a version stood when compared: its head revision, and a stamp of what it held (an
+ *  edit joined to the head revision keeps its number, not its stamp). */
+export type ComparedAt = { version: VersionId; rev: number; stamp: string };
 /** What `projectCherryPick` fails with when a version changed since the comparison. */
 export const CHANGED_SINCE = "the versions changed since they were compared: compare them again";
 
@@ -1565,5 +1568,5 @@ export const projectNameRevision = (version: VersionId, rev: number, name: strin
 export const projectCompare = (a: VersionId, b: VersionId) => invoke<Comparison>("project_compare", { a, b });
 /** Makes the changes `keys` of `source` in `target`, as one revision (one undo). `seen`: the
  *  comparison's `heads`; an error (`CHANGED_SINCE`) when either version changed since. */
-export const projectCherryPick = (target: VersionId, source: VersionId, seen: [number, number], keys: string[]) =>
+export const projectCherryPick = (target: VersionId, source: VersionId, seen: [ComparedAt, ComparedAt], keys: string[]) =>
   invoke<DocView>("project_cherry_pick", { target, source, seen, keys });

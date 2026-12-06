@@ -779,20 +779,22 @@ impl ProjectBook {
             bail!("the two versions are of different projects");
         }
         let d = diff::diff(&a.doc, &b.doc);
-        Ok(Comparison { heads: (a.rev, b.rev), matching: d.matching, changes: d.entries(), a, b })
+        let heads = (ComparedAt::of(a.version, a.rev, &a.doc)?, ComparedAt::of(b.version, b.rev, &b.doc)?);
+        Ok(Comparison { heads, matching: d.matching, changes: d.entries(), a, b })
     }
 
     /// Makes in `target` the changes `keys` (from [`Self::compare`]) that `source` has and
     /// it has not, as one revision called `label`: one undo takes them all back. `seen` is
-    /// the two heads they were compared at ([`Comparison::heads`]): when either version's
-    /// head has moved since, or a key is no longer among the changes, it is an error
-    /// ([`CHANGED_SINCE`]) and nothing changes, as a key alone (`chosen:<slot>`) does not
-    /// say which photo was seen chosen.
+    /// where the two stood when they were compared ([`Comparison::heads`]): when it is not
+    /// `target` and `source`, when either version's head has moved or been changed in place
+    /// since (an edit joined to the head revision keeps its number), or when a key is no
+    /// longer among the changes, it is an error ([`CHANGED_SINCE`]) and nothing changes, as
+    /// a key alone (`chosen:<slot>`) does not say which photo was seen chosen.
     pub fn cherry_pick(
         &self,
         target: VersionId,
         source: VersionId,
-        seen: (Rev, Rev),
+        seen: &(ComparedAt, ComparedAt),
         keys: &[String],
         label: String,
         at: i64,
@@ -804,7 +806,9 @@ impl ProjectBook {
             if stored.project != theirs.project {
                 bail!("the two versions are of different projects");
             }
-            if (stored.head.rev, theirs.head.rev) != seen {
+            let now =
+                (ComparedAt::of(target, stored.head.rev, &a.doc)?, ComparedAt::of(source, theirs.head.rev, &b.doc)?);
+            if &now != seen {
                 bail!("{CHANGED_SINCE}");
             }
             if let Some(why) = b.read_only {
@@ -837,12 +841,32 @@ pub const CHANGED_SINCE: &str = "the versions changed since they were compared: 
 /// Two versions at their heads, and what the second has that the first has not.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Comparison {
-    /// The revisions `a` and `b` were compared at, for [`ProjectBook::cherry_pick`].
-    pub heads: (Rev, Rev),
+    /// Where `a` and `b` stood when compared, for [`ProjectBook::cherry_pick`].
+    pub heads: (ComparedAt, ComparedAt),
     pub a: DocView,
     pub b: DocView,
     pub matching: Matching,
     pub changes: Vec<Entry>,
+}
+
+/// Where a version stood when it was compared: its head revision, and a stamp of what that
+/// held. An edit joined to the head revision (typing a note, a run of drags) keeps the
+/// revision's number but not its stamp.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComparedAt {
+    pub version: VersionId,
+    pub rev: Rev,
+    /// A hash of the document, in hex (a number this long would not survive JavaScript).
+    pub stamp: String,
+}
+
+impl ComparedAt {
+    fn of(version: VersionId, rev: Rev, doc: &Doc) -> anyhow::Result<Self> {
+        use std::hash::{DefaultHasher, Hasher};
+        let mut hash = DefaultHasher::new();
+        hash.write(&serde_json::to_vec(doc)?);
+        Ok(ComparedAt { version, rev, stamp: format!("{:016x}", hash.finish()) })
+    }
 }
 
 impl DocView {
@@ -1491,8 +1515,9 @@ mod tests {
         let key = |kind: &str| compared.changes.iter().find(|e| e.key.starts_with(kind)).unwrap().key.clone();
         let picked = vec![key("moved:"), key("added:")];
         let revs = book.history(a).unwrap().revisions.len();
-        assert_eq!(compared.heads, (compared.a.rev, compared.b.rev));
-        let done = book.cherry_pick(a, b, compared.heads, &picked, "Bring 2 changes from B".into(), 5).unwrap();
+        let (ha, hb) = &compared.heads;
+        assert_eq!((ha.version, ha.rev, hb.version, hb.rev), (a, compared.a.rev, b, compared.b.rev));
+        let done = book.cherry_pick(a, b, &compared.heads, &picked, "Bring 2 changes from B".into(), 5).unwrap();
         assert_eq!(chosen(&done), ["d", "a", "b", "c", "x"]);
         assert!(done.doc.pooled("x").is_some());
         assert_eq!(book.history(a).unwrap().revisions.len(), revs + 1, "one revision");
@@ -1501,7 +1526,7 @@ mod tests {
         assert_eq!(chosen(&book.undo(a).unwrap()), ["a", "b", "c", "d"], "one undo takes both back");
         // A key no longer there (the versions changed since): nothing changes.
         book.redo(a).unwrap();
-        let err = book.cherry_pick(a, b, left.heads, &picked, "again".into(), 6).unwrap_err();
+        let err = book.cherry_pick(a, b, &left.heads, &picked, "again".into(), 6).unwrap_err();
         assert_eq!(err.to_string(), CHANGED_SINCE);
         assert_eq!(book.history(a).unwrap().revisions.len(), revs + 1);
         let other = book.create("Other", 7).unwrap().current;
@@ -1565,7 +1590,7 @@ mod tests {
         let now = book.compare(a, b).unwrap();
         assert_eq!(now.changes.iter().map(|e| e.key.clone()).collect::<Vec<_>>(), keys, "the same key");
         let rev = book.doc(a).unwrap().rev;
-        let err = book.cherry_pick(a, b, seen.heads, &keys, "Bring".into(), 7).unwrap_err();
+        let err = book.cherry_pick(a, b, &seen.heads, &keys, "Bring".into(), 7).unwrap_err();
         assert_eq!(err.to_string(), CHANGED_SINCE);
         assert_eq!(
             (book.doc(a).unwrap().rev, chosen(&book.doc(a).unwrap())),
@@ -1573,12 +1598,37 @@ mod tests {
         );
         // A change to the target since the comparison is refused too.
         book.edit(a, batch(vec![Op::NoteSlot { id: slot, note: "n".into() }], 8)).unwrap();
-        assert_eq!(book.cherry_pick(a, b, now.heads, &keys, "Bring".into(), 9).unwrap_err().to_string(), CHANGED_SINCE);
+        assert_eq!(
+            book.cherry_pick(a, b, &now.heads, &keys, "Bring".into(), 9).unwrap_err().to_string(),
+            CHANGED_SINCE
+        );
+        let chosen_keys = |c: &Comparison| -> Vec<String> {
+            c.changes.iter().filter(|e| e.key.starts_with("chosen:")).map(|e| e.key.clone()).collect()
+        };
+        // The two the other way round are not what was compared, whatever their revisions.
+        let again = book.compare(a, b).unwrap();
+        let err = book.cherry_pick(b, a, &again.heads, &[], "Bring".into(), 10).unwrap_err();
+        assert_eq!(err.to_string(), CHANGED_SINCE);
+        // An edit joined to B's head revision (a note typed on) keeps its number, not its
+        // stamp: refused too.
+        let note = |text: &str, at| Batch {
+            ops: vec![Op::NoteSlot { id: slot, note: text.into() }],
+            label: "Note".into(),
+            coalesce: Some("note".into()),
+            at,
+        };
+        book.edit(b, note("da", 11_000)).unwrap();
+        let typed = book.compare(a, b).unwrap();
+        book.edit(b, note("dawn", 11_500)).unwrap();
+        assert_eq!(book.doc(b).unwrap().rev, typed.heads.1.rev, "joined to the head revision");
+        let err = book.cherry_pick(a, b, &typed.heads, &chosen_keys(&typed), "Bring".into(), 12).unwrap_err();
+        assert_eq!(err.to_string(), CHANGED_SINCE);
         // Compared again: what is seen now is what is made.
         let again = book.compare(a, b).unwrap();
-        let keys: Vec<String> =
-            again.changes.iter().filter(|e| e.key.starts_with("chosen:")).map(|e| e.key.clone()).collect();
-        assert_eq!(chosen(&book.cherry_pick(a, b, again.heads, &keys, "Bring".into(), 10).unwrap()), ["y", "b"]);
+        assert_eq!(
+            chosen(&book.cherry_pick(a, b, &again.heads, &chosen_keys(&again), "Bring".into(), 13).unwrap()),
+            ["y", "b"]
+        );
     }
 
     #[test]

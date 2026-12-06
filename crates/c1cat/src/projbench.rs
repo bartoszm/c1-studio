@@ -170,7 +170,7 @@ pub fn run(c: &Config) -> anyhow::Result<()> {
         let seen = book.compare(version, copy)?;
         let keys: Vec<String> = seen.changes.iter().map(|e| e.key.clone()).collect();
         let started = Instant::now();
-        let picked = book.cherry_pick(version, copy, seen.heads, &keys, "bench".into(), 20_000 + n as i64)?;
+        let picked = book.cherry_pick(version, copy, &seen.heads, &keys, "bench".into(), 20_000 + n as i64)?;
         picks.push(started.elapsed());
         ensure!(diff::diff(&picked.doc, &theirs).is_empty(), "every change picked makes the two the same");
         book.undo(version)?;

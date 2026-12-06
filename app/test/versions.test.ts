@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ChangeEntry, DocView, HistoryView, Project, ProjectDoc, Section } from "../src/lib/api";
-import { changeOf, changeSig, changeText, historyRows, keptPicks, latestOnly, marks, mergeHistory, otherVersion, promotable, promotePicks, stripFit, variantName, versionTree, whenText } from "../src/lib/versions";
+import { changeOf, changeSig, comparedAs, changeText, historyRows, keptPicks, latestOnly, marks, mergeHistory, otherVersion, pathMoved, promotable, promotePicks, stripFit, variantName, versionTree, whenText } from "../src/lib/versions";
 
 const version = (id: string, name: string, from: [string, number] | null = null) => ({
   id,
@@ -135,6 +135,43 @@ test("mergeHistory: a page read since over the run held, the path walked again f
   page.revisions[0] = { ...page.revisions[0], name: "kept" };
   assert.equal(mergeHistory(undone, page, (r) => r === 8).revisions.find((r) => r.rev === 8)?.name, "kept");
   assert.equal(mergeHistory(null, page, () => true), page);
+});
+
+test("mergeHistory: the run held keeps no gap; a revision further off is not added", () => {
+  const held = line([7, 8, 9, 10], 10);
+  // An older revision named (listed by *named only*): not added, so the oldest held stays 7.
+  const named = line([3], 10);
+  named.revisions[0] = { ...named.revisions[0], name: "old" };
+  const after = mergeHistory(held, named, (r) => r === 3);
+  assert.deepEqual(after.revisions.map((r) => r.rev), [7, 8, 9, 10]);
+  assert.deepEqual(after.revisions.map((r) => r.on_path), [true, true, true, true]);
+  // The one just below it joins; older ones read (Show older) join below it.
+  assert.deepEqual(mergeHistory(held, line([6], 10), (r) => r === 6).revisions.map((r) => r.rev), [6, 7, 8, 9, 10]);
+  assert.deepEqual(mergeHistory(held, line([4, 5, 6], 10), (r) => r < 7).revisions.map((r) => r.rev), [4, 5, 6, 7, 8, 9, 10]);
+  // A page newer than the run by a gap: its revisions past the gap are left out.
+  assert.deepEqual(mergeHistory(held, line([11, 13], 13), (r) => r > 10).revisions.map((r) => r.rev), [7, 8, 9, 10, 11]);
+  // Everything held covered: the page's own run, from its newest down.
+  assert.deepEqual(mergeHistory(line([5], 5), line([5, 6], 6), (r) => r >= 5).revisions.map((r) => r.rev), [5, 6]);
+});
+
+test("comparedAs: a pick only from the comparison of A and B as they are now", () => {
+  const at = (version: string, rev: number) => ({ version, rev }) as DocView;
+  const cmp = { a: at("a", 7), b: at("b", 7) };
+  assert.equal(comparedAs(cmp, "a", 7, "b"), true);
+  assert.equal(comparedAs(cmp, "a", 7, "c"), false, "another B chosen, the same revisions");
+  assert.equal(comparedAs(cmp, "b", 7, "a"), false, "swapped");
+  assert.equal(comparedAs(cmp, "a", 8, "b"), false, "A edited since");
+  assert.equal(comparedAs(null, "a", 7, "b"), false);
+});
+
+test("pathMoved: the head moved off its path, not onto a new revision on top", () => {
+  assert.equal(pathMoved(10, line([10, 11], 11)), false, "an edit on top");
+  assert.equal(pathMoved(10, line([10], 10)), false, "an edit joined to the head");
+  assert.equal(pathMoved(10, line([11], 9)), true, "an undo");
+  // Restored onto the newest revision, 12, on another branch (made on 8).
+  const across = line([12], 12);
+  across.revisions[0] = { ...across.revisions[0], parent: 8 };
+  assert.equal(pathMoved(10, across), true, "onto another branch");
 });
 
 test("changeSig and keptPicks: a tick stays only on the change as it was seen", () => {
