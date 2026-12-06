@@ -20,7 +20,7 @@
   import { conflicted, copyName, outcomeText, reachedCount, scopeText, versionNames, type View } from "./lib/projects";
   import {
     PLACEHOLDERS, cycled, fitSize, flatten, movedText, movesNothing, newId, nextUnused, otherUses, placeAt, placeholderSlot, positionOf,
-    photoSlot, pos, slotName, stackOp, stepPlace, textSlot, tileSize, unstackOp, usageOf, zoomStep, type Dragged, type Place, type Target,
+    photoSlot, pos, slotName, stackOp, stepPlace, textSlot, tileSize, TILE_MIN, maxTile, unstackOp, usageOf, zoomStep, type Dragged, type Place, type Target,
   } from "./lib/storyboard";
 
   let { dragRows, version: libVersion, changed, onerror, onhide }: {
@@ -48,7 +48,8 @@
   let focus = $state<SlotId | null>(null);
   let mode = $state<View>("sequence");
   let pairs = $state(readFlag("project-pairs"));
-  let size = $state(tileSize(readKept("project-tiles")));
+  /** The tile size asked for (kept); shown within what the board can hold (`size`). */
+  let wanted = $state(tileSize(readKept("project-tiles")));
   /** Room for the sequence: the photo strip below and the pool folded away (kept), or
    *  everything but the sequence hidden at once (focus, `F`; for the moment only). */
   let stripOff = $state(readFlag("project-strip-off"));
@@ -91,7 +92,7 @@
     const wheel = (e: WheelEvent) => {
       if (!(e.ctrlKey || e.metaKey) || !e.deltaY) return;
       e.preventDefault();
-      resize(zoomStep(untrack(() => size), e.deltaY < 0 ? 1 : -1));
+      resize(zoomStep(untrack(() => size), e.deltaY < 0 ? 1 : -1, untrack(() => maxSize)));
     };
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
@@ -133,7 +134,10 @@
   let others = $derived(view ? otherUses(usage, view.version, names) : new Map<string, string[]>());
   let readOnly = $derived(!!view?.read_only);
   let stored = $derived(new Map(doc?.pool.map((e) => [e.photo.key, e.photo.name]) ?? []));
-  let fit = $derived(doc ? fitSize(doc.sequence.sections.map((s) => s.slots.length), boardW - 40, boardH - 40) : 120);
+  /** The biggest tile: one (in pairs, one spread) as big as the board. */
+  let maxSize = $derived(maxTile(boardW, boardH, pairs));
+  let size = $derived(Math.min(wanted, maxSize));
+  let fit = $derived(doc ? fitSize(doc.sequence.sections.map((s) => s.slots.length), boardW - 40, boardH - 40, { max: maxSize }) : 120);
   let poolScope = $derived<PoolScope>(project?.meta.pool_scope ?? "all");
 
   const photo = (key: string) => photos.get(key);
@@ -631,8 +635,8 @@
     if (ctrl && !e.altKey) {
       if (k === "z" && !e.shiftKey) undo();
       else if (k === "y" || (k === "z" && e.shiftKey)) redo();
-      else if (k === "=" || k === "+") resize(zoomStep(size, 1));
-      else if (k === "-") resize(zoomStep(size, -1));
+      else if (k === "=" || k === "+") resize(zoomStep(size, 1, maxSize));
+      else if (k === "-") resize(zoomStep(size, -1, maxSize));
       else if (k === "0") resize(fit);
       else if (inPool) return;
       else if (k === "x") cut();
@@ -680,8 +684,8 @@
     keepFlag("project-pairs", pairs);
   }
   function resize(px: number) {
-    size = Math.round(px);
-    keepChoice("project-tiles", String(size));
+    wanted = Math.max(TILE_MIN, Math.min(maxSize, Math.round(px)));
+    keepChoice("project-tiles", String(wanted));
   }
   const atMenu = (e: MouseEvent) => ({ x: e.clientX, y: e.clientY });
   // The menu's item runs before the menu closes: what the menu shows is read from `menu`,
@@ -735,6 +739,7 @@
     view={mode}
     {pairs}
     {size}
+    max={maxSize}
     {fit}
     canUndo={!!view?.can_undo && !readOnly}
     canRedo={!!view?.can_redo}

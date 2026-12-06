@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { ProjectDoc, Section, SlotId } from "../src/lib/api";
 import {
   BLANK, cycled, edgeSpeed, endOf, fitSize, flatten, movedText, movesNothing, nextUnused, otherUses, pagesOf, photoSlot, placeAt,
-  placeBeside, positionOf, slotName, spreads, stackOp, stepPlace, tileSize, unstackOp, usageOf, zoomStep, type Page, type Place,
+  placeBeside, positionOf, slotName, spreads, stackOp, stepPlace, tileSize, maxTile, unstackOp, usageOf, zoomStep, type Page, type Place,
 } from "../src/lib/storyboard";
 
 /** A document of chapters, each a list of photo keys; slot ids are the keys. */
@@ -91,15 +91,31 @@ test("placeAt: the first slot moved lands at the position asked", () => {
   assert.deepEqual(at(["a"], 99), ["b", "c", "d", "e", "a"], "past the end: the end");
 });
 
-test("tileSize: any kept size within the slider's range, clamped; the default otherwise", () => {
+test("tileSize: any kept size within the range, clamped to the board's biggest; the default otherwise", () => {
   assert.equal(tileSize("137"), 137);
   assert.equal(tileSize("37"), 37);
   assert.equal(tileSize("5"), 12);
-  assert.equal(tileSize("999"), 240);
+  assert.equal(tileSize("999"), 999);
+  assert.equal(tileSize("5000"), 1200);
+  assert.equal(tileSize("999", 120, 600), 600);
   assert.equal(tileSize("88.6"), 89);
   assert.equal(tileSize(null), 120);
+  assert.equal(tileSize(null, 120, 100), 100);
   assert.equal(tileSize(""), 120);
   assert.equal(tileSize("big"), 120);
+});
+
+test("maxTile: one tile (or one spread) fills the board's tighter side, within the cap", () => {
+  // A wide board: the height decides; a tall one: the width.
+  assert.equal(maxTile(1600, 700), 616);
+  assert.equal(maxTile(500, 1400), 456);
+  // In pairs a spread of two pages fills it.
+  assert.equal(maxTile(1600, 700, true), 610);
+  assert.equal(maxTile(1000, 900, true), 460);
+  // A huge board stops at the cap, a tiny one at the floor; not laid out yet: the cap.
+  assert.equal(maxTile(4000, 3000), 1200);
+  assert.equal(maxTile(120, 90), 96);
+  assert.equal(maxTile(0, 0), 1200);
 });
 
 test("positionOf: a whole number within the sequence; nothing typed moves nothing", () => {
@@ -214,7 +230,9 @@ test("fitSize: every slot on screen, chapters starting rows of their own", () =>
   const cols = Math.floor((1200 + 8) / (s + 8));
   const rowH = s + (s < 56 ? 0 : 18) + 8;
   assert.ok(Math.ceil(501 / cols) * rowH + 34 <= 700, `size ${s}`);
-  assert.ok(fitSize([500], 1200, 700) >= 12 && fitSize([5], 1200, 700) === 240);
+  assert.ok(fitSize([500], 1200, 700) >= 12 && fitSize([5], 1200, 700, { max: 240 }) === 240);
+  // A few slots grow past the old 240 px, up to the most given.
+  assert.ok(fitSize([5], 1200, 700) > 240 && fitSize([1], 1200, 700, { max: 500 }) === 500);
   assert.ok(fitSize([100, 100, 100], 1200, 700) <= fitSize([300], 1200, 700));
 });
 
@@ -224,11 +242,19 @@ test("edgeSpeed: faster nearer an edge, none in the middle", () => {
   assert.ok(edgeSpeed(998, 0, 1000) > edgeSpeed(960, 0, 1000) && edgeSpeed(960, 0, 1000) > 0);
 });
 
-test("zoomStep: a sixth bigger or smaller, at least 4 px, within the slider's range", () => {
-  assert.equal(zoomStep(120, 1), 140);
-  assert.equal(zoomStep(120, -1), 100);
-  assert.equal(zoomStep(16, -1), 12);
+test("zoomStep: ×1.15 bigger or smaller, at least 2 px, within the range", () => {
+  assert.equal(zoomStep(120, 1), 138);
+  assert.equal(zoomStep(120, -1), 104);
+  assert.equal(zoomStep(16, -1), 14);
+  assert.equal(zoomStep(13, -1), 12);
   assert.equal(zoomStep(12, -1), 12);
-  assert.equal(zoomStep(230, 1), 240);
-  assert.equal(zoomStep(240, 1), 240);
+  assert.equal(zoomStep(230, 1, 240), 240);
+  assert.equal(zoomStep(1000, 1), 1150);
+  assert.equal(zoomStep(1150, 1), 1200);
+  assert.equal(zoomStep(13, 1), 15);
+  // From 120 to the cap in a dozen steps, not dozens.
+  let s = 120, n = 0;
+  while (s < 1200) [s, n] = [zoomStep(s, 1), n + 1];
+  assert.ok(n <= 17, `${n} steps`);
+  assert.equal(zoomStep(240, 1, 240), 240);
 });

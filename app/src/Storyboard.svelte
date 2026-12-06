@@ -4,7 +4,8 @@
   // middle (or with Alt) it stacks onto it as alternates. While dragging only classes move
   // (no state, no call) and a timer waits for the hold: one edit is made on the drop.
   // Clicks, drags and menus are caught once on the board.
-  import type { SvelteSet } from "svelte/reactivity";
+  import { untrack } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import * as api from "./lib/api";
   import type { PhotoState, ProjectDoc, ProjectOp, ProjectPhoto, Section, SlotId } from "./lib/api";
   import { inCentre, nearestGap, type Box } from "./lib/reorder";
@@ -63,6 +64,33 @@
   let openAlt = $state<SlotId | null>(null);
   /** Tiles this small show no caption: the whole sequence fits on screen. */
   let tiny = $derived(size < 56);
+
+  // Thumbnails are 450 px wide: tiles bigger than that (in device pixels) take the preview,
+  // as the grid's do, once scrolling stops and only for the tiles on or near the screen,
+  // laid over the thumbnail when it arrives. Smaller tiles read nothing of this.
+  const sharp = new SvelteSet<SlotId>();
+  let wantSharp = $derived(size * devicePixelRatio > 560);
+  let scrolled = $state(0);
+  $effect(() => {
+    if (!wantSharp) {
+      untrack(() => sharp.clear());
+      return;
+    }
+    void scrolled;
+    void size;
+    void flat;
+    void pairs;
+    const wait = setTimeout(() => {
+      const r = board.getBoundingClientRect();
+      const near = [...board.querySelectorAll<HTMLElement>("[data-slot]")].filter((t) => {
+        const b = t.getBoundingClientRect();
+        return b.bottom > r.top - r.height / 2 && b.top < r.bottom + r.height / 2;
+      });
+      if (sharp.size > 120) sharp.clear();
+      for (const t of near) sharp.add(t.dataset.slot!);
+    }, 300);
+    return () => clearTimeout(wait);
+  });
   const mark = dropMarker();
 
   const tileOf = (e: Event) => (e.target as Element | null)?.closest?.<HTMLElement>("[data-slot]") ?? null;
@@ -273,6 +301,9 @@
       {#if k.type === "photo"}
         {#if shown?.row != null}
           <img src={api.thumbUrl(shown.row)} alt="" loading="lazy" decoding="async" draggable="false" />
+          {#if wantSharp && sharp.has(slot.id)}
+            <img class="sharp" src={api.previewUrl(shown.row)} alt="" decoding="async" draggable="false" onload={(e) => e.currentTarget.classList.add("ready")} />
+          {/if}
         {:else}
           <span class="gone">{name}</span>
         {/if}
@@ -351,6 +382,7 @@
   ondragleave={leave}
   ondrop={drop}
   ondragend={() => { settle(); ondrag(null); }}
+  onscroll={() => scrolled++}
 >
   {#if pairs}
     <div class="spreads">
@@ -424,7 +456,11 @@
   .tile.picked { background: #2b3a4d; }
   .tile.cut { opacity: 0.45; border-style: dashed; border-color: var(--muted); }
   .box { position: relative; height: calc(var(--ts) - 8px); display: flex; align-items: center; justify-content: center; overflow: hidden; }
-  .box img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  /* The thumbnail scaled to the tile, bigger than it too; the preview over it, faded in once
+     it has arrived. */
+  .box img { width: 100%; height: 100%; object-fit: contain; }
+  .box img.sharp { position: absolute; inset: 0; opacity: 0; transition: opacity 0.15s; }
+  .box img.sharp:global(.ready) { opacity: 1; }
   .tiny .tile { padding: 1px; }
   .tiny .box { height: calc(var(--ts) - 4px); }
   .gone { padding: 4px; font-size: 11px; color: var(--muted); text-align: center; overflow-wrap: anywhere; }

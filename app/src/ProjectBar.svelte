@@ -4,10 +4,9 @@
   import Menu from "./Menu.svelte";
   import type { ChapterStart, FirstPage, Project, VersionId, VersionStatus } from "./lib/api";
   import { STATUSES, statusLabel, type View } from "./lib/projects";
-  import { TILE_MAX } from "./lib/storyboard";
 
   let {
-    projects, project, version, view, pairs, size, fit, canUndo, canRedo, readOnly,
+    projects, project, version, view, pairs, size, max, fit, canUndo, canRedo, readOnly,
     onopen, oncreate, onrename, ondelete, onversion, onfork, onrenameversion, onstatus, onreceives,
     onpairs, onchapterstart, onfirstpage, onsize, onundo, onredo,
   }: {
@@ -17,6 +16,8 @@
     view: View;
     pairs: boolean;
     size: number;
+    /** The biggest tile: one as big as the board. */
+    max: number;
     /** The tile size at which the whole sequence is on screen. */
     fit: number;
     canUndo: boolean;
@@ -43,7 +44,6 @@
 
   let open = $state<{ which: "project" | "version"; x: number; y: number } | null>(null);
   let current = $derived(project?.versions.find((v) => v.id === version));
-  const MAX = TILE_MAX;
   let min = $derived(Math.min(fit, 96));
 
   function show(which: "project" | "version", e: MouseEvent) {
@@ -89,7 +89,7 @@
     {/if}
     <label class="size" title="Tile size; at the far left the whole sequence fits on screen">
       <span aria-hidden="true">▫</span>
-      <input type="range" min={min} max={MAX} step="1" value={Math.max(min, Math.min(MAX, size))} aria-label="Tile size" oninput={(e) => onsize(+e.currentTarget.value)} />
+      <input type="range" min={min} max={max} step="1" value={Math.max(min, Math.min(max, size))} aria-label="Tile size" oninput={(e) => onsize(+e.currentTarget.value)} />
       <span aria-hidden="true">◻</span>
     </label>
     <button class="toggle fit" title="Make the whole sequence fit on screen" onclick={() => onsize(fit)}>Fit</button>

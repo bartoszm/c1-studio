@@ -233,22 +233,37 @@ export function slotName(slot: Slot, photoName: (key: string) => string): string
   return "Unknown";
 }
 
-/** The tile sizes the slider and Fit can set, in px. */
+/** The smallest tile, and the biggest on any board, in px. */
 export const TILE_MIN = 12;
-export const TILE_MAX = 240;
+export const TILE_CAP = 1200;
+/** The biggest tile never goes under this, however small the board. */
+const MAX_FLOOR = 96;
 
-/** The tile size kept from last time (any whole px the slider or Fit set), within the
- *  slider's range; `fallback` when none was kept or it does not read as a number. */
-export function tileSize(kept: string | null, fallback = 120): number {
+/**
+ * The biggest tile for a board `width` × `height`: one tile (in pairs, one spread of two)
+ * filling the board's width or height, whichever is the tighter, less what is drawn around
+ * it (the chapter's heading, the caption, the spread's margins). `TILE_CAP` while the board
+ * is not laid out yet.
+ */
+export function maxTile(width: number, height: number, pairs = false): number {
+  if (!(width > 0 && height > 0)) return TILE_CAP;
+  const fits = pairs ? Math.min((width - 80) / 2, height - 90) : Math.min(width - 44, height - 84);
+  return Math.max(MAX_FLOOR, Math.min(TILE_CAP, Math.floor(fits)));
+}
+
+/** The tile size kept from last time (any whole px the slider, Fit or zoom set), within
+ *  `TILE_MIN`..`max`; `fallback` when none was kept or it does not read as a number. */
+export function tileSize(kept: string | null, fallback = 120, max = TILE_CAP): number {
   const n = kept === null || kept.trim() === "" ? NaN : Number(kept);
-  return Number.isFinite(n) ? Math.max(TILE_MIN, Math.min(TILE_MAX, Math.round(n))) : fallback;
+  return Number.isFinite(n) ? Math.max(TILE_MIN, Math.min(max, Math.round(n))) : Math.min(fallback, max);
 }
 
 /** The tile size one zoom step (Ctrl+wheel, Ctrl+plus, Ctrl+minus) bigger (`dir` 1) or
- *  smaller (-1): a sixth of it, at least 4 px, within the slider's range. */
-export function zoomStep(size: number, dir: 1 | -1): number {
-  const by = Math.max(4, Math.round(size / 6));
-  return Math.max(TILE_MIN, Math.min(TILE_MAX, Math.round(size) + dir * by));
+ *  smaller (-1): ×1.15, at least 2 px, within `TILE_MIN`..`max`. */
+export function zoomStep(size: number, dir: 1 | -1, max = TILE_CAP): number {
+  const s = Math.round(size);
+  const to = dir > 0 ? Math.max(s + 2, Math.round(s * 1.15)) : Math.min(s - 2, Math.round(s / 1.15));
+  return Math.max(TILE_MIN, Math.min(max, to));
 }
 
 /** The position typed into *Move to position…*, as a whole number within 1..`count`; null
@@ -259,13 +274,16 @@ export function positionOf(typed: string, count: number): number | null {
   return Math.max(1, Math.min(count, Number(t)));
 }
 
+type FitOptions = { gap: number; head: number; caption: number; bare: number; min: number; max: number };
+
 /**
  * The tile size at which every slot fits in a board `width` × `height`: each chapter
  * starts a row of its own, with a heading `head` tall and an end cell to drop on, and
  * tiles under `bare` px show no caption (`caption` tall otherwise). Whole pixels, at least
- * `min`.
+ * `min`, at most `max`.
  */
-export function fitSize(counts: readonly number[], width: number, height: number, o = { gap: 8, head: 34, caption: 18, bare: 56, min: TILE_MIN, max: TILE_MAX }): number {
+export function fitSize(counts: readonly number[], width: number, height: number, given: Partial<FitOptions> = {}): number {
+  const o = { gap: 8, head: 34, caption: 18, bare: 56, min: TILE_MIN, max: TILE_CAP, ...given };
   const fits = (s: number) => {
     const cols = Math.max(1, Math.floor((width + o.gap) / (s + o.gap)));
     const rowH = s + (s < o.bare ? 0 : o.caption) + o.gap;

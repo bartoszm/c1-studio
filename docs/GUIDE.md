@@ -1203,7 +1203,9 @@ are drawn faint and dashed; a drop on one goes beside the page it faces (on the 
 one, to the start of the sequence). *Chapters on new spreads* turns this off for the
 project, and the chapters run on. The slider
 sets the tile size, and so do Ctrl+wheel over the sequence, Ctrl+plus and Ctrl+minus; at
-its left end, with *Fit* or with Ctrl+0, the whole sequence is on screen.
+its left end, with *Fit* or with Ctrl+0, the whole sequence is on screen, and at its right
+end one tile (in pairs, one spread) is as big as the board. Big tiles show the preview, as
+the grid does, a moment after scrolling stops.
 
 **Room to work.** Ctrl+B (or *Sidebar* in the top bar) hides the sidebar, in every tab.
 Here Ctrl+J (or *Photo strip* at the bottom, or the ⌄ on the bar above the grid) hides

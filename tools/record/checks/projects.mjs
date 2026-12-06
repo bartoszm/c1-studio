@@ -350,6 +350,34 @@ export default {
     const slider = await d.evaluate(`document.querySelector(".projects .bar input[type=range]")?.value`);
     check("Ctrl+plus, Ctrl+minus, Ctrl+wheel and Ctrl+0 size the tiles; the slider follows", bigger > size0 && smaller < bigger && wheeled > smaller && fitted > 0 && String(fitted) === slider, { size0, bigger, smaller, wheeled, fitted, slider });
 
+    // Zoomed all the way in (in focus, the board at its biggest): one tile as big as the
+    // board, the slider at its end, and the tile sharp from the preview.
+    await d.key("f");
+    await d.sleep(300);
+    let presses = 0;
+    for (let was = -1; presses < 40 && was !== (await tileSize()); presses++) {
+      was = await tileSize();
+      await d.key("=", { modifiers: 2 });
+      await d.sleep(60);
+    }
+    const sharpOf = `(() => { const t = document.querySelector(".projects .board .tile.photo"); const s = t?.querySelector("img.sharp"); return { src: s?.getAttribute("src") ?? null, ready: !!s?.classList.contains("ready") }; })()`;
+    let sharp = null;
+    for (let i = 0; i < 40; i++) {
+      await d.sleep(150);
+      sharp = await d.evaluate(sharpOf);
+      if (sharp.ready) break;
+    }
+    const zoomed = await d.evaluate(`(() => { const b = document.querySelector(".projects .board").getBoundingClientRect(); const t = document.querySelector(".projects .board .tile.photo").getBoundingClientRect(); const r = document.querySelector(".projects .bar input[type=range]"); return { boardH: Math.round(b.height), boardW: Math.round(b.width), tileH: Math.round(t.height), tileW: Math.round(t.width), max: r?.max, value: r?.value, dpr: devicePixelRatio }; })()`);
+    const most = await tileSize();
+
+    check("Ctrl+plus up to the end: a tile at least 60% of the board's height, the slider at its end, the preview over the thumbnail", most > 240 && zoomed.tileH >= 0.6 * zoomed.boardH && zoomed.tileW <= zoomed.boardW && zoomed.max === String(most) && zoomed.value === String(most) && /\/preview\//.test(sharp?.src ?? "") && sharp.ready, { presses, most, zoomed, sharp });
+    await d.key("f");
+    await d.sleep(300);
+    await d.key("0", { modifiers: 2 });
+    await d.sleep(300);
+    const unzoomed = { size: await tileSize(), sharp: await d.evaluate(`document.querySelectorAll(".projects .board img.sharp").length`) };
+    check("back to Fit, small tiles take the thumbnails only", unzoomed.size === fitted && unzoomed.sharp === 0, { unzoomed, fitted });
+
     // The photo strip: Ctrl+J from the board and from the grid, the ⌄ on the splitter, the
     // bar left in its place (a click, a drag up); its height comes back. Ctrl+Alt+B: the pool.
     const stripH = () => d.evaluate(`(() => { const e = document.querySelector(".pane > main"); return e && e.getClientRects().length ? Math.round(e.getBoundingClientRect().height) : 0; })()`);
