@@ -68,6 +68,8 @@
   import Compare from "./Compare.svelte";
   import { COMPARE_MAX, compareRows, removeRow } from "./lib/compare";
   import Cull from "./Cull.svelte";
+  import ProjectsPane from "./ProjectsPane.svelte";
+  import AddToProject from "./AddToProject.svelte";
   import { pickAt, rangeOf } from "./lib/selection";
   import Menu from "./Menu.svelte";
   import { SELECTION_MAX, afterPick, afterTurn, describePick, firstUnpicked, isSelection, keeperMark, placeAfter, restAction, selectionId } from "./lib/cull";
@@ -132,14 +134,14 @@
   let syncFailed = $state<string | null>(null);
   let grid = $state<Grid>();
 
-  // Four views of the same filter: the grid, the map (with a strip of photos under it),
-  // the analysis, the history and the AI suggestions. While the map follows, the grid shows
-  // what the map shows.
-  type Tab = "photos" | "map" | "analysis" | "history" | "ai";
+  // Views of the same filter: the grid, the map (with a strip of photos under it),
+  // the analysis, the history and the AI suggestions; and the projects, with the grid under
+  // them to drag photos from. While the map follows, the grid shows what the map shows.
+  type Tab = "photos" | "map" | "analysis" | "history" | "ai" | "projects";
   function rememberedTab(): Tab {
     try {
       const t = localStorage.getItem("tab");
-      if (t === "map" || t === "analysis" || t === "history" || t === "ai") return t;
+      if (t === "map" || t === "analysis" || t === "history" || t === "ai" || t === "projects") return t;
     } catch {
       // Opens on the photos.
     }
@@ -147,8 +149,8 @@
   }
   let tab = $state<Tab>(rememberedTab());
   let mapOn = $derived(tab === "map");
-  /** The grid is a strip under the view: on the map, the analysis, the history and the AI tab. */
-  let stripped = $derived(mapOn || tab === "analysis" || tab === "history" || tab === "ai");
+  /** The grid is a strip under the view: on the map, the analysis, the history, the AI and the projects tab. */
+  let stripped = $derived(mapOn || tab === "analysis" || tab === "history" || tab === "ai" || tab === "projects");
   let follow = $state(!remembered("map").includes("free"));
   /** A photo picked on the map: the panel shows it and edits reach it when nothing else is picked. */
   let mapRow = $state<number | null>(null);
@@ -302,6 +304,10 @@
   let photoMenu = $state.raw<{ x: number; y: number; row: number; rows: number[]; area: api.Area | null } | null>(null);
   /** The photo menu's album finder, while open (*Add to album…*). */
   let albumQuery = $state<string | null>(null);
+  /** *Add to project…*: the photos (an album's, read when added) and what they are. */
+  let addingToProject = $state.raw<{ rows: number[] | (() => Promise<number[]>); what: string } | null>(null);
+  /** Bumped after it added photos: the Projects tab reads its project again. */
+  let projectsChanged = $state(0);
   // However the menu closes (an item, Show on map, an error), its finder goes with it.
   $effect(() => {
     if (!photoMenu) albumQuery = null;
@@ -2432,7 +2438,7 @@
   let menuOpen = $derived(!!(keywordMenu || placeMenu || albumMenu || sectionMenu || photoMenu || showSearchHelp));
   /** A dialog is open: its keys are its own, not the grid's or the viewer's. */
   let dialogOpen = $derived(
-    !!(writing || showBackups || emptying || showSettings || showKeys || confirming || sectionMenu || pasting || keywordDialog || placeDialog || albumDialog || fillingCodes || importingGpx || placingFromNeighbours || copying || syncing),
+    !!(writing || showBackups || emptying || showSettings || showKeys || confirming || sectionMenu || pasting || keywordDialog || placeDialog || albumDialog || fillingCodes || importingGpx || placingFromNeighbours || copying || syncing || addingToProject),
   );
 
   function onkey(e: KeyboardEvent) {
@@ -2468,6 +2474,8 @@
       e.preventDefault();
       return;
     }
+    // In the Projects tab, keys are the tab's own: they act on its slots, not the grid's photos.
+    if (tab === "projects" && (e.target as Element | null)?.closest?.(".projects")) return;
     /** A comparison or the choosing of a group's best covers the grid. */
     const covered = !!comparing || !!culling;
     // Choosing the best of a group: the edits and Delete reach the photo active there.
@@ -3113,6 +3121,7 @@
         <button class:on={tab === "history"} title="The {source.noun} over time: what changed between two dates, and the change log" onclick={() => showTab("history")}>History</button>
       {/if}
       <button class:on={tab === "ai"} title="Captions, keywords and ratings suggested by a vision model, to review" onclick={() => showTab("ai")}>AI</button>
+      <button class:on={tab === "projects"} title="Books, exhibitions and photo stories: photos put in order, in versions (this app's projects, not Capture One's)" onclick={() => showTab("projects")}>Projects</button>
     </nav>
     <!-- The tools give way when the window is narrow; the panels' buttons and Settings at
          the right end never do. -->
@@ -3580,6 +3589,9 @@
       onmap={aiOnMap}
     />
   {/if}
+  {#if tab === "projects" && loaded}
+    <ProjectsPane dragRows={dragging && "rows" in dragging ? dragging.rows : null} {version} changed={projectsChanged} onerror={(text) => (editError = text)} />
+  {/if}
   {#if stripped}
     <!-- A window splitter: a separator that can be focused and moved with the arrow keys. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -3860,6 +3872,10 @@ Pick those among the photos shown, then have ${source.word} build their previews
         Put the {n === 1 ? "selected photo" : `${n.toLocaleString()} selected photos`} here
       </button>
     {/if}
+    {#if c?.kind === "Album" || c?.kind === "Smart"}
+      {@const id = c.id}
+      <button role="menuitem" onclick={() => { albumMenu = null; addingToProject = { rows: async () => (await api.query({ collections: [id] }, { sort: sortBy })).rows, what: `the photos of “${c.name}”` }; }}>Add its photos to a project…</button>
+    {/if}
     {#if c?.kind === "Smart" && c.rule && ruleRows(c.rule)}
       <button role="menuitem" onclick={() => { albumDialog = { mode: "rule", collection: c }; albumMenu = null; }}>Edit rule…</button>
     {/if}
@@ -3970,6 +3986,7 @@ Pick those among the photos shown, then have ${source.word} build their previews
         <div class="menu-note">No album matches.</div>
       {/each}
     {/if}
+    <button role="menuitem" onclick={act(() => (addingToProject = { rows, what: n === 1 ? "this photo" : `${n.toLocaleString()} photos` }))}>Add to project…</button>
     {#if shownAlbum && !inBin}
       {@const album = shownAlbum}
       <button role="menuitem" onclick={act(() => takeOutRows(rows, album))}>Take out of “{album.name}”<span class="key">{keysFor(MENU_ITEMS.takeOut)}</span></button>
@@ -4063,6 +4080,10 @@ Pick those among the photos shown, then have ${source.word} build their previews
 
 {#if showKeys}
   <ShortcutsDialog onclose={() => (showKeys = false)} />
+{/if}
+
+{#if addingToProject}
+  <AddToProject rows={addingToProject.rows} what={addingToProject.what} onclose={() => (addingToProject = null)} onnote={(text) => (note(text), projectsChanged++)} />
 {/if}
 
 {#if confirming}

@@ -85,7 +85,7 @@ up at the next of these, or on the next start.
 
 ## The window
 
-- **Header:** the source menu, the search box, the *Photos*, *Map* and *Analysis* tabs, the
+- **Header:** the source menu, the search box, the *Photos*, *Map*, *Analysis* and *Projects* (see [Projects](#projects)) tabs, the
   sort box (see [Sorting](#sorting)), *Stack* (see [Look](#look)), *Variants* (see
   [Variants](#browsing)), tile size controls,
   *Hidden* (see [Hidden photos](#hidden-photos)), the *Timeline* and *Details* toggles, ⚙
@@ -1177,6 +1177,79 @@ opens one. See [CLI.md](CLI.md#photo-folders).
 - HEIC, video and CR3 files: they are not read.
 - A file watcher: changes on disk show up at the next rescan.
 
+## Projects
+
+The **Projects** tab puts photos in order: a book, an exhibition, a photo story. These are
+the app's own projects, kept in the library (`library\projects.redb`). They are not
+Capture One's projects (the groups of albums in the Albums tree), and nothing in them
+changes the catalog.
+
+A project has **versions**. Each version has a **pool** of candidate photos and a
+**sequence** of chapters, and each chapter holds slots. A slot holds a photo (with any
+alternates stacked under it), a placeholder (*Wanted*, *Blank page*, *Pause*, with a
+label) or a text. Every change to a version is one step of its history: Ctrl+Z and Ctrl+Y
+(or ↶ ↷ in the tab's bar) undo and redo it, version by version.
+
+**The bar.** *Project ▾* opens, makes, renames or deletes a project (deleting asks
+first). The version button (*Version 1 · Draft ▾*) switches versions, sets the status
+(*Draft*, *For review*, *Final*), renames the version, and makes **New version (copy of
+this one)**: a copy of the version as it is now, which then changes on its own. *Sequence
+· Spreads · Walls* are views of the same version; this release has the sequence only.
+*Pairs* (`p`) shows the sequence as facing pages, the first page on the right. The slider
+sets the tile size; at its left end, or with *Fit*, the whole sequence is on screen.
+
+**Adding photos.** Under the tab is the grid, with the filters as usual. Drag photos from
+it into the sequence (between two tiles, or onto a chapter's end) or onto the pool. Or
+right-click photos in any tab and choose *Add to project…*: pick the project and version,
+whether they also go at the end of its sequence, and which other versions' pools get them
+too. An album's right-click menu has *Add its photos to a project…*.
+
+**The sequence.** Click, Ctrl+click and Shift+click pick tiles; the arrows move the focus.
+Drag tiles to move them: near a tile's left or right edge they go before or after it, a
+bar shows where; on its middle they stack onto it as alternates, a ring shows it. Several
+picked tiles move together and keep their order. The list scrolls when you drag near its
+top or bottom. Without the mouse:
+
+- Alt+← Alt+→ move the picked slots one place; at a chapter's edge they cross into the
+  next one first.
+- Right-click › *Move to position…* and *Move to chapter ▸*.
+- Ctrl+X, then Ctrl+V after another slot.
+- Delete takes the picked slots out of the sequence; their photos stay in the pool.
+- `n` inserts the pool's next unused photo after the focused slot; right-click › *Insert
+  after this ▸* inserts a placeholder or a text.
+- Enter opens the focused photo in the viewer; ← → step through the sequence's photos.
+
+A chapter's title and note are edited in place; its ⋯ menu moves it, adds one after it or
+deletes it. Right-click › *New chapter from here* splits a chapter. After each move the
+status line says what happened (*Moved 12 → after 07*), and so does a screen reader.
+
+**Alternates.** A slot with alternates shows a counter (*1/3*). Click it to see them in a
+strip under the tile and choose one; × takes one out of the slot (it stays in the pool),
+*Unstack* gives each a slot of its own. `[` and `]` switch the focused slot's photo
+without opening the strip. `s` stacks the picked photo slots onto the first of them.
+
+**The pool** is docked at the right. Each photo says how this version uses it (*in
+sequence*, *alternate*) and which other versions use it (*in Version 2*); *unused only*
+leaves out the photos the sequence uses. Drag a photo into the sequence, or double-click
+it (or Enter) to put it after the focused slot. Drop a tile on the pool to take it out of
+the sequence. Delete (or right-click › *Remove from the pool…*) asks first.
+
+**Versions and their pools.** Each version keeps a pool of its own. A photo added to one
+goes to the others too, by the project's setting *New photos go to: every version* (or
+*this version*), at the top of the pool; *Add to project…* can choose otherwise each time.
+Only their pools: their sequences stay as they are. A version whose *Receives pool
+updates* is off (in the version menu) is left out of *every version*. Removing photos from
+the pool or changing a photo's note asks which versions it is for, and:
+
+- a photo a version's sequence uses (shown or as an alternate) stays in that version's
+  pool, and the status line says where it was kept;
+- a note reaches a version only where its note on the photo is still what this version's
+  was; where it differs, the app asks before replacing it.
+
+**What became of a photo.** A photo trashed, hidden or offline since it was added is marked
+so on its tile and in the pool. One no longer in the library keeps its file's name, shown
+in place of the thumbnail.
+
 ## Keyboard
 
 | Key | Does |
@@ -1219,13 +1292,23 @@ opens one. See [CLI.md](CLI.md#photo-folders).
 | `g` (cull) | Go to the suggested photo |
 | `r`, Shift+R (cull) | Have the local model look at this group; at every group, in the background |
 | `a`, Shift+A (cull) | Ask AI (Claude or Gemini) which frame of this group to keep; of every group, after saying what it takes |
+| Arrows, Home, End (projects) | Move the focus between slots; with Shift, pick a range |
+| Alt+← Alt+→ (projects) | Move the picked slots one place back or on |
+| `[` `]` (projects) | Show the focused slot's previous, next alternate |
+| `s` (projects) | Stack the picked photo slots into one, as alternates |
+| `p` (projects) | Pairs: the sequence as facing pages |
+| `n` (projects) | Insert the pool's next unused photo after the focused slot |
+| Delete, Backspace (projects) | Take the picked slots out of the sequence; their photos stay in the pool |
+| Enter (projects) | Open the focused slot's photo in the viewer |
+| Ctrl+X, Ctrl+V (projects) | Cut the picked slots; put them after the focused slot |
+| Ctrl+A, Ctrl+Z, Ctrl+Y (projects) | Pick every slot; undo, redo in the version shown |
 
 Keys do not act while you type in a field. `?` shows this list in the app.
 
 ## Where things are kept
 
 - The library, the edit queue, the analysis and its lines (`library\analysis.redb`),
-  hidden photos (`library\hidden.redb`), the trash (`library\bin.redb`), the photos kept of their groups, what the local model saw of photos and what a model said of a group (`library\cull.redb`), trips and their settings (`library\trips.redb`),
+  hidden photos (`library\hidden.redb`), the trash (`library\bin.redb`), the photos kept of their groups, what the local model saw of photos and what a model said of a group (`library\cull.redb`), trips and their settings (`library\trips.redb`), projects and their history (`library\projects.redb`),
   the autosave setting and backups: `%LOCALAPPDATA%\c1studio\<catalog id>\`. AI suggestions
   and calls are in `library\ai.redb` there, the AI settings in `ai.json`. What happened in
   the background and what failed (AI runs, and why a photo was placed nowhere, included) is

@@ -39,6 +39,7 @@ and [variants](#variants). New in 0.7.0: [the selection through filters, Back an
 - [Trips and the timeline](#trips-and-the-timeline)
 - [Write, history and backups](#write-history-and-backups)
 - [History: the catalog over time](#history-the-catalog-over-time)
+- [Projects: books, exhibitions, photo stories](#projects-books-exhibitions-photo-stories)
 - [Describe photos with AI](#describe-photos-with-ai)
 - [Correct the AI, and teach it](#correct-the-ai-and-teach-it)
 
@@ -329,6 +330,22 @@ keeps only the changes themselves, as before, and the app does no history work.
 ![The History tab: two dates compared, a number showing its photos, and the change log](media/features/changes.gif)
 
 [In the guide: History](GUIDE.md#history)
+
+## Projects: books, exhibitions, photo stories
+
+The **Projects** tab puts photos in order. A project (the app's own, not one of Capture
+One's, and never written to the catalog) has a pool of candidate photos and a sequence in
+chapters, shown as a storyboard whose tiles shrink until the whole sequence is on screen,
+or as facing pages (`p`). Drag photos in from the grid below or from the pool, drag tiles
+to move them (several at once, in order), or drop one on another to stack it as an
+alternate: a *1/3* counter on the tile opens the strip to choose, and `[` `]` switch in
+place. Every drag has a key or a menu item too (Alt+← →, *Move to position…*, *Move to
+chapter ▸*, cut and paste), placeholders and texts keep room for what is still missing,
+and every change is a step for Ctrl+Z. A version can be copied to try another order; each
+keeps its own pool, and new photos reach the others' pools unless told not to, without
+taking a photo out where a sequence still uses it.
+
+[In the guide: Projects](GUIDE.md#projects)
 
 ## Describe photos with AI
 

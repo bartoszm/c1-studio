@@ -1,8 +1,9 @@
 // Every key the app answers to, in one table: the `?` list and the hints in menus are read
-// from here. The keys themselves are handled in App.svelte's `onkey`: a key added there
-// goes here too, and in the guide's Keyboard section (a test checks the two agree).
+// from here. The keys themselves are handled in App.svelte's `onkey` (the Projects tab's in
+// ProjectsPane.svelte's `key`): a key added there goes here too, and in the guide's Keyboard
+// section (a test checks the two agree).
 
-export type Place = "Photos" | "Viewer" | "Compare" | "Cull" | "Anywhere";
+export type Place = "Photos" | "Viewer" | "Compare" | "Cull" | "Projects" | "Anywhere";
 
 export type Shortcut = {
   /** As shown: `Ctrl+K`, `0–5`. Several ways to do it are split by " · ". */
@@ -50,9 +51,22 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: "g", what: "Go back to the suggested photo, with the others suggested marked to keep", where: "Cull" },
   { keys: "r · Shift+R", what: "Have the local model look at this group; at every group, in the background", where: "Cull" },
   { keys: "a · Shift+A", what: "Ask AI (Claude or Gemini) which frame of this group to keep; of every group, after saying what it takes", where: "Cull" },
+  { keys: "Click · Ctrl+click · Shift+click", what: "Focus a slot; add or remove one; add a range", where: "Projects" },
+  { keys: "Arrows · Home · End", what: "Move the focus between slots; with Shift, pick a range", where: "Projects" },
+  { keys: "Alt+← · Alt+→", what: "Move the picked slots one place back or on", where: "Projects" },
+  { keys: "[ · ]", what: "Show the focused slot's previous, next alternate", where: "Projects" },
+  { keys: "s", what: "Stack the picked photo slots into one, as alternates", where: "Projects" },
+  { keys: "p", what: "Pairs: the sequence as facing pages", where: "Projects" },
+  { keys: "n", what: "Insert the pool's next unused photo after the focused slot", where: "Projects" },
+  { keys: "Delete · Backspace", what: "Take the picked slots out of the sequence (their photos stay in the pool)", where: "Projects" },
+  { keys: "Enter", what: "Open the focused slot's photo in the viewer", where: "Projects" },
+  { keys: "Ctrl+X · Ctrl+V", what: "Cut the picked slots; put them after the focused slot", where: "Projects" },
+  { keys: "Ctrl+A", what: "Pick every slot", where: "Projects" },
+  { keys: "Ctrl+Z · Ctrl+Y · Ctrl+Shift+Z", what: "Undo; redo, in the version shown", where: "Projects" },
+  { keys: "Esc", what: "Back to the focused slot alone; close a menu", where: "Projects" },
 ];
 
-export const PLACES: Place[] = ["Photos", "Anywhere", "Viewer", "Compare", "Cull"];
+export const PLACES: Place[] = ["Photos", "Anywhere", "Viewer", "Compare", "Cull", "Projects"];
 
 /** What the photo menu's items do, as the table above says it (its start): their key hints
  *  are found by these, and a test checks each still finds one. */

@@ -208,6 +208,13 @@ Książki, wystawy i reportaże układane ze zdjęć katalogu. To nie są projek
 - Każda zmiana (edycja, undo, redo, przywrócenie, fork) to jedna transakcja zapisu: odczyt `head`, materializacja, `apply`, zapis rewizji, snapshotu i `head`. Wersja nigdy nie pokazuje połowy edycji.
 - `Library::project_photos(keys)` mówi, co się stało ze zdjęciami projektu: `Ok`, `Missing` (nie ma go w bibliotece), `Trashed` (kosz źródła), `Binned` (kosz aplikacji), `Hidden`, `Offline` (plik nieosiągalny), pierwszy pasujący stan, z wierszem do miniatury.
 - Komendy Tauri (`app/src-tauri/src/projects.rs`): `project_list`, `project_create`, `project_update`, `project_delete`, `project_get`, `project_doc`, `project_edit`, `project_undo`, `project_redo`, `project_photos`, `project_add_rows`; typy i wywołania w `app/src/lib/api.ts`.
+- **Pula per wersja, z propagacją (P1b, `c1projects::pool`, `ProjectBook::edit_many`).** Każda wersja ma własną pulę. Zmianę puli (`AddPhotos`, `RemovePhotos`, `NotePhoto`) zrobioną w jednej wersji można rozesłać do innych: zasięg `This | All | Some(ids)`, gdzie `All` to wersje z `VersionMeta.receives_pool_updates` (domyślnie true), a domyślny zasięg nowych kandydatów to `ProjectMeta.pool_scope` (domyślnie `All`). Jedna transakcja zapisu, jedna rewizja na każdą wersję, która się zmienia; wersja bez zmian nie dostaje rewizji. Reguły:
+  - dodanie trafia do wersji, w których zdjęcia jeszcze nie ma;
+  - usunięcie omija wersję, której sekwencja używa zdjęcia (wybrane albo alternatywa), i zgłasza ją w `kept`;
+  - notatka trafia tylko tam, gdzie notatka wersji jest równa notatce źródła sprzed zmiany; inaczej konflikt w `conflicts`, a nadpisanie wymaga `overwrite`. Nic nie jest nadpisywane po cichu.
+  - Zdjęcia z gridu (`project_add_rows`) idą do sekwencji tylko w wersji źródłowej; w innych wersjach tylko do puli.
+- **Użycie między wersjami (`ProjectBook::usage`):** dla każdego zdjęcia z pul projektu lista (wersja, `chosen` | `alternate`), liczona z głów wersji; puste = nieużyte nigdzie.
+- **Komendy P1b:** `project_pool_edit`, `project_fork` (kopia bieżącej wersji, projekt otwiera się na niej), `project_usage`; `project_add_rows` dostał `scope` i `onto` (alternatywy slotu).
 - **Bramka (`c1cat bench projects`):** wersja z 1000 slotów w 10 sekcjach. `project_edit` (apply + zapis redb) p95 < 20 ms, otwarcie dokumentu < 50 ms, 5000 losowych przesunięć bez zgubionego ani powtórzonego slotu po ponownym otwarciu pliku.
 
 ## Etapy

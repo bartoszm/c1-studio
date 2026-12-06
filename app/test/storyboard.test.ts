@@ -1,0 +1,154 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { ProjectDoc, Section, SlotId } from "../src/lib/api";
+import {
+  cycled, edgeSpeed, endOf, fitSize, flatten, movedText, movesNothing, nextUnused, otherUses, pagesOf, photoSlot, placeAt,
+  placeBeside, slotName, spreads, stackOp, stepPlace, unstackOp, usageOf, type Place,
+} from "../src/lib/storyboard";
+
+/** A document of chapters, each a list of photo keys; slot ids are the keys. */
+function doc(...chapters: string[][]): ProjectDoc {
+  const sections: Section[] = chapters.map((keys, s) => ({
+    id: `s${s}`,
+    title: s === 1 ? "Night" : "",
+    note: "",
+    slots: keys.map((k) => ({ id: k, kind: { type: "photo", stack: [k], chosen: k }, note: "" })),
+  }));
+  const pool = chapters.flat().map((k) => ({ photo: { key: k, name: `${k}.raf` }, note: "" }));
+  return { schema: 1, pool, sequence: { sections } };
+}
+
+/** The backend's MoveSlots, as plain lists: an `after` among those moving stands for the
+ *  nearest slot before it that stays. */
+function moved(d: ProjectDoc, ids: SlotId[], place: Place): string[][] {
+  const lists = d.sequence.sections.map((s) => s.slots.map((x) => x.id));
+  const target = d.sequence.sections.findIndex((s) => s.id === place.section);
+  let after = place.after;
+  if (after !== null) {
+    const list = lists[target];
+    const at = list.indexOf(after);
+    after = list.slice(0, at + 1).reverse().find((x) => !ids.includes(x)) ?? null;
+  }
+  const rest = lists.map((l) => l.filter((x) => !ids.includes(x)));
+  const at = after === null ? 0 : rest[target].indexOf(after) + 1;
+  rest[target].splice(at, 0, ...ids);
+  return rest;
+}
+
+const d = doc(["a", "b", "c"], ["d", "e"]);
+
+test("flatten: every slot with its chapter, its index there and its position", () => {
+  const flat = flatten(d);
+  assert.deepEqual(flat.map((p) => [p.slot.id, p.s, p.i, p.n]), [["a", 0, 0, 0], ["b", 0, 1, 1], ["c", 0, 2, 2], ["d", 1, 0, 3], ["e", 1, 1, 4]]);
+});
+
+test("placeBeside: before is after the one before, or the chapter's start", () => {
+  const flat = flatten(d);
+  assert.deepEqual(placeBeside(flat[1], "before"), { section: "s0", after: "a" });
+  assert.deepEqual(placeBeside(flat[1], "after"), { section: "s0", after: "b" });
+  assert.deepEqual(placeBeside(flat[3], "before"), { section: "s1", after: null });
+  assert.deepEqual(endOf(d.sequence.sections[0], ["c"]), { section: "s0", after: "b" });
+});
+
+test("movesNothing: a drop at either edge of the block dragged, in its chapter", () => {
+  assert.ok(movesNothing(d, ["b"], { section: "s0", after: "a" }));
+  assert.ok(movesNothing(d, ["b"], { section: "s0", after: "b" }));
+  assert.ok(movesNothing(d, ["a", "b"], { section: "s0", after: null }));
+  assert.ok(!movesNothing(d, ["b"], { section: "s0", after: "c" }));
+  assert.ok(!movesNothing(d, ["a", "c"], { section: "s0", after: "a" }), "two apart close up");
+  // The end of one chapter and the start of the next are one point, but not one chapter.
+  assert.ok(!movesNothing(d, ["c"], { section: "s1", after: null }));
+});
+
+test("stepPlace: one place along, crossing into the next chapter at its edge", () => {
+  const step = (ids: string[], dir: -1 | 1) => {
+    const place = stepPlace(d, ids, dir);
+    return place && moved(d, ids, place);
+  };
+  assert.deepEqual(step(["b"], 1), [["a", "c", "b"], ["d", "e"]]);
+  assert.deepEqual(step(["b"], -1), [["b", "a", "c"], ["d", "e"]]);
+  assert.deepEqual(step(["c"], 1), [["a", "b"], ["c", "d", "e"]], "to the next chapter's start");
+  assert.deepEqual(step(["d"], -1), [["a", "b", "c", "d"], ["e"]], "to the end of the one before");
+  assert.deepEqual(step(["b", "c"], -1), [["b", "c", "a"], ["d", "e"]], "a block moves as one");
+  assert.deepEqual(step(["a", "c"], 1), [["b"], ["a", "c", "d", "e"]], "two apart go together");
+  assert.equal(stepPlace(d, ["a"], -1), null, "the start of the sequence");
+  assert.equal(stepPlace(d, ["e"], 1), null, "the end");
+});
+
+test("stepPlace: a block of two steps past one slot, not two", () => {
+  const e = doc(["a", "b", "c", "d"]);
+  const place = stepPlace(e, ["b", "c"], 1)!;
+  assert.deepEqual(moved(e, ["b", "c"], place), [["a", "d", "b", "c"]]);
+  const back = stepPlace(e, ["c", "d"], -1)!;
+  assert.deepEqual(moved(e, ["c", "d"], back), [["a", "c", "d", "b"]]);
+});
+
+test("placeAt: the first slot moved lands at the position asked", () => {
+  const at = (ids: string[], n: number) => moved(d, ids, placeAt(d, ids, n)!).flat();
+  assert.deepEqual(at(["e"], 1), ["e", "a", "b", "c", "d"]);
+  assert.deepEqual(at(["a"], 3), ["b", "c", "a", "d", "e"]);
+  assert.deepEqual(at(["a", "b"], 2), ["c", "a", "b", "d", "e"]);
+  assert.deepEqual(at(["a"], 99), ["b", "c", "d", "e", "a"], "past the end: the end");
+});
+
+test("movedText: where it went, by the numbers seen before the move", () => {
+  const before = doc(["a", "b", "c"], ["d", "e"]);
+  assert.equal(movedText(before, doc(["b", "a", "c"], ["d", "e"]), ["a"]), "Moved 01 → after 02");
+  assert.equal(movedText(before, doc(["b", "c", "d", "a"], ["e"]), ["a"]), "Moved 01 → after 04");
+  assert.equal(movedText(before, doc(["a", "b"], ["c", "d", "e"]), ["c"]), "Moved 03 → start of “Night”");
+  assert.equal(movedText(doc(["c", "a", "b"]), doc(["a", "b", "c"]), ["a", "b"]), "Moved 2 slots → start of chapter 1");
+});
+
+test("usage: shown wins over alternate; the other versions by name", () => {
+  const e = doc(["a", "b"]);
+  e.sequence.sections[0].slots[0].kind = { type: "photo", stack: ["a", "x"], chosen: "a" };
+  e.sequence.sections[0].slots[1].kind = { type: "photo", stack: ["b", "a"], chosen: "b" };
+  e.pool.push({ photo: { key: "x", name: "x.raf" }, note: "" }, { photo: { key: "y", name: "y.raf" }, note: "" });
+  const u = usageOf(e);
+  assert.equal(u.get("a"), "chosen");
+  assert.equal(u.get("x"), "alternate");
+  assert.equal(u.get("y"), undefined);
+  assert.equal(nextUnused(e), "y");
+  const names = new Map([["v1", "One"], ["v2", "Two"], ["v3", "Three"]]);
+  const others = otherUses([{ key: "a", uses: [["v1", "chosen"], ["v3", "alternate"]] }, { key: "y", uses: [["v1", "chosen"]] }], "v1", names);
+  assert.deepEqual([...others], [["a", ["Three"]]]);
+});
+
+test("spreads: the first page on the right", () => {
+  assert.deepEqual(spreads([1, 2, 3]), [[null, 1], [2, 3]]);
+  assert.deepEqual(spreads([1, 2]), [[null, 1], [2, null]]);
+  assert.deepEqual(spreads([]), [[null, null]]);
+  assert.equal(pagesOf(0, true), "p. 1");
+  assert.equal(pagesOf(2, true), "pp. 4–5");
+});
+
+test("stacks: S onto the first photo picked, unstack and the keys that cycle", () => {
+  const e = doc(["a", "b", "c"]);
+  e.sequence.sections[0].slots.splice(1, 0, { id: "t", kind: { type: "text", text: "Title\nmore" }, note: "" });
+  assert.deepEqual(stackOp(e, ["c", "t", "a"]), { op: "stack", into: "a", from: ["c"] });
+  assert.equal(stackOp(e, ["a", "t"]), null, "one photo is no stack");
+  const slot = { id: "s", kind: { type: "photo" as const, stack: ["a", "b", "c"], chosen: "a" }, note: "" };
+  assert.equal(cycled(slot, 1), "b");
+  assert.equal(cycled(slot, -1), "c");
+  assert.equal(cycled(photoSlot("a"), 1), null);
+  const split = unstackOp(slot)!;
+  assert.equal(split.new.length, 2);
+  assert.equal(new Set(split.new).size, 2);
+  assert.equal(slotName(e.sequence.sections[0].slots[1], (k) => k), "Title");
+  assert.equal(slotName({ id: "p", kind: { type: "placeholder", kind: "blank_page", label: "" }, note: "" }, (k) => k), "Blank page");
+});
+
+test("fitSize: every slot on screen, chapters starting rows of their own", () => {
+  const s = fitSize([500], 1200, 700);
+  const cols = Math.floor((1200 + 8) / (s + 8));
+  const rowH = s + (s < 56 ? 0 : 18) + 8;
+  assert.ok(Math.ceil(501 / cols) * rowH + 34 <= 700, `size ${s}`);
+  assert.ok(fitSize([500], 1200, 700) >= 12 && fitSize([5], 1200, 700) === 240);
+  assert.ok(fitSize([100, 100, 100], 1200, 700) <= fitSize([300], 1200, 700));
+});
+
+test("edgeSpeed: faster nearer an edge, none in the middle", () => {
+  assert.equal(edgeSpeed(500, 0, 1000), 0);
+  assert.ok(edgeSpeed(2, 0, 1000) < edgeSpeed(40, 0, 1000) && edgeSpeed(40, 0, 1000) < 0);
+  assert.ok(edgeSpeed(998, 0, 1000) > edgeSpeed(960, 0, 1000) && edgeSpeed(960, 0, 1000) > 0);
+});

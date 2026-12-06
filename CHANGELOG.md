@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **Projects: put photos in order.** A new *Projects* tab lays out a book, an exhibition or a photo story as a storyboard: chapters with a title and a note, slots in order, tiles from large down to the whole sequence on one screen, and *Pairs* (`p`) for facing pages. Drag photos in from the grid under it or from the project's pool, drag tiles to move them (several at once keep their order; the list scrolls at its edges), or drop a photo on a tile's middle to stack it there as an alternate: the tile counts them (*1/3*), the counter opens a strip to choose one, `[` `]` switch in place, `s` stacks the picked slots and *Unstack* splits them again. Every drag has a key or a menu item too: Alt+← → move, *Move to position…*, *Move to chapter ▸*, Ctrl+X and Ctrl+V; Delete takes slots out of the sequence and `n` inserts the next unused photo. Placeholders (*Wanted*, *Blank page*, *Pause*) and texts keep room for what is not a photo yet. Each change is one step for Ctrl+Z, and a screen reader hears each move (*Moved 12 → after 07*). *Add to project…* in the photo menu, and *Add its photos to a project…* in an album's, add photos from any tab. These are the app's own projects, not Capture One's, and nothing in them is written to the catalog (#PR).
+- **Versions of a project, each with its own pool.** *New version (copy of this one)* starts a variant to try another order. Photos added to one version's pool reach the other versions' pools too (*New photos go to: every version*, or this version only; *Add to project…* can pick versions each time), but never their sequences. Taking a photo out of the pools leaves it where a version's sequence still uses it, and says where; a note on a photo replaces another version's own note only once asked. A version can be kept out of these updates. The pool marks each photo *in sequence* or *alternate* and names the other versions that use it, and *unused only* shows the rest (#PR).
+
 ## 0.12.0 — 2026-11-28
 
 ### New

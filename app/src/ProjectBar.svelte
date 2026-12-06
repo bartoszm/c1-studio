@@ -1,0 +1,138 @@
+<script lang="ts">
+  // The Projects tab's toolbar: which project and version is open (each with its menu),
+  // the view over it, the tile size, pairs, and undo and redo.
+  import Menu from "./Menu.svelte";
+  import type { Project, VersionId, VersionStatus } from "./lib/api";
+  import { STATUSES, statusLabel, type View } from "./lib/projects";
+
+  let {
+    projects, project, version, view, pairs, size, fit, canUndo, canRedo, readOnly,
+    onopen, oncreate, onrename, ondelete, onversion, onfork, onrenameversion, onstatus, onreceives,
+    onpairs, onsize, onundo, onredo,
+  }: {
+    projects: Project[];
+    project: Project | null;
+    version: VersionId | null;
+    view: View;
+    pairs: boolean;
+    size: number;
+    /** The tile size at which the whole sequence is on screen. */
+    fit: number;
+    canUndo: boolean;
+    canRedo: boolean;
+    readOnly: boolean;
+    onopen: (id: string) => void;
+    oncreate: () => void;
+    onrename: () => void;
+    ondelete: () => void;
+    onversion: (id: VersionId) => void;
+    onfork: () => void;
+    onrenameversion: () => void;
+    onstatus: (status: VersionStatus) => void;
+    onreceives: (on: boolean) => void;
+    onpairs: () => void;
+    onsize: (px: number) => void;
+    onundo: () => void;
+    onredo: () => void;
+  } = $props();
+
+  let open = $state<{ which: "project" | "version"; x: number; y: number } | null>(null);
+  let current = $derived(project?.versions.find((v) => v.id === version));
+  const MAX = 240;
+  let min = $derived(Math.min(fit, 96));
+
+  function show(which: "project" | "version", e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    open = { which, x: r.left, y: r.bottom + 2 };
+  }
+  // Runs before the menu closes, while what its items read is still there.
+  const act = (run: () => unknown) => () => {
+    run();
+    open = null;
+  };
+</script>
+
+<div class="bar" role="toolbar" aria-label="Project">
+  <button class="pick" aria-haspopup="menu" title="Open, make, rename or delete a project" onclick={(e) => show("project", e)}>
+    <span class="what">Project</span> <b>{project?.meta.name || "None"}</b> ▾
+  </button>
+  {#if project && current}
+    <button class="pick" aria-haspopup="menu" title="Switch versions, copy this one, rename it, set its status" onclick={(e) => show("version", e)}>
+      <b>{current.meta.name}</b> <span class="what">· {statusLabel(current.meta.status)}</span> ▾
+    </button>
+    <nav class="tabs" aria-label="View of the project">
+      <button class:on={view === "sequence"} aria-pressed={view === "sequence"}>Sequence</button>
+      <button disabled title="Book spreads laid out from the sequence: in a later version">Spreads</button>
+      <button disabled title="Exhibition walls to scale: in a later version">Walls</button>
+    </nav>
+    <button class="toggle" class:on={pairs} aria-pressed={pairs} title="Show the sequence as facing pages, the first on the right (P)" onclick={onpairs}>Pairs</button>
+    <label class="size" title="Tile size; at the far left the whole sequence fits on screen">
+      <span aria-hidden="true">▫</span>
+      <input type="range" min={min} max={MAX} step="1" value={Math.max(min, Math.min(MAX, size))} aria-label="Tile size" oninput={(e) => onsize(+e.currentTarget.value)} />
+      <span aria-hidden="true">◻</span>
+    </label>
+    <button class="toggle fit" title="Make the whole sequence fit on screen" onclick={() => onsize(fit)}>Fit</button>
+    <span class="undo">
+      <button class="toggle" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!canUndo} onclick={onundo}>↶</button>
+      <button class="toggle" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={!canRedo} onclick={onredo}>↷</button>
+    </span>
+    {#if readOnly}<span class="ro" title="This version was saved by a newer C1 Studio">read-only</span>{/if}
+  {/if}
+</div>
+
+{#if open?.which === "project"}
+  <Menu x={open.x} y={open.y} title="Projects (this app's, not Capture One's)" onclose={() => (open = null)}>
+    {#each projects as p (p.id)}
+      <button role="menuitemradio" aria-checked={p.id === project?.id} onclick={act(() => onopen(p.id))}>
+        {p.id === project?.id ? "✓ " : ""}{p.meta.name || "Untitled"}<span class="key">{p.versions.length} version{p.versions.length === 1 ? "" : "s"}</span>
+      </button>
+    {/each}
+    {#if projects.length}<div class="menu-sep" role="separator"></div>{/if}
+    <button role="menuitem" onclick={act(oncreate)}>New project…</button>
+    {#if project}
+      <button role="menuitem" onclick={act(onrename)}>Rename “{project.meta.name}”…</button>
+      <button role="menuitem" class="danger" onclick={act(ondelete)}>Delete “{project.meta.name}”…</button>
+    {/if}
+  </Menu>
+{:else if open?.which === "version" && project && current}
+  <Menu x={open.x} y={open.y} title="Versions of “{project.meta.name}”" onclose={() => (open = null)}>
+    {#each project.versions as v (v.id)}
+      <button role="menuitemradio" aria-checked={v.id === version} onclick={act(() => onversion(v.id))}>
+        {v.id === version ? "✓ " : ""}{v.meta.name}<span class="key">{statusLabel(v.meta.status)}{v.meta.receives_pool_updates ? "" : " · own pool"}</span>
+      </button>
+    {/each}
+    <div class="menu-sep" role="separator"></div>
+    <button role="menuitem" onclick={act(onfork)}>New version (copy of this one)…</button>
+    <button role="menuitem" onclick={act(onrenameversion)}>Rename “{current.meta.name}”…</button>
+    <div class="menu-note">Status</div>
+    {#each STATUSES as s}
+      <button role="menuitemradio" aria-checked={current.meta.status === s.value} onclick={act(() => onstatus(s.value))}>
+        {current.meta.status === s.value ? "● " : "○ "}{s.label}
+      </button>
+    {/each}
+    <div class="menu-sep" role="separator"></div>
+    <button
+      role="menuitemcheckbox"
+      aria-checked={current.meta.receives_pool_updates}
+      title="Photos added to (or taken out of) another version's pool for every version reach this one's too"
+      onclick={act(() => onreceives(!current.meta.receives_pool_updates))}
+    >
+      {current.meta.receives_pool_updates ? "☑" : "☐"} Receives pool updates
+    </button>
+  </Menu>
+{/if}
+
+<style>
+  .bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .pick { padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pick:hover { background: var(--hover); }
+  .what { color: var(--muted); }
+  .tabs button:disabled { color: #666; cursor: default; }
+  .size { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
+  .size input { width: 140px; }
+  .undo { display: inline-flex; gap: 4px; margin-left: auto; }
+  .undo button { font-size: 15px; line-height: 1; padding: 3px 9px; }
+  .undo button:disabled { opacity: 0.4; cursor: default; }
+  .ro { color: #f0c674; font-size: 12px; }
+  .toggle:focus-visible, .pick:focus-visible { outline: 2px solid var(--queued); outline-offset: 1px; }
+</style>

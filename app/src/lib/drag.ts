@@ -21,3 +21,19 @@ export function ghost(transfer: DataTransfer, img: HTMLImageElement) {
   transfer.setDragImage(canvas, -14, canvas.height + 14);
   setTimeout(() => canvas.remove());
 }
+
+/** The one drop target marked while dragging, by a class on it. Set from `dragover` with
+ *  plain DOM calls, so dragging over a list re-renders nothing. */
+export function dropMarker() {
+  let at: [Element, string] | null = null;
+  return {
+    set(el: Element | null, cls = "") {
+      if (at && (at[0] !== el || at[1] !== cls)) at[0].classList.remove(at[1]);
+      if (el && cls) {
+        el.classList.add(cls);
+        at = [el, cls];
+      } else at = null;
+    },
+    get: () => at,
+  };
+}
