@@ -6,9 +6,9 @@
   import { STATUSES, statusLabel, type View } from "./lib/projects";
 
   let {
-    projects, project, version, view, pairs, size, max, fit, canUndo, canRedo, readOnly,
+    projects, project, version, view, pairs, size, max, fit, canUndo, canRedo, readOnly, versionsOn, comparing,
     onopen, oncreate, onrename, ondelete, onversion, onfork, onrenameversion, onstatus, onreceives,
-    onpairs, onchapterstart, onfirstpage, onsize, onundo, onredo,
+    onpromote, ondeleteversion, onversions, oncompare, onpairs, onchapterstart, onfirstpage, onsize, onundo, onredo,
   }: {
     projects: Project[];
     project: Project | null;
@@ -23,6 +23,10 @@
     canUndo: boolean;
     canRedo: boolean;
     readOnly: boolean;
+    /** The versions and history panel is shown. */
+    versionsOn: boolean;
+    /** Two versions are compared, in place of the sequence. */
+    comparing: boolean;
     onopen: (id: string) => void;
     oncreate: () => void;
     onrename: () => void;
@@ -30,6 +34,11 @@
     onversion: (id: VersionId) => void;
     onfork: () => void;
     onrenameversion: () => void;
+    /** A new version with other alternates shown. */
+    onpromote: () => void;
+    ondeleteversion: () => void;
+    onversions: () => void;
+    oncompare: () => void;
     onstatus: (status: VersionStatus) => void;
     onreceives: (on: boolean) => void;
     onpairs: () => void;
@@ -65,6 +74,15 @@
     <button class="pick" aria-haspopup="menu" title="Switch versions, copy this one, rename it, set its status" onclick={(e) => show("version", e)}>
       <b>{current.meta.name}</b> <span class="what">· {statusLabel(current.meta.status)}</span> ▾
     </button>
+    <button class="toggle" class:on={versionsOn} aria-pressed={versionsOn} title="The versions, each under the one it was made from, and this version's history" onclick={onversions}>Versions</button>
+    <button
+      class="toggle"
+      class:on={comparing}
+      aria-pressed={comparing}
+      disabled={project.versions.length < 2 && !comparing}
+      title={project.versions.length < 2 ? "Make a second version to compare: New version (copy of this one)" : "What another version has that this one has not, to bring over change by change"}
+      onclick={oncompare}
+    >Compare</button>
     <nav class="tabs" aria-label="View of the project">
       <button class:on={view === "sequence"} aria-pressed={view === "sequence"}>Sequence</button>
       <button disabled title="Book spreads laid out from the sequence: in a later version">Spreads</button>
@@ -124,7 +142,15 @@
     {/each}
     <div class="menu-sep" role="separator"></div>
     <button role="menuitem" onclick={act(onfork)}>New version (copy of this one)…</button>
+    <button role="menuitem" disabled={readOnly} onclick={act(onpromote)}>New version with alternates…</button>
     <button role="menuitem" onclick={act(onrenameversion)}>Rename “{current.meta.name}”…</button>
+    <button
+      role="menuitem"
+      class="danger"
+      disabled={project.versions.length <= 1}
+      title={project.versions.length <= 1 ? "A project keeps one version at least" : ""}
+      onclick={act(ondeleteversion)}
+    >Delete “{current.meta.name}”…</button>
     <div class="menu-note">Status</div>
     {#each STATUSES as s}
       <button role="menuitemradio" aria-checked={current.meta.status === s.value} onclick={act(() => onstatus(s.value))}>
@@ -148,7 +174,7 @@
   .pick { padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pick:hover { background: var(--hover); }
   .what { color: var(--muted); }
-  .tabs button:disabled { color: #666; cursor: default; }
+  .tabs button:disabled, .toggle:disabled { color: #666; cursor: default; }
   .size { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
   .size input { width: 140px; }
   .undo { display: inline-flex; gap: 4px; margin-left: auto; }

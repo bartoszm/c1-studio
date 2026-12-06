@@ -345,6 +345,14 @@ and every change is a step for Ctrl+Z. A version can be copied to try another or
 keeps its own pool, and new photos reach the others' pools unless told not to, without
 taking a photo out where a sequence still uses it.
 
+The versions show as a tree, each under the one it came from, and each keeps its whole
+history: go back to any revision without losing the ones after it, name the ones worth
+finding again (setting a version *Final* names the one it stands at), look at one
+without restoring it, or branch a new version from it. A version can show other
+alternates as a version of its own, picked slot by slot. *Compare* puts two versions
+side by side, marks what one has added, removed, moved or changed, and brings the
+changes ticked into the other as one step that one undo takes back.
+
 [In the guide: Projects](GUIDE.md#projects)
 
 ## Describe photos with AI

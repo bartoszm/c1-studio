@@ -13,11 +13,15 @@
   import ProjectBar from "./ProjectBar.svelte";
   import Storyboard from "./Storyboard.svelte";
   import PoolPanel from "./PoolPanel.svelte";
+  import VersionsPanel from "./VersionsPanel.svelte";
+  import CompareView from "./CompareView.svelte";
+  import PromotePanel from "./PromotePanel.svelte";
   import Viewer from "./Viewer.svelte";
+  import { variantName } from "./lib/versions";
   import { leftToControl, typingIn } from "./lib/keys";
   import { inOrder, pickAt, type PickHow } from "./lib/selection";
   import { keepChoice, keepFlag, readChoice, readFlag, readKept } from "./lib/stored";
-  import { conflicted, copyName, outcomeText, reachedCount, scopeText, versionNames, type View } from "./lib/projects";
+  import { conflicted, copyName, outcomeText, reachedCount, scopeText, statusLabel, versionNames, type View } from "./lib/projects";
   import {
     PLACEHOLDERS, cycled, fitSize, flatten, movedText, movesNothing, newId, nextUnused, otherUses, placeAt, placeholderSlot, positionOf,
     photoSlot, pos, slotName, stackOp, stepPlace, textSlot, tileSize, TILE_MIN, maxTile, unstackOp, usageOf, zoomStep, type Dragged, type Place, type Target,
@@ -57,6 +61,14 @@
   let stripOff = $state(readFlag("project-strip-off"));
   let poolOff = $state(readFlag("project-pool-off"));
   let focused = $state(false);
+  /** The versions and history panel at the left (kept); two versions compared in place of
+   *  the sequence (`compareWith`: B at first); alternates being promoted into a new version;
+   *  a past revision looked at, read-only. */
+  let versionsOn = $state(readFlag("project-versions"));
+  let comparing = $state(false);
+  let compareWith = $state<VersionId | null>(null);
+  let promoting = $state(false);
+  let preview = $state.raw<DocView | null>(null);
   $effect(() => onhide({ side: focused, strip: focused || stripOff, rail: stripOff && !focused }));
   /** Shows or hides the photo strip (kept); the window's splitter and the bar left in its
    *  place call this too. Showing it ends focus. */
@@ -128,14 +140,14 @@
   let askValue = $state<string | undefined>(undefined);
   let askScope = $state<"this" | "all">("all");
 
-  let doc = $derived(view?.doc ?? null);
+  let doc = $derived((preview ?? view)?.doc ?? null);
   let flat = $derived(doc ? flatten(doc) : []);
   let byId = $derived(new Map(flat.map((p) => [p.slot.id, p])));
   let ids = $derived(flat.map((p) => p.slot.id));
   let names = $derived(project ? versionNames(project) : new Map<VersionId, string>());
   let used = $derived(doc ? usageOf(doc) : new Map<string, "chosen" | "alternate">());
   let others = $derived(view ? otherUses(usage, view.version, names) : new Map<string, string[]>());
-  let readOnly = $derived(!!view?.read_only);
+  let readOnly = $derived(!!view?.read_only || !!preview);
   let stored = $derived(new Map(doc?.pool.map((e) => [e.photo.key, e.photo.name]) ?? []));
   /** The biggest tile: one (in pairs, one spread) as big as the board. */
   let maxSize = $derived(maxTile(boardW, boardH, pairs));
@@ -204,6 +216,8 @@
     const next = await api.projectDoc(v);
     if (opened !== opening) return;
     view = next;
+    preview = null;
+    promoting = false;
     picked.clear();
     focus = null;
     anchor = null;
@@ -241,6 +255,7 @@
   async function shown(next: DocView): Promise<boolean> {
     if (view?.version !== next.version) return false;
     view = next;
+    preview = null;
     const there = new Set(flatten(next.doc).map((p) => p.slot.id));
     for (const id of [...picked]) if (!there.has(id)) picked.delete(id);
     if (focus && !there.has(focus)) focus = null;
@@ -412,9 +427,133 @@
       },
     });
   }
-  function renameVersion() {
-    const v = project?.versions.find((x) => x.id === view?.version);
+  function renameVersion(id = view?.version) {
+    const v = project?.versions.find((x) => x.id === id);
     if (v) ask({ text: "New name of the version", value: v.meta.name, verb: "Rename", ok: (name) => name.trim() && update({ version: { id: v.id, name: name.trim() } }) });
+  }
+
+  // Versions: their tree and history, alternates promoted, two compared.
+  /** A version made of another: the project, opening on it. */
+  async function made(done: api.Forked, text: string) {
+    project = done.project;
+    projects = projects.map((p) => (p.id === done.project.id ? done.project : p));
+    await openVersion(done.version);
+    say(text);
+  }
+  async function setStatus(id: VersionId, status: api.VersionStatus) {
+    const v = project?.versions.find((x) => x.id === id);
+    if (!v || v.meta.status === status) return;
+    await update({ version: { id, status } });
+    const named = status === "review" || status === "final";
+    say(`“${v.meta.name}” is ${statusLabel(status).toLowerCase()}${named ? `: its history names the revision it stands at “${statusLabel(status)}”, if it had no name` : ""}`);
+  }
+  function deleteVersion(id = view?.version) {
+    const v = project?.versions.find((x) => x.id === id);
+    if (!project || !v) return;
+    if (project.versions.length <= 1) return say("A project keeps one version at least");
+    ask({
+      text: `Delete the version “${v.meta.name}” and all its history?`,
+      note: "This cannot be undone. Versions made from it stay, and the photos stay in the catalog.",
+      verb: "Delete",
+      danger: true,
+      ok: async () => {
+        try {
+          const left = await api.projectDeleteVersion(v.id);
+          project = left;
+          projects = projects.map((p) => (p.id === left.id ? left : p));
+          if (view?.version === v.id) await openVersion(left.current);
+          say(`Deleted the version “${v.meta.name}”`);
+        } catch (e) {
+          fail(e);
+        }
+      },
+    });
+  }
+  function startPromote() {
+    if (readOnly && !preview) return;
+    preview = null;
+    comparing = false;
+    promoting = true;
+  }
+  async function promote(name: string, picks: { slot: SlotId; key: string }[]) {
+    if (!view) return;
+    const from = names.get(view.version) ?? "";
+    try {
+      const done = await api.projectPromote(view.version, name, picks);
+      await made(done, `Made “${name}”: ${plural(picks.length, "slot")} of “${from}” show${picks.length === 1 ? "s" : ""} another photo. Ctrl+Z there shows those of “${from}”`);
+    } catch (e) {
+      fail(e);
+    }
+  }
+  async function restore(rev: number, label: string) {
+    if (!view || busy) return;
+    busy = true;
+    try {
+      if (await shown(await api.projectRestore(view.version, rev))) say(`Back to “${label}” (revision ${rev}): nothing was deleted, and Ctrl+Z, Ctrl+Y go on from there`);
+    } catch (e) {
+      fail(e);
+    } finally {
+      busy = false;
+    }
+  }
+  function branchFrom(rev: number) {
+    const v = project?.versions.find((x) => x.id === view?.version);
+    if (!project || !v || !view) return;
+    const from = view.version;
+    const value = variantName(project, v.meta.name, `revision ${rev}`);
+    ask({
+      text: `New version from “${v.meta.name}” as it was at revision ${rev}`,
+      note: "It starts with the pool and sequence of then, and changes on its own from there. This version stays as it is.",
+      value,
+      verb: "Make the version",
+      ok: async (name) => {
+        try {
+          const called = name.trim() || value;
+          await made(await api.projectFork(from, called, rev), `Made “${called}”, from “${v.meta.name}” at revision ${rev}`);
+        } catch (e) {
+          fail(e);
+        }
+      },
+    });
+  }
+  /** Shows a past revision, read-only; null: the version as it is now again. */
+  async function lookAt(rev: number | null) {
+    if (!view) return;
+    if (rev === null || rev === view.rev) {
+      if (preview) say("Back to the version as it is now");
+      preview = null;
+      void keepKeys();
+      return;
+    }
+    try {
+      const then = await api.projectDocAt(view.version, rev);
+      if (then.version !== view.version) return;
+      preview = then;
+      promoting = false;
+      comparing = false;
+      readPhotos();
+      say(`Looking at revision ${rev}, read-only: Restore makes it the version shown, Esc goes back`);
+      // The tile that had the focus may be gone: the keys (Esc, Ctrl+Z) stay the tab's.
+      await tick();
+      const at = document.activeElement;
+      if (!at || at === document.body) document.querySelector<HTMLElement>(".projects .past .back")?.focus();
+    } catch (e) {
+      fail(e);
+    }
+  }
+  function toggleVersions() {
+    keepFlag("project-versions", (versionsOn = !versionsOn));
+  }
+  function toggleCompare(with_: VersionId | null = null) {
+    if (comparing && !with_) {
+      comparing = false;
+      void keepKeys();
+      return;
+    }
+    preview = null;
+    promoting = false;
+    compareWith = with_;
+    comparing = true;
   }
 
   // The sequence.
@@ -634,6 +773,23 @@
     if (typingIn(e) || leftToControl(e)) return;
     const ctrl = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
+    // Comparing or alternates picked: undo and redo, and Esc back to the sequence. A past
+    // revision looked at: Esc back to the version as it is now; the arrows still move.
+    if (e.key === "Escape" && !ctrl && (comparing || promoting || preview)) {
+      if (comparing) toggleCompare();
+      else if (promoting) promoting = false;
+      else lookAt(null);
+      e.preventDefault();
+      return;
+    }
+    if (comparing || promoting) {
+      if (!ctrl || e.altKey) return;
+      if (k === "z" && !e.shiftKey) undo();
+      else if (k === "y" || (k === "z" && e.shiftKey)) redo();
+      else return;
+      e.preventDefault();
+      return;
+    }
     const inPool = !!(e.target as Element | null)?.closest?.(".pool");
     if (ctrl && !e.altKey) {
       if (k === "z" && !e.shiftKey) undo();
@@ -751,10 +907,16 @@
     oncreate={createProject}
     onrename={renameProject}
     ondelete={deleteProject}
+    {versionsOn}
+    {comparing}
     onversion={switchVersion}
     onfork={forkVersion}
-    onrenameversion={renameVersion}
-    onstatus={(status) => view && update({ version: { id: view.version, status } })}
+    onrenameversion={() => renameVersion()}
+    onpromote={startPromote}
+    ondeleteversion={() => deleteVersion()}
+    onversions={toggleVersions}
+    oncompare={() => toggleCompare()}
+    onstatus={(status) => view && setStatus(view.version, status)}
     onreceives={(on) => view && update({ version: { id: view.version, receives_pool_updates: on } })}
     onpairs={togglePairs}
     onfirstpage={(page) => update({ first_page: page }).then(() => say(page === "left" ? "The first page is on the left: the first spread is two pages" : "The first page is on the right, a blank page facing it, as a book opens"))}
@@ -774,6 +936,64 @@
     {/if}
   {:else}
     <div class="body">
+      {#if versionsOn && !focused && view}
+        <VersionsPanel
+          {project}
+          {view}
+          previewing={preview?.rev ?? null}
+          readOnly={!!view.read_only}
+          onopen={(id) => switchVersion(id)}
+          onstatus={(id, status) => setStatus(id, status)}
+          onrename={(id) => renameVersion(id)}
+          ondelete={(id) => deleteVersion(id)}
+          onduplicate={forkVersion}
+          onpromote={startPromote}
+          oncompare={(id) => toggleCompare(id)}
+          onrestore={(rev, row) => restore(rev, row.name ?? row.label)}
+          onbranch={branchFrom}
+          onpreview={lookAt}
+          onnamed={(rev, name) => say(name ? `Revision ${rev} is named “${name}”` : `Revision ${rev} has no name now`)}
+          onfold={toggleVersions}
+          onerror={onerror}
+        />
+      {/if}
+      {#if comparing && view}
+        {#key compareWith}
+          <CompareView
+            {project}
+            {view}
+            first={compareWith}
+            {photo}
+            {nameOf}
+            readOnly={!!view.read_only}
+            onopen={(id) => switchVersion(id)}
+            onapplied={(next) => shown(next)}
+            {say}
+            {onerror}
+          />
+        {/key}
+      {:else}
+      <div class="main">
+      {#if preview && view}
+        {@const label = preview.rev === 0 ? "as it was made" : `at revision ${preview.rev}`}
+        <p class="past" role="status">
+          Looking at “{names.get(view.version)}” {label}, read-only.
+          <button class="toggle on" disabled={!!view.read_only} onclick={() => preview && restore(preview.rev, `revision ${preview.rev}`)}>Restore it</button>
+          <button class="toggle back" onclick={() => lookAt(null)}>Back to now (Esc)</button>
+        </p>
+      {/if}
+      {#if promoting && view && !preview}
+        {@const from = names.get(view.version) ?? ""}
+        <PromotePanel
+          doc={view.doc}
+          {photo}
+          {nameOf}
+          from={from}
+          name={project ? variantName(project, from, "alternates") : from}
+          oncreate={(name, picks) => promote(name, picks)}
+          oncancel={() => (promoting = false)}
+        />
+      {/if}
       <div class="seq" bind:this={seqEl} bind:clientWidth={boardW} bind:clientHeight={boardH}>
         <Storyboard
           bind:this={storyboard}
@@ -806,7 +1026,9 @@
           onopen={openViewer}
         />
       </div>
-      {#if focused}
+      </div>
+      {/if}
+      {#if focused || comparing}
         <!-- Focus: the sequence alone. -->
       {:else if poolOff}
         <button class="rail" aria-label="Show the pool ({doc.pool.length} photos)" title="Show the pool (Ctrl+Alt+B)" onclick={togglePool}>
@@ -991,7 +1213,10 @@
 <style>
   .projects { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
   .body { flex: 1 1 auto; display: flex; min-height: 0; }
-  .seq { flex: 1 1 auto; min-width: 0; display: flex; }
+  .main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .seq { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
+  .past { margin: 0; padding: 4px 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: #1d2533; border-bottom: 1px solid var(--queued); font-size: 12px; }
+  .past .toggle { padding: 1px 8px; font-size: 11px; }
   .read-only { margin: 0; padding: 4px 12px; color: #f0c674; background: #2a2618; font-size: 12px; }
   .intro { padding: 24px; max-width: 560px; }
   .intro p { margin: 0 0 10px; }

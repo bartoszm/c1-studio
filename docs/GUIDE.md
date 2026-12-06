@@ -1192,8 +1192,9 @@ label) or a text. Every change to a version is one step of its history: Ctrl+Z a
 
 **The bar.** *Project ▾* opens, makes, renames or deletes a project (deleting asks
 first). The version button (*Version 1 · Draft ▾*) switches versions, sets the status
-(*Draft*, *For review*, *Final*), renames the version, and makes **New version (copy of
-this one)**: a copy of the version as it is now, which then changes on its own. *Sequence
+(*Draft*, *For review*, *Final*), renames or deletes the version, and makes **New version
+(copy of this one)**: a copy of the version as it is now, which then changes on its own.
+*Versions* and *Compare* beside it are below. *Sequence
 · Spreads · Walls* are views of the same version; this release has the sequence only.
 *Pairs* (`p`) shows the sequence as facing pages. The first page is on the right, as a
 book opens, with a blank page facing it; *First page: Left | Right*, beside *Pairs*, puts
@@ -1266,6 +1267,44 @@ the pool or changing a photo's note asks which versions it is for, and:
   pool, and the status line says where it was kept;
 - a note reaches a version only where its note on the photo is still what this version's
   was; where it differs, the app asks before replacing it.
+
+**The versions and their history.** *Versions* in the bar shows a panel at the left. At
+its top is every version of the project, each under the version it was made from, with
+where it came from (*from “Version 1”, revision 12*) and its status, to change there.
+Click a version to open it; its ⋯ renames, deletes (asked first; a project keeps one
+version at least) or compares it with the open one. *Duplicate this version* is *New
+version (copy of this one)*.
+
+Under it is the open version's history, the newest change first, with its label and
+time. The change shown now is outlined; those undone (Ctrl+Y brings them back) and those
+on another branch are dimmed. On each change:
+
+- *Restore* makes the version as it was then the one shown. Nothing is deleted: going
+  back is as many undos, so Ctrl+Y walks forward again, and an edit from there starts a
+  branch, as after Ctrl+Z.
+- *Name…* names it (*before the printer*), to find it again with *named only*; Enter
+  keeps the name, an empty one takes it off. Setting a version to *For review* or *Final*
+  names the change it stands at so, unless it has a name already. Names and statuses are
+  not undone.
+- A click on the change shows the version as it was then, read-only, with *Restore it*
+  and *Back to now* (Esc) above the sequence.
+- *Branch from here…* makes a new version of the version as it was then; the version
+  itself stays as it is.
+
+**Alternates as a version.** *New version with alternates…* (in the panel or the version
+menu) lists the slots with alternates, each with its photos; click the one to show in
+the new version, name it and *Make the version*. It is a copy in which those slots show
+the photos picked; one Ctrl+Z there shows the ones of the version it came from.
+
+**Comparing two versions.** *Compare* in the bar puts two strips in place of the
+sequence: A, the open version, and B, the one it was made from at first (any other from
+the list). A tile B added is marked +, one it took out −, one it moved ↔ and one whose
+photo, alternates, text or note it changed ≈, on both strips. Under them, *What B has that
+A does not* lists each change; click a marked tile to tick its change. Tick the ones to
+bring over (or *select all*) and *Apply selected to A*: they become one change in A's
+history, which one Ctrl+Z takes back; B stays as it is. Versions made from one another
+are matched slot by slot; two that share no slot, by their photos. Changing A opens that
+version, ⇄ swaps the two, and Esc or *Compare* again goes back to the sequence.
 
 **What became of a photo.** A photo trashed, hidden or offline since it was added is marked
 so on its tile and in the pool. One no longer in the library keeps its file's name, shown

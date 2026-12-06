@@ -5,7 +5,9 @@
 //! transaction), and read a version at its head (`ProjectBook::doc`: the nearest snapshot
 //! and the ops after it). Then thousands of random moves, of one slot or several, within
 //! a section and across sections, are kept one by one; the book is opened again and must
-//! hold every slot once.
+//! hold every slot once. Last, the history of those thousands of revisions is listed, as
+//! the history panel does, and the version is compared with a copy of it changed hundreds
+//! of times (`c1projects::diff`: two versions of 1000 slots), every change carried over.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -14,7 +16,7 @@ use anyhow::{bail, ensure};
 use c1index::OpenControl;
 use c1index::projects::{DocView, ProjectBook};
 use c1projects::history::Batch;
-use c1projects::{Doc, Op, PhotoRef, SectionId, Slot, SlotId, SlotKind, VersionId};
+use c1projects::{Doc, Op, PhotoRef, SectionId, Slot, SlotId, SlotKind, VersionId, diff};
 use rand::rngs::SmallRng;
 use rand::{RngExt, SeedableRng};
 
@@ -31,6 +33,12 @@ pub struct Config {
 /// The gate from the plan, in milliseconds.
 const EDIT_P95_MAX: f64 = 20.0;
 const OPEN_MAX: f64 = 50.0;
+/// Two versions of 1000 slots each compared.
+const DIFF_MAX: f64 = 50.0;
+/// Times the history, the diff and the comparison are timed.
+const TIMES: usize = 30;
+/// Edits made to the copy compared with the version.
+const COPY_EDITS: usize = 300;
 /// The bench's own file: never `projects.redb`, so a library folder given as `--dir`
 /// keeps its projects.
 const FILE: &str = "bench-projects.redb";
@@ -96,14 +104,58 @@ pub fn run(c: &Config) -> anyhow::Result<()> {
     let kept = found == expected && reopened.doc == doc;
     let size = path.metadata().map_or(0, |m| m.len());
 
+    // The history panel opened on the version of thousands of revisions.
+    let mut histories = Vec::with_capacity(TIMES);
+    for _ in 0..TIMES {
+        let started = Instant::now();
+        let listed = book.history(version)?;
+        histories.push(started.elapsed());
+        ensure!(listed.revisions.len() as u64 == reopened.rev + 1, "the history lists every revision");
+    }
+
+    // Two versions of 1000 slots compared: a copy of the version, changed as the tab
+    // changes it, against the version itself; then every change carried over.
+    let (_, copy) = book.fork(version, None, "bench copy", 0)?;
+    let mut theirs = book.doc(copy)?.doc;
+    for n in 0..COPY_EDITS {
+        let ops = random_edit(&mut rng, &theirs);
+        theirs = book.edit(copy, batch(ops, 10_000 * n as i64))?.doc;
+    }
+    let (mut diffs, mut compares, mut carries) = (Vec::new(), Vec::new(), Vec::new());
+    let mut changes = 0;
+    for _ in 0..TIMES {
+        let started = Instant::now();
+        let d = diff::diff(&doc, &theirs);
+        diffs.push(started.elapsed());
+        changes = d.changes.len();
+        let started = Instant::now();
+        let ops = d.to_ops(&doc, &theirs, |_| true)?;
+        carries.push(started.elapsed());
+        let mut carried = doc.clone();
+        c1projects::apply(&mut carried, &ops)?;
+        ensure!(diff::diff(&carried, &theirs).is_empty(), "every change carried makes the two the same");
+        let started = Instant::now();
+        book.compare(version, copy)?;
+        compares.push(started.elapsed());
+    }
+
     println!("history   {} revisions, {:.1} MB on disk", reopened.rev, size as f64 / 1e6);
+    println!(
+        "compare   {} slots against a copy changed {COPY_EDITS} times: {changes} changes",
+        doc.sequence.slots().count()
+    );
     println!();
     println!("{:<12} {:>6} {:>8} {:>8} {:>8}  gate", "", "count", "p50", "p95", "max");
     let edit_ok = percentile(&edits, 95.0) < EDIT_P95_MAX;
     let open_ok = percentile(&opens, 100.0) < OPEN_MAX;
+    let diff_ok = percentile(&diffs, 100.0) < DIFF_MAX;
     row("edit", &edits, &format!("p95 < {EDIT_P95_MAX:.0} ms {}", verdict(edit_ok)));
     row("open", &opens, &format!("max < {OPEN_MAX:.0} ms {}", verdict(open_ok)));
     row("open, cold", &[cold], "(the book opened again)");
+    row("history", &histories, "(every revision listed)");
+    row("diff", &diffs, &format!("max < {DIFF_MAX:.0} ms {}", verdict(diff_ok)));
+    row("carry all", &carries, "(to_ops of every change)");
+    row("compare", &compares, "(both read at their heads, and the diff)");
     println!(
         "\n{} random moves in {:.1} s ({:.2} ms each): {} slots after opening again, {}",
         c.moves,
@@ -113,7 +165,7 @@ pub fn run(c: &Config) -> anyhow::Result<()> {
         if kept { "none lost or repeated PASS" } else { "FAIL" }
     );
     println!("times in ms");
-    if !edit_ok || !open_ok || !kept {
+    if !edit_ok || !open_ok || !diff_ok || !kept {
         bail!("the projects gate failed");
     }
     Ok(())
