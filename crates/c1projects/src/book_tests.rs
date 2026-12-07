@@ -528,6 +528,33 @@ fn a_pinned_spread_that_comes_first_is_never_drawn_on_the_inside_cover() {
 }
 
 #[test]
+fn a_pinned_spread_with_a_chapters_first_photo_keeps_the_title_before_it() {
+    use Template::*;
+    // Starting on the right, "One" has its title on page 1 and its first photo on the next
+    // spread; pinning that spread must not lose the title, nor put the photos on the cover.
+    let doc = story(&[("One", 6), ("Two", 3)]);
+    for chapter_start in [ChapterStart::NewSpread, ChapterStart::Continuous] {
+        let pairs = Pairs { chapter_start, first_page: FirstPage::Right };
+        let mut edition = Edition::book(VersionId::new());
+        let before = layout(&edition, &doc, pairs);
+        assert_eq!(before.spreads[0].template, [Blank, Text]);
+        let first = before.spreads[1].clone();
+        assert_eq!(first.slots[0], doc.sequence.sections[0].slots[0].id);
+        act(&mut edition, &doc, pairs, Action::SetTemplate { spread: first.id, side: Side::Right, template: TwoTall });
+        let after = layout(&edition, &doc, pairs);
+        let one = doc.sequence.sections[0].id;
+        assert_eq!(opens(&after.spreads[0]), Some(one), "the title stays first");
+        assert!(after.spreads[0].cover && !after.spreads[0].pinned);
+        assert_eq!(after.spreads[0].template, [Blank, Text]);
+        let kept = &after.spreads[1];
+        assert!(kept.pinned && kept.id == first.id && kept.template == [Blank, TwoTall]);
+        assert_eq!(photo_frames(kept).iter().filter(|f| f.key.is_some()).count(), 2);
+        assert_eq!(after.spreads.iter().filter(|s| opens(s).is_some()).count(), 2, "each title once");
+        whole(&after, &doc);
+    }
+}
+
+#[test]
 fn a_chapter_title_spread_whose_anchor_went_goes_back_before_its_chapter() {
     let mut doc = story(&[("One", 3), ("Two", 3)]);
     let mut edition = Edition::book(VersionId::new());

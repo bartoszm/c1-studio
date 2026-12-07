@@ -500,14 +500,22 @@ pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
         let k = match &steps[i] {
             Step::Pinned(u, why) => {
                 let spread = &book.spreads[*u];
-                opened.extend(spread.held().iter().filter_map(|s| section_of.get(s)));
-                for f in &spread.frames {
-                    if let Content::Section { section } = f.content
-                        && let Some(s) = doc.sequence.section(section)
-                    {
-                        opened.insert(s);
+                let titled: HashSet<usize> = spread
+                    .frames
+                    .iter()
+                    .filter_map(|f| match f.content {
+                        Content::Section { section } => doc.sequence.section(section),
+                        _ => None,
+                    })
+                    .collect();
+                // A chapter whose first slot laid out is on this spread opens before it, its
+                // title on a page of its own, unless the spread shows the title itself.
+                for s in spread.held().iter().filter_map(|s| section_of.get(s).copied()) {
+                    if !titled.contains(&s) && opened.insert(s) {
+                        open_title(&mut b, &doc.sequence.sections[s], pairs);
                     }
                 }
+                opened.extend(titled);
                 b.pinned(spread, why.clone());
                 i += 1;
                 continue;
@@ -594,6 +602,17 @@ fn open_chapter(b: &mut Builder<'_>, section: &crate::Section, first: &Slot, pai
         return true;
     }
     false
+}
+
+/// Opens the chapter `section` before a pinned spread that holds its first slot: on a spread
+/// of its own when the project says so, with its title (when it has one) on a page.
+fn open_title(b: &mut Builder<'_>, section: &crate::Section, pairs: Pairs) {
+    if pairs.chapter_start == ChapterStart::NewSpread {
+        b.close();
+    }
+    if !section.title.trim().is_empty() {
+        b.page(Page::text(Content::Section { section: section.id }, Vec::new()));
+    }
 }
 
 /// Lays a run of photo slots out on the rhythm: a page on its own when a right page is
