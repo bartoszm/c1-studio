@@ -18,6 +18,7 @@
   import VersionsPanel from "./VersionsPanel.svelte";
   import CompareView from "./CompareView.svelte";
   import PromotePanel from "./PromotePanel.svelte";
+  import BookEditor from "./BookEditor.svelte";
   import Viewer from "./Viewer.svelte";
   import { latestOnly, variantName } from "./lib/versions";
   import { leftToControl, typingIn } from "./lib/keys";
@@ -59,7 +60,23 @@
   const picked = new SvelteSet<SlotId>();
   let anchor: number | null = null;
   let focus = $state<SlotId | null>(null);
-  let mode = $state<View>("sequence");
+  /** The view over the version (kept): its sequence, or a book's spreads. */
+  let mode = $state<View>(readChoice("project-view", ["sequence", "spreads"], "sequence"));
+  let book = $state<BookEditor>();
+  let bookUndo = $state(false);
+  let bookRedo = $state(false);
+  function setMode(next: View) {
+    if (next === mode) return;
+    if (next === "spreads") {
+      comparing = false;
+      promoting = false;
+      preview = null;
+      looking.drop();
+    }
+    mode = next;
+    keepChoice("project-view", next);
+    say(next === "spreads" ? "Spreads: the sequence laid out as a book" : "The sequence");
+  }
   let pairs = $state(readFlag("project-pairs"));
   /** The tile size (kept), within what the board can hold. */
   const zoom = tileZoom("project-tiles", { fallback: 120, max: () => maxSize, fit: () => fit });
@@ -115,6 +132,7 @@
     say(
       !focused ? "The sidebar, the photo strip and the pool are back"
       : comparing ? "Focus: only the comparison (F brings the rest back)"
+      : mode === "spreads" ? "Focus: only the spreads (F or Esc brings the rest back)"
       : "Focus: only the sequence (F or Esc brings the rest back)",
     );
     void keepKeys();
@@ -486,6 +504,7 @@
   }
   function startPromote() {
     if (readOnly && !preview) return;
+    setMode("sequence");
     preview = null;
     comparing = false;
     promoting = true;
@@ -544,6 +563,7 @@
       void keepKeys();
       return;
     }
+    setMode("sequence");
     try {
       const then = await looking.run(view.version, rev);
       if (!then || then.version !== view?.version) return;
@@ -569,6 +589,7 @@
       void keepKeys();
       return;
     }
+    setMode("sequence");
     preview = null;
     promoting = false;
     compareWith = with_;
@@ -787,11 +808,24 @@
       }
       return;
     }
+    const inPool = !!(e.target as Element | null)?.closest?.(".pool");
+    const ctrl = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    // The Spreads view: the book's keys, and  for focus; the pool's keys stay the pool's.
+    if (mode === "spreads" && !inPool) {
+      if (book?.key(e)) {
+        e.preventDefault();
+        return;
+      }
+      if (!typingIn(e) && !ctrl && !e.altKey && !e.repeat && (k === "f" || (e.key === "Escape" && focused))) {
+        toggleFocus();
+        e.preventDefault();
+      }
+      return;
+    }
     // Enter on the tile's counter, the bar's buttons or a chapter's ⋯ presses that button;
     // Delete there takes nothing out of the sequence.
     if (typingIn(e) || leftToControl(e)) return;
-    const ctrl = e.ctrlKey || e.metaKey;
-    const k = e.key.toLowerCase();
     // Comparing or alternates picked: undo and redo, and Esc back to the sequence. A past
     // revision looked at: Esc back to the version as it is now; the arrows still move.
     if (e.key === "Escape" && !ctrl && (comparing || promoting || preview)) {
@@ -830,7 +864,6 @@
       e.preventDefault();
       return;
     }
-    const inPool = !!(e.target as Element | null)?.closest?.(".pool");
     if (ctrl && !e.altKey) {
       if (k === "z" && !e.shiftKey) undo();
       else if (k === "y" || (k === "z" && e.shiftKey)) redo();
@@ -931,12 +964,13 @@
     {project}
     version={view?.version ?? null}
     view={mode}
+    onview={setMode}
     {pairs}
     {size}
     max={maxSize}
     {fit}
-    canUndo={!!view?.can_undo && !readOnly}
-    canRedo={!!view?.can_redo && !preview}
+    canUndo={mode === "spreads" ? bookUndo : !!view?.can_undo && !readOnly}
+    canRedo={mode === "spreads" ? bookRedo : !!view?.can_redo && !preview}
     {readOnly}
     onopen={(id) => open(id).catch(fail)}
     oncreate={createProject}
@@ -958,8 +992,8 @@
     onfirstpage={(page) => update({ first_page: page }).then(() => say(page === "left" ? "The first page is on the left: the first spread is two pages" : "The first page is on the right, a blank page facing it, as a book opens"))}
     onchapterstart={(start) => update({ chapter_start: start }).then(() => say(start === "continuous" ? "Chapters run on from one spread to the next" : "Each chapter starts on a spread of its own"))}
     onsize={zoom.set}
-    onundo={undo}
-    onredo={redo}
+    onundo={() => (mode === "spreads" ? book?.undo() : undo())}
+    onredo={() => (mode === "spreads" ? book?.redo() : redo())}
   />
   {#if view?.read_only}<p class="read-only">This version cannot be changed here: it {view.read_only}.</p>{/if}
   {#if !project || !doc}
@@ -993,7 +1027,23 @@
           onerror={onerror}
         />
       {/if}
-      {#if comparing && view}
+      {#if mode === "spreads"}
+        <div class="main">
+          <BookEditor
+            bind:this={book}
+            bind:canUndo={bookUndo}
+            bind:canRedo={bookRedo}
+            {project}
+            doc={view?.doc ?? null}
+            docVersion={view?.version ?? null}
+            {names}
+            {libVersion}
+            {say}
+            {onerror}
+            {onqueued}
+          />
+        </div>
+      {:else if comparing && view}
         {#key compareWith}
           <CompareView
             {project}
@@ -1095,6 +1145,14 @@
     </div>
   {/if}
   <footer class="hints">
+    {#if mode === "spreads"}
+    <span><kbd>←</kbd><kbd>→</kbd> spreads</span>
+    <span>arrows move a frame 1 mm (<kbd>Shift</kbd> 5 mm)</span>
+    <span><kbd>Alt</kbd>+drag swap</span>
+    <span>double-click crop</span>
+    <span><kbd>[</kbd><kbd>]</kbd> alternate</span>
+    <span><kbd>F</kbd> focus</span>
+    {:else}
     <span><kbd>Alt</kbd>+<kbd>←</kbd><kbd>→</kbd> move</span>
     <span><kbd>[</kbd><kbd>]</kbd> alternate</span>
     <span><kbd>S</kbd> stack</span>
@@ -1102,6 +1160,7 @@
     <span><kbd>N</kbd> next unused</span>
     <span><kbd>F</kbd> focus</span>
     <span><kbd>Del</kbd> out of the sequence</span>
+    {/if}
     <span class="said" role="status" aria-live="polite">{said}</span>
     <span class="room">
       <button class="toggle" class:on={!stripOff && !focused} aria-pressed={!stripOff && !focused} title="Show or hide the photo strip below (Ctrl+J)" onclick={toggleStrip}>Photo strip</button>

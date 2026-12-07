@@ -1,0 +1,212 @@
+// The book window's own sums, kept out of the components: the templates as the strip draws
+// them, the format dialog's presets and checks, what a frame shows, where its photo sits,
+// the keyboard's nudges, the alternates of a slot, the caption's source, and which of the
+// strip's spreads are drawn. Rects are fractions of a page (x 0..2 across the spread).
+
+import type { BookCrop, BookFormat, BookPhoto, BookRect, BookTemplate, Edition, LaidFrame, LaidSpread, ReviewWhy, SlotId } from "./api";
+import { pageMargins, reviewText } from "./book";
+import { centred, clamped } from "./bookCrop";
+
+/** The templates of one page, in the strip's order, and their names. */
+export const PAGE_TEMPLATES: { id: Exclude<BookTemplate, "spread" | "unknown">; name: string }[] = [
+  { id: "blank", name: "Blank" },
+  { id: "full", name: "Full" },
+  { id: "margin", name: "Margin" },
+  { id: "window", name: "Window" },
+  { id: "two_tall", name: "2 tall" },
+  { id: "two_wide", name: "2 wide" },
+  { id: "four", name: "4" },
+  { id: "text", name: "Text" },
+];
+
+export function templateName(t: BookTemplate): string {
+  if (t === "spread") return "Spread";
+  return PAGE_TEMPLATES.find((p) => p.id === t)?.name ?? "Unknown";
+}
+
+/** The gap between two photos of a template, mm (as `c1projects::book`). */
+const GAP_MM = 5;
+
+/** The frames of `template` on page `side` of `format`: kind and rect, in reading order.
+ *  As `c1projects::book::template_frames`; the strip draws its icons with it. */
+export function templateFrames(template: BookTemplate, side: 0 | 1, f: BookFormat): { text: boolean; rect: BookRect }[] {
+  const m = pageMargins(f, side);
+  const [gx, gy] = [GAP_MM / f.width, GAP_MM / f.height];
+  const [bw, bh] = [1 - m.left - m.right, 1 - m.top - m.bottom];
+  const at = (x: number, y: number, w: number, h: number) => ({ text: false, rect: { x: x + side, y, w, h } });
+  switch (template) {
+    case "full":
+      return [at(0, 0, 1, 1)];
+    case "margin":
+      return [at(m.left, m.top, bw, bh)];
+    case "window": {
+      const w = bw * 0.84;
+      const h = Math.min((w * f.width) / f.height / 1.5, bh);
+      return [at(m.left + (bw - w) / 2, m.top + (bh - h) * 0.42, w, h)];
+    }
+    case "two_tall": {
+      const w = (bw - gx) / 2;
+      return [at(m.left, m.top, w, bh), at(m.left + w + gx, m.top, w, bh)];
+    }
+    case "two_wide": {
+      const h = (bh - gy) / 2;
+      return [at(m.left, m.top, bw, h), at(m.left, m.top + h + gy, bw, h)];
+    }
+    case "four": {
+      const [w, h] = [(bw - gx) / 2, (bh - gy) / 2];
+      return [
+        [0, 0],
+        [1, 0],
+        [0, 1],
+        [1, 1],
+      ].map(([a, b]) => at(m.left + a * (w + gx), m.top + b * (h + gy), w, h));
+    }
+    case "text":
+      return [{ text: true, rect: { x: m.left + side, y: 0.36, w: bw, h: 0.16 } }];
+    case "spread":
+      return [{ text: false, rect: { x: 0, y: 0, w: 2, h: 1 } }];
+    default:
+      return [];
+  }
+}
+
+/** The format dialog's presets: page width × height, mm. */
+export const FORMAT_PRESETS: { name: string; width: number; height: number }[] = [
+  { name: "20×25 portrait", width: 200, height: 250 },
+  { name: "24×30 portrait", width: 240, height: 300 },
+  { name: "30×30 square", width: 300, height: 300 },
+  { name: "30×21 landscape", width: 300, height: 210 },
+  { name: "A4 portrait", width: 210, height: 297 },
+];
+
+/** What is wrong with a format, in words; null for one the backend takes. As
+ *  `c1projects::edition::Format::problem`. */
+export function formatProblem(f: BookFormat): string | null {
+  const { outer, inner, top, bottom } = f.margins;
+  const all = [f.width, f.height, f.bleed, outer, inner, top, bottom];
+  if (all.some((v) => !Number.isFinite(v) || v < 0)) return "Sizes are millimetres, none below 0";
+  if (f.width < 50 || f.width > 1000 || f.height < 50 || f.height > 1000) return "A page is 50 to 1000 mm on each side";
+  if (f.bleed > 25) return "A bleed is 0 to 25 mm";
+  if (outer + inner >= f.width * 0.8 || top + bottom >= f.height * 0.8) return "The margins leave too little of the page";
+  return null;
+}
+
+export const sameFormat = (a: BookFormat, b: BookFormat) =>
+  a.width === b.width &&
+  a.height === b.height &&
+  a.bleed === b.bleed &&
+  a.margins.outer === b.margins.outer &&
+  a.margins.inner === b.margins.inner &&
+  a.margins.top === b.margins.top &&
+  a.margins.bottom === b.margins.bottom;
+
+/** A format in words: "24 × 30 cm". */
+export const formatText = (f: BookFormat) => `${+(f.width / 10).toFixed(1)} × ${+(f.height / 10).toFixed(1)} cm`;
+
+/** The pages of a spread in words: "p. 1", "pp. 2–3". */
+export function pagesText(s: Pick<LaidSpread, "pages">): string {
+  const [l, r] = s.pages;
+  if (l != null && r != null) return `pp. ${l}–${r}`;
+  const one = l ?? r;
+  return one != null ? `p. ${one}` : "";
+}
+
+/** A frame holding a slot's photo: one that crops, swaps and shows alternates. */
+export const isPhoto = (f: LaidFrame) => f.content.type === "slot" && f.key !== null;
+/** A frame of words the edition keeps: it can be typed into. */
+export const isText = (f: LaidFrame) => f.content.type === "text";
+/** A frame that takes a photo: one with a slot's photo, or an empty one (a swap fills it). */
+export const takesPhoto = (f: LaidFrame) => isPhoto(f) || f.content.type === "empty";
+/** The slot a frame (or a caption) is of. */
+export const slotOf = (f: LaidFrame): SlotId | null => (f.content.type === "slot" || f.content.type === "caption" ? f.content.slot : null);
+
+/** Which page a rect is on: by its centre. */
+export const sideOf = (r: BookRect): 0 | 1 => (r.x + r.w / 2 < 1 ? 0 : 1);
+
+/** A photo's shape (width / height); 3:2 until its size is known. */
+export const aspectOf = (p: BookPhoto | undefined) => (p?.shown ? p.shown[0] / p.shown[1] : 1.5);
+
+/** A frame's crop as shown: the one set, else centred on the photo's subject, kept in
+ *  bounds for the frame's shape now. */
+export function cropOf(f: Pick<LaidFrame, "crop">, p: BookPhoto | undefined, shape: number): BookCrop {
+  return clamped(f.crop ?? centred(p?.subject), aspectOf(p), shape);
+}
+
+/** Two crops the same, near enough to change nothing. */
+export const sameCrop = (a: BookCrop, b: BookCrop) =>
+  Math.abs(a.zoom - b.zoom) < 1e-6 && Math.abs(a.cx - b.cx) < 1e-6 && Math.abs(a.cy - b.cy) < 1e-6;
+
+/** `rect` nudged by (dx, dy) mm, kept on the spread as a drag keeps it (a little into the
+ *  bleed at most). The keyboard's way to move a frame. */
+export function nudged(f: BookFormat, r: BookRect, dxMm: number, dyMm: number): BookRect {
+  const x = Math.max(-0.02, Math.min(2.02 - r.w, r.x + dxMm / f.width));
+  const y = Math.max(-0.02, Math.min(1.02 - r.h, r.y + dyMm / f.height));
+  return { x, y, w: r.w, h: r.h };
+}
+
+/** The photo of `stack` `dir` steps from `shown`, round; null for a stack of one. */
+export function cycledKey(stack: readonly string[], shown: string, dir: -1 | 1): string | null {
+  if (stack.length < 2) return null;
+  const at = Math.max(0, stack.indexOf(shown));
+  return stack[(at + dir + stack.length) % stack.length];
+}
+
+/** What a choice in a book sends: none when it is the version's own again. */
+export const chooseKey = (next: string, versionChosen: string) => (next === versionChosen ? null : next);
+
+/** Where a slot's caption in a book comes from: its own words in this edition, the
+ *  catalog's, or none in the catalog either. */
+export type CaptionSource = "own" | "c1" | "none";
+
+export function captionSource(e: Pick<Edition, "captions">, slot: SlotId, p: BookPhoto | undefined): CaptionSource {
+  if (slot in e.captions) return "own";
+  return p?.caption ? "c1" : "none";
+}
+
+/** The caption a book shows for a slot. */
+export const captionText = (e: Pick<Edition, "captions">, slot: SlotId, p: BookPhoto | undefined) =>
+  slot in e.captions ? e.captions[slot] : (p?.caption ?? "");
+
+export const CAPTION_SOURCE: Record<CaptionSource, string> = {
+  own: "changed in this book",
+  c1: "from Capture One",
+  none: "no caption in Capture One",
+};
+
+/** Why a spread wants looking at, all reasons in one line. */
+export const reviewTitle = (why: readonly ReviewWhy[]) => why.map(reviewText).join("; ");
+
+/** Which items of a strip of `count` items `item` px apart are drawn while it is scrolled
+ *  to `left` and `width` wide: those on screen and `over` more on each side, [from, to). */
+export function stripWindow(left: number, width: number, item: number, count: number, over = 6): [number, number] {
+  if (count <= 0 || item <= 0) return [0, 0];
+  const from = Math.min(count, Math.max(0, Math.floor(left / item) - over));
+  const to = Math.min(count, Math.ceil((left + Math.max(width, item)) / item) + over);
+  return [from, Math.max(from, to)];
+}
+
+/** Thumbnails are 450 px wide: a photo drawn wider than this, in device pixels, takes the
+ *  preview, as the grid's tiles do. */
+export const SHARP_OVER = 560;
+
+/** Whether a photo drawn `cssWidth` px wide at `dpr` needs the preview. */
+export const needsSharp = (cssWidth: number, dpr: number) => cssWidth * dpr > SHARP_OVER;
+
+/** How much a corner dragged from (x0, y0) to (x1, y1) scales a photo about (cx, cy): the
+ *  ratio of the distances. 1 for a press at the centre itself. */
+export function cornerScale(cx: number, cy: number, x0: number, y0: number, x1: number, y1: number): number {
+  const d0 = Math.hypot(x0 - cx, y0 - cy);
+  if (d0 < 1) return 1;
+  return Math.hypot(x1 - cx, y1 - cy) / d0;
+}
+
+/** The frame of `frames` under a point, as fractions of the spread (x 0..2), the topmost
+ *  (last drawn) first; `only` filters which count. */
+export function frameAt<T extends { rect: BookRect }>(frames: readonly T[], x: number, y: number, only: (f: T) => boolean = () => true): T | null {
+  for (let i = frames.length - 1; i >= 0; i--) {
+    const f = frames[i];
+    const r = f.rect;
+    if (only(f) && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return f;
+  }
+  return null;
+}

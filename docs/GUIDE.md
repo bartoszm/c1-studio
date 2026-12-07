@@ -1360,6 +1360,50 @@ by date (undated photos last, oldest or newest first as the album is sorted) or 
 name, ties by file name; that Capture One shows an album sorted by date or name in just
 that order was not checked.
 
+**A book: the spreads.** *Spreads* in the bar (beside *Sequence*) lays a version out as a
+book; the pool stays docked at the right, and *Sequence* goes back. A project can have
+several books, each laying out one version: *Book ▾* makes one (*New book…*, which asks
+for its name and the version), renames, deletes or switches between them, and *Lays
+out* points it at another version. A book keeps only what you changed in it; every other
+spread is laid out from the sequence each time, so a slot moved in the sequence moves in
+the book at once. Chapters open with their title as *Chapters on new spreads* and *First
+page* say. The strip under the spread shows every spread (a pin on the ones you changed,
+a mark on the ones to look at again); a click, ← →, Page Up, Page Down, Home and End go
+from one to another.
+
+*Template* under the spread sets the left page, the right page or the whole spread
+(*Full*, *Margin*, *Window*, *2 tall*, *2 wide*, *4*, *Text*, *Blank*, *Spread*): photos
+that no longer fit go on to the next spreads, and empty frames take the next photos.
+Click a frame to pick it; drag it to move it, or drag a corner to resize it. It snaps to
+the margins, the middle of a page and the other frames' edges (shown by pink lines),
+otherwise to a 5 mm grid, and stays 15 mm at least. Alt and a drag onto another photo
+swaps the two (their captions go along). A change like these *pins* the spread: it stays
+as you made it whatever happens to the sequence, and *Reset to template* lets it follow
+the sequence again. The arrows move the picked frame 1 mm (with Shift 5 mm), Ctrl+arrows
+resize it, Alt+← → swap its photo with the one before or after it, Esc lets it go.
+
+A double-click on a photo (or Enter) crops it: the whole photo shows, faint, around the
+frame; drag to move it, drag a corner (or the wheel, `+` `-`) to zoom. The bar shows the
+zoom and offers *Fill*, *Fit* and *Centre from C1* (centred on the photo's subject).
+Enter or a click outside keeps the crop, Esc leaves it as it was. A crop belongs
+to the photo, not to the page: it does not pin the spread. A photo smaller than its frame
+needs is marked with its resolution (orange under 300 ppi, red under 200). `[` `]` show
+the slot's other alternates in this book only (*1/3*), leaving the version as it is.
+
+Each photo has a caption frame with the photo's number, moved by its ⠿ grip. Click it to
+type: the text starts as the photo's caption in Capture One, and the bar says whose it
+is (*from Capture One*, *changed in this book*, *no caption in Capture One*). *Restore
+from C1* goes back to Capture One's; *Save to C1* queues the book's text as the photo's
+caption, written with the other edits. A text page takes its words by a double-click.
+
+*Format…* sets the page size (presets 20×25, 24×30, 30×30, 30×21 and A4, or any size in
+mm), the bleed and the margins; *Bleed and margins* shows or hides their guides. Frames
+are kept relative to the page, so a new format keeps the layout; pinned spreads are then
+marked to look at again, and *Mark reviewed* takes the mark off. Every change in the
+book is a step for Ctrl+Z and Ctrl+Y (the book's own, apart from the version's), and a
+screen reader hears what each did. Nothing in a book is written to Capture One except a
+caption sent with *Save to C1*.
+
 ## Keyboard
 
 | Key | Does |
@@ -1418,6 +1462,16 @@ that order was not checked.
 | Ctrl+wheel, Ctrl+plus, Ctrl+minus, Ctrl+0 (projects) | Bigger, smaller tiles; Ctrl+0 makes them fit the board. Comparing versions, the strips' tiles, a size of their own |
 | Ctrl+J (projects) | Show or hide the photo strip under the sequence |
 | Ctrl+Alt+B (projects) | Fold the pool to a rail, or unfold it |
+| ←, →, Page Up, Page Down, Home, End (spreads) | Previous, next spread; the first, the last (with a frame picked, ← → move the frame) |
+| Click, drag (spreads) | Pick a frame; move it, or resize it by a corner, snapping to the margins, the middle and the other frames |
+| Arrows, Shift+arrows (spreads) | Move the picked frame 1 mm, 5 mm; cropping, move the photo in its frame |
+| Ctrl+arrows (spreads) | Resize the picked frame by its lower right corner, 1 mm (with Shift 5 mm) |
+| Alt+drag, Alt+← Alt+→ (spreads) | Swap two photos: drop one frame onto another; the picked photo with the one before, after it |
+| `[` `]` (spreads) | Show the picked photo slot's previous, next alternate, in this book only |
+| Enter, double-click (spreads) | Crop the picked photo, or type in a text frame; cropping, keep the crop |
+| Wheel, `+` `-` (spreads) | Cropping: zoom the photo in its frame |
+| Esc (spreads) | Cropping: leave the crop as it was; else let go of the picked frame, close a menu |
+| Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z (spreads) | Undo; redo, in the book shown |
 
 Keys do not act while you type in a field. `?` shows this list in the app.
 

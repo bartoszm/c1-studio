@@ -2152,3 +2152,38 @@ edition and lays the book out with every pinned spread, so the cost grows with t
 The window keeps a preview for 10 minutes (`max-age=600`); after that, and in every new
 session, the viewer and Compare paid the whole making again. A book of a hundred spreads
 asks for hundreds of previews, so this is the cost P4b's spreads would have paid.
+
+### P4b: the book's window (spreads, frames, crop, captions)
+
+- **Where:** `app/src/BookEditor.svelte` (the Projects tab's *Spreads* view), pure helpers
+  in `app/src/lib/bookView.ts` (templates as the Rust lays them, format presets and
+  checks, the strip's window, caption source, alternates' cycle) with
+  `app/test/bookView.test.ts`. Keys in `lib/shortcuts.ts` (place *Spreads*) and the guide.
+- **Prototype variant B** in all three: frames (templates, move and resize with snapping,
+  Alt+drag swap, pin, *Reset to template*), crop mode (double-click, ghost, pan, corners,
+  Fill/Fit/Centre from C1, Enter/Esc, a click outside keeps), captions as frames with
+  the number marker and a grip, typed in place, *Restore from C1* / *Save to C1*.
+- **Drags:** the frame is drawn from a rect held in the window (one `requestAnimationFrame`
+  a frame), with no IPC while the pointer moves; one `act` on pointerup. The CDP check
+  counts the calls in the middle of a drag (0). Arrow nudges are sent once, 400 ms after
+  the last key.
+- **Images:** the strip draws thumbnails only, and only the spreads near the screen
+  (11 of 546 drawn for 1,000 slots); a frame drawn bigger than a thumbnail takes the
+  preview after the spread has been still 300 ms, through P4a's preview cache.
+- **Layout fix found by the check:** a template set on the spread holding a chapter's
+  first photo marked the chapter open without laying its title out, so the title page
+  vanished and the pinned spread was drawn on the inside cover. `book::layout` now opens
+  such a chapter (its title page, on a new spread when the project says so) before the
+  pinned spread (`a_pinned_spread_with_a_chapters_first_photo_keeps_the_title_before_it`).
+- **Check:** `tools/record/checks/book.mjs` (with `tools/record/drive.mjs`): makes a book,
+  goes between spreads, applies a template (pins), swaps by Alt+drag and Alt+←, moves a
+  frame (no call mid-drag; pins), nudges, resizes to the 15 mm minimum, crops (Enter,
+  Esc, Fill and a click outside), alternates, types and restores a caption, moves a
+  caption, changes the format (review marks, *Mark reviewed*), undo and redo, *Reset to
+  template*, button names and the live region; then times a 1,000-slot book.
+
+| 1,000 slots, 546 spreads (debug build) | measured | budget |
+|---|---|---|
+| *Spreads* clicked → spread, strip and its images drawn | 99–113 ms | 300 ms |
+| `project_edition_layout` | 32–33 ms | |
+| End → the last spread drawn | 40–41 ms | |
