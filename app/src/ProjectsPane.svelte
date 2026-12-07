@@ -811,7 +811,7 @@
     const inPool = !!(e.target as Element | null)?.closest?.(".pool");
     const ctrl = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
-    // The Spreads view: the book's keys, and  for focus; the pool's keys stay the pool's.
+    // The Spreads view: the book's keys, and `f` for focus; the pool's keys stay the pool's.
     if (mode === "spreads" && !inPool) {
       if (book?.key(e)) {
         e.preventDefault();

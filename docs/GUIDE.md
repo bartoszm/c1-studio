@@ -1380,7 +1380,9 @@ otherwise to a 5 mm grid, and stays 15 mm at least. Alt and a drag onto another 
 swaps the two (their captions go along). A change like these *pins* the spread: it stays
 as you made it whatever happens to the sequence, and *Reset to template* lets it follow
 the sequence again. The arrows move the picked frame 1 mm (with Shift 5 mm), Ctrl+arrows
-resize it, Alt+← → swap its photo with the one before or after it, Esc lets it go.
+resize it, Alt+← → swap its photo with the one before or after it, Esc lets it go. Tab
+and Shift+Tab pick the frames in turn from the keyboard. Esc during a drag cancels it.
+Some Linux window managers take Alt+drag for moving the window: there, Alt+← → swap.
 
 A double-click on a photo (or Enter) crops it: the whole photo shows, faint, around the
 frame; drag to move it, drag a corner (or the wheel, `+` `-`) to zoom. The bar shows the
@@ -1464,13 +1466,14 @@ caption sent with *Save to C1*.
 | Ctrl+Alt+B (projects) | Fold the pool to a rail, or unfold it |
 | ←, →, Page Up, Page Down, Home, End (spreads) | Previous, next spread; the first, the last (with a frame picked, ← → move the frame) |
 | Click, drag (spreads) | Pick a frame; move it, or resize it by a corner, snapping to the margins, the middle and the other frames |
+| Tab, Shift+Tab (spreads) | Pick the spread's next, previous frame (past the last, on to the captions) |
 | Arrows, Shift+arrows (spreads) | Move the picked frame 1 mm, 5 mm; cropping, move the photo in its frame |
 | Ctrl+arrows (spreads) | Resize the picked frame by its lower right corner, 1 mm (with Shift 5 mm) |
 | Alt+drag, Alt+← Alt+→ (spreads) | Swap two photos: drop one frame onto another; the picked photo with the one before, after it |
 | `[` `]` (spreads) | Show the picked photo slot's previous, next alternate, in this book only |
 | Enter, double-click (spreads) | Crop the picked photo, or type in a text frame; cropping, keep the crop |
 | Wheel, `+` `-` (spreads) | Cropping: zoom the photo in its frame |
-| Esc (spreads) | Cropping: leave the crop as it was; else let go of the picked frame, close a menu |
+| Esc (spreads) | Cancel a drag; cropping, leave the crop as it was; else let go of the picked frame, close a menu |
 | Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z (spreads) | Undo; redo, in the book shown |
 
 Keys do not act while you type in a field. `?` shows this list in the app.

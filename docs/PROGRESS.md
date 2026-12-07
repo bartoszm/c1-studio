@@ -2174,16 +2174,25 @@ asks for hundreds of previews, so this is the cost P4b's spreads would have paid
   first photo marked the chapter open without laying its title out, so the title page
   vanished and the pinned spread was drawn on the inside cover. `book::layout` now opens
   such a chapter (its title page, on a new spread when the project says so) before the
-  pinned spread (`a_pinned_spread_with_a_chapters_first_photo_keeps_the_title_before_it`).
+  pinned spread (`a_pinned_spread_with_a_chapters_first_photo_keeps_the_title_before_it`;
+  `a_pinned_spread_opens_its_chapters_in_every_case` adds the first page on the left, an
+  untitled chapter, two chapters opened by one pinned spread and a pinned spread whose
+  first photo is mid-chapter: each title once, before its chapter's first photo).
 - **Check:** `tools/record/checks/book.mjs` (with `tools/record/drive.mjs`): makes a book,
   goes between spreads, applies a template (pins), swaps by Alt+drag and Alt+←, moves a
   frame (no call mid-drag; pins), nudges, resizes to the 15 mm minimum, crops (Enter,
   Esc, Fill and a click outside), alternates, types and restores a caption, moves a
   caption, changes the format (review marks, *Mark reviewed*), undo and redo, *Reset to
-  template*, button names and the live region; then times a 1,000-slot book.
+  template*, button names and the live region; then times a 1,000-slot book. After the
+  review (#151) it also cancels drags (Esc, `pointercancel`: nothing sent, the frame back),
+  has one change refused (the frame put back), picks a frame by Tab alone and undoes a
+  nudge at once, queues *Save to C1* and *Restore from C1* right after typing (the words
+  typed are the ones acted on), and renames the book (the spread shown stays). It counts
+  the backend's calls at the IPC's `fetch` (Tauri's `invoke` cannot be replaced), waits
+  on conditions rather than fixed sleeps, and fails the timing only past 3× its budget.
 
 | 1,000 slots, 546 spreads (debug build) | measured | budget |
 |---|---|---|
 | *Spreads* clicked → spread, strip and its images drawn | 99–113 ms | 300 ms |
-| `project_edition_layout` | 32–33 ms | |
-| End → the last spread drawn | 40–41 ms | |
+| `project_edition_layout` | 30–33 ms | |
+| End → the last spread drawn | 40–54 ms | |

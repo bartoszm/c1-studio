@@ -5,7 +5,7 @@
   // (the strip shows a pin), and "Reset to template" lets it follow again. A crop, a caption's
   // words and an alternate chosen pin nothing. Every change is one revision of the book
   // (Ctrl+Z); drags change only the page while they last and send one change when let go.
-  import { tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import * as api from "./lib/api";
   import type {
     BookAction, BookCrop, BookFormat, BookPhoto, BookRect, BookTemplate, EditionInfo, EditionLayout, FrameId, LaidFrame, LaidSpread, Project,
@@ -112,7 +112,9 @@
       editions = all;
       listed = true;
       const want = open ?? readChoice(`book:${id}`, all.map((e) => e.id), all[0]?.id ?? "");
-      if (want) await openEdition(want);
+      // The same book (renamed, or laying out another version): read again, in place.
+      if (want && want === edition && layout) await relayout();
+      else if (want) await openEdition(want);
       else {
         edition = null;
         layout = null;
@@ -122,6 +124,11 @@
     }
   }
   async function openEdition(id: string) {
+    // A nudge not sent yet, a crop being made: kept, in the book they were made in.
+    flushNudge();
+    if (cropping) done();
+    held = null;
+    live = null;
     edition = id;
     keepChoice(`book:${project.id}`, id);
     sel = null;
@@ -177,6 +184,8 @@
     const d = doc;
     if (d === seenDoc) return;
     seenDoc = d;
+    // The other version's doc may have changed too while this one was open: read it again.
+    ownDoc = null;
     untrack(() => relayout());
   });
   // The project's settings for pairs (the first page, where chapters start) lay it out too.
@@ -202,9 +211,11 @@
 
   // Changes: one at a time, in order; the book is read again after each.
   let chain: Promise<unknown> = Promise.resolve();
-  function act(actions: BookAction[], label: string, done?: (before: LaidSpread | null) => string | void): Promise<unknown> {
-    const id = edition;
-    if (!id || readOnly || !actions.length) return Promise.resolve();
+  function act(actions: BookAction[], label: string, done?: (before: LaidSpread | null) => string | void, on: string | null = edition): Promise<unknown> {
+    // A nudge still waiting goes first: changes reach the book in the order they were made.
+    flushNudge();
+    const id = on;
+    if (!id || id !== edition || readOnly || !actions.length) return Promise.resolve();
     const before = spread;
     chain = chain.then(async () => {
       try {
@@ -219,36 +230,39 @@
     });
     return chain;
   }
+  // Undo and redo go after the changes still on their way (a drop, a nudge), and ask the
+  // book itself: what the window last read may not know of them yet.
   export function undo() {
-    const id = edition;
-    if (!id || !canUndo) return;
-    flushNudge();
-    cropping = null;
-    chain = chain.then(async () => {
-      try {
-        await api.projectEditionUndo(id);
-        await relayout();
-        say("Undone");
-      } catch (e) {
-        fail(e);
-      }
-    });
+    step(api.projectEditionUndo, "Undone", "Nothing to undo in this book");
   }
   export function redo() {
+    step(api.projectEditionRedo, "Redone", "Nothing to redo in this book");
+  }
+  function step(call: (id: string) => Promise<api.EditionView>, did: string, none: string) {
     const id = edition;
-    if (!id || !canRedo) return;
+    if (!id || readOnly) return;
     flushNudge();
+    cancelDrag();
     cropping = null;
     chain = chain.then(async () => {
+      if (edition !== id) return;
       try {
-        await api.projectEditionRedo(id);
+        const was = layout?.view.rev;
+        const view = await call(id);
         await relayout();
-        say("Redone");
+        say(view.rev === was ? none : did);
       } catch (e) {
         fail(e);
       }
     });
   }
+
+  // Leaving the Spreads view: a nudge not sent yet and a crop being made are kept.
+  onDestroy(() => {
+    flushNudge();
+    cancelDrag();
+    if (cropping) done();
+  });
 
   // Spreads.
   function go(to: number) {
@@ -301,6 +315,7 @@
 
   function down(e: PointerEvent) {
     if (e.button !== 0 || !spread || !format || !spreadEl) return;
+    flushNudge();
     const t = e.target as HTMLElement;
     if (t.closest("[contenteditable]")) return;
     const r = spreadEl.getBoundingClientRect();
@@ -355,9 +370,27 @@
     drag = { kind: "move", id: f.id, start: rectOf(f), x0: e.clientX, y0: e.clientY, r, others: othersOf(f, caption), on: false, caption };
     capture(e);
   }
+  let pid = -1;
   function capture(e: PointerEvent) {
     e.preventDefault();
+    pid = e.pointerId;
     spreadEl?.setPointerCapture(e.pointerId);
+  }
+  /** Ends a drag with nothing sent: the pointer taken away (pointercancel, the capture
+   *  lost) or Esc. The frame goes back to where it was; a crop to where the press found it. */
+  function cancelDrag(): boolean {
+    const d = drag;
+    drag = null;
+    if (!d) return false;
+    if (pid >= 0 && spreadEl?.hasPointerCapture?.(pid)) spreadEl.releasePointerCapture(pid);
+    cancelAnimationFrame(frame);
+    frame = 0;
+    pending = null;
+    live = null;
+    guides = [];
+    swapTo = null;
+    if ((d.kind === "pan" || d.kind === "scale") && cropping) cropping = { ...cropping, now: d.start };
+    return d.on;
   }
   function moveTo(e: PointerEvent) {
     const d = drag;
@@ -516,16 +549,19 @@
   }
   /** The slot whose caption is being typed: the bar shows where it comes from. */
   let capSel = $state<SlotId | null>(null);
+  /** Text as kept: with no blank at its end (a caption from Capture One may have one). */
+  const trimEnd = (t: string) => t.replace(/\s+$/, "");
   function editable(node: HTMLElement, o: { text: string; commit: (t: string) => void; onfocus?: () => void; onblur?: () => void }) {
     let opts = o;
-    let before = o.text;
+    let before = trimEnd(o.text);
     node.textContent = o.text;
     const focus = () => {
-      before = node.textContent ?? "";
+      before = trimEnd(node.textContent ?? "");
       opts.onfocus?.();
     };
     const blur = () => {
-      const t = (node.textContent ?? "").replace(/\s+$/, "");
+      // Focused and left, or only blanks added at the end: nothing changed.
+      const t = trimEnd(node.textContent ?? "");
       if (t !== before) opts.commit(t);
       opts.onblur?.();
     };
@@ -551,7 +587,7 @@
         // Words changed elsewhere (Restore from C1, undo) show at once, typed in or not.
         if (n.text !== was || document.activeElement !== node) {
           if (node.textContent !== n.text) node.textContent = n.text;
-          if (n.text !== was) before = n.text;
+          if (n.text !== was) before = trimEnd(n.text);
         }
       },
       destroy() {
@@ -566,10 +602,26 @@
       text === null ? "The caption is Capture One's again" : "Caption kept in this book; Save to C1 writes it to the catalog",
     );
   }
+  /** The caption being typed is kept first (its field left), the bar staying on it: what
+   *  the bar's buttons then do is done to the words as typed. */
+  let holdCap = false;
+  function commitTyping() {
+    const el = document.activeElement as HTMLElement | null;
+    if (!el?.isContentEditable || !spreadEl?.contains(el)) return;
+    holdCap = true;
+    el.blur();
+    setTimeout(() => (holdCap = false), 0);
+  }
+  function restoreCaption(slot: SlotId) {
+    commitTyping();
+    setCaption(slot, null);
+  }
   async function captionToSource(slot: SlotId) {
     const id = edition;
     if (!id || readOnly) return;
+    commitTyping();
     await chain;
+    if (edition !== id) return;
     try {
       await api.projectEditionCaptionToSource(id, slot);
       await onqueued();
@@ -633,6 +685,7 @@
   }
   function nudge(f: LaidFrame, dx: number, dy: number, grow: boolean) {
     if (!format || !spread || readOnly) return;
+    if (held && held.id !== f.id) flushNudge();
     const base = rectOf(f);
     let rect: BookRect;
     if (grow) {
@@ -643,15 +696,29 @@
     held = { id: f.id, rect };
     const s = spread;
     const caption = f.content.type === "caption";
+    const ed = edition;
     clearTimeout(nudgeAt);
     nudgeSend = () =>
       void act([{ action: "move_frame", spread: s.id, frame: f.id, rect }], grow ? "Resize a frame" : caption ? "Move a caption" : "Move a frame", (before) => {
         const mm = format ? `${Math.round(rect.x * format.width)}, ${Math.round(rect.y * format.height)} mm` : "";
         return `${grow ? "Resized the frame" : caption ? "Moved the caption" : "Moved the frame"} (${mm})${pinNote(before)}`;
-      }).then(() => {
+      }, ed).then(() => {
         if (held?.id === f.id && held.rect === rect) held = null;
       });
     nudgeAt = setTimeout(flushNudge, 400) as unknown as number;
+  }
+  /** Picks a frame from the keyboard, saying which. */
+  function pick(f: LaidFrame) {
+    sel = f.id;
+    capSel = null;
+    if (spread) side = spread.cover ? 1 : sideOf(f.rect);
+    const what =
+      isPhoto(f) ? `Photo ${f.number ?? ""}: ${nameOf(f.key!)}`
+      : f.content.type === "section" ? "The chapter's title"
+      : isText(f) ? "A text frame"
+      : f.content.type === "empty" ? "An empty frame"
+      : "A frame";
+    say(`${what}, picked: the arrows move it, Ctrl+arrows resize it${isPhoto(f) ? ", Enter crops it" : isText(f) ? ", Enter types in it" : ""}`);
   }
   /** The photo frames of the spread in reading order, for Alt+← → (swap with a neighbour). */
   const photoFrames = () => (spread?.frames ?? []).filter(isPhoto).sort((a, b) => (a.number ?? 0) - (b.number ?? 0));
@@ -667,8 +734,25 @@
       formatOpen = false;
       return true;
     }
+    if (drag && e.key === "Escape") {
+      if (cancelDrag()) say("Drag cancelled: nothing changed");
+      return true;
+    }
     if (typingIn(e)) return false;
     const t = e.target as Element | null;
+    // Tab and Shift+Tab pick the spread's frames in turn; past the last (or before the
+    // first) the focus goes on as usual, to the captions and out.
+    if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey && t === spreadEl && spread && !cropping) {
+      const order = spread.frames.filter((x) => x.content.type !== "caption");
+      const i = order.findIndex((x) => x.id === sel);
+      const next = e.shiftKey ? (i < 0 ? -1 : i - 1) : i + 1;
+      if (next < 0 || next >= order.length) {
+        sel = null;
+        return false;
+      }
+      pick(order[next]);
+      return true;
+    }
     // A button's own Enter and Space (the bar's, the template strip's) are the button's.
     if ((e.key === "Enter" || e.key === " ") && t?.closest?.("button")) return false;
     const ctrl = e.ctrlKey || e.metaKey;
@@ -966,7 +1050,7 @@
           <span class="sep" aria-hidden="true"></span>
           <b>Caption{key ? ` of ${nameOf(key)}` : ""}</b>
           <span class="chip" class:own={src === "own"} class:c1={src === "c1"}>{CAPTION_SOURCE[src]}</span>
-          <button class="toggle" disabled={src !== "own" || readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => capSel && setCaption(capSel, null)}>Restore from C1</button>
+          <button class="toggle" disabled={src !== "own" || readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => capSel && restoreCaption(capSel)}>Restore from C1</button>
           <button class="toggle" disabled={src !== "own" || readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => capSel && captionToSource(capSel)}>Save to C1</button>
         {:else if selFrame && isPhoto(selFrame)}
           {@const stack = stackOf(selFrame)}
@@ -979,9 +1063,9 @@
               <button class="toggle" aria-label="Next alternate" title="Next alternate (])" disabled={readOnly} onclick={() => cycle(1)}>›</button>
             </span>
           {/if}
-          <span class="muted">Double-click or Enter: crop · Alt+drag onto another photo: swap</span>
+          <span class="muted">Double-click or Enter: crop · Alt+drag onto another photo, or Alt+← →: swap</span>
         {:else if !readOnly}
-          <span class="muted">Click a frame, then drag it or a corner; arrows move it by 1 mm (Shift: 5 mm)</span>
+          <span class="muted">Click a frame (or Tab to it), then drag it or a corner; arrows move it by 1 mm (Shift: 5 mm)</span>
         {/if}
       {/if}
     </div>
@@ -1002,7 +1086,8 @@
           onpointerdown={down}
           onpointermove={moveTo}
           onpointerup={up}
-          onpointercancel={up}
+          onpointercancel={cancelDrag}
+          onlostpointercapture={() => drag && cancelDrag()}
           ondblclick={dbl}
         >
           {#if spread.cover}<div class="cover" aria-hidden="true"></div>{/if}
@@ -1035,10 +1120,11 @@
                   spellcheck="false"
                   use:editable={{
                     text: layout ? captionText(layout.view.doc, slot, p) : "",
-                    commit: (t) => setCaption(slot, t),
+                    // The words of Capture One's caption again: the book follows it again.
+                    commit: (t) => setCaption(slot, t === trimEnd(p?.caption ?? "") ? null : t),
                     onfocus: () => (capSel = slot),
                     onblur: () => setTimeout(() => {
-                      if (!(document.activeElement as HTMLElement | null)?.closest?.(".book .ebar")) capSel = null;
+                      if (!holdCap && !(document.activeElement as HTMLElement | null)?.closest?.(".book .ebar")) capSel = null;
                     }, 0),
                   }}
                 ></span>

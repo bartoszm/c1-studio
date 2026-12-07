@@ -554,6 +554,124 @@ fn a_pinned_spread_with_a_chapters_first_photo_keeps_the_title_before_it() {
     }
 }
 
+/// Each titled chapter's title laid out once, on or before the first spread holding one of
+/// its slots; an untitled chapter's nowhere.
+fn titles_lead(layout: &BookLayout, doc: &Doc) {
+    for section in &doc.sequence.sections {
+        let shows =
+            |s: &Laid| s.frames.iter().filter(|f| f.content == Content::Section { section: section.id }).count();
+        let at: Vec<usize> = (0..layout.spreads.len()).filter(|&i| shows(&layout.spreads[i]) > 0).collect();
+        if section.title.trim().is_empty() {
+            assert!(at.is_empty(), "an untitled chapter has no title page");
+            continue;
+        }
+        assert_eq!(at.len(), 1, "“{}” laid out once", section.title);
+        assert_eq!(shows(&layout.spreads[at[0]]), 1);
+        let ids: HashSet<SlotId> = section.slots.iter().map(|s| s.id).collect();
+        if let Some(first) = layout.spreads.iter().position(|s| s.slots.iter().any(|x| ids.contains(x))) {
+            assert!(at[0] <= first, "“{}” comes before its first photo", section.title);
+        }
+    }
+}
+
+#[test]
+fn a_pinned_spread_opens_its_chapters_in_every_case() {
+    use Template::*;
+    let starts = [ChapterStart::NewSpread, ChapterStart::Continuous];
+    // Starting on the left: the title faces the first photo. Pinning the next spreads (one
+    // mid-chapter) or the opener itself keeps the title once, first.
+    for chapter_start in starts {
+        let pairs = Pairs { chapter_start, first_page: FirstPage::Left };
+        let doc = story(&[("One", 6), ("Two", 4)]);
+        for at in 0..3 {
+            let mut edition = Edition::book(VersionId::new());
+            let before = layout(&edition, &doc, pairs);
+            let s = before.spreads[at].clone();
+            act(&mut edition, &doc, pairs, Action::SetTemplate { spread: s.id, side: Side::Right, template: TwoTall });
+            let after = layout(&edition, &doc, pairs);
+            assert!(spread(&after, s.id).pinned);
+            assert_eq!(after.spreads.iter().filter(|x| x.id == s.id).count(), 1, "the pinned spread once");
+            assert!(!after.spreads[0].cover, "no inside cover starting on the left");
+            titles_lead(&after, &doc);
+            whole(&after, &doc);
+        }
+    }
+    // An untitled chapter: pinning its first photo's spread adds no title page, and the
+    // inside cover stays empty.
+    for chapter_start in starts {
+        let pairs = Pairs { chapter_start, first_page: FirstPage::Right };
+        let doc = story(&[("", 6)]);
+        let mut edition = Edition::book(VersionId::new());
+        let before = layout(&edition, &doc, pairs);
+        let s = before
+            .spreads
+            .iter()
+            .find(|x| x.slots.first() == Some(&doc.sequence.sections[0].slots[0].id))
+            .unwrap()
+            .clone();
+        act(&mut edition, &doc, pairs, Action::SetTemplate { spread: s.id, side: Side::Right, template: TwoTall });
+        let after = layout(&edition, &doc, pairs);
+        assert!(after.spreads.iter().all(|x| opens(x).is_none()));
+        assert!(
+            after.spreads.iter().take_while(|x| x.id != s.id).all(|x| x.slots.is_empty()),
+            "nothing laid out before it"
+        );
+        assert!(after.spreads.len() <= before.spreads.len() + 1);
+        titles_lead(&after, &doc);
+        whole(&after, &doc);
+    }
+    // A pinned spread holding the first photos of two chapters not opened yet (the second
+    // photo moved to the start of "Two" after the pin): both titles, in order, before it.
+    for chapter_start in starts {
+        let pairs = Pairs { chapter_start, first_page: FirstPage::Right };
+        let mut doc = story(&[("One", 4), ("Two", 4)]);
+        let mut edition = Edition::book(VersionId::new());
+        let before = layout(&edition, &doc, pairs);
+        let s = before.spreads[1].clone();
+        act(&mut edition, &doc, pairs, Action::SetTemplate { spread: s.id, side: Side::Right, template: TwoTall });
+        let pinned = layout(&edition, &doc, pairs);
+        let held = spread(&pinned, s.id).slots.clone();
+        assert_eq!(held.len(), 2);
+        let (si, i) = doc.sequence.find(held[1]).unwrap();
+        let moved = doc.sequence.sections[si].slots.remove(i);
+        doc.sequence.sections[1].slots.insert(0, moved);
+        let after = layout(&edition, &doc, pairs);
+        let k = after.spreads.iter().position(|x| x.id == s.id).unwrap();
+        let (one, two) = (doc.sequence.sections[0].id, doc.sequence.sections[1].id);
+        let title_at = |id: SectionId| {
+            after.spreads.iter().position(|x| x.frames.iter().any(|f| f.content == Content::Section { section: id }))
+        };
+        assert!(title_at(one) < title_at(two) && title_at(two) < Some(k), "One's title, Two's, then the spread");
+        titles_lead(&after, &doc);
+        whole(&after, &doc);
+    }
+    // A pinned spread whose first photo is mid-chapter, the chapter's earlier photos moved
+    // after it: the chapter opens before the pinned spread, not after it.
+    for chapter_start in starts {
+        let pairs = Pairs { chapter_start, first_page: FirstPage::Right };
+        let mut doc = story(&[("One", 8)]);
+        let mut edition = Edition::book(VersionId::new());
+        let before = layout(&edition, &doc, pairs);
+        let s = before.spreads.iter().find(|x| x.template == [TwoTall, Margin]).unwrap().clone();
+        let f = photo_frames(&s)[0].clone();
+        act(&mut edition, &doc, pairs, Action::MoveFrame { spread: s.id, frame: f.id, rect: f.rect });
+        let slots = &mut doc.sequence.sections[0].slots;
+        let k = slots.iter().position(|x| x.id == s.slots[0]).unwrap();
+        assert!(k > 0, "mid-chapter");
+        slots.rotate_left(k);
+        let after = layout(&edition, &doc, pairs);
+        let at = after.spreads.iter().position(|x| x.id == s.id).unwrap();
+        assert!(spread(&after, s.id).pinned);
+        assert!(
+            after.spreads[..at].iter().all(|x| x.slots.is_empty()),
+            "the pinned spread holds the chapter's first photos now"
+        );
+        assert_eq!(opens(&after.spreads[at - 1]), Some(doc.sequence.sections[0].id), "the title right before it");
+        titles_lead(&after, &doc);
+        whole(&after, &doc);
+    }
+}
+
 #[test]
 fn a_chapter_title_spread_whose_anchor_went_goes_back_before_its_chapter() {
     let mut doc = story(&[("One", 3), ("Two", 3)]);

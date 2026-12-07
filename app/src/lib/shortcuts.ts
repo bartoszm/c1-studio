@@ -73,13 +73,14 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: "Esc", what: "Out of focus; back to the focused slot alone; close a menu", where: "Projects" },
   { keys: "← · → · Page Up · Page Down · Home · End", what: "Previous, next spread; the first, the last (with a frame picked, ← → move the frame)", where: "Spreads" },
   { keys: "Click · drag", what: "Pick a frame; move it, or resize it by a corner, snapping to the margins, the middle and the other frames", where: "Spreads" },
+  { keys: "Tab · Shift+Tab", what: "Pick the spread's next, previous frame (past the last, on to the captions)", where: "Spreads" },
   { keys: "Arrows · Shift+arrows", what: "Move the picked frame 1 mm, 5 mm; cropping, move the photo in its frame", where: "Spreads" },
   { keys: "Ctrl+arrows", what: "Resize the picked frame by its lower right corner, 1 mm (with Shift 5 mm)", where: "Spreads" },
   { keys: "Alt+drag · Alt+← · Alt+→", what: "Swap two photos: drop one frame onto another; the picked photo with the one before, after it", where: "Spreads" },
   { keys: "[ · ]", what: "Show the picked photo slot's previous, next alternate, in this book only", where: "Spreads" },
   { keys: "Enter · double-click", what: "Crop the picked photo, or type in a text frame; cropping, keep the crop", where: "Spreads" },
   { keys: "Wheel · + · -", what: "Cropping: zoom the photo in its frame", where: "Spreads" },
-  { keys: "Esc", what: "Cropping: leave the crop as it was; else let go of the picked frame, close a menu", where: "Spreads" },
+  { keys: "Esc", what: "Cancel a drag; cropping, leave the crop as it was; else let go of the picked frame, close a menu", where: "Spreads" },
   { keys: "Ctrl+Z · Ctrl+Y · Ctrl+Shift+Z", what: "Undo; redo, in the book shown", where: "Spreads" },
 ];
 
