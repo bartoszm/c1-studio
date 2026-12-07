@@ -16,12 +16,11 @@
 //! carries the [`SCHEMA`] it was written with: a newer build's document opens read-only
 //! instead of failing.
 
-use std::fmt;
-
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
+pub mod crop;
 pub mod diff;
+pub mod flow;
 pub mod history;
 mod ops;
 pub mod pool;
@@ -37,17 +36,17 @@ macro_rules! id {
         $(#[$doc])*
         #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
         #[serde(transparent)]
-        pub struct $name(pub Uuid);
+        pub struct $name(pub ::uuid::Uuid);
 
         impl $name {
             /// A new id, unlike any other.
             pub fn new() -> Self {
-                Self(Uuid::new_v4())
+                Self(::uuid::Uuid::new_v4())
             }
         }
 
-        impl fmt::Display for $name {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        impl ::std::fmt::Display for $name {
+            fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
                 self.0.fmt(f)
             }
         }
@@ -71,6 +70,10 @@ id!(
     /// slot by slot.
     SlotId
 );
+
+// After the `id!` macro, which they use too.
+pub mod book;
+pub mod edition;
 
 /// A photo, by key, with the name it had when it was added: what is shown when the
 /// library no longer has it.

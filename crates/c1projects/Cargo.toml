@@ -1,11 +1,12 @@
 [package]
 name = "c1projects"
-description = "Projects: sequences of photos with their history, as plain data and pure operations"
+description = "Projects: sequences of photos and their editions (books), with their history, as plain data and pure operations"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
+c1model.workspace = true
 serde.workspace = true
 uuid = { workspace = true, features = ["serde"] }
 

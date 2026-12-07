@@ -1,0 +1,635 @@
+//! Editions: a version laid out for print, a book (and in P5, an exhibition).
+//!
+//! An edition is a document of its own with a history of its own (`history`), changed only
+//! by [`EditionOp`]s as a version is by `Op`s. It names the version whose sequence it lays
+//! out and keeps only what the user decided for it: the book's format, the spreads the
+//! user changed by hand (pinned), and per slot the alternate it shows, its caption and its
+//! crop. Every other spread is laid out from the sequence each time it is shown
+//! (`book::layout`), so a change to the sequence reaches it at once, and a pinned spread is
+//! never rewritten: it is marked for review instead.
+//!
+//! Places on a spread are in fractions of a page: `x` runs from 0 (the left page's outer
+//! edge) to 2 (the right page's), `y` from 0 (top) to 1 (bottom), so a pinned spread keeps
+//! its look when the format changes.
+
+use std::collections::{BTreeMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::crop::Crop;
+use crate::history::Document;
+use crate::{Error, SCHEMA, SectionId, SlotId, VersionId};
+
+id!(
+    /// An edition of a project: a book (later an exhibition) with a history of its own.
+    EditionId
+);
+id!(
+    /// A spread of a book. One laid out from the sequence has an id made from what it
+    /// shows, so it keeps it while that stays; pinned, it keeps it for good.
+    SpreadId
+);
+id!(
+    /// A frame of a spread.
+    FrameId
+);
+
+/// What the user calls an edition. Not part of any history.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EditionMeta {
+    pub name: String,
+}
+
+/// An edition: the version it lays out, the choices made for it alone, and its layout.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Edition {
+    /// The [`SCHEMA`] it was written with.
+    pub schema: u32,
+    /// The version whose sequence it lays out.
+    pub version: VersionId,
+    /// The alternate a slot shows in this edition, where it is not the version's choice.
+    /// One no longer in the slot's stack is passed over.
+    pub chosen: BTreeMap<SlotId, String>,
+    /// A slot's caption in this edition, in place of the photo's caption in the catalog.
+    pub captions: BTreeMap<SlotId, String>,
+    /// How a slot's photo is cropped in its frame; a slot with none is centred on its
+    /// subject. Kept for the photo it was set on: another alternate starts afresh.
+    pub crops: BTreeMap<SlotId, PhotoCrop>,
+    pub layout: Layout,
+}
+
+impl Default for Edition {
+    fn default() -> Self {
+        Self {
+            schema: SCHEMA,
+            version: VersionId::default(),
+            chosen: BTreeMap::new(),
+            captions: BTreeMap::new(),
+            crops: BTreeMap::new(),
+            layout: Layout::default(),
+        }
+    }
+}
+
+impl Edition {
+    /// A new book of `version`, in the default format, every spread laid out from it.
+    pub fn book(version: VersionId) -> Self {
+        Self { version, ..Self::default() }
+    }
+
+    /// The book it lays out; none for a layout of a kind only a newer build knows.
+    pub fn as_book(&self) -> Option<&Book> {
+        match &self.layout {
+            Layout::Book(book) => Some(book),
+            Layout::Unknown => None,
+        }
+    }
+
+    fn book_mut(&mut self) -> Result<&mut Book, Error> {
+        match &mut self.layout {
+            Layout::Book(book) => Ok(book),
+            Layout::Unknown => Err(Error::Unknown),
+        }
+    }
+}
+
+/// A crop kept for the photo it was set on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PhotoCrop {
+    pub key: String,
+    pub crop: Crop,
+}
+
+impl Default for PhotoCrop {
+    fn default() -> Self {
+        Self { key: String::new(), crop: Crop::default() }
+    }
+}
+
+/// What an edition lays its sequence out as.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Layout {
+    Book(Book),
+    /// A kind a newer build wrote: the edition opens read-only.
+    #[serde(other)]
+    Unknown,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Layout::Book(Book::default())
+    }
+}
+
+/// A book: its format, the rhythm of templates its spreads are laid out with, and the
+/// spreads the user pinned.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Book {
+    pub format: Format,
+    /// The spreads a run of photos is laid out on, in turn, over and over.
+    pub rhythm: Vec<[Template; 2]>,
+    /// The spreads changed by hand, which the layout keeps as they are (any order: each
+    /// goes where its slots are in the sequence).
+    pub spreads: Vec<Spread>,
+}
+
+impl Default for Book {
+    fn default() -> Self {
+        Self { format: Format::default(), rhythm: default_rhythm(), spreads: Vec::new() }
+    }
+}
+
+/// The prototype's rhythm: a breath, two on a page, a photo across the spread, …
+pub fn default_rhythm() -> Vec<[Template; 2]> {
+    use Template::*;
+    vec![[Blank, Window], [TwoTall, Margin], [Spread, Spread], [Margin, Blank], [TwoWide, Full], [Window, Window]]
+}
+
+/// A book's page, in millimetres: its trimmed size, the bleed past the trim, and the
+/// margins (outer: away from the spine, inner: at it).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Format {
+    pub width: f64,
+    pub height: f64,
+    pub bleed: f64,
+    pub margins: Margins,
+}
+
+impl Default for Format {
+    /// 24 × 30 cm, upright: the prototype's.
+    fn default() -> Self {
+        Self {
+            width: 240.0,
+            height: 300.0,
+            bleed: 3.0,
+            margins: Margins { outer: 15.0, inner: 20.0, top: 18.0, bottom: 26.0 },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Margins {
+    pub outer: f64,
+    pub inner: f64,
+    pub top: f64,
+    pub bottom: f64,
+}
+
+/// The sizes a format may have, in millimetres.
+pub const PAGE_MM: std::ops::RangeInclusive<f64> = 50.0..=1000.0;
+pub const BLEED_MM: std::ops::RangeInclusive<f64> = 0.0..=25.0;
+
+impl Format {
+    /// Why it is not a format a book can have, if it is not.
+    pub fn problem(&self) -> Option<&'static str> {
+        let Margins { outer, inner, top, bottom } = self.margins;
+        let all = [self.width, self.height, self.bleed, outer, inner, top, bottom];
+        if all.iter().any(|v| !v.is_finite() || *v < 0.0) {
+            return Some("a format's sizes are numbers of millimetres, none below 0");
+        }
+        if !PAGE_MM.contains(&self.width) || !PAGE_MM.contains(&self.height) {
+            return Some("a page is 50 to 1000 mm on each side");
+        }
+        if !BLEED_MM.contains(&self.bleed) {
+            return Some("a bleed is 0 to 25 mm");
+        }
+        if outer + inner >= self.width * 0.8 || top + bottom >= self.height * 0.8 {
+            return Some("the margins leave too little of the page");
+        }
+        None
+    }
+
+    /// The margins of the page `side` (0 left, 1 right), in fractions of the page.
+    pub fn page_margins(&self, side: usize) -> PageMargins {
+        let Margins { outer, inner, top, bottom } = self.margins;
+        let (left, right) = if side == 0 { (outer, inner) } else { (inner, outer) };
+        PageMargins {
+            left: left / self.width,
+            right: right / self.width,
+            top: top / self.height,
+            bottom: bottom / self.height,
+        }
+    }
+}
+
+/// A page's margins in fractions of the page, as seen on it: left and right, not inner
+/// and outer.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct PageMargins {
+    pub left: f64,
+    pub right: f64,
+    pub top: f64,
+    pub bottom: f64,
+}
+
+/// A layout of a page (or with [`Template::Spread`], of both pages as one). The window
+/// names them as the prototype did (pusta, pełna, margines, okno, 2 pion, 2 poziom, 4,
+/// tekst, rozkładówka).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Template {
+    /// Nothing on it.
+    #[default]
+    Blank,
+    /// One photo to the trim edges and past them (into the bleed).
+    Full,
+    /// One photo filling the page within its margins.
+    Margin,
+    /// One photo, smaller, with room around it.
+    Window,
+    /// Two photos side by side, upright.
+    TwoTall,
+    /// Two photos one above the other.
+    TwoWide,
+    /// Four photos, two by two.
+    Four,
+    /// A line of text: a chapter's title, a text of the sequence.
+    Text,
+    /// One photo across both pages: a spread's template on both sides.
+    Spread,
+    /// A template a newer build wrote: the edition opens read-only.
+    #[serde(other)]
+    Unknown,
+}
+
+/// A place on a spread, in fractions of a page: `x` 0..2 across both pages, `y` 0..1 down.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+impl Rect {
+    /// Whether it is a place a frame can have: finite, not empty, and on the spread (or
+    /// just past its edges, into the bleed).
+    pub fn is_valid(&self) -> bool {
+        [self.x, self.y, self.w, self.h].iter().all(|v| v.is_finite())
+            && self.w > 0.0
+            && self.h > 0.0
+            && self.x >= -0.1
+            && self.y >= -0.1
+            && self.x + self.w <= 2.1
+            && self.y + self.h <= 1.1
+    }
+
+    /// The page its centre is on: 0 left, 1 right.
+    pub fn side(&self) -> usize {
+        usize::from(self.x + self.w / 2.0 >= 1.0)
+    }
+}
+
+/// A spread the user changed, kept as it is: its template, its frames and the slots it
+/// holds. Laid out where the first of its slots is in the sequence.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Spread {
+    pub id: SpreadId,
+    /// Its pages' templates: the left and the right, or [`Template::Spread`] on both.
+    pub template: [Template; 2],
+    /// To be looked at again: the format changed since it was pinned. (The layout adds
+    /// other reasons of its own: a slot gone from the sequence, or moved.)
+    pub review: bool,
+    /// The slot laid out last before it when it was pinned: where it goes when none of
+    /// its slots is in the sequence any more (none: the start).
+    pub after: Option<SlotId>,
+    /// The slots it holds: those its frames show, and the blank pages and pauses of the
+    /// sequence laid out on it.
+    pub slots: Vec<SlotId>,
+    pub frames: Vec<Frame>,
+}
+
+impl Spread {
+    /// Every slot it holds: those it lists, and those its frames show.
+    pub fn held(&self) -> Vec<SlotId> {
+        let mut out = self.slots.clone();
+        for frame in &self.frames {
+            if let Content::Slot { slot } = frame.content
+                && !out.contains(&slot)
+            {
+                out.push(slot);
+            }
+        }
+        out
+    }
+
+    fn frame_mut(&mut self, id: FrameId) -> Result<&mut Frame, Error> {
+        self.frames.iter_mut().find(|f| f.id == id).ok_or(Error::Invalid("the spread has no such frame"))
+    }
+}
+
+/// A frame of a spread and what it shows.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Frame {
+    pub id: FrameId,
+    pub rect: Rect,
+    pub content: Content,
+}
+
+/// What a frame shows.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Content {
+    /// Nothing yet: a photo frame of a template with more frames than photos.
+    #[default]
+    Empty,
+    /// A slot of the sequence: its photo (the edition's alternate), its placeholder or
+    /// its text.
+    Slot { slot: SlotId },
+    /// A section's title, as the sequence has it.
+    Section { section: SectionId },
+    /// Words of the edition's own.
+    Text {
+        #[serde(default)]
+        text: String,
+    },
+    /// The caption of the slot's photo: the edition's own, or the catalog's.
+    Caption { slot: SlotId },
+    /// A kind a newer build wrote: the edition opens read-only.
+    #[serde(other)]
+    Unknown,
+}
+
+/// One change to an edition. Only ever added to, as `Op` is; one this build does not know
+/// reads as [`EditionOp::Unknown`] and opens the edition read-only. A change to a spread
+/// laid out from the sequence first pins it ([`EditionOp::PinSpread`], with what it shows
+/// then), in the same batch: replaying the history needs no sequence.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum EditionOp {
+    /// Lays out another version of the project.
+    SetVersion { version: VersionId },
+    /// Changes the format. Pinned spreads keep their frames (in fractions of a page) and
+    /// are marked for review.
+    SetFormat { format: Format },
+    /// Keeps a spread as it is, from now on. None of its slots may be held by another
+    /// pinned spread.
+    PinSpread { spread: Spread },
+    /// Replaces a pinned spread (a new template): same id, new frames and slots.
+    SetSpread { spread: Spread },
+    /// Moves or resizes a frame of a pinned spread (a caption's too).
+    SetFrame { spread: SpreadId, frame: FrameId, rect: Rect },
+    /// Swaps what two frames of a pinned spread show.
+    SwapFrames { spread: SpreadId, a: FrameId, b: FrameId },
+    /// Sets the words of a text frame of a pinned spread.
+    SetText { spread: SpreadId, frame: FrameId, text: String },
+    /// Crops a slot's photo `key` in its frame; none: centred on its subject again. Pins
+    /// nothing: the crop goes with the slot wherever it is laid out.
+    SetCrop { slot: SlotId, key: String, crop: Option<Crop> },
+    /// A slot's caption in this edition; none: the catalog's again.
+    SetCaption { slot: SlotId, text: Option<String> },
+    /// The alternate a slot shows in this edition; none: the version's choice again.
+    Choose { slot: SlotId, key: Option<String> },
+    /// Lets a pinned spread go: it is laid out from the sequence again.
+    ResetSpread { spread: SpreadId },
+    /// Takes a pinned spread's review mark off.
+    Reviewed { spread: SpreadId },
+    /// An op a newer build wrote: applying it fails, and the edition opens read-only.
+    #[serde(other)]
+    Unknown,
+}
+
+impl EditionOp {
+    /// Whether this build knows the op and everything in it.
+    pub fn is_known(&self) -> bool {
+        let spread_known = |s: &Spread| {
+            s.template.iter().all(|t| *t != Template::Unknown)
+                && s.frames.iter().all(|f| !matches!(f.content, Content::Unknown))
+        };
+        match self {
+            EditionOp::Unknown => false,
+            EditionOp::PinSpread { spread } | EditionOp::SetSpread { spread } => spread_known(spread),
+            _ => true,
+        }
+    }
+
+    /// What it acts on (see `history::Document::target`). A pin comes along with the
+    /// change that made it, so a drag that pinned its spread joins the drags after it.
+    pub(crate) fn target(&self) -> String {
+        match self {
+            EditionOp::SetVersion { .. } => "version".to_owned(),
+            EditionOp::SetFormat { .. } => "format".to_owned(),
+            EditionOp::PinSpread { .. } => String::new(),
+            EditionOp::SetSpread { spread } => spread.id.to_string(),
+            EditionOp::SetFrame { frame, .. } | EditionOp::SetText { frame, .. } => frame.to_string(),
+            EditionOp::SwapFrames { a, b, .. } => format!("{a}+{b}"),
+            EditionOp::SetCrop { slot, .. }
+            | EditionOp::SetCaption { slot, .. }
+            | EditionOp::Choose { slot, .. } => slot.to_string(),
+            EditionOp::ResetSpread { spread } | EditionOp::Reviewed { spread } => spread.to_string(),
+            EditionOp::Unknown => String::new(),
+        }
+    }
+}
+
+impl Document for Edition {
+    type Op = EditionOp;
+
+    fn apply_ops(&mut self, ops: &[EditionOp]) -> Result<(), Error> {
+        ops.iter().try_for_each(|op| apply_one(self, op))
+    }
+
+    fn unreadable(&self) -> Option<String> {
+        if self.schema > SCHEMA {
+            return Some(format!("written by a newer C1 Studio (schema {}, this build reads {SCHEMA})", self.schema));
+        }
+        let Some(book) = self.as_book() else {
+            return Some("is laid out in a way only a newer C1 Studio knows".to_owned());
+        };
+        let unknown = book.rhythm.iter().flatten().any(|t| *t == Template::Unknown)
+            || book.spreads.iter().any(|s| !EditionOp::PinSpread { spread: s.clone() }.is_known());
+        unknown.then(|| "holds a template or frame only a newer C1 Studio knows".to_owned())
+    }
+
+    fn target(op: &EditionOp) -> String {
+        op.target()
+    }
+}
+
+/// Applies `ops` to `edition` as one change: if one fails, it is left as it was.
+pub fn apply(edition: &mut Edition, ops: &[EditionOp]) -> Result<(), Error> {
+    let mut next = edition.clone();
+    next.apply_ops(ops)?;
+    *edition = next;
+    Ok(())
+}
+
+fn apply_one(edition: &mut Edition, op: &EditionOp) -> Result<(), Error> {
+    match op {
+        EditionOp::SetVersion { version } => {
+            if version.0.is_nil() {
+                return Err(Error::Invalid("an edition lays out a version"));
+            }
+            edition.version = *version;
+            Ok(())
+        }
+        EditionOp::SetFormat { format } => {
+            if let Some(why) = format.problem() {
+                return Err(Error::Invalid(why));
+            }
+            let book = edition.book_mut()?;
+            if book.format != *format {
+                book.format = *format;
+                for spread in &mut book.spreads {
+                    spread.review = true;
+                }
+            }
+            Ok(())
+        }
+        EditionOp::PinSpread { spread } => {
+            let book = edition.book_mut()?;
+            if book.spreads.iter().any(|s| s.id == spread.id) {
+                return Err(Error::Taken(spread.id.to_string()));
+            }
+            check_spread(book, spread)?;
+            book.spreads.push(spread.clone());
+            Ok(())
+        }
+        EditionOp::SetSpread { spread } => {
+            let book = edition.book_mut()?;
+            let at = pinned(book, spread.id)?;
+            check_spread(book, spread)?;
+            book.spreads[at] = spread.clone();
+            Ok(())
+        }
+        EditionOp::SetFrame { spread, frame, rect } => {
+            if !rect.is_valid() {
+                return Err(Error::Invalid("a frame's place must be on the spread"));
+            }
+            let book = edition.book_mut()?;
+            let at = pinned(book, *spread)?;
+            book.spreads[at].frame_mut(*frame)?.rect = *rect;
+            Ok(())
+        }
+        EditionOp::SwapFrames { spread, a, b } => {
+            if a == b {
+                return Err(Error::Invalid("a frame cannot be swapped with itself"));
+            }
+            let book = edition.book_mut()?;
+            let at = pinned(book, *spread)?;
+            let spread = &mut book.spreads[at];
+            let first = spread.frame_mut(*a)?.content.clone();
+            let second = std::mem::replace(&mut spread.frame_mut(*b)?.content, first);
+            spread.frame_mut(*a)?.content = second;
+            Ok(())
+        }
+        EditionOp::SetText { spread, frame, text } => {
+            let book = edition.book_mut()?;
+            let at = pinned(book, *spread)?;
+            let frame = book.spreads[at].frame_mut(*frame)?;
+            match &mut frame.content {
+                Content::Text { text: words } => {
+                    words.clone_from(text);
+                    Ok(())
+                }
+                _ => Err(Error::Invalid("only a text frame takes words")),
+            }
+        }
+        EditionOp::SetCrop { slot, key, crop } => {
+            match crop {
+                Some(crop) if !crop.is_valid() => return Err(Error::Invalid("not a crop a frame can have")),
+                Some(crop) => {
+                    if key.is_empty() {
+                        return Err(Error::Invalid("a crop is of a photo"));
+                    }
+                    edition.crops.insert(*slot, PhotoCrop { key: key.clone(), crop: *crop });
+                }
+                None => {
+                    edition.crops.remove(slot);
+                }
+            }
+            Ok(())
+        }
+        EditionOp::SetCaption { slot, text } => {
+            match text {
+                Some(text) => edition.captions.insert(*slot, text.clone()),
+                None => edition.captions.remove(slot),
+            };
+            Ok(())
+        }
+        EditionOp::Choose { slot, key } => {
+            match key {
+                Some(key) if key.is_empty() => return Err(Error::Invalid("a photo with no key")),
+                Some(key) => edition.chosen.insert(*slot, key.clone()),
+                None => edition.chosen.remove(slot),
+            };
+            Ok(())
+        }
+        EditionOp::ResetSpread { spread } => {
+            let book = edition.book_mut()?;
+            let at = pinned(book, *spread)?;
+            book.spreads.remove(at);
+            Ok(())
+        }
+        EditionOp::Reviewed { spread } => {
+            let book = edition.book_mut()?;
+            let at = pinned(book, *spread)?;
+            book.spreads[at].review = false;
+            Ok(())
+        }
+        EditionOp::Unknown => Err(Error::Unknown),
+    }
+}
+
+/// The index of the pinned spread `id`.
+fn pinned(book: &Book, id: SpreadId) -> Result<usize, Error> {
+    book.spreads.iter().position(|s| s.id == id).ok_or(Error::Invalid("no such pinned spread"))
+}
+
+/// An error unless `spread` can be pinned in `book` (in place of the pinned spread of its
+/// id, if there is one): known templates, frames with ids of their own in places on the
+/// spread, and no slot held twice, by it or by it and another pinned spread.
+fn check_spread(book: &Book, spread: &Spread) -> Result<(), Error> {
+    if spread.id.0.is_nil() {
+        return Err(Error::Invalid("a spread needs an id"));
+    }
+    if !(EditionOp::PinSpread { spread: spread.clone() }).is_known() {
+        return Err(Error::Unknown);
+    }
+    let full = spread.template.contains(&Template::Spread);
+    if full && spread.template != [Template::Spread; 2] {
+        return Err(Error::Invalid("a template across the spread is on both of its pages"));
+    }
+    let mut frames = HashSet::new();
+    for frame in &spread.frames {
+        if frame.id.0.is_nil() || !frames.insert(frame.id) {
+            return Err(Error::Invalid("each frame needs an id of its own"));
+        }
+        if !frame.rect.is_valid() {
+            return Err(Error::Invalid("a frame's place must be on the spread"));
+        }
+    }
+    let mut shown = HashSet::new();
+    for frame in &spread.frames {
+        if let Content::Slot { slot } = frame.content
+            && !shown.insert(slot)
+        {
+            return Err(Error::Invalid("a slot is shown in one frame at most"));
+        }
+    }
+    if has_repeats(&spread.slots) {
+        return Err(Error::Invalid("a spread lists a slot once"));
+    }
+    let mine: HashSet<SlotId> = spread.held().into_iter().collect();
+    for other in book.spreads.iter().filter(|s| s.id != spread.id) {
+        if let Some(slot) = other.held().iter().find(|s| mine.contains(s)) {
+            return Err(Error::Taken(format!("slot {slot} on another pinned spread")));
+        }
+    }
+    Ok(())
+}
+
+fn has_repeats(ids: &[SlotId]) -> bool {
+    let mut seen = HashSet::new();
+    ids.iter().any(|id| !seen.insert(*id))
+}

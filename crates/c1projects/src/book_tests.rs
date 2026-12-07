@@ -1,0 +1,483 @@
+//! Tests of the book layout, the window's actions, and an edition's history.
+
+use std::collections::BTreeMap;
+
+use rand::rngs::SmallRng;
+use rand::{RngExt, SeedableRng};
+
+use super::*;
+use crate::edition::{Margins, apply};
+use crate::history::{self, Batch, Head, Revision, Revisions};
+use crate::{Op, PhotoRef, Section, VersionId};
+
+/// A version of chapters named as given, each of so many photo slots (keys `c<i>p<j>`).
+fn story(chapters: &[(&str, usize)]) -> Doc {
+    let mut doc = Doc::default();
+    for (c, (title, n)) in chapters.iter().enumerate() {
+        let slots = (0..*n)
+            .map(|j| Slot { id: SlotId::new(), kind: SlotKind::photo(format!("c{c}p{j}")), note: String::new() })
+            .collect();
+        doc.sequence.sections.push(Section { id: SectionId::new(), title: (*title).into(), note: String::new(), slots });
+    }
+    doc.pool = doc
+        .sequence
+        .slots()
+        .flat_map(|s| s.kind.keys().map(str::to_owned).collect::<Vec<_>>())
+        .map(|key| crate::PoolEntry { photo: PhotoRef { name: key.clone(), key }, note: String::new() })
+        .collect();
+    doc
+}
+
+const RIGHT: Pairs = Pairs { chapter_start: ChapterStart::NewSpread, first_page: FirstPage::Right };
+const LEFT: Pairs = Pairs { chapter_start: ChapterStart::NewSpread, first_page: FirstPage::Left };
+
+fn templates(layout: &BookLayout) -> Vec<[Template; 2]> {
+    layout.spreads.iter().map(|s| s.template).collect()
+}
+
+/// Every slot the layout holds, spread by spread.
+fn held(layout: &BookLayout) -> Vec<SlotId> {
+    layout.spreads.iter().flat_map(|s| s.slots.iter().copied()).collect()
+}
+
+fn slot_ids(doc: &Doc) -> Vec<SlotId> {
+    doc.sequence.slots().map(|s| s.id).collect()
+}
+
+fn act(edition: &mut Edition, doc: &Doc, pairs: Pairs, action: Action) -> Vec<EditionOp> {
+    let ops = plan(edition, doc, pairs, std::slice::from_ref(&action)).unwrap();
+    apply(edition, &ops).unwrap();
+    ops
+}
+
+/// Each slot of `doc` held exactly once by the layout.
+fn whole(layout: &BookLayout, doc: &Doc) {
+    let mut laid = held(layout);
+    let mut all = slot_ids(doc);
+    laid.sort();
+    all.sort();
+    assert_eq!(laid, all, "every slot laid out once");
+}
+
+fn spread(layout: &BookLayout, id: SpreadId) -> &Laid {
+    layout.spreads.iter().find(|s| s.id == id).unwrap()
+}
+
+fn photo_frames(s: &Laid) -> Vec<&LaidFrame> {
+    s.frames.iter().filter(|f| matches!(f.content, Content::Slot { .. })).collect()
+}
+
+#[test]
+fn a_chapter_opens_with_its_title_and_photos_follow_the_rhythm() {
+    use Template::*;
+    let doc = story(&[("I. Arrival", 7)]);
+    let edition = Edition::book(VersionId::new());
+    let left = layout(&edition, &doc, LEFT);
+    // Title on the left, first photo full on the right; then the rhythm: (blank, window)
+    // 1, (two tall, margin) 3, across 1, and the last photo on (margin, blank).
+    assert_eq!(templates(&left), [[Text, Full], [Blank, Window], [TwoTall, Margin], [Spread, Spread], [Margin, Blank]]);
+    assert_eq!(left.spreads[0].pages, [Some(1), Some(2)]);
+    assert!(!left.spreads[0].cover);
+    whole(&left, &doc);
+    // Starting on the right: the inside cover, the title facing it, and no photo there.
+    let right = layout(&edition, &doc, RIGHT);
+    assert_eq!(right.spreads[0].template, [Blank, Text]);
+    assert!(right.spreads[0].cover);
+    assert_eq!(right.spreads[0].pages, [None, Some(1)]);
+    assert_eq!(right.spreads[1].pages, [Some(2), Some(3)]);
+    whole(&right, &doc);
+    // A photo's frame and its caption share a number.
+    let s = &left.spreads[2];
+    let captions: Vec<&LaidFrame> = s.frames.iter().filter(|f| matches!(f.content, Content::Caption { .. })).collect();
+    let numbers: Vec<Option<u32>> = photo_frames(s).iter().map(|f| f.number).collect();
+    assert_eq!(numbers, [Some(1), Some(2), Some(3)]);
+    assert_eq!(captions.len(), 3);
+    assert!(captions.iter().all(|c| c.key.is_some() && c.number.is_some()));
+    // The same layout twice: the same ids.
+    assert_eq!(layout(&edition, &doc, LEFT), left);
+}
+
+#[test]
+fn chapters_open_on_a_new_spread_or_run_on() {
+    use Template::*;
+    // "One" ends on a left page (its text), "Two" follows.
+    let mut doc = story(&[("One", 1), ("Two", 2)]);
+    let words = Slot { id: SlotId::new(), kind: SlotKind::Text { text: "Words".into() }, note: String::new() };
+    doc.sequence.sections[0].slots.push(words);
+    let edition = Edition::book(VersionId::new());
+    let own = layout(&edition, &doc, LEFT);
+    assert_eq!(templates(&own)[..3], [[Text, Full], [Text, Blank], [Text, Full]], "Two opens a spread of its own");
+    assert_eq!(own.spreads.iter().filter(|s| opens(s).is_some()).count(), 2);
+    let on = Pairs { chapter_start: ChapterStart::Continuous, first_page: FirstPage::Left };
+    let run = layout(&edition, &doc, on);
+    assert_eq!(templates(&run)[..2], [[Text, Full], [Text, Text]], "Two's title faces One's last page");
+    assert!(opens(&run.spreads[1]).is_some());
+    whole(&run, &doc);
+    let mut untitled = doc.clone();
+    untitled.sequence.sections[1].title.clear();
+    assert_eq!(layout(&edition, &untitled, LEFT).spreads.iter().filter(|s| opens(s).is_some()).count(), 1);
+}
+
+#[test]
+fn texts_blank_pages_and_pauses_take_pages() {
+    let mut doc = story(&[("", 2)]);
+    let section = &mut doc.sequence.sections[0];
+    let text = Slot { id: SlotId::new(), kind: SlotKind::Text { text: "Words".into() }, note: String::new() };
+    let placeholder =
+        |kind| Slot { id: SlotId::new(), kind: SlotKind::Placeholder { kind, label: String::new() }, note: String::new() };
+    let (blank, pause) = (placeholder(PlaceholderKind::BlankPage), placeholder(PlaceholderKind::Pause));
+    let (t, b, p) = (text.id, blank.id, pause.id);
+    section.slots.insert(1, text);
+    section.slots.insert(2, blank);
+    section.slots.push(pause);
+    let l = layout(&Edition::book(VersionId::new()), &doc, LEFT);
+    whole(&l, &doc);
+    let with = |id: SlotId| l.spreads.iter().position(|s| s.slots.contains(&id)).unwrap();
+    assert!(l.spreads[with(t)].frames.iter().any(|f| f.content == Content::Slot { slot: t }), "a text in a text frame");
+    assert!(with(b) >= with(t));
+    assert_eq!(l.spreads[with(p)].template, [Template::Blank; 2], "a pause: a blank spread of its own");
+}
+
+#[test]
+fn a_frame_moved_pins_its_spread_which_the_sequence_never_rewrites() {
+    let mut doc = story(&[("One", 9), ("Two", 5)]);
+    let mut edition = Edition::book(VersionId::new());
+    let before = layout(&edition, &doc, LEFT);
+    let target = &before.spreads[2];
+    let frame = photo_frames(target)[0];
+    let rect = Rect { x: frame.rect.x + 0.05, ..frame.rect };
+    let ops = act(&mut edition, &doc, LEFT, Action::MoveFrame { spread: target.id, frame: frame.id, rect });
+    assert!(matches!(ops[0], EditionOp::PinSpread { .. }) && ops.len() == 2);
+    let pinned = layout(&edition, &doc, LEFT);
+    let kept = spread(&pinned, target.id).clone();
+    assert!(kept.pinned && kept.review.is_empty());
+    assert_eq!(kept.frames.iter().find(|f| f.id == frame.id).unwrap().rect, rect);
+    let same = |a: &Laid, b: &Laid| {
+        let look = |s: &Laid| s.frames.iter().map(|f| (f.id, f.rect, f.content.clone())).collect::<Vec<_>>();
+        look(a) == look(b)
+    };
+    // The sequence changes around it: photos put in front, the next chapter moved first.
+    let new: Vec<Slot> = (0..3)
+        .map(|j| Slot { id: SlotId::new(), kind: SlotKind::photo(format!("new{j}")), note: String::new() })
+        .collect();
+    doc.sequence.sections[0].slots.splice(0..0, new);
+    let two = doc.sequence.sections.remove(1);
+    doc.sequence.sections.insert(0, two);
+    let after = layout(&edition, &doc, LEFT);
+    let still = spread(&after, target.id);
+    assert!(same(&kept, still), "a pinned spread keeps its frames as they were");
+    assert!(still.review.is_empty(), "its slots are still one after another");
+    whole(&after, &doc);
+    // A slot of it taken out of the sequence, and one put between its slots: marked.
+    let (gone, second) = (still.slots[0], still.slots[1]);
+    let (s, i) = doc.sequence.find(gone).unwrap();
+    doc.sequence.sections[s].slots.remove(i);
+    let (s, i) = doc.sequence.find(second).unwrap();
+    let wedge = Slot { id: SlotId::new(), kind: SlotKind::photo("wedge"), note: String::new() };
+    doc.sequence.sections[s].slots.insert(i + 1, wedge);
+    let marked = layout(&edition, &doc, LEFT);
+    let m = spread(&marked, target.id);
+    assert!(same(&kept, m));
+    assert_eq!(m.review, [Why::Missing, Why::Moved]);
+    let mut all = slot_ids(&doc);
+    all.push(gone);
+    all.sort();
+    let mut laid = held(&marked);
+    laid.sort();
+    assert_eq!(laid, all, "the missing slot stays on its pinned spread, every other slot once");
+    // Back to the template: laid out from the sequence again.
+    act(&mut edition, &doc, LEFT, Action::ResetSpread { spread: target.id });
+    let reset = layout(&edition, &doc, LEFT);
+    assert!(reset.spreads.iter().all(|s| !s.pinned));
+    whole(&reset, &doc);
+}
+
+#[test]
+fn a_template_with_fewer_frames_sends_photos_on_and_one_with_more_takes_the_next() {
+    let doc = story(&[("One", 12)]);
+    let mut edition = Edition::book(VersionId::new());
+    let before = layout(&edition, &doc, LEFT);
+    // [two tall, margin]: three photos. A window on the left: one goes on.
+    let s = before.spreads.iter().find(|s| s.template == [Template::TwoTall, Template::Margin]).unwrap();
+    let three = s.slots.clone();
+    act(&mut edition, &doc, LEFT, Action::SetTemplate { spread: s.id, side: Side::Left, template: Template::Window });
+    let after = layout(&edition, &doc, LEFT);
+    let kept = spread(&after, s.id);
+    assert!(kept.pinned);
+    assert_eq!(kept.template, [Template::Window, Template::Margin]);
+    assert_eq!(kept.slots, [three[0], three[1]], "the first two in reading order stay");
+    let at = after.spreads.iter().position(|x| x.id == s.id).unwrap();
+    assert_eq!(after.spreads[at + 1].slots[0], three[2], "the one left over opens the next spread");
+    whole(&after, &doc);
+    // Four on the left: it takes the photos laid out next.
+    act(&mut edition, &doc, LEFT, Action::SetTemplate { spread: s.id, side: Side::Left, template: Template::Four });
+    let more = layout(&edition, &doc, LEFT);
+    let kept = spread(&more, s.id);
+    assert_eq!(kept.slots.len(), 5);
+    assert!(kept.frames.iter().all(|f| f.content != Content::Empty));
+    whole(&more, &doc);
+    // Across the spread, then one page back.
+    act(&mut edition, &doc, LEFT, Action::SetTemplate { spread: s.id, side: Side::Left, template: Template::Spread });
+    assert_eq!(spread(&layout(&edition, &doc, LEFT), s.id).template, [Template::Spread; 2]);
+    act(&mut edition, &doc, LEFT, Action::SetTemplate { spread: s.id, side: Side::Right, template: Template::TwoWide });
+    let back = layout(&edition, &doc, LEFT);
+    assert_eq!(spread(&back, s.id).template, [Template::Blank, Template::TwoWide]);
+    whole(&back, &doc);
+    // The inside cover takes no template.
+    let right = layout(&edition, &doc, RIGHT);
+    let cover = Action::SetTemplate { spread: right.spreads[0].id, side: Side::Left, template: Template::Full };
+    assert!(plan(&edition, &doc, RIGHT, &[cover]).is_err());
+}
+
+#[test]
+fn a_new_format_lays_out_again_and_marks_pinned_spreads() {
+    let doc = story(&[("One", 6)]);
+    let mut edition = Edition::book(VersionId::new());
+    let before = layout(&edition, &doc, LEFT);
+    let s = &before.spreads[1];
+    let f = photo_frames(s)[0];
+    act(&mut edition, &doc, LEFT, Action::MoveFrame { spread: s.id, frame: f.id, rect: f.rect });
+    let margins = Margins { outer: 10.0, inner: 12.0, top: 10.0, bottom: 15.0 };
+    let format = Format { width: 300.0, height: 210.0, bleed: 3.0, margins };
+    act(&mut edition, &doc, LEFT, Action::SetFormat { format });
+    let after = layout(&edition, &doc, LEFT);
+    assert_eq!(after.format, format);
+    let kept = spread(&after, s.id);
+    assert_eq!(kept.review, [Why::Marked]);
+    assert_eq!(kept.frames.iter().find(|x| x.id == f.id).unwrap().rect, f.rect, "kept in fractions of a page");
+    let pick = |l: &BookLayout| l.spreads.iter().find(|x| x.template == [Template::TwoTall, Template::Margin]).cloned();
+    assert_ne!(pick(&after).unwrap().frames[0].rect, pick(&before).unwrap().frames[0].rect, "laid out to the new margins");
+    act(&mut edition, &doc, LEFT, Action::Reviewed { spread: s.id });
+    assert!(layout(&edition, &doc, LEFT).spreads.iter().all(|x| x.review.is_empty()));
+    let bad = Format { width: 10.0, ..format };
+    assert!(plan(&edition, &doc, LEFT, &[Action::SetFormat { format: bad }]).is_err());
+}
+
+#[test]
+fn a_crop_pins_nothing_and_goes_with_its_photo() {
+    let mut doc = story(&[("", 3)]);
+    let slot = doc.sequence.sections[0].slots[1].id;
+    doc.pool.push(crate::PoolEntry { photo: PhotoRef { key: "alt".into(), name: "alt".into() }, note: String::new() });
+    crate::apply(&mut doc, &[Op::AddAlternate { id: slot, key: "alt".into() }]).unwrap();
+    let mut edition = Edition::book(VersionId::new());
+    let crop = Crop { zoom: 1.5, cx: 0.4, cy: 0.6 };
+    let ops = act(&mut edition, &doc, LEFT, Action::SetCrop { slot, crop: Some(crop) });
+    assert_eq!(ops, [EditionOp::SetCrop { slot, key: "c0p1".into(), crop: Some(crop) }]);
+    let l = layout(&edition, &doc, LEFT);
+    assert!(l.spreads.iter().all(|s| !s.pinned));
+    let frame = |l: &BookLayout| {
+        l.spreads.iter().flat_map(|s| s.frames.iter()).find(|f| f.content == Content::Slot { slot }).unwrap().clone()
+    };
+    assert_eq!(frame(&l).crop, Some(crop));
+    // Another alternate shown in this edition: centred until cropped itself.
+    act(&mut edition, &doc, LEFT, Action::Choose { slot, key: Some("alt".into()) });
+    let l = layout(&edition, &doc, LEFT);
+    assert_eq!((frame(&l).key.as_deref(), frame(&l).crop), (Some("alt"), None));
+    assert!(plan(&edition, &doc, LEFT, &[Action::Choose { slot, key: Some("nope".into()) }]).is_err());
+    act(&mut edition, &doc, LEFT, Action::Choose { slot, key: None });
+    assert_eq!(frame(&layout(&edition, &doc, LEFT)).crop, Some(crop));
+    let bad = Crop { zoom: 99.0, ..crop };
+    assert!(plan(&edition, &doc, LEFT, &[Action::SetCrop { slot, crop: Some(bad) }]).is_err());
+}
+
+#[test]
+fn photos_swap_with_their_captions_and_pin_the_spread() {
+    let doc = story(&[("", 8)]);
+    let mut edition = Edition::book(VersionId::new());
+    let l = layout(&edition, &doc, LEFT);
+    let s = l.spreads.iter().find(|s| s.template == [Template::TwoTall, Template::Margin]).unwrap();
+    let photos = photo_frames(s);
+    let (a, b) = (photos[0].clone(), photos[2].clone());
+    act(&mut edition, &doc, LEFT, Action::SwapFrames { spread: s.id, a: a.id, b: b.id });
+    let after = layout(&edition, &doc, LEFT);
+    let kept = spread(&after, s.id);
+    let at = |id: FrameId| kept.frames.iter().find(|f| f.id == id).unwrap();
+    assert!(kept.pinned);
+    assert_eq!((&at(a.id).content, &at(b.id).content), (&b.content, &a.content));
+    let Content::Slot { slot } = a.content else { unreachable!() };
+    let caption = kept.frames.iter().find(|f| f.content == Content::Caption { slot }).unwrap();
+    assert!(caption.rect.x >= 1.0, "the caption went with its photo to the right page");
+    let text = s.frames.iter().find(|f| matches!(f.content, Content::Caption { .. })).unwrap();
+    assert!(plan(&edition, &doc, LEFT, &[Action::SwapFrames { spread: s.id, a: a.id, b: text.id }]).is_err());
+}
+
+#[test]
+fn random_changes_keep_every_slot_laid_out_once() {
+    let mut rng = SmallRng::seed_from_u64(4);
+    for round in 0..30 {
+        let sizes: Vec<(String, usize)> = (0..rng.random_range(1..5))
+            .map(|c| (if c % 2 == 0 { format!("Ch {c}") } else { String::new() }, rng.random_range(0..12)))
+            .collect();
+        let named: Vec<(&str, usize)> = sizes.iter().map(|(t, n)| (t.as_str(), *n)).collect();
+        let mut doc = story(&named);
+        let pairs = if round % 2 == 0 { LEFT } else { RIGHT };
+        let mut edition = Edition::book(VersionId::new());
+        for _ in 0..40 {
+            let l = layout(&edition, &doc, pairs);
+            whole(&l, &doc);
+            if l.spreads.is_empty() {
+                break;
+            }
+            let s = &l.spreads[rng.random_range(0..l.spreads.len())];
+            let frames: Vec<&LaidFrame> =
+                s.frames.iter().filter(|f| matches!(f.content, Content::Slot { .. } | Content::Empty)).collect();
+            let action = match rng.random_range(0..6) {
+                0 if !frames.is_empty() => {
+                    let f = frames[rng.random_range(0..frames.len())];
+                    Action::MoveFrame { spread: s.id, frame: f.id, rect: Rect { y: f.rect.y + 0.01, ..f.rect } }
+                }
+                1 if frames.len() >= 2 => Action::SwapFrames { spread: s.id, a: frames[0].id, b: frames[1].id },
+                2 => {
+                    let t = [Template::Four, Template::Window, Template::TwoWide, Template::Blank, Template::Spread];
+                    Action::SetTemplate { spread: s.id, side: Side::Left, template: t[rng.random_range(0..5)] }
+                }
+                3 if s.pinned => Action::ResetSpread { spread: s.id },
+                4 => {
+                    // The sequence changes: a slot moved to the front.
+                    let all = slot_ids(&doc);
+                    if !all.is_empty() {
+                        let id = all[rng.random_range(0..all.len())];
+                        let (si, i) = doc.sequence.find(id).unwrap();
+                        let slot = doc.sequence.sections[si].slots.remove(i);
+                        doc.sequence.sections[0].slots.insert(0, slot);
+                    }
+                    continue;
+                }
+                _ => {
+                    let t = [Template::Margin, Template::TwoTall, Template::Text][rng.random_range(0..3)];
+                    Action::SetTemplate { spread: s.id, side: Side::Right, template: t }
+                }
+            };
+            if let Ok(ops) = plan(&edition, &doc, pairs, &[action]) {
+                apply(&mut edition, &ops).unwrap();
+            }
+        }
+        whole(&layout(&edition, &doc, pairs), &doc);
+    }
+}
+
+#[test]
+fn a_batch_that_fails_part_way_changes_nothing_and_ops_read_back() {
+    let doc = story(&[("One", 5)]);
+    let mut edition = Edition::book(VersionId::new());
+    let l = layout(&edition, &doc, LEFT);
+    let s = &l.spreads[1];
+    let f = photo_frames(s)[0];
+    let mut ops = plan(&edition, &doc, LEFT, &[Action::MoveFrame { spread: s.id, frame: f.id, rect: f.rect }]).unwrap();
+    ops.push(EditionOp::SetFrame { spread: s.id, frame: FrameId::new(), rect: f.rect });
+    let before = edition.clone();
+    assert!(apply(&mut edition, &ops).is_err());
+    assert_eq!(edition, before);
+    let slot = SlotId::new();
+    let all = vec![
+        EditionOp::SetVersion { version: VersionId::new() },
+        EditionOp::SetFormat { format: Format::default() },
+        ops[0].clone(),
+        EditionOp::SetSpread { spread: Spread::default() },
+        EditionOp::SetFrame { spread: s.id, frame: f.id, rect: f.rect },
+        EditionOp::SwapFrames { spread: s.id, a: f.id, b: FrameId::new() },
+        EditionOp::SetText { spread: s.id, frame: f.id, text: "t".into() },
+        EditionOp::SetCrop { slot, key: "k".into(), crop: Some(Crop::default()) },
+        EditionOp::SetCaption { slot, text: Some("c".into()) },
+        EditionOp::Choose { slot, key: None },
+        EditionOp::ResetSpread { spread: s.id },
+        EditionOp::Reviewed { spread: s.id },
+    ];
+    let json = serde_json::to_string(&all).unwrap();
+    assert_eq!(serde_json::from_str::<Vec<EditionOp>>(&json).unwrap(), all);
+    let newer: Vec<EditionOp> = serde_json::from_str(r#"[{"op":"add_wall","x":1}]"#).unwrap();
+    assert_eq!(newer, [EditionOp::Unknown]);
+    assert!(apply(&mut edition, &newer).is_err());
+    // A pin of a spread holding a slot another pinned spread holds is refused.
+    let mut pinned = edition.clone();
+    apply(&mut pinned, &ops[..2]).unwrap();
+    let EditionOp::PinSpread { spread: kept } = &ops[0] else { unreachable!() };
+    let twin = Spread { id: SpreadId::new(), ..kept.clone() };
+    assert!(matches!(apply(&mut pinned.clone(), &[EditionOp::PinSpread { spread: twin }]), Err(Error::Taken(_))));
+    // An edition written whole reads back; one of a newer kind is read-only.
+    pinned.captions.insert(slot, "x".into());
+    pinned.crops.insert(slot, crate::edition::PhotoCrop { key: "k".into(), crop: Crop::default() });
+    let back: Edition = serde_json::from_str(&serde_json::to_string(&pinned).unwrap()).unwrap();
+    assert_eq!(back, pinned);
+    let newer: Edition = serde_json::from_str(r#"{"layout":{"type":"wall"}}"#).unwrap();
+    assert!(history::Document::unreadable(&newer).is_some());
+    assert!(history::Document::unreadable(&Edition::default()).is_none());
+    let defaults: Edition = serde_json::from_str("{}").unwrap();
+    assert_eq!(defaults.as_book().unwrap().format, Format::default());
+}
+
+/// An edition's history kept in memory.
+struct Memory {
+    revisions: BTreeMap<u64, Revision<EditionOp>>,
+    snapshots: BTreeMap<u64, Edition>,
+    head: Head,
+}
+
+impl Revisions<Edition> for Memory {
+    type Error = Error;
+    fn revision(&self, rev: u64) -> Result<Revision<EditionOp>, Error> {
+        self.revisions.get(&rev).cloned().ok_or_else(|| Error::Broken(format!("no {rev}")))
+    }
+    fn snapshot(&self, rev: u64) -> Result<Option<Edition>, Error> {
+        Ok(self.snapshots.get(&rev).cloned())
+    }
+}
+
+impl Memory {
+    fn new(start: Edition) -> Self {
+        let (write, head) = history::start(start, 0, "Made");
+        let mut memory = Memory { revisions: BTreeMap::new(), snapshots: BTreeMap::new(), head };
+        memory.snapshots.insert(0, write.snapshot.unwrap());
+        memory.revisions.insert(0, write.revision);
+        memory
+    }
+
+    fn edit(&mut self, ops: Vec<EditionOp>, at: i64, coalesce: Option<&str>) -> Edition {
+        let batch = Batch { ops, label: "edit".into(), coalesce: coalesce.map(str::to_owned), at };
+        let edited = history::edit(self, &self.head, batch).unwrap();
+        if let Some(write) = edited.write {
+            if let Some(doc) = write.snapshot {
+                self.snapshots.insert(write.rev, doc);
+            }
+            self.revisions.insert(write.rev, write.revision);
+        }
+        self.head = edited.head;
+        edited.doc
+    }
+}
+
+#[test]
+fn a_drag_that_pins_and_the_drags_after_it_are_one_step_and_undo_unpins() {
+    let doc = story(&[("One", 6)]);
+    let start = Edition::book(VersionId::new());
+    let mut memory = Memory::new(start.clone());
+    let l = layout(&start, &doc, LEFT);
+    let s = &l.spreads[2];
+    let f = photo_frames(s)[0];
+    let mut edition = start.clone();
+    for n in 0..5 {
+        let rect = Rect { x: f.rect.x + 0.01 * f64::from(n), ..f.rect };
+        let action = Action::MoveFrame { spread: s.id, frame: f.id, rect };
+        let ops = plan(&edition, &doc, LEFT, std::slice::from_ref(&action)).unwrap();
+        edition = memory.edit(ops, 1_000 + i64::from(n) * 300, action.coalesce());
+    }
+    assert_eq!(memory.head.last, 1, "the pin and the moves after it: one revision");
+    assert!(edition.as_book().unwrap().spread(s.id).is_some());
+    // A crop then is a step of its own, and pins nothing.
+    let Content::Slot { slot } = f.content else { unreachable!() };
+    let crop = Action::SetCrop { slot, crop: Some(Crop { zoom: 2.0, cx: 0.5, cy: 0.5 }) };
+    let ops = plan(&edition, &doc, LEFT, std::slice::from_ref(&crop)).unwrap();
+    edition = memory.edit(ops, 2_600, crop.coalesce());
+    assert_eq!(memory.head.last, 2);
+    // Another frame moved soon after: a step of its own too.
+    let other = photo_frames(s)[1];
+    let action = Action::MoveFrame { spread: s.id, frame: other.id, rect: other.rect };
+    let ops = plan(&edition, &doc, LEFT, std::slice::from_ref(&action)).unwrap();
+    memory.edit(ops, 2_700, action.coalesce());
+    assert_eq!(memory.head.last, 2, "a move to where it was changes nothing: no revision");
+    let undone = history::undo(&memory, &memory.head).unwrap().unwrap();
+    let undone = history::undo(&memory, &undone).unwrap().unwrap();
+    let back = history::materialise(&memory, undone.rev).unwrap().doc;
+    assert_eq!(back, start, "two undos: unpinned and uncropped");
+    assert_ne!(edition, start);
+}
