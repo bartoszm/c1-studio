@@ -352,8 +352,11 @@ impl Builder<'_> {
     /// A pinned spread, laid out as kept.
     fn pinned(&mut self, spread: &Spread, review: Vec<Why>) {
         match self.open.take() {
-            // The inside cover alone: the pinned spread takes its place.
-            Some((_, true)) => {}
+            // The inside cover alone: a pinned spread with nothing on its left page takes
+            // its place (it was pinned as the first spread). Any other is never drawn on
+            // the cover: the cover gets a spread of its own, its right page left blank.
+            Some((_, true)) if left_empty(spread) => {}
+            Some((cover, true)) => self.finish([cover, Page::blank()]),
             Some((left, false)) => self.finish([left, Page::blank()]),
             None => {}
         }
@@ -414,6 +417,11 @@ impl Builder<'_> {
     }
 }
 
+/// Whether a pinned spread has nothing on its left page: it can stand on the inside cover.
+fn left_empty(spread: &Spread) -> bool {
+    spread.template[0] == Template::Blank && spread.frames.iter().all(|f| f.rect.side() == 1)
+}
+
 /// Numbers the photo frames of a spread in reading order (page, then top to bottom, then
 /// left to right), and each caption as its photo.
 fn number(frames: &mut [LaidFrame]) {
@@ -472,8 +480,8 @@ pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
     let ids: Vec<SlotId> = order.iter().map(|(slot, _)| slot.id).collect();
     let slots: HashMap<SlotId, &Slot> = order.iter().map(|(slot, _)| (slot.id, *slot)).collect();
     let section_of: HashMap<SlotId, usize> = order.iter().map(|(slot, s)| (slot.id, *s)).collect();
-    let units: Vec<Unit> =
-        book.spreads.iter().map(|s| Unit { slots: s.held(), after: s.after, review: s.review }).collect();
+    let live: HashSet<SlotId> = ids.iter().copied().collect();
+    let units: Vec<Unit> = book.spreads.iter().map(|s| unit(s, doc, &live)).collect();
     let steps = flow::interleave(&ids, &units);
     let rhythm = if book.rhythm.is_empty() { default_rhythm() } else { book.rhythm.clone() };
     let mut b = Builder {
@@ -549,6 +557,24 @@ pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
         };
     }
     BookLayout { format: book.format, spreads }
+}
+
+/// A pinned spread as the flow sees it. One that holds no slot of the sequence goes after
+/// the slot it was pinned after; when that slot is gone too, a spread showing a chapter's
+/// title goes just before the chapter (it is where it belongs, so nothing to review), and
+/// any other goes to the end, marked as missing (there is nothing left to place it by).
+fn unit(spread: &Spread, doc: &Doc, live: &HashSet<SlotId>) -> Unit {
+    let slots = spread.held();
+    let mut after = spread.after;
+    let lost = !slots.iter().any(|s| live.contains(s)) && after.is_some_and(|a| !live.contains(&a));
+    let chapter = spread.frames.iter().find_map(|f| match f.content {
+        Content::Section { section } => doc.sequence.section(section),
+        _ => None,
+    });
+    if lost && let Some(chapter) = chapter {
+        after = doc.sequence.sections[..chapter].iter().flat_map(|s| s.slots.iter()).last().map(|s| s.id);
+    }
+    Unit { slots, after, review: spread.review }
 }
 
 /// Opens the chapter `section` before its first slot laid out, `first`: on a spread of its

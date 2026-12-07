@@ -493,3 +493,60 @@ fn a_drag_that_pins_and_the_drags_after_it_are_one_step_and_undo_unpins() {
     assert_eq!(back, start, "two undos: unpinned and uncropped");
     assert_ne!(edition, start);
 }
+
+#[test]
+fn a_pinned_spread_that_comes_first_is_never_drawn_on_the_inside_cover() {
+    // The review's case: a book starting on the right, a pinned [two tall, margin] whose
+    // first photo is then moved to the start of the sequence.
+    let mut doc = story(&[("", 12)]);
+    let mut edition = Edition::book(VersionId::new());
+    let before = layout(&edition, &doc, RIGHT);
+    let s = before.spreads.iter().find(|s| s.template == [Template::TwoTall, Template::Margin]).unwrap().clone();
+    let f = photo_frames(&s)[0].clone();
+    act(&mut edition, &doc, RIGHT, Action::MoveFrame { spread: s.id, frame: f.id, rect: f.rect });
+    let (si, i) = doc.sequence.find(s.slots[0]).unwrap();
+    let slot = doc.sequence.sections[si].slots.remove(i);
+    doc.sequence.sections[0].slots.insert(0, slot);
+    let after = layout(&edition, &doc, RIGHT);
+    let cover = &after.spreads[0];
+    assert!(cover.cover && !cover.pinned);
+    assert_eq!((cover.template, cover.frames.len()), ([Template::Blank; 2], 0), "the cover holds nothing");
+    let kept = &after.spreads[1];
+    assert_eq!(kept.id, s.id);
+    assert!(kept.pinned && !kept.cover);
+    assert_eq!(kept.pages, [Some(2), Some(3)]);
+    whole(&after, &doc);
+    // A spread pinned as the first, its left page empty, stays the first, on the cover.
+    let mut edition = Edition::book(VersionId::new());
+    let l = layout(&edition, &doc, RIGHT);
+    let s0 = l.spreads[0].clone();
+    let f = photo_frames(&s0)[0].clone();
+    act(&mut edition, &doc, RIGHT, Action::MoveFrame { spread: s0.id, frame: f.id, rect: f.rect });
+    let again = layout(&edition, &doc, RIGHT);
+    assert_eq!(again.spreads.len(), l.spreads.len(), "no spread added");
+    assert!(again.spreads[0].pinned && again.spreads[0].cover && again.spreads[0].id == s0.id);
+}
+
+#[test]
+fn a_chapter_title_spread_whose_anchor_went_goes_back_before_its_chapter() {
+    let mut doc = story(&[("One", 3), ("Two", 3)]);
+    let mut edition = Edition::book(VersionId::new());
+    let l = layout(&edition, &doc, LEFT);
+    // Two's title spread with its photo sent on: pinned, holding no slot, after One's last.
+    let two = doc.sequence.sections[1].id;
+    let title = l.spreads.iter().find(|s| opens(s) == Some(two)).unwrap().clone();
+    let blank = Action::SetTemplate { spread: title.id, side: Side::Right, template: Template::Blank };
+    act(&mut edition, &doc, LEFT, blank);
+    let pinned = edition.as_book().unwrap().spread(title.id).unwrap().clone();
+    assert!(pinned.held().is_empty());
+    // Its anchor deleted: the title still opens its chapter, not the end of the book.
+    let (si, i) = doc.sequence.find(pinned.after.unwrap()).unwrap();
+    doc.sequence.sections[si].slots.remove(i);
+    let after = layout(&edition, &doc, LEFT);
+    let at = after.spreads.iter().position(|s| s.id == title.id).unwrap();
+    let first_of_two = doc.sequence.sections[1].slots[0].id;
+    let next = after.spreads.iter().position(|s| s.slots.contains(&first_of_two)).unwrap();
+    assert_eq!(next, at + 1, "right before its chapter's photos");
+    assert!(after.spreads[at].review.is_empty());
+    whole(&after, &doc);
+}
