@@ -161,3 +161,51 @@ fn an_edition_a_newer_build_wrote_is_read_and_not_changed() {
     let format = Format::default();
     assert!(book.act(ed, &[Action::SetFormat { format }], "Format".into(), 12).is_err());
 }
+
+#[test]
+fn an_edition_whose_version_went_is_changed_on_the_current_one_and_can_be_moved_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let book = open(&dir);
+    let (id, version) = project(&book, 6);
+    let (_, fork) = book.fork(version, None, "Other", 3).unwrap();
+    let ed = book.create_edition(id, "Print", Some(fork), 10).unwrap().edition;
+    book.delete_version(fork, 11).unwrap();
+    // Laid out on the current version; a change goes on that layout.
+    let laid = book.book_layout(ed).unwrap();
+    assert!(laid.version_gone);
+    let (spread, frame) = first_photo(&laid);
+    let rect = Rect { x: frame.rect.x + 0.01, ..frame.rect };
+    book.act(ed, &[Action::MoveFrame { spread, frame: frame.id, rect }], "Move".into(), 12).unwrap();
+    let after = book.book_layout(ed).unwrap();
+    assert!(after.version_gone, "still the version it was made of, gone");
+    let moved = after.book.spreads.iter().find(|s| s.id == spread).unwrap();
+    assert!(moved.pinned && moved.frames.iter().any(|f| f.id == frame.id && f.rect == rect));
+    // Back to a version the project has: one it no longer has is refused.
+    assert!(book.act(ed, &[Action::SetVersion { version: fork }], "Version".into(), 13).is_err());
+    let back = book.act(ed, &[Action::SetVersion { version }], "Version".into(), 14).unwrap();
+    assert_eq!(back.doc.version, version);
+    assert!(!book.book_layout(ed).unwrap().version_gone);
+}
+
+#[test]
+fn an_edition_that_does_not_read_is_left_out_of_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let book = open(&dir);
+    let (id, _) = project(&book, 2);
+    let good = book.create_edition(id, "Print", None, 10).unwrap().edition;
+    let bad = book.create_edition(id, "Proof", None, 11).unwrap().edition;
+    // Its head names a revision that is not there.
+    {
+        let tx = book.db.begin_write().unwrap();
+        {
+            let mut eds = tx.open_table(EDITIONS).unwrap();
+            let mut stored = read_edition(&eds, bad).unwrap();
+            stored.head = Head { rev: 7, last: 7, redo: Vec::new() };
+            write_edition(&mut eds, bad, &stored).unwrap();
+        }
+        tx.commit().unwrap();
+    }
+    assert!(book.edition(bad).is_err());
+    let listed = book.editions(id).unwrap();
+    assert_eq!(listed.iter().map(|e| e.id).collect::<Vec<_>>(), [good]);
+}

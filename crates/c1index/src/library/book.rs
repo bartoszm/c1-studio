@@ -8,8 +8,7 @@ use anyhow::{anyhow, bail};
 use c1model::{Op, Photo};
 use c1projects::SlotId;
 use c1projects::book::Action;
-use c1projects::edition::{Content, EditionId, EditionOp};
-use c1projects::history::Batch;
+use c1projects::edition::{Content, EditionId};
 use serde::Serialize;
 
 use super::Library;
@@ -96,21 +95,30 @@ impl Library {
         self.projects().act(edition, &[Action::SetCaption { slot, text }], "Caption".into(), at)
     }
 
-    /// Writes a slot's caption in an edition to the photo it shows, as its caption in the
-    /// source (queued as other edits are), and lets the edition follow the source again.
+    /// Queues a slot's caption in an edition as the caption of the photo it shows, in the
+    /// source, as other edits are. The edition keeps its own text until the source has it
+    /// ([`Library::settle`] then lets it follow the source again), so an edit discarded
+    /// before it is written loses nothing.
     pub fn caption_to_source(&self, edition: EditionId, slot: SlotId, at: i64) -> anyhow::Result<EditionView> {
         let view = self.projects().edition(edition)?;
         let Some(text) = view.doc.captions.get(&slot).cloned() else {
             bail!("the edition has no caption of its own for that slot");
         };
-        let (_, row) = self.shown_in(edition, slot)?;
-        self.edit_photos(&[row], |_, photo| {
+        let (key, row) = self.shown_in(edition, slot)?;
+        let queued = self.edit_photos(&[row], |_, photo| {
             let mut value = photo.iptc.clone();
             value.description = Some(text.clone());
             Ok(if value == photo.iptc { Vec::new() } else { vec![Op::SetIptc { base: photo.iptc.clone(), value }] })
         })?;
-        // A step of its own, never joined to the typing before it.
-        let ops = vec![EditionOp::SetCaption { slot, text: None }];
-        self.projects().edit_edition(edition, Batch { ops, label: "Caption to the catalog".into(), coalesce: None, at })
+        // The source has that caption already, nothing on its way: follow it now.
+        let on_its_way = self
+            .pending()?
+            .iter()
+            .any(|p| p.pending.change.photo.key() == key && matches!(p.pending.change.op, Op::SetIptc { .. }));
+        if queued.is_empty() && !on_its_way {
+            self.projects().follow_captions(&HashMap::from([(key, text)]), at)?;
+            return self.projects().edition(edition);
+        }
+        Ok(view)
     }
 }

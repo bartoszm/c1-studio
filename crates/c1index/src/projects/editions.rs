@@ -7,11 +7,13 @@
 //! not kept: [`ProjectBook::book_layout`] lays the book out from the version's head and the
 //! project's settings each time, so a change to the sequence reaches the book at once.
 
+use std::collections::HashMap;
+
 use anyhow::{Context, anyhow, bail};
 use c1projects::book::{self, Action, BookLayout, Pairs};
-use c1projects::edition::{Edition, EditionId, EditionMeta, EditionOp};
+use c1projects::edition::{Content, Edition, EditionId, EditionMeta, EditionOp};
 use c1projects::history::{self, Batch, Head, Rev, Revision, Revisions};
-use c1projects::{Doc, ProjectId, VersionId};
+use c1projects::{Doc, ProjectId, SlotId, VersionId};
 use redb::{ReadableDatabase, ReadableTable, Table, TableDefinition};
 use serde::{Deserialize, Serialize};
 
@@ -115,7 +117,16 @@ impl ProjectBook {
                 continue;
             }
             let edition = key.value();
-            let opened = history::materialise(&EditionStored { edition, revs: &revs, snaps: &snaps }, stored.head.rev)?;
+            // One that cannot be read is left out, so the others can still be opened; it
+            // goes with its project.
+            let opened =
+                match history::materialise(&EditionStored { edition, revs: &revs, snaps: &snaps }, stored.head.rev) {
+                    Ok(opened) => opened,
+                    Err(e) => {
+                        eprintln!("edition {} left out of the list: {e:#}", uuid::Uuid::from_u128(edition));
+                        continue;
+                    }
+                };
             out.push(EditionInfo {
                 id: EditionId(uuid::Uuid::from_u128(edition)),
                 project: stored.project,
@@ -274,6 +285,58 @@ impl ProjectBook {
             tx.commit()?;
         }
         Ok(view)
+    }
+
+    /// Lets editions follow the source again where their own caption for a slot is now the
+    /// caption in the source of the photo the slot shows (`written`: photo key to caption).
+    /// One revision per edition that changes; how many changed.
+    pub fn follow_captions(&self, written: &HashMap<String, String>, at: i64) -> anyhow::Result<usize> {
+        if written.is_empty() {
+            return Ok(0);
+        }
+        let mut owning = Vec::new();
+        {
+            let tx = self.db.begin_read()?;
+            let (eds, revs, snaps) =
+                (tx.open_table(EDITIONS)?, tx.open_table(EDITION_REVS)?, tx.open_table(EDITION_SNAPS)?);
+            for entry in eds.iter()? {
+                let (key, bytes) = entry?;
+                let Ok(stored) = serde_json::from_slice::<EditionHead>(bytes.value()) else { continue };
+                let edition = key.value();
+                let revisions = EditionStored { edition, revs: &revs, snaps: &snaps };
+                if history::materialise(&revisions, stored.head.rev).is_ok_and(|o| !o.doc.captions.is_empty()) {
+                    owning.push(EditionId(uuid::Uuid::from_u128(edition)));
+                }
+            }
+        }
+        let mut changed = 0;
+        for id in owning {
+            let laid = self.book_layout(id)?;
+            let shown: HashMap<SlotId, &str> = laid
+                .book
+                .spreads
+                .iter()
+                .flat_map(|s| &s.frames)
+                .filter_map(|f| match (&f.content, &f.key) {
+                    (Content::Slot { slot }, Some(key)) => Some((*slot, key.as_str())),
+                    _ => None,
+                })
+                .collect();
+            let ops: Vec<EditionOp> = laid
+                .view
+                .doc
+                .captions
+                .iter()
+                .filter(|(slot, text)| shown.get(slot).and_then(|key| written.get(*key)) == Some(*text))
+                .map(|(slot, _)| EditionOp::SetCaption { slot: *slot, text: None })
+                .collect();
+            if !ops.is_empty() {
+                let label = "Caption written to the catalog".to_owned();
+                self.edit_edition(id, Batch { ops, label, coalesce: None, at })?;
+                changed += 1;
+            }
+        }
+        Ok(changed)
     }
 
     /// Moves an edition's head back a revision.

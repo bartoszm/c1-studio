@@ -2024,7 +2024,19 @@ impl Library {
                 }
             }
         }
-        edits.commit()
+        edits.commit()?;
+        // A book's own caption now in the source: the book follows the source again.
+        let captions: HashMap<String, String> = written
+            .iter()
+            .filter_map(|c| match &c.op {
+                Op::SetIptc { value, .. } => Some((c.photo.key(), value.description.clone()?)),
+                _ => None,
+            })
+            .collect();
+        if let Err(e) = self.projects().follow_captions(&captions, now_ms()) {
+            eprintln!("books not told of the captions written: {e:#}");
+        }
+        Ok(())
     }
 
     /// Logs that a write reached its source: `applied`, the photo edits the source did not

@@ -3810,15 +3810,29 @@ fn a_books_captions_follow_the_catalog_until_set_and_are_written_back_through_th
     assert_eq!(own.doc.captions.get(&seven).map(String::as_str), Some("The market square"));
     assert!(library.caption_to_source(edition, three, 6).is_err(), "no caption of its own to write");
 
-    // Written to the catalog through the queue; the edition follows it again.
-    let back = library.caption_to_source(edition, seven, 7).unwrap();
-    assert!(back.doc.captions.is_empty());
+    // Queued: the edition keeps its own text until the catalog has it.
+    let queued = library.caption_to_source(edition, seven, 7).unwrap();
+    assert_eq!(queued.doc.captions.get(&seven).map(String::as_str), Some("The market square"));
+    // The queued edit discarded: the book still prints the user's text.
+    let keys: Vec<String> = library.pending().unwrap().into_iter().map(|p| p.key).collect();
+    library.discard(&keys).unwrap();
+    assert_eq!(library.book_photos(&[key(7)]).unwrap()[0].caption.as_deref(), Some("Rynek we Wrocławiu"));
+    let kept = library.projects().edition(edition).unwrap();
+    assert_eq!(kept.doc.captions.get(&seven).map(String::as_str), Some("The market square"));
+    // Queued again and written: the edition follows the catalog again, as one step.
+    library.caption_to_source(edition, seven, 8).unwrap();
     write_queue(&library, &source);
     assert_eq!(source.photo(&PhotoId::new(&sid, "7")).unwrap().iptc.description.as_deref(), Some("The market square"));
     assert_eq!(library.book_photos(&[key(7)]).unwrap()[0].caption.as_deref(), Some("The market square"));
+    let follows = library.projects().edition(edition).unwrap();
+    assert!(follows.doc.captions.is_empty());
     // Undone in the edition: its own caption again; the catalog keeps what was written.
     let undone = library.projects().undo_edition(edition).unwrap();
     assert_eq!(undone.doc.captions.get(&seven).map(String::as_str), Some("The market square"));
+    // Its text is the catalog's already: it follows at once, nothing queued.
+    let now = library.caption_to_source(edition, seven, 9).unwrap();
+    assert!(now.doc.captions.is_empty());
+    assert!(library.pending().unwrap().is_empty());
     let unknown = library.projects().act(edition, &[Action::Reviewed { spread: Default::default() }], "x".into(), 8);
     assert!(unknown.is_err());
 }

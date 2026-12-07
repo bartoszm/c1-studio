@@ -220,11 +220,11 @@ pub struct PhotoUsage {
     pub uses: Vec<(VersionId, Use)>,
 }
 
-/// The name a project's first version gets.
 mod editions;
 
 pub use editions::{EditionInfo, EditionLayout, EditionView};
 
+/// The name a project's first version gets.
 const FIRST_VERSION: &str = "Version 1";
 
 pub struct ProjectBook {
