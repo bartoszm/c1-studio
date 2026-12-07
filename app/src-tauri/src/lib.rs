@@ -31,6 +31,7 @@ mod events;
 mod folders;
 mod projects;
 mod sources;
+mod turns;
 
 struct Session {
     /// What is open: which provider, and where.
@@ -78,6 +79,8 @@ struct Session {
     thumbs: Thumbs,
     /// Large previews made for the viewer, Compare and the book, kept on disk.
     previews: c1index::previews::Previews,
+    /// Turns to make one, waited for without holding a thread.
+    making: Arc<turns::Turns>,
     filling: AtomicBool,
     fill_stop: AtomicBool,
     fill: Mutex<FillState>,
@@ -465,6 +468,7 @@ fn open(spec: &SourceSpec, ctl: &OpenControl) -> anyhow::Result<Session> {
         describe_sheets: Mutex::default(),
         thumbs: Thumbs::new(dir.join("thumbs")),
         previews: c1index::previews::Previews::new(dir.join("previews")),
+        making: turns::Turns::new(c1index::previews::MAKERS),
         filling: AtomicBool::new(false),
         fill_stop: AtomicBool::new(false),
         fill: Mutex::new(FillState::default()),
@@ -2407,7 +2411,10 @@ async fn set_history(app: State<'_, App>, on: bool) -> Result<(), String> {
 /// costs too much.
 /// `/sheet/<run>/<call>` is the contact sheet an AI run sent in that call, while it is kept
 /// (the run's start in the path keeps a cached one from passing for another run's).
-fn serve(app: &AppHandle, path: &str) -> anyhow::Result<Option<Served>> {
+///
+/// Without `make`, `/preview/` and `/large/` send only a preview kept from before, and
+/// nothing when there is none: [`image_response`] then waits for a turn to make it.
+fn serve(app: &AppHandle, path: &str, make: bool) -> anyhow::Result<Option<Served>> {
     let mut parts = path.trim_start_matches('/').split('/');
     let what = parts.next();
     match what {
@@ -2423,20 +2430,23 @@ fn serve(app: &AppHandle, path: &str) -> anyhow::Result<Option<Served>> {
     let Some(row) = parts.next().and_then(|r| r.parse::<u64>().ok()) else { return Ok(None) };
     let s = app.state::<App>().session().map_err(anyhow::Error::msg)?;
     let Some(id) = s.library.photo_id(row) else { return Ok(None) };
-    match what {
-        Some("preview") => {
-            return Ok(s.previews.get(s.source.as_ref(), &id, false)?.map(|large| Served::kept(large.jpeg)));
-        }
-        Some("large") => {
-            s.from_original.lock().unwrap_or_else(|e| e.into_inner()).remove(&row);
-            let Some(Large { jpeg, tier }) = s.previews.get(s.source.as_ref(), &id, true)? else { return Ok(None) };
-            let from_original = tier == ImageTier::Original;
+    if let Some(what @ ("preview" | "large")) = what {
+        let or_original = what == "large";
+        let found = if make {
+            s.previews.get(s.source.as_ref(), &id, or_original)?
+        } else {
+            s.previews.find(s.source.as_ref(), &id, or_original)?
+        };
+        let from_original = found.as_ref().is_some_and(|large| large.tier == ImageTier::Original);
+        if or_original && (make || found.is_some()) {
+            let mut sent = s.from_original.lock().unwrap_or_else(|e| e.into_inner());
             if from_original {
-                s.from_original.lock().unwrap_or_else(|e| e.into_inner()).insert(row);
-            }
-            return Ok(Some(Served { jpeg, from_original }));
+                sent.insert(row)
+            } else {
+                sent.remove(&row)
+            };
         }
-        _ => {}
+        return Ok(found.map(|Large { jpeg, .. }| Served { jpeg, from_original }));
     }
     let made = s.thumbs.get_or_make(s.source.as_ref(), &id)?;
     if made.as_ref().is_some_and(|made| made.new) {
@@ -2475,8 +2485,33 @@ fn large_image(
     Ok(c1index::previews::large_image(source, id, or_original)?.map(|l| (l.jpeg, l.tier)))
 }
 
-fn image_response(app: &AppHandle, path: &str) -> Response<Vec<u8>> {
-    response(serve(app, path))
+/// What the protocol sends for `path`. A large preview not kept from before waits for its
+/// turn to be made as a future, holding no thread, the viewer's (`/large/`) before the
+/// book's and the grid's (`/preview/`): see [`turns`].
+async fn image_response(app: AppHandle, path: String) -> Response<Vec<u8>> {
+    let on_pool = |make: bool| {
+        let (app, path) = (app.clone(), path.clone());
+        async move {
+            tauri::async_runtime::spawn_blocking(move || serve(&app, &path, make))
+                .await
+                .unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")))
+        }
+    };
+    let urgent = match path.trim_start_matches('/').split('/').next() {
+        Some("large") => true,
+        Some("preview") => false,
+        _ => return response(on_pool(true).await),
+    };
+    match on_pool(false).await {
+        Ok(None) => {}
+        done => return response(done),
+    }
+    let making = match app.state::<App>().session() {
+        Ok(s) => s.making.clone(),
+        Err(e) => return response(Err(anyhow::Error::msg(e))),
+    };
+    let _turn = making.take(urgent).await;
+    response(on_pool(true).await)
 }
 
 /// The protocol's answer to what [`serve`] found.
@@ -2924,7 +2959,7 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("c1img", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             let path = request.uri().path().to_owned();
-            tauri::async_runtime::spawn_blocking(move || responder.respond(image_response(&app, &path)));
+            tauri::async_runtime::spawn(async move { responder.respond(image_response(app, path).await) });
         })
         .invoke_handler(tauri::generate_handler![
             sources,

@@ -28,6 +28,8 @@ serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+# The image protocol waits for a turn to make a preview as a future (turns.rs).
+tokio = { version = "1", features = ["sync", "rt"] }
 
 [dev-dependencies]
 tempfile.workspace = true
