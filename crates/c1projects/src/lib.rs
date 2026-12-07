@@ -340,6 +340,38 @@ pub struct VersionMeta {
     /// too. Each version keeps a pool of its own; this only says whether it follows the
     /// others'. On unless the user turns it off, for a version kept as it was.
     pub receives_pool_updates: bool,
+    /// Where the version was last exported to as an album, one per source (catalog). A
+    /// copy of the version starts with none.
+    pub exports: Vec<AlbumExport>,
+}
+
+/// The album a version was exported to, to export it there again.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AlbumExport {
+    /// The source the album is in (`SourceId`).
+    pub source: String,
+    /// The album's id. One the app made keeps the id the app gave it (`new:…`) until it is
+    /// found under the source's own by its path.
+    pub album: String,
+    /// The album's path when exported ("Trips / Japan"), for showing and for finding one
+    /// made by the app once written.
+    pub path: String,
+    /// When, epoch ms.
+    pub at: i64,
+}
+
+impl VersionMeta {
+    /// Where this version was last exported to in `source`.
+    pub fn export_to(&self, source: &str) -> Option<&AlbumExport> {
+        self.exports.iter().find(|e| e.source == source)
+    }
+
+    /// Remembers `export` as the album of its source, in place of any other.
+    pub fn remember(&mut self, export: AlbumExport) {
+        self.exports.retain(|e| e.source != export.source);
+        self.exports.push(export);
+    }
 }
 
 impl Default for VersionMeta {
@@ -350,6 +382,7 @@ impl Default for VersionMeta {
             note: String::new(),
             from: None,
             receives_pool_updates: true,
+            exports: Vec::new(),
         }
     }
 }
@@ -393,6 +426,24 @@ mod tests {
         assert!(VersionMeta::default().receives_pool_updates);
         let off: VersionMeta = serde_json::from_str(r#"{"receives_pool_updates":false}"#).unwrap();
         assert!(!off.receives_pool_updates);
+    }
+
+    #[test]
+    fn a_version_remembers_one_album_per_source() {
+        let mut meta: VersionMeta = serde_json::from_str(r#"{"name":"v"}"#).unwrap();
+        assert!(meta.exports.is_empty(), "a version from before exports");
+        let to = |source: &str, album: &str| AlbumExport {
+            source: source.into(),
+            album: album.into(),
+            path: format!("Story {album}"),
+            at: 1,
+        };
+        meta.remember(to("c1:a", "new:x"));
+        meta.remember(to("c1:b", "7"));
+        meta.remember(to("c1:a", "12"));
+        assert_eq!(meta.exports.len(), 2);
+        assert_eq!(meta.export_to("c1:a").map(|e| e.album.as_str()), Some("12"));
+        assert_eq!(meta.export_to("c1:c"), None);
     }
 
     #[test]

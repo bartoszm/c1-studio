@@ -5,8 +5,8 @@
 
 use std::collections::HashSet;
 
-use crate::change::{Change, Op};
-use crate::photo::{Photo, PhotoId};
+use crate::change::{Change, CollectionChange, Op};
+use crate::photo::{CollectionId, Photo, PhotoId};
 use crate::source::{Cursor, Field, ImageTier, PhotoSource, Removal, SourceError, SourceEvent, WriteStatus};
 
 /// Collects a full snapshot, checking event order along the way.
@@ -401,6 +401,68 @@ pub fn check_remove(source: &dyn PhotoSource, probe: &PhotoId) -> Vec<String> {
     problems
 }
 
+/// Album order, on `album`, an album of the source with two members or more, each of its
+/// own asset (a source may keep the order per asset). A source without
+/// `capabilities().ordered_albums` refuses [`CollectionChange::SetOrder`] when it is checked
+/// and answers [`PhotoSource::album_order`] with `Unsupported`. One with it, ready to write,
+/// takes the album's order reversed, and reads it back so, shown by hand; then one member
+/// listed alone, which goes first while the others keep their order. Puts the order back as
+/// it found it (the album stays sorted by hand).
+pub fn check_album_order(source: &dyn PhotoSource, album: &CollectionId) -> Vec<String> {
+    let order = |photos: Vec<PhotoId>| CollectionChange::SetOrder { id: album.clone(), photos };
+    if !source.capabilities().ordered_albums {
+        let mut problems = Vec::new();
+        match source.check_collection(&[], &order(Vec::new())) {
+            Ok(Some(_)) => {}
+            other => problems.push(format!("SetOrder without capabilities().ordered_albums is not refused: {other:?}")),
+        }
+        match source.album_order(album) {
+            Err(SourceError::Unsupported(_)) => {}
+            other => problems.push(format!("album_order() without the capability is not Unsupported: {other:?}")),
+        }
+        return problems;
+    }
+    let before = match source.album_order(album) {
+        Ok(order) => order.photos,
+        Err(e) => return vec![format!("album_order() failed: {e}")],
+    };
+    if before.len() < 2 {
+        return vec![format!("the album needs two members or more, it has {}", before.len())];
+    }
+    if source.write_status() != WriteStatus::Ready {
+        return Vec::new();
+    }
+    // Writes the order `listed` and reads it back: it should be `expected`.
+    let step = |what: &str, listed: Vec<PhotoId>, expected: &[PhotoId]| -> Option<String> {
+        let change = order(listed);
+        match source.check_collection(&[], &change) {
+            Ok(None) => {}
+            Ok(Some(why)) => return Some(format!("{what}: refused: {why}")),
+            Err(e) => return Some(format!("{what}: checking failed: {e}")),
+        }
+        let written = source.plan_after(&[], std::slice::from_ref(&change), &[]).and_then(|plan| source.apply(&plan));
+        if let Err(e) = written {
+            return Some(format!("{what}: writing failed: {e}"));
+        }
+        match source.album_order(album) {
+            Ok(after) if after.manual && after.photos == expected => None,
+            other => Some(format!("{what}: album_order() reads {other:?}, expected {expected:?} by hand")),
+        }
+    };
+    let reversed: Vec<PhotoId> = before.iter().rev().cloned().collect();
+    let last = reversed[reversed.len() - 1].clone();
+    let first_then_rest: Vec<PhotoId> =
+        std::iter::once(last.clone()).chain(reversed[..reversed.len() - 1].iter().cloned()).collect();
+    [
+        step("reversed", reversed.clone(), &reversed),
+        step("one listed", vec![last], &first_then_rest),
+        step("put back", before.clone(), &before),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 /// Images of `probe`: `has_image` agrees with `image` for every tier; a source that
 /// does not make images returns `Ok(None)` from `make_image`; one that does makes a
 /// thumbnail and a preview when the original is there, and finds that very image with
@@ -500,6 +562,115 @@ mod tests {
         assert_eq!(check_incremental(&s, &probe), Vec::<String>::new());
         assert_eq!(check_backup(&s, &probe), Vec::<String>::new(), "keeps no backups: skipped");
         assert_eq!(s.photo(&probe).unwrap().rating, Some(3), "probe restored");
+    }
+
+    #[test]
+    fn memory_source_keeps_album_order() {
+        let s = source();
+        let sid = SourceId("mem".into());
+        let album = CollectionId("a".into());
+        s.edit_collections_externally(|c| {
+            c.push(Collection {
+                id: album.clone(),
+                name: "a".into(),
+                kind: CollectionKind::Album,
+                parent: None,
+                path: "a".into(),
+                rule: None,
+                system: false,
+            })
+        });
+        for n in [3, 5, 7, 9] {
+            s.edit_externally(&PhotoId::new(&sid, n.to_string()), |p| p.collections.push(album.clone()));
+        }
+        assert_eq!(check_album_order(&s, &album), Vec::<String>::new());
+
+        // Made, filled and put in order in one write: the order comes after the photos.
+        let id = |n: u32| PhotoId::new(&sid, n.to_string());
+        let new = CollectionId::new_local("n");
+        let made = [
+            CollectionChange::Create {
+                id: new.clone(),
+                name: "n".into(),
+                kind: CollectionKind::Album,
+                parent: None,
+                rule: None,
+            },
+            CollectionChange::SetOrder { id: new.clone(), photos: vec![id(4), id(99), id(2), id(4)] },
+        ];
+        let into = |n: u32| Change { photo: id(n), op: Op::AddToCollection { collection: new.clone() } };
+        let plan = s.plan_after(&[], &made, &[into(1), into(2), into(4)]).unwrap();
+        s.apply(&plan).unwrap();
+        let real = s.collections().into_iter().find(|c| c.name == "n").unwrap().id;
+        let order = s.album_order(&real).unwrap();
+        assert!(order.manual);
+        assert_eq!(order.photos, [id(4), id(2), id(1)], "listed first, once each; strangers left out; the rest after");
+        // A photo taken out leaves the order; one put in goes last.
+        let out = Change { photo: id(2), op: Op::RemoveFromCollection { collection: real.clone() } };
+        let into = Change { photo: id(6), op: Op::AddToCollection { collection: real.clone() } };
+        s.apply(&s.plan(&[out, into]).unwrap()).unwrap();
+        assert_eq!(s.album_order(&real).unwrap().photos, [id(4), id(1), id(6)]);
+    }
+
+    #[test]
+    fn a_source_without_album_order_refuses_it() {
+        struct Plain(MemorySource);
+        impl PhotoSource for Plain {
+            fn info(&self) -> crate::source::SourceInfo {
+                self.0.info()
+            }
+            fn capabilities(&self) -> crate::source::Capabilities {
+                crate::source::Capabilities { ordered_albums: false, ..self.0.capabilities() }
+            }
+            fn snapshot(
+                &self,
+                since: Option<&Cursor>,
+                sink: &mut dyn FnMut(SourceEvent) -> crate::source::Result<()>,
+            ) -> crate::source::Result<()> {
+                self.0.snapshot(since, sink)
+            }
+            fn image(&self, id: &PhotoId, tier: ImageTier) -> crate::source::Result<Option<crate::source::ImageRef>> {
+                self.0.image(id, tier)
+            }
+            fn write_status(&self) -> WriteStatus {
+                self.0.write_status()
+            }
+            fn plan(&self, changes: &[Change]) -> crate::source::Result<crate::change::ApplyPlan> {
+                self.0.plan(changes)
+            }
+            fn check_collection(
+                &self,
+                earlier: &[CollectionChange],
+                change: &CollectionChange,
+            ) -> crate::source::Result<Option<String>> {
+                if matches!(change, CollectionChange::SetOrder { .. }) {
+                    return Ok(Some("keeps no album order".into()));
+                }
+                self.0.check_collection(earlier, change)
+            }
+            fn apply(&self, plan: &crate::change::ApplyPlan) -> crate::source::Result<crate::change::ApplyReport> {
+                self.0.apply(plan)
+            }
+        }
+        let plain = Plain(source());
+        assert_eq!(check_album_order(&plain, &CollectionId("a".into())), Vec::<String>::new());
+        // The shared helper of a source that keeps none refuses it too.
+        let mut photos = std::collections::BTreeMap::new();
+        let mut albums = vec![Collection {
+            id: CollectionId("a".into()),
+            name: "a".into(),
+            kind: CollectionKind::Album,
+            parent: None,
+            path: "a".into(),
+            rule: None,
+            system: false,
+        }];
+        let plan = crate::change::ApplyPlan {
+            collections: vec![CollectionChange::SetOrder { id: CollectionId("a".into()), photos: vec![] }],
+            ..Default::default()
+        };
+        let made = crate::change::apply_with(&mut photos, &mut albums, &plan, || CollectionId("x".into()));
+        assert!(matches!(made, Err(SourceError::Unsupported(_))), "{made:?}");
     }
 
     #[test]

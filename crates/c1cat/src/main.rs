@@ -443,6 +443,27 @@ enum AlbumAction {
         #[command(flatten)]
         write: WriteFlags,
     },
+    /// Sort an album by hand (Sort: Manual), these photos first in this order; its other
+    /// photos go after, in the order they had. Photos not in the album are ignored.
+    Order {
+        #[arg(value_name = "ALBUM")]
+        album: String,
+        /// Variant ids, as `album show` and `find` print them.
+        #[arg(value_name = "PHOTO_ID", required = true)]
+        photos: Vec<String>,
+        #[command(flatten)]
+        write: WriteFlags,
+    },
+    /// An album's photos (variant id, file name), in the library's order; with `--order`,
+    /// in the order the source shows them, read from the source itself.
+    Show {
+        #[arg(value_name = "ALBUM")]
+        album: String,
+        #[arg(long)]
+        order: bool,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -736,6 +757,49 @@ fn create(
         anyhow::bail!("{:?} already exists (#{}); pass --allow-duplicate to make another", same.path, same.id.0);
     }
     Ok(CollectionChange::Create { id: c1index::new_collection_id(), name: name.to_owned(), kind, parent, rule })
+}
+
+/// Prints an album's photos: as the library lists them, or (`order`) as the source orders
+/// them by hand.
+fn show_album(catalog: &SourceArgs, album: &str, order: bool, json: bool) -> anyhow::Result<()> {
+    let session = open(catalog)?;
+    sync(&session, true)?;
+    let id = session.library.resolve_collection(album)?;
+    let (sort, photos) = if order {
+        let order = session.source.album_order(&CollectionId(id.clone()))?;
+        (Some(order.sort), order.photos)
+    } else {
+        let filter = Filter {
+            collections_any: vec![id.clone()],
+            trashed: c1index::Trashed::Include,
+            hidden: c1index::Hidden::Include,
+            bin: c1index::Bin::Include,
+            ..Filter::default()
+        };
+        let rows = session.library.query(&filter, &QueryOptions { sort: Sort::Row, ..QueryOptions::default() })?.rows;
+        (None, rows.iter().filter_map(|r| session.library.photo_id(*r)).collect())
+    };
+    let keys: Vec<String> = photos.iter().map(PhotoId::key).collect();
+    let found = session.library.project_photos(&keys)?;
+    let list: Vec<(String, String)> =
+        photos.iter().zip(&found).map(|(p, f)| (p.ext.clone(), f.name.clone().unwrap_or_default())).collect();
+    if json {
+        let out = serde_json::json!({
+            "album": id,
+            "sort": sort,
+            "manual": sort.as_deref().map(|s| s == "-"),
+            "photos": list.iter().map(|(id, name)| serde_json::json!({ "id": id, "name": name })).collect::<Vec<_>>(),
+        });
+        println!("{}", serde_json::to_string_pretty(&out)?);
+        return Ok(());
+    }
+    if let Some(sort) = &sort {
+        println!("sorted by: {}", if sort == "-" { "hand (manual)" } else { sort });
+    }
+    for (n, (id, name)) in list.iter().enumerate() {
+        println!("{:>4}  {id:>8}  {name}", n + 1);
+    }
+    Ok(())
 }
 
 /// Plans album changes, then photo changes into and out of albums, and with `--apply`
@@ -1082,6 +1146,19 @@ fn main() -> anyhow::Result<()> {
                     let id = CollectionId(s.library.resolve_collection(&album)?);
                     Ok((vec![], member(selected(s, &select)?, &id, false)))
                 })?,
+                AlbumAction::Order { album, photos, write } => albums(catalog, &write, |s| {
+                    let id = CollectionId(s.library.resolve_collection(&album)?);
+                    let source = s.source.info().id;
+                    let photos: Vec<PhotoId> =
+                        photos.iter().map(|p| PhotoId::new(&source, p.trim_start_matches('#'))).collect();
+                    let keys: Vec<String> = photos.iter().map(PhotoId::key).collect();
+                    let found = s.library.project_photos(&keys)?;
+                    if let Some(gone) = photos.iter().zip(&found).find(|(_, f)| f.row.is_none()) {
+                        anyhow::bail!("no photo {} in the catalog", gone.0.ext);
+                    }
+                    Ok((vec![CollectionChange::SetOrder { id, photos }], vec![]))
+                })?,
+                AlbumAction::Show { album, order, json } => show_album(catalog, &album, order, json)?,
             }
         }
         Command::Group { action: GroupAction::Create { name, parent, allow_duplicate, write } } => {

@@ -225,6 +225,8 @@ named as the selector's `--album` names them: `#906`, a name, or the end of a pa
 | `album delete ALBUM [--force-children]` | Delete it (and, with the flag, a group's contents). Photos stay. |
 | `album add ALBUM <selection> [--create [--parent G]]` | Put the matching photos into an album; `--create` makes it if there is none of that name. |
 | `album remove ALBUM <selection>` | Take the matching photos out. |
+| `album order ALBUM ID…` | Sort the album by hand (*Sort: Manual*), these photos (variant ids) first in this order, the others after as they were. Capture One 16.8 and 16.9. |
+| `album show ALBUM [--order] [--json]` | The album's photos; with `--order`, in the order Capture One shows them, read from the catalog. |
 
 ```powershell
 & $c1 group create 'trips' --apply

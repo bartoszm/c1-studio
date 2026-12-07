@@ -1034,6 +1034,8 @@ struct Status {
     removes: Removal,
     /// A position belongs to the image, so moving one variant moves the others (Capture One).
     geo_per_asset: bool,
+    /// An album's photos can be put in order by hand (a project exported as an album).
+    ordered_albums: bool,
     /// Photos in the app's trash.
     binned: usize,
 }
@@ -1056,6 +1058,7 @@ async fn status(app: State<'_, App>) -> Result<Status, String> {
         progress: s.source.progress(),
         removes: s.source.capabilities().removes,
         geo_per_asset: s.source.capabilities().geo_per_asset,
+        ordered_albums: s.source.capabilities().ordered_albums,
         binned: s.library.bin_count(),
     })
 }
@@ -3006,6 +3009,9 @@ pub fn run() {
             projects::project_pool_edit,
             projects::project_fork,
             projects::project_usage,
+            projects::project_album_plan,
+            projects::project_album_queue,
+            projects::album_order,
             projects::project_promote,
             projects::project_delete_version,
             projects::project_history,

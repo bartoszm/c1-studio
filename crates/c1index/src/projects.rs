@@ -146,6 +146,8 @@ pub struct VersionUpdate {
     pub status: Option<Status>,
     pub note: Option<String>,
     pub receives_pool_updates: Option<bool>,
+    /// Where the version was exported to: replaces the album remembered for its source.
+    pub export: Option<c1projects::AlbumExport>,
 }
 
 /// The versions a change to one version's pool reaches.
@@ -379,7 +381,10 @@ impl ProjectBook {
                     .iter_mut()
                     .find(|v| v.id == change.id)
                     .ok_or_else(|| anyhow!("the project has no version {}", change.id))?;
-                let VersionUpdate { name, status, note, receives_pool_updates, .. } = change;
+                let VersionUpdate { name, status, note, receives_pool_updates, export, .. } = change;
+                if let Some(export) = export {
+                    version.meta.remember(export);
+                }
                 if status.is_some_and(|s| s != version.meta.status) {
                     named = match status {
                         Some(Status::Review) => Some((version.id, "For review")),

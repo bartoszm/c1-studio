@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::change::{ApplyPlan, ApplyReport, Change, CollectionChange, KeywordRemap};
-use crate::photo::{Collection, KeywordNode, Photo, PhotoId, SourceId};
+use crate::photo::{Collection, CollectionId, KeywordNode, Photo, PhotoId, SourceId};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SourceError {
@@ -109,6 +109,24 @@ pub struct Capabilities {
     /// source's own (Capture One's previews it never built).
     #[serde(default)]
     pub lists_missing_previews: bool,
+    /// An album's photos can be put in an order by hand ([`crate::CollectionChange::SetOrder`])
+    /// and read back ([`PhotoSource::album_order`]). Capture One: for the catalog versions
+    /// this was checked against.
+    #[serde(default)]
+    pub ordered_albums: bool,
+}
+
+/// An album's photos in their order ([`PhotoSource::album_order`]).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AlbumOrder {
+    /// The album is shown in the order set by hand. Otherwise the source sorts it its own
+    /// way (`sort`), and `photos` is the order it would take once switched to by hand.
+    pub manual: bool,
+    /// How the source sorts the album, in its own words (Capture One: `-` by hand, `date`,
+    /// `filename`, ...).
+    pub sort: String,
+    /// Every member, in that order.
+    pub photos: Vec<PhotoId>,
 }
 
 /// What deleting a photo for good does at the source.
@@ -434,6 +452,13 @@ pub trait PhotoSource: Send + Sync {
     /// or `None` if it can, once the `earlier` ones have been applied.
     fn check_collection(&self, _earlier: &[CollectionChange], _change: &CollectionChange) -> Result<Option<String>> {
         Ok(None)
+    }
+
+    /// An album's members in the order set by hand ([`CollectionChange::SetOrder`]). Callers
+    /// ask [`Capabilities::ordered_albums`] first; a source without it returns
+    /// `Unsupported`.
+    fn album_order(&self, _id: &CollectionId) -> Result<AlbumOrder> {
+        Err(SourceError::Unsupported("album order"))
     }
 
     /// Writes a plan produced by [`PhotoSource::plan`]: its keyword remaps first, then

@@ -3,12 +3,14 @@
   // sequence for now), with its pool docked beside it. A project here is the app's own (a
   // book, an exhibition, a story), not one of Capture One's projects, and nothing here
   // changes the catalog. Every change is one edit of the version (one step for Ctrl+Z);
-  // the pool's changes can reach the other versions too (see `projectPoolEdit`).
+  // the pool's changes can reach the other versions too (see `projectPoolEdit`). Only an
+  // export (a version as a Capture One album, `ExportAlbum`) is written to the catalog.
   import { onMount, tick, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import * as api from "./lib/api";
   import type { DocView, PhotoUsage, PoolEdited, PoolScope, Project, ProjectOp, ProjectPhoto, Scope, Section, SlotId, VersionId } from "./lib/api";
   import Ask from "./Ask.svelte";
+  import ExportAlbum from "./ExportAlbum.svelte";
   import Menu from "./Menu.svelte";
   import ProjectBar from "./ProjectBar.svelte";
   import Storyboard from "./Storyboard.svelte";
@@ -28,7 +30,7 @@
     photoSlot, pos, slotName, stackOp, stepPlace, textSlot, maxTile, unstackOp, usageOf, type Dragged, type Place, type Target,
   } from "./lib/storyboard";
 
-  let { dragRows, version: libVersion, changed, blocked, onerror, onhide }: {
+  let { dragRows, version: libVersion, changed, blocked, onerror, onhide, onqueued, onwrite }: {
     /** Grid photos being dragged, by row. */
     dragRows: number[] | null;
     /** Bumped after edits in the library: the photos' states are read again. */
@@ -41,6 +43,10 @@
     /** What of the window around the tab to hide, for room: the sidebar, the photo strip;
      *  `rail`: the strip hidden on its own, with a bar left to bring it back. */
     onhide: (hide: { side: boolean; strip: boolean; rail: boolean }) => void;
+    /** Edits were queued for the source (an export): the window reads the queue again. */
+    onqueued: () => Promise<void> | void;
+    /** Opens the Write window. */
+    onwrite: () => void;
   } = $props();
 
   let projects = $state.raw<Project[]>([]);
@@ -84,7 +90,7 @@
   // under it and its fields included; not while a dialog or menu of the window is open, or
   // a key App or a field has handled already.
   function roomKey(e: KeyboardEvent) {
-    if (blocked || e.defaultPrevented || asking || viewing || (comparing && compareViewing) || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.repeat) return;
+    if (blocked || e.defaultPrevented || asking || exporting || viewing || (comparing && compareViewing) || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.repeat) return;
     const k = e.key.toLowerCase();
     if ((k === "j" || e.code === "KeyJ") && !e.altKey) toggleStrip();
     else if ((k === "b" || e.code === "KeyB") && e.altKey && doc) togglePool();
@@ -133,6 +139,8 @@
   let menu = $state.raw<SlotMenu | PoolMenu | ChapterMenu | null>(null);
   type Asking = { text: string; note?: string; value?: string; verb: string; danger?: boolean; scope?: boolean; ok: (value: string) => unknown };
   let asking = $state.raw<Asking | null>(null);
+  /** The version being exported as an album, with the name the album starts from. */
+  let exporting = $state.raw<{ version: VersionId; name: string } | null>(null);
   let askValue = $state<string | undefined>(undefined);
   let askScope = $state<"this" | "all">("all");
 
@@ -425,6 +433,15 @@
       },
     });
   }
+  /** Opens "Export to Capture One album…" on the version shown: the album named after the
+   *  project, and the version when it has others. */
+  function exportVersion() {
+    if (!project || !view) return;
+    const v = project.versions.find((x) => x.id === view!.version);
+    const name = project.meta.name + (project.versions.length > 1 && v ? ` – ${v.meta.name}` : "");
+    exporting = { version: view.version, name };
+  }
+
   function renameVersion(id = view?.version) {
     const v = project?.versions.find((x) => x.id === id);
     if (v) ask({ text: "New name of the version", value: v.meta.name, verb: "Rename", ok: (name) => name.trim() && update({ version: { id: v.id, name: name.trim() } }) });
@@ -762,7 +779,7 @@
   }
 
   function key(e: KeyboardEvent) {
-    if (!view || viewing || (comparing && compareViewing) || asking) return;
+    if (!view || viewing || (comparing && compareViewing) || asking || exporting) return;
     if (menu) {
       if (e.key === "Escape") {
         menu = null;
@@ -932,6 +949,7 @@
     onrenameversion={() => renameVersion()}
     onpromote={startPromote}
     ondeleteversion={() => deleteVersion()}
+    onexport={exportVersion}
     onversions={toggleVersions}
     oncompare={() => toggleCompare()}
     onstatus={(status) => view && setStatus(view.version, status)}
@@ -948,7 +966,7 @@
     {#if loaded}
       <div class="intro">
         <p><b>Projects</b> put photos in order: a book, an exhibition, a photo story. Each has a pool of candidate photos and versions of their sequence, with chapters, alternates and placeholders.</p>
-        <p class="muted">They are this app's own, not Capture One's projects, and nothing in them changes the catalog.</p>
+        <p class="muted">They are this app's own, not Capture One's projects, and nothing in them changes the catalog until a version is exported as an album.</p>
         <button class="toggle on" onclick={createProject}>New project…</button>
       </div>
     {/if}
@@ -1184,6 +1202,10 @@
       >Delete chapter…</button>
     {/if}
   </Menu>
+{/if}
+
+{#if exporting}
+  <ExportAlbum version={exporting.version} name={exporting.name} onclose={() => (exporting = null)} {onqueued} {onwrite} />
 {/if}
 
 {#if asking}

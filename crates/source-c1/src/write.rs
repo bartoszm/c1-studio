@@ -14,7 +14,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use c1model::change::{Check, compare, membership_problem, spot};
 use c1model::source::Result;
 use c1model::{
-    ApplyPlan, Change, CollectionChange, ColorLabel, Conflict, Iptc, KeywordRemap, Op, Place, SourceError, WriteStatus,
+    ApplyPlan, Change, CollectionChange, ColorLabel, Conflict, Iptc, KeywordRemap, Op, PhotoId, Place, SourceError,
+    WriteStatus,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -239,12 +240,12 @@ pub(crate) fn plan(
     remaps: &[KeywordRemap],
     collections: &[CollectionChange],
     changes: &[Change],
-    variant_pk: impl Fn(&Change) -> Result<i64>,
+    variant_pk: impl Fn(&PhotoId) -> Result<i64>,
 ) -> Result<ApplyPlan> {
     let mut plan = ApplyPlan::default();
     let mut albums: Option<Vec<c1model::Collection>> = None;
     for change in changes {
-        let check = match current(con, variant_pk(change)?)? {
+        let check = match current(con, variant_pk(&change.photo)?)? {
             None => Check::Conflict("deleted".into()),
             Some(now) => match &change.op {
                 Op::SetRating { base, value } => compare(base, value, &now.rating),
@@ -254,7 +255,7 @@ pub(crate) fn plan(
                 // Only the position: Capture One keeps no altitude or origin.
                 Op::SetGeo { base, value } => compare(&spot(base), &spot(value), &now.geo),
                 Op::AddKeywords { paths } | Op::RemoveKeywords { paths } => {
-                    let stored: Vec<c1model::KeywordPath> = keywords::stored(con, variant_pk(change)?)?
+                    let stored: Vec<c1model::KeywordPath> = keywords::stored(con, variant_pk(&change.photo)?)?
                         .into_iter()
                         .map(|(p, _)| remaps.iter().fold(c1model::KeywordPath::from_pipe(&p), |p, r| r.path(&p)))
                         .collect();
@@ -280,7 +281,7 @@ pub(crate) fn plan(
                         None => {
                             // An album made in this write has no members yet.
                             let member = match albums::resolve(con, collection)? {
-                                Some(pk) => albums::is_member(con, pk, variant_pk(change)?)?,
+                                Some(pk) => albums::is_member(con, pk, variant_pk(&change.photo)?)?,
                                 None => false,
                             };
                             let adding = matches!(change.op, Op::AddToCollection { .. });
@@ -400,7 +401,7 @@ fn write_text(con: &Connection, variant_pk: i64, columns: &[(&str, Option<&str>)
 pub(crate) fn write(
     con: &mut Connection,
     plan: &ApplyPlan,
-    variant_pk: impl Fn(&Change) -> Result<i64>,
+    variant_pk: impl Fn(&PhotoId) -> Result<i64>,
 ) -> Result<usize> {
     let tx = con.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db_err)?;
     let again = self::plan(&tx, &plan.remaps, &plan.collections, &plan.apply, &variant_pk)?;
@@ -415,24 +416,31 @@ pub(crate) fn write(
     // Collections earlier builds numbered before their parent, which Capture One hides.
     albums::repair_order(&tx)?;
     // Then albums: photo edits may put photos into one made here.
+    let ordering = plan.collections.iter().any(|c| matches!(c, CollectionChange::SetOrder { .. }));
+    if ordering && !albums::can_order(&tx)? {
+        return Err(SourceError::Unsupported("album order in this catalog"));
+    }
     for (i, change) in plan.collections.iter().enumerate() {
         if let Some(why) = albums::check(&tx, &plan.collections[..i], change)? {
             return Err(SourceError::Other(format!("{why}: {change:?}")));
         }
-        albums::write(&tx, change)?;
+        // Once the photos are in their albums (below).
+        if !matches!(change, CollectionChange::SetOrder { .. }) {
+            albums::write(&tx, change)?;
+        }
     }
     // Album membership goes album by album, as the Python `album add` does.
     let mut members: BTreeMap<(String, bool), Vec<i64>> = BTreeMap::new();
     for change in &plan.apply {
         match &change.op {
             Op::AddToCollection { collection } => {
-                members.entry((collection.0.clone(), true)).or_default().push(variant_pk(change)?)
+                members.entry((collection.0.clone(), true)).or_default().push(variant_pk(&change.photo)?)
             }
             Op::RemoveFromCollection { collection } => {
-                members.entry((collection.0.clone(), false)).or_default().push(variant_pk(change)?)
+                members.entry((collection.0.clone(), false)).or_default().push(variant_pk(&change.photo)?)
             }
             op => {
-                write_change(&tx, variant_pk(change)?, op)?;
+                write_change(&tx, variant_pk(&change.photo)?, op)?;
             }
         }
     }
@@ -451,6 +459,15 @@ pub(crate) fn write(
                 "album {} would be left with links that do not match ({before:?} → {after:?})",
                 id.0
             )));
+        }
+    }
+    // Orders last, over the members the album has now. A photo of another catalog, or one
+    // gone from this one, has no place to take.
+    for change in &plan.collections {
+        if let CollectionChange::SetOrder { id, photos } = change {
+            let pk = albums::resolve(&tx, id)?.ok_or_else(|| SourceError::Other(format!("album {} is gone", id.0)))?;
+            let variants: Vec<i64> = photos.iter().filter_map(|p| variant_pk(p).ok()).collect();
+            albums::set_order(&tx, pk, &variants)?;
         }
     }
     if !plan.remaps.is_empty() || plan.apply.iter().any(|c| matches!(c.op, Op::AddKeywords { .. })) {
@@ -822,8 +839,8 @@ pub(crate) mod tests {
     fn change(pk: i64, op: Op) -> Change {
         Change { photo: c1model::PhotoId::new(&c1model::SourceId("t".into()), pk.to_string()), op }
     }
-    fn pk(c: &Change) -> Result<i64> {
-        Ok(c.photo.ext.parse().unwrap())
+    fn pk(p: &PhotoId) -> Result<i64> {
+        Ok(p.ext.parse().unwrap())
     }
 
     #[test]

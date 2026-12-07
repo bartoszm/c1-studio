@@ -267,6 +267,8 @@ export type Status = {
   removes: Removal;
   /** A position belongs to the image, so moving one variant moves the others (Capture One). */
   geo_per_asset: boolean;
+  /** An album's photos can be put in order by hand: a project version exported as an album. */
+  ordered_albums: boolean;
   /** Photos in the app's trash. */
   binned: number;
 };
@@ -385,7 +387,9 @@ export type CollectionChange =
   | { SetRule: { id: string; rule: SmartRule } }
   | { Delete: { id: string } }
   /** Into a group or project; null is the top level. */
-  | { Move: { id: string; parent: string | null } };
+  | { Move: { id: string; parent: string | null } }
+  /** The album's photos in this order by hand (a project exported), its other members after. */
+  | { SetOrder: { id: string; photos: { source: string; ext: string }[] } };
 
 /** An edit as Rust's `c1model::Op` serialises it; only the field edits are sent from here. */
 export type Op =
@@ -1408,7 +1412,12 @@ export type VersionMeta = {
   from: [VersionId, number] | null;
   /** Whether changes made to another version's pool "for every version" reach this one. */
   receives_pool_updates: boolean;
+  /** The album it was last exported to, one per source (catalog). */
+  exports?: AlbumExport[];
 };
+/** The album a version was exported to. `album`: its id (`new:…` while made here and not yet
+ *  found again under the source's own); `path` as it was then; `at` Unix ms. */
+export type AlbumExport = { source: string; album: string; path: string; at: number };
 /** Where new candidates go by default: this version only, or every version taking pool updates. */
 export type PoolScope = "this" | "all";
 /** The versions a change to one version's pool reaches, besides that version. */
@@ -1570,3 +1579,38 @@ export const projectCompare = (a: VersionId, b: VersionId) => invoke<Comparison>
  *  comparison's `heads`; an error (`CHANGED_SINCE`) when either version changed since. */
 export const projectCherryPick = (target: VersionId, source: VersionId, seen: [ComparedAt, ComparedAt], keys: string[]) =>
   invoke<DocView>("project_cherry_pick", { target, source, seen, keys });
+
+/** Where a version is exported to: a new album (at the top level for no parent, or in a
+ *  group or Capture One project), or an album there already. */
+export type AlbumTarget = { kind: "new"; name: string; parent: string | null } | { kind: "album"; id: string };
+/** A photo an export names; `row` null when the library no longer has it. */
+export type PlanPhoto = { key: string; row: number | null; name: string };
+/** What exporting a version as an album would do. `album` null for a new one, or when nothing
+ *  is picked yet; `order`: the photos the album holds afterwards, in the version's order;
+ *  `remove`: members not in the version (taken out only if the user agrees, else after);
+ *  `skipped`: photos left out and why; `shared`: pairs of variants of one image, which share a
+ *  place; `notes`: photos whose slot has a note (written as captions if asked). */
+export type AlbumPlan = {
+  album: string | null;
+  path: string;
+  new: boolean;
+  remembered: { id: string | null; path: string; at: number } | null;
+  order: PlanPhoto[];
+  add: PlanPhoto[];
+  remove: PlanPhoto[];
+  kept: number;
+  skipped: { photo: PlanPhoto; why: PhotoState }[];
+  shared: [string, string][];
+  notes: number;
+};
+/** What an export queued; written with the other queued edits. */
+export type AlbumQueued = { album: string; path: string; added: number; removed: number; ordered: number; captions: number };
+/** What exporting `version` to `target` would do; no target: to the album it was exported to last. */
+export const projectAlbumPlan = (version: VersionId, target: AlbumTarget | null) =>
+  invoke<AlbumPlan>("project_album_plan", { version, target });
+/** Queues the export: album made or picked, photos in, the others out when `remove`, the order,
+ *  and with `captions` the slots' notes as captions. */
+export const projectAlbumQueue = (version: VersionId, target: AlbumTarget, remove: boolean, captions: boolean) =>
+  invoke<AlbumQueued>("project_album_queue", { version, target, remove, captions });
+/** An album's photos in the order the source shows them by hand, by row, read from the source itself. */
+export const albumOrder = (album: string) => invoke<{ manual: boolean; sort: string; rows: number[] }>("album_order", { album });
