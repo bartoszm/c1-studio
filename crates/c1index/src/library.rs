@@ -40,6 +40,7 @@ use crate::store::Store;
 use crate::trips::{self, Home, Shot, Trip, TripBook, TripEdit, TripSettings};
 use crate::variants::Variants;
 
+mod book;
 mod describing;
 mod export;
 mod history;
@@ -47,6 +48,7 @@ mod locating;
 mod placing;
 mod selection;
 
+pub use book::BookPhoto;
 pub use describing::{Accept, Accepted, ReviewRow, Seen};
 pub use export::{AlbumPlan, AlbumQueued, AlbumTarget, PlanPhoto, Remembered, Skipped};
 pub use history::{HistoryOff, LogDays, LogPage};
@@ -2022,7 +2024,19 @@ impl Library {
                 }
             }
         }
-        edits.commit()
+        edits.commit()?;
+        // A book's own caption now in the source: the book follows the source again.
+        let captions: HashMap<String, String> = written
+            .iter()
+            .filter_map(|c| match &c.op {
+                Op::SetIptc { value, .. } => Some((c.photo.key(), value.description.clone()?)),
+                _ => None,
+            })
+            .collect();
+        if let Err(e) = self.projects().follow_captions(&captions, now_ms()) {
+            eprintln!("books not told of the captions written: {e:#}");
+        }
+        Ok(())
     }
 
     /// Logs that a write reached its source: `applied`, the photo edits the source did not

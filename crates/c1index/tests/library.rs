@@ -3766,3 +3766,73 @@ fn a_project_version_goes_to_an_album_in_its_order() {
     assert!(library.project_album_queue(version, &own, &source, None, true, 9).is_err());
     assert_eq!((library.pending().unwrap().len(), library.collection_changes().unwrap().len()), before);
 }
+
+#[test]
+fn a_books_captions_follow_the_catalog_until_set_and_are_written_back_through_the_queue() {
+    use c1index::projects::PhotoState;
+    use c1projects::book::Action;
+    use c1projects::edition::Content;
+    use c1projects::history::Batch;
+    use c1projects::{Op as P, PhotoRef, Slot, SlotId, SlotKind};
+
+    let (_dir, library, source) = setup();
+    let sid = SourceId("mem".into());
+    let key = |n: u32| PhotoId::new(&sid, n.to_string()).key();
+    let project = library.projects().create("Book", 1).unwrap();
+    let version = project.current;
+    let section = library.projects().doc(version).unwrap().doc.sequence.sections[0].id;
+    let wanted = [7, 3];
+    let pool = wanted.iter().map(|&n| PhotoRef { key: key(n), name: format!("DSCF{n:04}.RAF") }).collect();
+    let slots: Vec<Slot> = wanted
+        .iter()
+        .map(|&n| Slot { id: SlotId::new(), kind: SlotKind::photo(key(n)), note: String::new() })
+        .collect();
+    let (seven, three) = (slots[0].id, slots[1].id);
+    let ops = vec![P::AddPhotos { photos: pool }, P::InsertSlots { section, after: None, slots }];
+    library.projects().edit(version, Batch { ops, label: "Add".into(), coalesce: None, at: 2 }).unwrap();
+
+    // What a book needs of each photo.
+    let photos = library.book_photos(&[key(7), key(3), "mem:nope".into()]).unwrap();
+    assert_eq!(photos[0].caption.as_deref(), Some("Rynek we Wrocławiu"));
+    assert_eq!((photos[1].caption.as_deref(), photos[1].state), (None, PhotoState::Ok));
+    assert_eq!((photos[2].row, photos[2].state), (None, PhotoState::Missing));
+
+    let edition = library.projects().create_edition(project.id, "Print", None, 3).unwrap().edition;
+    let laid = library.projects().book_layout(edition).unwrap();
+    let caption =
+        laid.book.spreads.iter().flat_map(|s| &s.frames).find(|f| f.content == Content::Caption { slot: seven });
+    assert_eq!(caption.and_then(|f| f.key.clone()), Some(key(7)), "a caption frame for each photo");
+
+    // Set to the catalog's own: it follows the catalog. Set to another: the edition's.
+    let same = library.edition_caption(edition, seven, Some("Rynek we Wrocławiu".into()), 4).unwrap();
+    assert!(same.doc.captions.is_empty());
+    let own = library.edition_caption(edition, seven, Some("The market square".into()), 5).unwrap();
+    assert_eq!(own.doc.captions.get(&seven).map(String::as_str), Some("The market square"));
+    assert!(library.caption_to_source(edition, three, 6).is_err(), "no caption of its own to write");
+
+    // Queued: the edition keeps its own text until the catalog has it.
+    let queued = library.caption_to_source(edition, seven, 7).unwrap();
+    assert_eq!(queued.doc.captions.get(&seven).map(String::as_str), Some("The market square"));
+    // The queued edit discarded: the book still prints the user's text.
+    let keys: Vec<String> = library.pending().unwrap().into_iter().map(|p| p.key).collect();
+    library.discard(&keys).unwrap();
+    assert_eq!(library.book_photos(&[key(7)]).unwrap()[0].caption.as_deref(), Some("Rynek we Wrocławiu"));
+    let kept = library.projects().edition(edition).unwrap();
+    assert_eq!(kept.doc.captions.get(&seven).map(String::as_str), Some("The market square"));
+    // Queued again and written: the edition follows the catalog again, as one step.
+    library.caption_to_source(edition, seven, 8).unwrap();
+    write_queue(&library, &source);
+    assert_eq!(source.photo(&PhotoId::new(&sid, "7")).unwrap().iptc.description.as_deref(), Some("The market square"));
+    assert_eq!(library.book_photos(&[key(7)]).unwrap()[0].caption.as_deref(), Some("The market square"));
+    let follows = library.projects().edition(edition).unwrap();
+    assert!(follows.doc.captions.is_empty());
+    // Undone in the edition: its own caption again; the catalog keeps what was written.
+    let undone = library.projects().undo_edition(edition).unwrap();
+    assert_eq!(undone.doc.captions.get(&seven).map(String::as_str), Some("The market square"));
+    // Its text is the catalog's already: it follows at once, nothing queued.
+    let now = library.caption_to_source(edition, seven, 9).unwrap();
+    assert!(now.doc.captions.is_empty());
+    assert!(library.pending().unwrap().is_empty());
+    let unknown = library.projects().act(edition, &[Action::Reviewed { spread: Default::default() }], "x".into(), 8);
+    assert!(unknown.is_err());
+}

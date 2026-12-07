@@ -3,6 +3,7 @@
 mod bench;
 mod folders;
 mod idbench;
+mod prevbench;
 mod projbench;
 mod selector;
 mod source;
@@ -316,6 +317,13 @@ enum BenchWhat {
         /// a temporary one when left out.
         #[arg(long)]
         dir: Option<PathBuf>,
+    },
+    /// Time large previews of the source's photos made every time, as the app did, against
+    /// kept on disk once made. Reads the source; keeps nothing.
+    Previews {
+        /// Photos timed.
+        #[arg(long, default_value_t = 30)]
+        count: usize,
     },
 }
 
@@ -1184,6 +1192,9 @@ fn main() -> anyhow::Result<()> {
         },
         Command::Bench { what: Some(BenchWhat::Projects { slots, sections, edits, moves, seed, dir }), .. } => {
             projbench::run(&projbench::Config { slots, sections, edits, moves, seed, dir })?;
+        }
+        Command::Bench { what: Some(BenchWhat::Previews { count }), .. } => {
+            prevbench::run(&open(&cli.target)?, count)?;
         }
         Command::Bench { what: None, photos, keywords, queries, seed, dir, rebuild, dims } => {
             bench::bench(&bench::Config { photos, keywords, queries, seed, dir, rebuild, dims: parse_dims(&dims)? })?;

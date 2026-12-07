@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock, TryLockError};
 use std::time::{Duration, Instant};
 
+use c1index::previews::Large;
 use c1index::thumbs::{Failure, Kind, Progress, Thumbs};
 use c1index::{
     Filter, Library, OpenControl, OpenStep, Origin, PendingEdit, QueryOptions, QueryResult, SyncReport, SyncStep,
@@ -30,6 +31,7 @@ mod events;
 mod folders;
 mod projects;
 mod sources;
+mod turns;
 
 struct Session {
     /// What is open: which provider, and where.
@@ -75,6 +77,10 @@ struct Session {
     /// Thumbnails made here for photos the source has none for, and the run that makes
     /// them all (one at a time, stopped when another source opens).
     thumbs: Thumbs,
+    /// Large previews made for the viewer, Compare and the book, kept on disk.
+    previews: c1index::previews::Previews,
+    /// Turns to make one, waited for without holding a thread.
+    making: Arc<turns::Turns>,
     filling: AtomicBool,
     fill_stop: AtomicBool,
     fill: Mutex<FillState>,
@@ -461,6 +467,8 @@ fn open(spec: &SourceSpec, ctl: &OpenControl) -> anyhow::Result<Session> {
         learn: Mutex::new(ai::LearnState::default()),
         describe_sheets: Mutex::default(),
         thumbs: Thumbs::new(dir.join("thumbs")),
+        previews: c1index::previews::Previews::new(dir.join("previews")),
+        making: turns::Turns::new(c1index::previews::MAKERS),
         filling: AtomicBool::new(false),
         fill_stop: AtomicBool::new(false),
         fill: Mutex::new(FillState::default()),
@@ -2403,7 +2411,10 @@ async fn set_history(app: State<'_, App>, on: bool) -> Result<(), String> {
 /// costs too much.
 /// `/sheet/<run>/<call>` is the contact sheet an AI run sent in that call, while it is kept
 /// (the run's start in the path keeps a cached one from passing for another run's).
-fn serve(app: &AppHandle, path: &str) -> anyhow::Result<Option<Served>> {
+///
+/// Without `make`, `/preview/` and `/large/` send only a preview kept from before, and
+/// nothing when there is none: [`image_response`] then waits for a turn to make it.
+fn serve(app: &AppHandle, path: &str, make: bool) -> anyhow::Result<Option<Served>> {
     let mut parts = path.trim_start_matches('/').split('/');
     let what = parts.next();
     match what {
@@ -2419,18 +2430,23 @@ fn serve(app: &AppHandle, path: &str) -> anyhow::Result<Option<Served>> {
     let Some(row) = parts.next().and_then(|r| r.parse::<u64>().ok()) else { return Ok(None) };
     let s = app.state::<App>().session().map_err(anyhow::Error::msg)?;
     let Some(id) = s.library.photo_id(row) else { return Ok(None) };
-    match what {
-        Some("preview") => return Ok(large_image(s.source.as_ref(), &id, false)?.map(|(jpeg, _)| Served::kept(jpeg))),
-        Some("large") => {
-            s.from_original.lock().unwrap_or_else(|e| e.into_inner()).remove(&row);
-            let Some((jpeg, tier)) = large_image(s.source.as_ref(), &id, true)? else { return Ok(None) };
-            let from_original = tier == ImageTier::Original;
+    if let Some(what @ ("preview" | "large")) = what {
+        let or_original = what == "large";
+        let found = if make {
+            s.previews.get(s.source.as_ref(), &id, or_original)?
+        } else {
+            s.previews.find(s.source.as_ref(), &id, or_original)?
+        };
+        let from_original = found.as_ref().is_some_and(|large| large.tier == ImageTier::Original);
+        if or_original && (make || found.is_some()) {
+            let mut sent = s.from_original.lock().unwrap_or_else(|e| e.into_inner());
             if from_original {
-                s.from_original.lock().unwrap_or_else(|e| e.into_inner()).insert(row);
-            }
-            return Ok(Some(Served { jpeg, from_original }));
+                sent.insert(row)
+            } else {
+                sent.remove(&row)
+            };
         }
-        _ => {}
+        return Ok(found.map(|Large { jpeg, .. }| Served { jpeg, from_original }));
     }
     let made = s.thumbs.get_or_make(s.source.as_ref(), &id)?;
     if made.as_ref().is_some_and(|made| made.new) {
@@ -2458,39 +2474,44 @@ impl Served {
     }
 }
 
-/// The longer edge of a preview made from an original: what Capture One's own mostly are.
-const PREVIEW_EDGE: u32 = 2560;
-
-/// A large JPEG of the photo and the tier it was made from: the source's preview; else,
-/// with `or_original`, its original scaled to [`PREVIEW_EDGE`] when that can be reached,
-/// also when the preview is there but cannot be read (a `.cop` Capture One left empty or
-/// cut short); else none.
+/// A large JPEG of the photo and the tier it was made from, not kept: see
+/// [`c1index::previews::large_image`]. [`serve`] keeps them ([`c1index::previews::Previews`]).
+#[cfg(test)]
 fn large_image(
     source: &dyn PhotoSource,
     id: &PhotoId,
     or_original: bool,
 ) -> anyhow::Result<Option<(Vec<u8>, ImageTier)>> {
-    let unreadable = match source.image_or_make(id, ImageTier::Preview)? {
-        Some(preview) => match c1image::load(&preview) {
-            Ok(pixels) => return Ok(Some((c1image::encode_jpeg(&pixels, 90), ImageTier::Preview))),
-            Err(e) if or_original => Some(e),
-            Err(e) => return Err(e.into()),
-        },
-        None => None,
-    };
-    let original = if or_original { source.image(id, ImageTier::Original)? } else { None };
-    match (original, unreadable) {
-        (Some(original), _) => {
-            let pixels = c1image::load_fitted(&original, PREVIEW_EDGE)?;
-            Ok(Some((c1image::encode_jpeg(&pixels, 90), ImageTier::Original)))
-        }
-        (None, Some(e)) => Err(e.into()),
-        (None, None) => Ok(None),
-    }
+    Ok(c1index::previews::large_image(source, id, or_original)?.map(|l| (l.jpeg, l.tier)))
 }
 
-fn image_response(app: &AppHandle, path: &str) -> Response<Vec<u8>> {
-    response(serve(app, path))
+/// What the protocol sends for `path`. A large preview not kept from before waits for its
+/// turn to be made as a future, holding no thread, the viewer's (`/large/`) before the
+/// book's and the grid's (`/preview/`): see [`turns`].
+async fn image_response(app: AppHandle, path: String) -> Response<Vec<u8>> {
+    let on_pool = |make: bool| {
+        let (app, path) = (app.clone(), path.clone());
+        async move {
+            tauri::async_runtime::spawn_blocking(move || serve(&app, &path, make))
+                .await
+                .unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")))
+        }
+    };
+    let urgent = match path.trim_start_matches('/').split('/').next() {
+        Some("large") => true,
+        Some("preview") => false,
+        _ => return response(on_pool(true).await),
+    };
+    match on_pool(false).await {
+        Ok(None) => {}
+        done => return response(done),
+    }
+    let making = match app.state::<App>().session() {
+        Ok(s) => s.making.clone(),
+        Err(e) => return response(Err(anyhow::Error::msg(e))),
+    };
+    let _turn = making.take(urgent).await;
+    response(on_pool(true).await)
 }
 
 /// The protocol's answer to what [`serve`] found.
@@ -2938,7 +2959,7 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("c1img", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             let path = request.uri().path().to_owned();
-            tauri::async_runtime::spawn_blocking(move || responder.respond(image_response(&app, &path)));
+            tauri::async_runtime::spawn(async move { responder.respond(image_response(app, path).await) });
         })
         .invoke_handler(tauri::generate_handler![
             sources,
@@ -3011,6 +3032,16 @@ pub fn run() {
             projects::project_usage,
             projects::project_album_plan,
             projects::project_album_queue,
+            projects::project_editions,
+            projects::project_edition_create,
+            projects::project_edition_rename,
+            projects::project_edition_delete,
+            projects::project_edition_layout,
+            projects::project_edition_act,
+            projects::project_edition_undo,
+            projects::project_edition_redo,
+            projects::project_book_photos,
+            projects::project_edition_caption_to_source,
             projects::album_order,
             projects::project_promote,
             projects::project_delete_version,
@@ -3194,7 +3225,7 @@ mod tests {
         // Without one, the original, scaled down to a preview's size.
         let source = Pictures { preview: None, original: Some(original) };
         let (sent, tier) = large_image(&source, &id, true).unwrap().unwrap();
-        assert_eq!((size(&sent), tier), ((PREVIEW_EDGE, 1920), ImageTier::Original));
+        assert_eq!((size(&sent), tier), ((c1index::previews::PREVIEW_EDGE, 1920), ImageTier::Original));
         // A grid tile's `/preview/` does not decode originals.
         assert_eq!(large_image(&source, &id, false).unwrap(), None);
         // Neither: nothing, and the window keeps the thumbnail.
@@ -3211,7 +3242,7 @@ mod tests {
         let original = jpeg(dir.path(), "original.jpg", 4000, 3000);
         let source = Pictures { preview: Some(broken.clone()), original: Some(original) };
         let (sent, tier) = large_image(&source, &id, true).unwrap().unwrap();
-        assert_eq!((size(&sent), tier), ((PREVIEW_EDGE, 1920), ImageTier::Original));
+        assert_eq!((size(&sent), tier), ((c1index::previews::PREVIEW_EDGE, 1920), ImageTier::Original));
         // Without the original to fall back on, or for a grid tile, the failure shows.
         assert!(large_image(&Pictures { preview: Some(broken.clone()), original: None }, &id, true).is_err());
         assert!(large_image(&source, &id, false).is_err());

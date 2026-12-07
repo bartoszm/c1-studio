@@ -16,11 +16,50 @@
 //!
 //! Where revisions are kept is the caller's: it reads them through [`Revisions`] and
 //! writes what [`edit`] returns.
+//!
+//! A history is of any [`Document`]: a version's sequence ([`Doc`], changed by [`Op`]s)
+//! or an edition's layout (`edition::Edition`, changed by `edition::EditionOp`s). Both
+//! keep their revisions the same way.
+
+use std::fmt::Debug;
 
 use serde::{Deserialize, Serialize};
 
 use crate::ops::apply_in_place;
 use crate::{Doc, Error, Op};
+
+/// What a history is of: a document changed only by batches of its ops.
+pub trait Document: Clone + PartialEq + Debug + Default {
+    type Op: Clone + PartialEq + Debug;
+
+    /// Applies `ops` in order, with no copy made first: on an error the document may be
+    /// half changed, and is the caller's to drop.
+    fn apply_ops(&mut self, ops: &[Self::Op]) -> Result<(), Error>;
+
+    /// Why this build cannot change the document, if it cannot.
+    fn unreadable(&self) -> Option<String>;
+
+    /// What `op` acts on, by id: batches join into one revision only when they act on the
+    /// same. Empty for an op that comes along with another (a pin before a move) and does
+    /// not count.
+    fn target(op: &Self::Op) -> String;
+}
+
+impl Document for Doc {
+    type Op = Op;
+
+    fn apply_ops(&mut self, ops: &[Op]) -> Result<(), Error> {
+        apply_in_place(self, ops)
+    }
+
+    fn unreadable(&self) -> Option<String> {
+        Doc::unreadable(self)
+    }
+
+    fn target(op: &Op) -> String {
+        op.target()
+    }
+}
 
 /// A revision's number within its document's history.
 pub type Rev = u64;
@@ -36,9 +75,9 @@ pub const COALESCE_MS: i64 = 2_000;
 pub const COALESCE_MAX_MS: i64 = 10_000;
 
 /// One step of a document's history.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Revision {
+pub struct Revision<O = Op> {
     /// The revision it was made on; none for revision 0.
     pub parent: Option<Rev>,
     /// When it was made (when it was last joined, for one batches joined), epoch ms.
@@ -48,7 +87,7 @@ pub struct Revision {
     pub begun: i64,
     /// What it did, in words, for the history list.
     pub label: String,
-    pub ops: Vec<Op>,
+    pub ops: Vec<O>,
     /// The name the user gave it, to find it again.
     pub name: Option<String>,
     /// The kind of small change it is and what it acts on (the batch's key, then the ids
@@ -57,6 +96,21 @@ pub struct Revision {
     /// How many revisions there are between it and the nearest snapshot on its path: 0
     /// when it has one itself.
     pub depth: u32,
+}
+
+impl<O> Default for Revision<O> {
+    fn default() -> Self {
+        Self {
+            parent: None,
+            at: 0,
+            begun: 0,
+            label: String::new(),
+            ops: Vec::new(),
+            name: None,
+            coalesce: None,
+            depth: 0,
+        }
+    }
 }
 
 /// Where a document's history stands.
@@ -83,10 +137,10 @@ impl Head {
 }
 
 /// A change to make to a document: ops applied together, and what to call them.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Batch {
-    pub ops: Vec<Op>,
+pub struct Batch<O = Op> {
+    pub ops: Vec<O>,
     pub label: String,
     /// The kind of small change it is (`note`, `drag`): what it acts on is added to it
     /// from the ops (see [`Revision::coalesce`]).
@@ -95,15 +149,21 @@ pub struct Batch {
     pub at: i64,
 }
 
-/// What a history is read from.
-pub trait Revisions {
+impl<O> Default for Batch<O> {
+    fn default() -> Self {
+        Self { ops: Vec::new(), label: String::new(), coalesce: None, at: 0 }
+    }
+}
+
+/// What a history of `D` is read from.
+pub trait Revisions<D: Document = Doc> {
     type Error: From<Error>;
 
     /// The revision `rev`; an error if there is none.
-    fn revision(&self, rev: Rev) -> Result<Revision, Self::Error>;
+    fn revision(&self, rev: Rev) -> Result<Revision<D::Op>, Self::Error>;
 
     /// The document at `rev`, if a snapshot of it was kept.
-    fn snapshot(&self, rev: Rev) -> Result<Option<Doc>, Self::Error>;
+    fn snapshot(&self, rev: Rev) -> Result<Option<D>, Self::Error>;
 
     /// The parent of the revision `rev`: a store can read it without reading its ops.
     fn parent(&self, rev: Rev) -> Result<Option<Rev>, Self::Error> {
@@ -113,8 +173,8 @@ pub trait Revisions {
 
 /// A document as read from its history.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Opened {
-    pub doc: Doc,
+pub struct Opened<D = Doc> {
+    pub doc: D,
     /// Why this build cannot change it, if it cannot: it was written by a newer build. It
     /// is then shown as far as it could be read.
     pub read_only: Option<String>,
@@ -123,7 +183,7 @@ pub struct Opened {
 /// The document at `rev`: the nearest snapshot on its path, and the ops after it. Where a
 /// revision on the way holds an op this build does not know (or one that no longer
 /// applies), the document is the one before it, and read-only.
-pub fn materialise<R: Revisions>(revisions: &R, rev: Rev) -> Result<Opened, R::Error> {
+pub fn materialise<D: Document, R: Revisions<D>>(revisions: &R, rev: Rev) -> Result<Opened<D>, R::Error> {
     let mut path = Vec::new();
     let mut at = rev;
     let mut doc = loop {
@@ -146,10 +206,10 @@ pub fn materialise<R: Revisions>(revisions: &R, rev: Rev) -> Result<Opened, R::E
     // Applied in place, with no copy per batch: one that fails leaves the document half
     // changed, so it is read again from the snapshot up to the batch before.
     for (done, revision) in path.iter().enumerate() {
-        if let Err(e) = apply_in_place(&mut doc, &revision.ops) {
+        if let Err(e) = doc.apply_ops(&revision.ops) {
             let mut before = revisions.snapshot(at)?.unwrap_or_default();
             for revision in &path[..done] {
-                apply_in_place(&mut before, &revision.ops)?;
+                before.apply_ops(&revision.ops)?;
             }
             let why = match e {
                 Error::Unknown => "holds a change only a newer C1 Studio knows".to_owned(),
@@ -163,44 +223,53 @@ pub fn materialise<R: Revisions>(revisions: &R, rev: Rev) -> Result<Opened, R::E
 
 /// A revision to keep: new, or the head's again with a batch joined to it.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Write {
+pub struct Write<D: Document = Doc> {
     pub rev: Rev,
-    pub revision: Revision,
+    pub revision: Revision<D::Op>,
     /// The document at `rev`, when a snapshot of it is kept.
-    pub snapshot: Option<Doc>,
+    pub snapshot: Option<D>,
 }
 
 /// What an edit came to.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Edited {
+pub struct Edited<D: Document = Doc> {
     /// The document now.
-    pub doc: Doc,
+    pub doc: D,
     pub head: Head,
     /// What to keep; none when the batch changed nothing (and the head stays).
-    pub write: Option<Write>,
+    pub write: Option<Write<D>>,
 }
 
 /// Applies `batch` to the document at `head`, as a new revision on it or joined to it
 /// (see the module's notes). Nothing is kept: the caller writes [`Edited::write`] and the
 /// new head. A batch that fails, or a document this build cannot change, is an error.
-pub fn edit<R: Revisions>(revisions: &R, head: &Head, batch: Batch) -> Result<Edited, R::Error> {
+pub fn edit<D: Document, R: Revisions<D>>(
+    revisions: &R,
+    head: &Head,
+    batch: Batch<D::Op>,
+) -> Result<Edited<D>, R::Error> {
     edit_every(revisions, head, batch, SNAPSHOT_EVERY)
 }
 
 /// [`edit`], with a snapshot kept every `every` revisions.
-fn edit_every<R: Revisions>(revisions: &R, head: &Head, batch: Batch, every: u32) -> Result<Edited, R::Error> {
+fn edit_every<D: Document, R: Revisions<D>>(
+    revisions: &R,
+    head: &Head,
+    batch: Batch<D::Op>,
+    every: u32,
+) -> Result<Edited<D>, R::Error> {
     let Opened { doc, read_only } = materialise(revisions, head.rev)?;
     if let Some(why) = read_only {
         return Err(Error::ReadOnly(why).into());
     }
     let mut next = doc.clone();
-    apply_in_place(&mut next, &batch.ops)?;
+    next.apply_ops(&batch.ops)?;
     if next == doc {
         return Ok(Edited { doc, head: head.clone(), write: None });
     }
     let doc = next;
     let current = revisions.revision(head.rev)?;
-    let coalesce = batch.coalesce.as_deref().map(|kind| scoped(kind, &batch.ops));
+    let coalesce = batch.coalesce.as_deref().map(|kind| scoped::<D>(kind, &batch.ops));
     if joins(head, &current, coalesce.as_deref(), batch.at) {
         let snapshot = (current.depth == 0).then(|| doc.clone());
         let mut revision = current;
@@ -225,11 +294,12 @@ fn edit_every<R: Revisions>(revisions: &R, head: &Head, batch: Batch, every: u32
     Ok(Edited { doc, head: Head { rev, last: rev, redo: Vec::new() }, write: Some(Write { rev, revision, snapshot }) })
 }
 
-/// A batch's coalesce key: its kind, then what its ops act on (`note:<slot id>`).
-fn scoped(kind: &str, ops: &[Op]) -> String {
+/// A batch's coalesce key: its kind, then what its ops act on (`note:<slot id>`). Ops
+/// with no target of their own are left out.
+fn scoped<D: Document>(kind: &str, ops: &[D::Op]) -> String {
     let mut targets: Vec<String> = Vec::new();
-    for target in ops.iter().map(Op::target) {
-        if !targets.contains(&target) {
+    for target in ops.iter().map(D::target) {
+        if !target.is_empty() && !targets.contains(&target) {
             targets.push(target);
         }
     }
@@ -241,7 +311,7 @@ fn scoped(kind: &str, ops: &[Op]) -> String {
 /// and not too long after the first, and the head is the newest revision (none was made
 /// on it, so nothing rests on its ops as they were). Revision 0 and a named revision are
 /// never joined.
-fn joins(head: &Head, current: &Revision, coalesce: Option<&str>, at: i64) -> bool {
+fn joins<O>(head: &Head, current: &Revision<O>, coalesce: Option<&str>, at: i64) -> bool {
     head.rev == head.last
         && head.rev != 0
         && current.name.is_none()
@@ -252,7 +322,7 @@ fn joins(head: &Head, current: &Revision, coalesce: Option<&str>, at: i64) -> bo
 }
 
 /// The head moved back to the head's parent; none at revision 0.
-pub fn undo<R: Revisions>(revisions: &R, head: &Head) -> Result<Option<Head>, R::Error> {
+pub fn undo<D: Document, R: Revisions<D>>(revisions: &R, head: &Head) -> Result<Option<Head>, R::Error> {
     if !head.can_undo() {
         return Ok(None);
     }
@@ -275,7 +345,7 @@ pub fn redo(head: &Head) -> Option<Head> {
 /// by them: a revision the head came from is restored as that many undos (redo walks
 /// forward to where the head was), one the head can redo to as that many redos. Any
 /// other, on another branch, empties redo; the revisions left stay in the history.
-pub fn restore<R: Revisions>(revisions: &R, head: &Head, rev: Rev) -> Result<Head, R::Error> {
+pub fn restore<D: Document, R: Revisions<D>>(revisions: &R, head: &Head, rev: Rev) -> Result<Head, R::Error> {
     if rev > head.last {
         return Err(Error::Broken(format!("there is no revision {rev}")).into());
     }
@@ -302,7 +372,7 @@ pub fn restore<R: Revisions>(revisions: &R, head: &Head, rev: Rev) -> Result<Hea
 }
 
 /// A new document's history: revision 0, with its snapshot, and the head on it.
-pub fn start(doc: Doc, at: i64, label: impl Into<String>) -> (Write, Head) {
+pub fn start<D: Document>(doc: D, at: i64, label: impl Into<String>) -> (Write<D>, Head) {
     let revision = Revision { at, label: label.into(), ..Revision::default() };
     (Write { rev: 0, revision, snapshot: Some(doc) }, Head::default())
 }

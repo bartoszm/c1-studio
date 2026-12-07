@@ -1619,3 +1619,160 @@ export const projectAlbumQueue = (version: VersionId, target: AlbumTarget, remov
   invoke<AlbumQueued>("project_album_queue", { version, target, remove, captions });
 /** An album's photos in the order the source shows them by hand, by row, read from the source itself. */
 export const albumOrder = (album: string) => invoke<{ manual: boolean; sort: string; rows: number[] }>("album_order", { album });
+
+// Editions of a project (books; exhibitions later): crates/c1projects/src/edition.rs and
+// book.rs, kept by crates/c1index/src/projects/editions.rs. An edition lays out one version;
+// only spreads the user changed are kept (pinned), the rest is laid out from the sequence
+// each time. Rects are fractions of a page: x 0..2 across both pages, y 0..1 down.
+
+export type EditionId = string;
+export type SpreadId = string;
+export type FrameId = string;
+/** Sizes in mm. The left page has the outer margin on its left. */
+export type BookFormat = {
+  width: number;
+  height: number;
+  bleed: number;
+  margins: { outer: number; inner: number; top: number; bottom: number };
+};
+/** "spread": across both pages (on both sides). "unknown": one only a newer build knows. */
+export type BookTemplate =
+  | "blank"
+  | "full"
+  | "margin"
+  | "window"
+  | "two_tall"
+  | "two_wide"
+  | "four"
+  | "text"
+  | "spread"
+  | "unknown";
+export type BookRect = { x: number; y: number; w: number; h: number };
+/** What a frame shows: a slot (photo, placeholder, text), a section's title, words of the
+ *  edition's own, or a photo's caption (a caption frame, linked to its slot). */
+export type FrameContent =
+  | { type: "empty" }
+  | { type: "slot"; slot: SlotId }
+  | { type: "section"; section: SectionId }
+  | { type: "text"; text: string }
+  | { type: "caption"; slot: SlotId }
+  | { type: "unknown" };
+/** A photo in its frame: zoom (1 covers the frame) and the photo point at the frame's
+ *  centre. See lib/bookCrop.ts; the same numbers as `c1projects::crop`. */
+export type BookCrop = { zoom: number; cx: number; cy: number };
+/** A spread the user changed, as the edition keeps it. */
+export type BookSpread = {
+  id: SpreadId;
+  template: [BookTemplate, BookTemplate];
+  review: boolean;
+  after: SlotId | null;
+  slots: SlotId[];
+  frames: { id: FrameId; rect: BookRect; content: FrameContent }[];
+};
+export type Edition = {
+  schema: number;
+  version: VersionId;
+  /** The alternate a slot shows in this edition, where not the version's. */
+  chosen: Record<SlotId, string>;
+  /** A slot's caption of this edition's own (else the catalog's). */
+  captions: Record<SlotId, string>;
+  /** A slot's crop, for the photo it was set for. */
+  crops: Record<SlotId, { key: string; crop: BookCrop }>;
+  layout:
+    | { type: "book"; format: BookFormat; rhythm: [BookTemplate, BookTemplate][]; spreads: BookSpread[] }
+    | { type: "unknown" };
+};
+export type EditionMeta = { name: string };
+/** An edition as a project lists it. */
+export type EditionInfo = { id: EditionId; project: ProjectId; meta: EditionMeta; created: number; version: VersionId };
+/** An edition at its head. `read_only`: why this build cannot change it. */
+export type EditionView = {
+  project: ProjectId;
+  edition: EditionId;
+  meta: EditionMeta;
+  rev: number;
+  doc: Edition;
+  read_only: string | null;
+  can_undo: boolean;
+  can_redo: boolean;
+};
+/** Why a pinned spread wants looking at (see lib/book.ts reviewText). */
+export type ReviewWhy = "marked" | "missing" | "moved";
+/** A frame as laid out: `key` the photo shown (of a photo or caption frame), `crop` as set
+ *  (null: centred on the subject), `number` the photo's number on the spread, shared with
+ *  its caption frame. */
+export type LaidFrame = {
+  id: FrameId;
+  rect: BookRect;
+  content: FrameContent;
+  key: string | null;
+  crop: BookCrop | null;
+  number: number | null;
+};
+/** A spread as laid out. `pinned`: kept as the user changed it; `cover`: the first spread
+ *  of a book starting on the right (its left page is the inside cover); `pages`: page
+ *  numbers, null for the cover. */
+export type LaidSpread = {
+  id: SpreadId;
+  template: [BookTemplate, BookTemplate];
+  pinned: boolean;
+  review: ReviewWhy[];
+  cover: boolean;
+  pages: [number | null, number | null];
+  after: SlotId | null;
+  slots: SlotId[];
+  frames: LaidFrame[];
+};
+/** An edition's book. `version`: the one laid out (the project's current one when the
+ *  edition's was deleted: `version_gone`). */
+export type EditionLayout = {
+  view: EditionView;
+  version: VersionId;
+  version_gone: boolean;
+  book: { format: BookFormat; spreads: LaidSpread[] };
+};
+/** A change made in the book window. One to a spread laid out from the sequence pins it
+ *  (a crop pins nothing). `set_template` with "spread" goes across both pages. */
+export type BookAction =
+  | { action: "set_template"; spread: SpreadId; side: "left" | "right"; template: BookTemplate }
+  | { action: "move_frame"; spread: SpreadId; frame: FrameId; rect: BookRect }
+  | { action: "swap_frames"; spread: SpreadId; a: FrameId; b: FrameId }
+  | { action: "set_text"; spread: SpreadId; frame: FrameId; text: string }
+  | { action: "set_crop"; slot: SlotId; crop: BookCrop | null }
+  | { action: "set_caption"; slot: SlotId; text: string | null }
+  | { action: "choose"; slot: SlotId; key: string | null }
+  | { action: "reset_spread"; spread: SpreadId }
+  | { action: "reviewed"; spread: SpreadId }
+  | { action: "set_format"; format: BookFormat }
+  | { action: "set_version"; version: VersionId };
+/** A photo as a book needs it: `shown` its size in pixels as shown (shape, and print
+ *  sharpness), `caption` the catalog's, `subject` where a crop starts centred. */
+export type BookPhoto = {
+  key: string;
+  row: number | null;
+  state: PhotoState;
+  shown: [number, number] | null;
+  caption: string | null;
+  subject: [number, number] | null;
+};
+
+export const projectEditions = (id: ProjectId) => invoke<EditionInfo[]>("project_editions", { id });
+/** A new book laying out `version` (the project's current one for none). */
+export const projectEditionCreate = (id: ProjectId, name: string, version?: VersionId) =>
+  invoke<EditionView>("project_edition_create", { id, name, version: version ?? null });
+export const projectEditionRename = (edition: EditionId, name: string) =>
+  invoke<EditionView>("project_edition_rename", { edition, name });
+export const projectEditionDelete = (edition: EditionId) => invoke<void>("project_edition_delete", { edition });
+export const projectEditionLayout = (edition: EditionId) => invoke<EditionLayout>("project_edition_layout", { edition });
+/** One revision called `label`, all or nothing. A run of one kind of small change (frames
+ *  moved, a crop, a caption, a text), each within 2 s of the last, joins into one; a pin and
+ *  the drag that made it are one step. A caption equal to the catalog's follows it again. */
+export const projectEditionAct = (edition: EditionId, actions: BookAction[], label: string) =>
+  invoke<EditionView>("project_edition_act", { edition, actions, label });
+export const projectEditionUndo = (edition: EditionId) => invoke<EditionView>("project_edition_undo", { edition });
+export const projectEditionRedo = (edition: EditionId) => invoke<EditionView>("project_edition_redo", { edition });
+export const projectBookPhotos = (keys: string[]) => invoke<BookPhoto[]>("project_book_photos", { keys });
+/** "Zapisz do C1": the slot's caption in this edition written to its photo as the caption
+ *  in the catalog (queued with the other edits); the edition then follows the catalog. */
+export const projectEditionCaptionToSource = (edition: EditionId, slot: SlotId) =>
+  invoke<EditionView>("project_edition_caption_to_source", { edition, slot });

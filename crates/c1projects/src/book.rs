@@ -1,0 +1,993 @@
+//! Books: an edition's sequence laid out as spreads ([`layout`]), and the changes the
+//! window makes to them, turned into the edition's ops ([`plan`]).
+//!
+//! The layout follows the prototype the user chose. Each chapter (section) opens on a
+//! spread of its own (unless the project lays chapters out continuously), with its title on
+//! the left page and its first photo full on the right. Its photos are then laid out on the
+//! book's rhythm of templates, in turn; a template with more frames than the photos left
+//! gives way to one that fits. A text of the sequence takes a page; a blank page a page; a
+//! pause leaves the rest of the spread and one more blank. The first page is the right one
+//! (the inside cover facing it) unless the project says otherwise.
+//!
+//! Spreads the user pinned are kept as they are, where their first slot is (`flow`), and
+//! what the sequence did to them since is reported. Each photo frame has a caption frame,
+//! linked to its slot, below the photo or in the bottom margin.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::crop::Crop;
+use crate::edition::{
+    Book, Content, Edition, EditionOp, Format, Frame, FrameId, Rect, Spread, SpreadId, Template, default_rhythm,
+};
+use crate::flow::{self, Step, Unit, Why};
+use crate::{ChapterStart, Doc, Error, FirstPage, PlaceholderKind, ProjectMeta, SectionId, Slot, SlotId, SlotKind};
+
+/// How the project lays a sequence out in pairs of pages (its settings).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pairs {
+    pub chapter_start: ChapterStart,
+    pub first_page: FirstPage,
+}
+
+impl Pairs {
+    pub fn of(meta: &ProjectMeta) -> Self {
+        Self { chapter_start: meta.chapter_start, first_page: meta.first_page }
+    }
+}
+
+/// Height of a caption frame, in fractions of the page: two lines or so.
+pub const CAPTION_H: f64 = 0.04;
+/// The gap between two photos of a template, in mm.
+const GAP_MM: f64 = 5.0;
+/// The smallest a photo frame can be resized to, in mm: the window keeps to it.
+pub const MIN_FRAME_MM: f64 = 15.0;
+/// The smallest any frame is kept at, a caption's too, in mm.
+const MIN_KEPT_MM: f64 = 5.0;
+
+/// What a frame of a template holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Photo,
+    Text,
+}
+
+/// The frames of `template` on the page `side` (0 left, 1 right) of `format`, in reading
+/// order, in fractions of a page (`x` 0..2 across the spread). [`Template::Spread`] gives
+/// the one frame across both pages, whatever the side.
+pub fn template_frames(template: Template, side: usize, format: &Format) -> Vec<(Kind, Rect)> {
+    let m = format.page_margins(side);
+    let (gx, gy) = (GAP_MM / format.width, GAP_MM / format.height);
+    let (bw, bh) = (1.0 - m.left - m.right, 1.0 - m.top - m.bottom);
+    let at = |x: f64, y: f64, w: f64, h: f64| Rect { x: x + side as f64, y, w, h };
+    let photo = |r: Rect| (Kind::Photo, r);
+    match template {
+        Template::Blank | Template::Unknown => Vec::new(),
+        Template::Full => vec![photo(at(0.0, 0.0, 1.0, 1.0))],
+        Template::Margin => vec![photo(at(m.left, m.top, bw, bh))],
+        Template::Window => {
+            let w = bw * 0.84;
+            let h = (w * format.width / format.height / 1.5).min(bh);
+            vec![photo(at(m.left + (bw - w) / 2.0, m.top + (bh - h) * 0.42, w, h))]
+        }
+        Template::TwoTall => {
+            let w = (bw - gx) / 2.0;
+            vec![photo(at(m.left, m.top, w, bh)), photo(at(m.left + w + gx, m.top, w, bh))]
+        }
+        Template::TwoWide => {
+            let h = (bh - gy) / 2.0;
+            vec![photo(at(m.left, m.top, bw, h)), photo(at(m.left, m.top + h + gy, bw, h))]
+        }
+        Template::Four => {
+            let (w, h) = ((bw - gx) / 2.0, (bh - gy) / 2.0);
+            [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
+                .into_iter()
+                .map(|(a, b)| photo(at(m.left + a * (w + gx), m.top + b * (h + gy), w, h)))
+                .collect()
+        }
+        Template::Text => vec![(Kind::Text, at(m.left, 0.36, bw, 0.16))],
+        Template::Spread => vec![photo(Rect { x: 0.0, y: 0.0, w: 2.0, h: 1.0 })],
+    }
+}
+
+/// How many photos `template` takes.
+pub fn photos_in(template: Template) -> usize {
+    match template {
+        Template::Full | Template::Margin | Template::Window | Template::Spread => 1,
+        Template::TwoTall | Template::TwoWide => 2,
+        Template::Four => 4,
+        Template::Blank | Template::Text | Template::Unknown => 0,
+    }
+}
+
+/// Where the caption of the `number`th photo of a spread goes when the user has not moved
+/// it: below the photo when there is room, else in the bottom margin of its page.
+pub fn caption_rect(photo: &Rect, number: u32, format: &Format) -> Rect {
+    let side = photo.side();
+    let m = format.page_margins(side);
+    let below = photo.y + photo.h + 0.015;
+    if below < 0.95 && photo.w <= 1.01 {
+        return Rect { x: photo.x, y: below, w: photo.w.min(0.5), h: CAPTION_H };
+    }
+    let y = (1.0 - m.bottom + 0.01 + f64::from(number.saturating_sub(1)) * 0.03).min(0.94);
+    Rect { x: side as f64 + m.left, y, w: 0.45, h: CAPTION_H }
+}
+
+/// A spread as laid out, pinned or not: what the window draws.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Laid {
+    pub id: SpreadId,
+    pub template: [Template; 2],
+    pub pinned: bool,
+    /// Why it wants looking at; empty when it does not (always, unpinned).
+    pub review: Vec<Why>,
+    /// Its left page is the inside of the cover: the book's first spread, when it starts
+    /// on the right.
+    pub cover: bool,
+    /// The numbers of its pages, left and right; none for the inside cover.
+    pub pages: [Option<u32>; 2],
+    /// The slot laid out last before it.
+    pub after: Option<SlotId>,
+    /// The slots it holds: those its frames show, and the blank pages and pauses on it.
+    pub slots: Vec<SlotId>,
+    pub frames: Vec<LaidFrame>,
+}
+
+/// A frame as laid out.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LaidFrame {
+    pub id: FrameId,
+    pub rect: Rect,
+    pub content: Content,
+    /// The photo a slot's frame (or its caption) shows: the edition's alternate, else the
+    /// version's.
+    pub key: Option<String>,
+    /// The crop set for that photo in this edition; none: centred on its subject.
+    pub crop: Option<Crop>,
+    /// The photo's number on its spread, in reading order, which its caption shows too.
+    pub number: Option<u32>,
+}
+
+/// The whole book laid out.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BookLayout {
+    pub format: Format,
+    pub spreads: Vec<Laid>,
+}
+
+/// What a slot is to the layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Class {
+    /// A photo, or room kept for one: a photo frame.
+    Photo,
+    /// Words: a text frame.
+    Text,
+    /// A blank page.
+    Blank,
+    /// The rest of the spread, and one more, left blank.
+    Pause,
+}
+
+fn class(slot: &Slot) -> Class {
+    match &slot.kind {
+        SlotKind::Photo { .. } | SlotKind::Placeholder { kind: PlaceholderKind::Wanted, .. } => Class::Photo,
+        SlotKind::Text { .. } => Class::Text,
+        SlotKind::Placeholder { kind: PlaceholderKind::Pause, .. } => Class::Pause,
+        SlotKind::Placeholder { .. } | SlotKind::Unknown => Class::Blank,
+    }
+}
+
+/// A page about to be laid out: its template, what each of its frames holds (in the
+/// template's order), and the slots it holds.
+#[derive(Clone, Debug)]
+struct Page {
+    template: Template,
+    contents: Vec<Content>,
+    slots: Vec<SlotId>,
+}
+
+impl Page {
+    fn blank() -> Self {
+        Page { template: Template::Blank, contents: Vec::new(), slots: Vec::new() }
+    }
+
+    /// A page of `template` with `photos` in its photo frames, in order, and nothing in the
+    /// rest.
+    fn photos(template: Template, photos: Vec<SlotId>, format: &Format) -> Self {
+        let mut queue = photos.iter().copied();
+        let contents = template_frames(template, 0, format)
+            .iter()
+            .map(|(kind, _)| match kind {
+                Kind::Photo => queue.next().map_or(Content::Empty, |slot| Content::Slot { slot }),
+                Kind::Text => Content::Text { text: String::new() },
+            })
+            .collect();
+        Page { template, contents, slots: photos }
+    }
+
+    fn text(content: Content, slots: Vec<SlotId>) -> Self {
+        Page { template: Template::Text, contents: vec![content], slots }
+    }
+}
+
+/// The photo a slot shows in `edition`: its alternate chosen there, while still in the
+/// slot's stack, else the version's choice.
+pub fn shown_key(edition: &Edition, slot: &Slot) -> Option<String> {
+    match &slot.kind {
+        SlotKind::Photo { stack, chosen } => {
+            let mine = edition.chosen.get(&slot.id).filter(|k| stack.contains(k));
+            Some(mine.unwrap_or(chosen).clone())
+        }
+        _ => None,
+    }
+}
+
+/// An id made from `seed` and `n`: the same two always give the same.
+fn derive(seed: Uuid, n: u64) -> Uuid {
+    let mix = |mut z: u64| {
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    };
+    let (hi, lo) = seed.as_u64_pair();
+    let n = n.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    Uuid::from_u64_pair(mix(hi ^ n), mix(lo.wrapping_add(n) ^ hi.rotate_left(17)))
+}
+
+/// Lays out the pages the rules give, around the pinned spreads.
+struct Builder<'a> {
+    edition: &'a Edition,
+    format: &'a Format,
+    slots: &'a HashMap<SlotId, &'a Slot>,
+    out: Vec<Laid>,
+    /// A left page laid out whose right page is still to come; `true` for the inside cover.
+    open: Option<(Page, bool)>,
+    /// Ids given out, the pinned spreads' first.
+    used: HashSet<SpreadId>,
+    /// The slot laid out last.
+    last: Option<SlotId>,
+}
+
+impl Builder<'_> {
+    /// Whether the next page is a left one.
+    fn at_left(&self) -> bool {
+        self.open.is_none()
+    }
+
+    fn page(&mut self, page: Page) {
+        match self.open.take() {
+            Some((left, _)) => self.finish([left, page]),
+            None => self.open = Some((page, false)),
+        }
+    }
+
+    /// One page across the spread: a right page still free is left blank.
+    fn across(&mut self, page: Page) {
+        self.close();
+        if let Some((cover, _)) = self.open.take() {
+            // The inside cover: its spread is laid out with a blank right page first.
+            self.finish([cover, Page::blank()]);
+        }
+        let spread = Page { template: Template::Spread, ..page };
+        self.finish([spread, Page::blank()]);
+    }
+
+    /// Ends the spread: a right page still free is left blank. The inside cover waits for
+    /// the book's first page.
+    fn close(&mut self) {
+        if matches!(self.open, Some((_, false))) {
+            self.page(Page::blank());
+        }
+    }
+
+    /// Gives the next spread an id: from the first slot or section it shows, else from the
+    /// slot laid out before it.
+    fn id(&mut self, pages: &[Page]) -> SpreadId {
+        let seed = pages
+            .iter()
+            .flat_map(|p| {
+                p.slots.iter().map(|s| s.0).chain(p.contents.iter().filter_map(|c| match c {
+                    Content::Section { section } => Some(section.0),
+                    _ => None,
+                }))
+            })
+            .next()
+            .or(self.last.map(|s| s.0))
+            .unwrap_or_default();
+        let mut n = 0;
+        loop {
+            let id = SpreadId(derive(seed, n));
+            if self.used.insert(id) {
+                return id;
+            }
+            n += 1;
+        }
+    }
+
+    fn finish(&mut self, pages: [Page; 2]) {
+        let id = self.id(&pages);
+        let across = pages[0].template == Template::Spread;
+        let template = if across { [Template::Spread; 2] } else { [pages[0].template, pages[1].template] };
+        let sides: &[usize] = if across { &[0] } else { &[0, 1] };
+        let mut frames = Vec::new();
+        for &side in sides {
+            let page = &pages[side];
+            for ((_, rect), content) in
+                template_frames(page.template, side, self.format).into_iter().zip(&page.contents)
+            {
+                let id = FrameId(derive(id.0, frames.len() as u64 + 1));
+                frames.push(Frame { id, rect, content: content.clone() });
+            }
+        }
+        let slots: Vec<SlotId> = pages.iter().flat_map(|p| p.slots.iter().copied()).collect();
+        let n = frames.len() as u64;
+        let mut laid = self.laid(id, template, false, Vec::new(), self.last, slots, frames);
+        // Each photo gets its caption frame, numbered as the photo.
+        let captions: Vec<LaidFrame> = laid
+            .frames
+            .iter()
+            .filter(|f| f.number.is_some() && f.key.is_some())
+            .enumerate()
+            .map(|(i, f)| {
+                let Content::Slot { slot } = f.content else { unreachable!("a numbered frame shows a slot") };
+                LaidFrame {
+                    id: FrameId(derive(id.0, n + 1 + i as u64)),
+                    rect: caption_rect(&f.rect, f.number.unwrap_or(1), self.format),
+                    content: Content::Caption { slot },
+                    key: f.key.clone(),
+                    crop: None,
+                    number: f.number,
+                }
+            })
+            .collect();
+        laid.frames.extend(captions);
+        if let Some(slot) = laid.slots.last() {
+            self.last = Some(*slot);
+        }
+        self.out.push(laid);
+    }
+
+    /// A pinned spread, laid out as kept.
+    fn pinned(&mut self, spread: &Spread, review: Vec<Why>) {
+        match self.open.take() {
+            // The inside cover alone: a pinned spread with nothing on its left page takes
+            // its place (it was pinned as the first spread). Any other is never drawn on
+            // the cover: the cover gets a spread of its own, its right page left blank.
+            Some((_, true)) if left_empty(spread) => {}
+            Some((cover, true)) => self.finish([cover, Page::blank()]),
+            Some((left, false)) => self.finish([left, Page::blank()]),
+            None => {}
+        }
+        let laid = self.laid(
+            spread.id,
+            spread.template,
+            true,
+            review,
+            spread.after,
+            spread.slots.clone(),
+            spread.frames.clone(),
+        );
+        if let Some(slot) = spread.held().last() {
+            self.last = Some(*slot);
+        }
+        self.out.push(laid);
+    }
+
+    /// A spread of `frames`, with each frame's photo, crop and number found.
+    #[allow(clippy::too_many_arguments)]
+    fn laid(
+        &self,
+        id: SpreadId,
+        template: [Template; 2],
+        pinned: bool,
+        review: Vec<Why>,
+        after: Option<SlotId>,
+        slots: Vec<SlotId>,
+        frames: Vec<Frame>,
+    ) -> Laid {
+        let mut frames: Vec<LaidFrame> = frames
+            .into_iter()
+            .map(|f| {
+                let slot = match f.content {
+                    Content::Slot { slot } | Content::Caption { slot } => self.slots.get(&slot).copied(),
+                    _ => None,
+                };
+                let key = slot.and_then(|s| shown_key(self.edition, s));
+                let crop = match (&f.content, &key, slot) {
+                    (Content::Slot { .. }, Some(key), Some(s)) => {
+                        self.edition.crops.get(&s.id).filter(|c| c.key == *key).map(|c| c.crop)
+                    }
+                    _ => None,
+                };
+                LaidFrame { id: f.id, rect: f.rect, content: f.content, key, crop, number: None }
+            })
+            .collect();
+        number(&mut frames);
+        let mut slots = slots;
+        for f in &frames {
+            if let Content::Slot { slot } = f.content
+                && !slots.contains(&slot)
+            {
+                slots.push(slot);
+            }
+        }
+        Laid { id, template, pinned, review, cover: false, pages: [None, None], after, slots, frames }
+    }
+}
+
+/// Whether a pinned spread has nothing on its left page: it can stand on the inside cover.
+fn left_empty(spread: &Spread) -> bool {
+    spread.template[0] == Template::Blank && spread.frames.iter().all(|f| f.rect.side() == 1)
+}
+
+/// Numbers the photo frames of a spread in reading order (page, then top to bottom, then
+/// left to right), and each caption as its photo.
+fn number(frames: &mut [LaidFrame]) {
+    let mut photos: Vec<usize> = (0..frames.len())
+        .filter(|&i| matches!(frames[i].content, Content::Slot { .. }) && frames[i].key.is_some())
+        .collect();
+    photos.sort_by(|&a, &b| reading(&frames[a].rect, &frames[b].rect));
+    let mut of: HashMap<SlotId, u32> = HashMap::new();
+    for (n, &i) in photos.iter().enumerate() {
+        frames[i].number = Some(n as u32 + 1);
+        if let Content::Slot { slot } = frames[i].content {
+            of.insert(slot, n as u32 + 1);
+        }
+    }
+    for f in frames.iter_mut() {
+        if let Content::Caption { slot } = f.content {
+            f.number = of.get(&slot).copied();
+        }
+    }
+}
+
+/// The order frames are read in: by page, then down, then across.
+fn reading(a: &Rect, b: &Rect) -> std::cmp::Ordering {
+    let page = |r: &Rect| (r.x + r.w / 2.0).floor();
+    page(a).total_cmp(&page(b)).then(a.y.total_cmp(&b.y)).then(a.x.total_cmp(&b.x))
+}
+
+/// A spread of two templates for `n` photos, when the rhythm's next takes more than are
+/// left (or none).
+fn fitting(n: usize) -> [Template; 2] {
+    use Template::*;
+    match n {
+        0 | 1 => [Blank, Window],
+        2 => [Window, Window],
+        3 => [TwoTall, Margin],
+        4 => [TwoTall, TwoTall],
+        5 => [Four, Margin],
+        _ => [Four, TwoTall],
+    }
+}
+
+/// `edition`'s book laid out from the sequence of `doc` (the version it lays out), as the
+/// project's `pairs` say. An edition of a kind this build does not know lays out as no
+/// spreads.
+pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
+    let Some(book) = edition.as_book() else {
+        return BookLayout { format: crate::edition::Format::default(), spreads: Vec::new() };
+    };
+    let order: Vec<(&Slot, usize)> = doc
+        .sequence
+        .sections
+        .iter()
+        .enumerate()
+        .flat_map(|(s, section)| section.slots.iter().map(move |slot| (slot, s)))
+        .collect();
+    let ids: Vec<SlotId> = order.iter().map(|(slot, _)| slot.id).collect();
+    let slots: HashMap<SlotId, &Slot> = order.iter().map(|(slot, _)| (slot.id, *slot)).collect();
+    let section_of: HashMap<SlotId, usize> = order.iter().map(|(slot, s)| (slot.id, *s)).collect();
+    let live: HashSet<SlotId> = ids.iter().copied().collect();
+    let units: Vec<Unit> = book.spreads.iter().map(|s| unit(s, doc, &live)).collect();
+    let steps = flow::interleave(&ids, &units);
+    let rhythm = if book.rhythm.is_empty() { default_rhythm() } else { book.rhythm.clone() };
+    let mut b = Builder {
+        edition,
+        format: &book.format,
+        slots: &slots,
+        out: Vec::new(),
+        open: (pairs.first_page == FirstPage::Right).then(|| (Page::blank(), true)),
+        used: book.spreads.iter().map(|s| s.id).collect(),
+        last: None,
+    };
+    let mut opened: HashSet<usize> = HashSet::new();
+    let mut beat = 0usize;
+    let mut i = 0;
+    while i < steps.len() {
+        let k = match &steps[i] {
+            Step::Pinned(u, why) => {
+                let spread = &book.spreads[*u];
+                opened.extend(spread.held().iter().filter_map(|s| section_of.get(s)));
+                for f in &spread.frames {
+                    if let Content::Section { section } = f.content
+                        && let Some(s) = doc.sequence.section(section)
+                    {
+                        opened.insert(s);
+                    }
+                }
+                b.pinned(spread, why.clone());
+                i += 1;
+                continue;
+            }
+            Step::Free(k) => *k,
+        };
+        let (slot, s) = order[k];
+        let mut consumed = false;
+        if opened.insert(s) {
+            consumed = open_chapter(&mut b, &doc.sequence.sections[s], slot, pairs);
+        }
+        i += 1;
+        if consumed {
+            continue;
+        }
+        match class(slot) {
+            Class::Photo => {
+                let mut run = vec![slot.id];
+                while let Some(Step::Free(next)) = steps.get(i)
+                    && order[*next].1 == s
+                    && class(order[*next].0) == Class::Photo
+                {
+                    run.push(order[*next].0.id);
+                    i += 1;
+                }
+                lay_photos(&mut b, run, &rhythm, &mut beat);
+            }
+            Class::Text => b.page(Page::text(Content::Slot { slot: slot.id }, vec![slot.id])),
+            Class::Blank => b.page(Page { slots: vec![slot.id], ..Page::blank() }),
+            Class::Pause => {
+                b.close();
+                b.page(Page { slots: vec![slot.id], ..Page::blank() });
+                if !b.at_left() {
+                    b.page(Page::blank());
+                }
+            }
+        }
+    }
+    b.close();
+    let mut spreads = b.out;
+    for (n, spread) in spreads.iter_mut().enumerate() {
+        let n = n as u32;
+        spread.cover = n == 0 && pairs.first_page == FirstPage::Right;
+        spread.pages = match pairs.first_page {
+            FirstPage::Right => [(n > 0).then_some(2 * n), Some(2 * n + 1)],
+            FirstPage::Left => [Some(2 * n + 1), Some(2 * n + 2)],
+        };
+    }
+    BookLayout { format: book.format, spreads }
+}
+
+/// A pinned spread as the flow sees it. One that holds no slot of the sequence goes after
+/// the slot it was pinned after; when that slot is gone too, a spread showing a chapter's
+/// title goes just before the chapter (it is where it belongs, so nothing to review), and
+/// any other goes to the end, marked as missing (there is nothing left to place it by).
+fn unit(spread: &Spread, doc: &Doc, live: &HashSet<SlotId>) -> Unit {
+    let slots = spread.held();
+    let mut after = spread.after;
+    let lost = !slots.iter().any(|s| live.contains(s)) && after.is_some_and(|a| !live.contains(&a));
+    let chapter = spread.frames.iter().find_map(|f| match f.content {
+        Content::Section { section } => doc.sequence.section(section),
+        _ => None,
+    });
+    if lost && let Some(chapter) = chapter {
+        after = doc.sequence.sections[..chapter].iter().flat_map(|s| s.slots.iter()).last().map(|s| s.id);
+    }
+    Unit { slots, after, review: spread.review }
+}
+
+/// Opens the chapter `section` before its first slot laid out, `first`: on a spread of its
+/// own when the project says so, with its title (when it has one) on a page, and on the
+/// left, its first photo full on the right. Whether that took `first`.
+fn open_chapter(b: &mut Builder<'_>, section: &crate::Section, first: &Slot, pairs: Pairs) -> bool {
+    if pairs.chapter_start == ChapterStart::NewSpread {
+        b.close();
+    }
+    if section.title.trim().is_empty() {
+        return false;
+    }
+    let at_left = b.at_left();
+    b.page(Page::text(Content::Section { section: section.id }, Vec::new()));
+    if at_left && class(first) == Class::Photo {
+        b.page(Page::photos(Template::Full, vec![first.id], b.format));
+        return true;
+    }
+    false
+}
+
+/// Lays a run of photo slots out on the rhythm: a page on its own when a right page is
+/// free, else the rhythm's next spread (or one that fits what is left).
+fn lay_photos(b: &mut Builder<'_>, run: Vec<SlotId>, rhythm: &[[Template; 2]], beat: &mut usize) {
+    let mut queue: VecDeque<SlotId> = run.into();
+    let take = |queue: &mut VecDeque<SlotId>, n: usize| queue.drain(..n.min(queue.len())).collect::<Vec<_>>();
+    while !queue.is_empty() {
+        if !b.at_left() {
+            let one = take(&mut queue, 1);
+            b.page(Page::photos(Template::Margin, one, b.format));
+            continue;
+        }
+        let mut t = rhythm[*beat % rhythm.len()];
+        *beat += 1;
+        if t[0] == Template::Spread || t[1] == Template::Spread {
+            let one = take(&mut queue, 1);
+            b.across(Page::photos(Template::Spread, one, b.format));
+            continue;
+        }
+        let need = photos_in(t[0]) + photos_in(t[1]);
+        if need == 0 || need > queue.len() {
+            t = fitting(queue.len());
+        }
+        let left = take(&mut queue, photos_in(t[0]));
+        b.page(Page::photos(t[0], left, b.format));
+        let right = take(&mut queue, photos_in(t[1]));
+        b.page(Page::photos(t[1], right, b.format));
+    }
+}
+
+/// A page of a spread: left or right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    Left,
+    Right,
+}
+
+/// A change the window makes to an edition, as the user made it. [`plan`] turns it into
+/// ops; one to a spread laid out from the sequence pins it first, but a crop pins nothing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum Action {
+    /// A template on one page of a spread (or across it, for [`Template::Spread`]). Its
+    /// photos and texts go into the new frames in reading order; those left over go back
+    /// to the sequence (on the next spreads), and frames left empty take the photos laid
+    /// out next, up to the next chapter or pinned spread.
+    SetTemplate {
+        spread: SpreadId,
+        side: Side,
+        template: Template,
+    },
+    /// A frame (or a caption) moved or resized: `rect` as the window snapped it.
+    MoveFrame {
+        spread: SpreadId,
+        frame: FrameId,
+        rect: Rect,
+    },
+    /// Two photo frames of a spread swap their photos (Alt + drag).
+    SwapFrames {
+        spread: SpreadId,
+        a: FrameId,
+        b: FrameId,
+    },
+    /// The words of a text frame.
+    SetText {
+        spread: SpreadId,
+        frame: FrameId,
+        text: String,
+    },
+    /// A slot's photo cropped in its frame (none: centred on its subject again).
+    SetCrop {
+        slot: SlotId,
+        crop: Option<Crop>,
+    },
+    /// A slot's caption in this edition (none: the catalog's again).
+    SetCaption {
+        slot: SlotId,
+        text: Option<String>,
+    },
+    /// The alternate a slot shows in this edition (none: the version's again).
+    Choose {
+        slot: SlotId,
+        key: Option<String>,
+    },
+    /// Back to the template: the spread is laid out from the sequence again.
+    ResetSpread {
+        spread: SpreadId,
+    },
+    /// The spread's review mark taken off.
+    Reviewed {
+        spread: SpreadId,
+    },
+    SetFormat {
+        format: Format,
+    },
+    /// Another version of the project laid out.
+    SetVersion {
+        version: crate::VersionId,
+    },
+}
+
+impl Action {
+    /// The kind of small change it is, for joining a run of them into one revision: a
+    /// frame dragged, a crop adjusted, a caption typed.
+    pub fn coalesce(&self) -> Option<&'static str> {
+        match self {
+            Action::MoveFrame { .. } => Some("frame"),
+            Action::SetCrop { .. } => Some("crop"),
+            Action::SetCaption { .. } => Some("caption"),
+            Action::SetText { .. } => Some("text"),
+            _ => None,
+        }
+    }
+}
+
+/// The ops that make `actions` in `edition`, laid out from `doc` as `pairs` say: each
+/// action read against the edition as the ones before it left it. An action that cannot
+/// be made is an error, and none is.
+pub fn plan(edition: &Edition, doc: &Doc, pairs: Pairs, actions: &[Action]) -> Result<Vec<EditionOp>, Error> {
+    let mut now = edition.clone();
+    let mut out = Vec::new();
+    for action in actions {
+        let ops = plan_one(&now, doc, pairs, action)?;
+        crate::edition::apply(&mut now, &ops)?;
+        out.extend(ops);
+    }
+    Ok(out)
+}
+
+fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Result<Vec<EditionOp>, Error> {
+    let book = edition.as_book().ok_or(Error::Unknown)?;
+    let laid = || layout(edition, doc, pairs).spreads;
+    let find = |spreads: &[Laid], id: SpreadId| -> Result<usize, Error> {
+        spreads.iter().position(|s| s.id == id).ok_or(Error::Invalid("no such spread"))
+    };
+    Ok(match action {
+        Action::SetTemplate { spread, side, template } => {
+            let spreads = laid();
+            let at = find(&spreads, *spread)?;
+            let rebuilt = rebuild(&spreads, at, *side, *template, &book.format, doc)?;
+            if spreads[at].pinned {
+                vec![EditionOp::SetSpread { spread: rebuilt }]
+            } else {
+                vec![EditionOp::PinSpread { spread: rebuilt }]
+            }
+        }
+        Action::MoveFrame { spread, frame, rect } => {
+            let spreads = laid();
+            let s = &spreads[find(&spreads, *spread)?];
+            if !s.frames.iter().any(|f| f.id == *frame) {
+                return Err(Error::Invalid("the spread has no such frame"));
+            }
+            let mut ops = pin(s);
+            ops.push(EditionOp::SetFrame { spread: *spread, frame: *frame, rect: within(rect, &book.format)? });
+            ops
+        }
+        Action::SwapFrames { spread, a, b } => {
+            let spreads = laid();
+            let s = &spreads[find(&spreads, *spread)?];
+            let frame = |id: FrameId| s.frames.iter().find(|f| f.id == id).ok_or(Error::Invalid("no such frame"));
+            let (fa, fb) = (frame(*a)?, frame(*b)?);
+            let photo = |f: &LaidFrame| match f.content {
+                Content::Empty => true,
+                Content::Slot { slot } => doc.sequence.slot(slot).is_some_and(|s| class(s) == Class::Photo),
+                _ => false,
+            };
+            if a == b || !photo(fa) || !photo(fb) {
+                return Err(Error::Invalid("only two photo frames swap their photos"));
+            }
+            let mut ops = pin(s);
+            ops.push(EditionOp::SwapFrames { spread: *spread, a: *a, b: *b });
+            // Each caption goes with its photo, to where a caption of the frame goes.
+            for (from, to) in [(fa, fb), (fb, fa)] {
+                let Content::Slot { slot } = from.content else { continue };
+                if let Some(caption) = s.frames.iter().find(|f| f.content == Content::Caption { slot }) {
+                    let rect = caption_rect(&to.rect, to.number.or(from.number).unwrap_or(1), &book.format);
+                    ops.push(EditionOp::SetFrame { spread: *spread, frame: caption.id, rect });
+                }
+            }
+            ops
+        }
+        Action::SetText { spread, frame, text } => {
+            let spreads = laid();
+            let s = &spreads[find(&spreads, *spread)?];
+            let f = s.frames.iter().find(|f| f.id == *frame).ok_or(Error::Invalid("no such frame"))?;
+            if !matches!(f.content, Content::Text { .. }) {
+                return Err(Error::Invalid("only a text frame takes words (a chapter's title is the sequence's)"));
+            }
+            let mut ops = pin(s);
+            ops.push(EditionOp::SetText { spread: *spread, frame: *frame, text: text.clone() });
+            ops
+        }
+        Action::SetCrop { slot, crop } => {
+            let key = doc
+                .sequence
+                .slot(*slot)
+                .and_then(|s| shown_key(edition, s))
+                .ok_or(Error::Invalid("that slot shows no photo"))?;
+            vec![EditionOp::SetCrop { slot: *slot, key, crop: *crop }]
+        }
+        Action::SetCaption { slot, text } => vec![EditionOp::SetCaption { slot: *slot, text: text.clone() }],
+        Action::Choose { slot, key } => {
+            if let Some(key) = key {
+                let s = doc.sequence.slot(*slot).ok_or(Error::NoSlot(*slot))?;
+                if !s.kind.keys().any(|k| k == key) {
+                    return Err(Error::Invalid("that photo is not in the stack"));
+                }
+            }
+            vec![EditionOp::Choose { slot: *slot, key: key.clone() }]
+        }
+        Action::ResetSpread { spread } => vec![EditionOp::ResetSpread { spread: *spread }],
+        Action::Reviewed { spread } => vec![EditionOp::Reviewed { spread: *spread }],
+        Action::SetFormat { format } => vec![EditionOp::SetFormat { format: *format }],
+        Action::SetVersion { version } => vec![EditionOp::SetVersion { version: *version }],
+    })
+}
+
+/// The op that pins a spread laid out from the sequence, with what it shows; none for one
+/// pinned already.
+fn pin(laid: &Laid) -> Vec<EditionOp> {
+    if laid.pinned {
+        return Vec::new();
+    }
+    vec![EditionOp::PinSpread { spread: kept(laid) }]
+}
+
+/// A laid-out spread, as it is kept pinned.
+fn kept(laid: &Laid) -> Spread {
+    Spread {
+        id: laid.id,
+        template: laid.template,
+        review: false,
+        after: laid.after,
+        slots: laid.slots.clone(),
+        frames: laid.frames.iter().map(|f| Frame { id: f.id, rect: f.rect, content: f.content.clone() }).collect(),
+    }
+}
+
+/// `rect` kept on the spread (a little into the bleed at most) and no smaller than a frame
+/// can be; an error for one that is not a place at all.
+fn within(rect: &Rect, format: &Format) -> Result<Rect, Error> {
+    if ![rect.x, rect.y, rect.w, rect.h].iter().all(|v| v.is_finite()) {
+        return Err(Error::Invalid("a frame's place is numbers"));
+    }
+    let w = rect.w.clamp(MIN_KEPT_MM / format.width, 2.04);
+    let h = rect.h.clamp(MIN_KEPT_MM / format.height, 1.04);
+    Ok(Rect { x: rect.x.clamp(-0.02, 2.02 - w), y: rect.y.clamp(-0.02, 1.02 - h), w, h })
+}
+
+/// The spread at `at` of `spreads` with `template` on its page `side` (across it, for a
+/// spread template): its contents in reading order put into the new frames, the photos
+/// laid out next pulled into frames left empty, and its captions kept where moved.
+fn rebuild(
+    spreads: &[Laid],
+    at: usize,
+    side: Side,
+    template: Template,
+    format: &Format,
+    doc: &Doc,
+) -> Result<Spread, Error> {
+    let s = &spreads[at];
+    if template == Template::Unknown {
+        return Err(Error::Unknown);
+    }
+    if s.cover && (side == Side::Left || template == Template::Spread) {
+        return Err(Error::Invalid("the inside of the cover takes no template"));
+    }
+    let i = usize::from(side == Side::Right);
+    let pages = if template == Template::Spread {
+        [Template::Spread; 2]
+    } else if s.template[0] == Template::Spread {
+        let mut both = [Template::Blank; 2];
+        both[i] = template;
+        both
+    } else {
+        let mut both = s.template;
+        both[i] = template;
+        both
+    };
+    let is_photo = |c: &Content| match c {
+        Content::Slot { slot } => doc.sequence.slot(*slot).is_none_or(|s| class(s) == Class::Photo),
+        _ => false,
+    };
+    let mut frames: Vec<&LaidFrame> =
+        s.frames.iter().filter(|f| !matches!(f.content, Content::Caption { .. })).collect();
+    frames.sort_by(|a, b| reading(&a.rect, &b.rect));
+    let mut photos: VecDeque<Content> =
+        frames.iter().filter(|f| is_photo(&f.content)).map(|f| f.content.clone()).collect();
+    let mut texts: VecDeque<Content> = frames
+        .iter()
+        .filter(|f| {
+            matches!(f.content, Content::Text { .. } | Content::Section { .. })
+                || (matches!(f.content, Content::Slot { .. }) && !is_photo(&f.content))
+        })
+        .map(|f| f.content.clone())
+        .collect();
+    // The photos laid out next, up to the next chapter or pinned spread.
+    let section = |slot: SlotId| doc.sequence.find(slot).map(|(s, _)| s);
+    let mut chapter = photos.iter().rev().find_map(|c| match c {
+        Content::Slot { slot } => section(*slot),
+        _ => None,
+    });
+    let mut next: VecDeque<SlotId> = VecDeque::new();
+    for f in spreads[at + 1..].iter().take_while(|n| !n.pinned && opens(n).is_none()).flat_map(|n| n.frames.iter()) {
+        let Content::Slot { slot } = f.content else { continue };
+        if !is_photo(&f.content) {
+            continue;
+        }
+        let of = section(slot);
+        if chapter.is_some_and(|c| Some(c) != of) {
+            break;
+        }
+        chapter = of;
+        next.push_back(slot);
+    }
+    let sides: &[usize] = if pages[0] == Template::Spread { &[0] } else { &[0, 1] };
+    let mut out: Vec<Frame> = Vec::new();
+    for &side in sides {
+        for (kind, rect) in template_frames(pages[side], side, format) {
+            let content = match kind {
+                Kind::Photo => photos
+                    .pop_front()
+                    .or_else(|| next.pop_front().map(|slot| Content::Slot { slot }))
+                    .unwrap_or(Content::Empty),
+                Kind::Text => texts.pop_front().unwrap_or(Content::Text { text: String::new() }),
+            };
+            out.push(Frame { id: FrameId::new(), rect, content });
+        }
+    }
+    // The slots it holds: those its frames show, and the blank pages and pauses it held.
+    let shown: HashSet<SlotId> = s
+        .frames
+        .iter()
+        .filter_map(|f| match f.content {
+            Content::Slot { slot } => Some(slot),
+            _ => None,
+        })
+        .collect();
+    let mut slots: Vec<SlotId> = s.slots.iter().copied().filter(|slot| !shown.contains(slot)).collect();
+    // Captions: where the user moved them, else where they go by default.
+    let mut photos_now: Vec<(usize, Rect)> =
+        out.iter().enumerate().filter(|(_, f)| is_photo(&f.content)).map(|(i, f)| (i, f.rect)).collect();
+    photos_now.sort_by(|a, b| reading(&a.1, &b.1));
+    let mut captions = Vec::new();
+    for (n, (i, rect)) in photos_now.iter().enumerate() {
+        let Content::Slot { slot } = out[*i].content else { continue };
+        if doc.sequence.slot(slot).is_some_and(|s| !matches!(s.kind, SlotKind::Photo { .. })) {
+            continue;
+        }
+        let kept = s.frames.iter().find(|f| f.content == Content::Caption { slot });
+        let rect = match kept {
+            Some(f) if s.pinned => f.rect,
+            _ => caption_rect(rect, n as u32 + 1, format),
+        };
+        captions.push(Frame { id: kept.map_or_else(FrameId::new, |f| f.id), rect, content: Content::Caption { slot } });
+    }
+    for f in &out {
+        if let Content::Slot { slot } = f.content {
+            slots.push(slot);
+        }
+    }
+    out.extend(captions);
+    Ok(Spread { id: s.id, template: pages, review: false, after: s.after, slots, frames: out })
+}
+
+/// Every photo key a layout shows, once, in the order first shown.
+pub fn keys(layout: &BookLayout) -> Vec<String> {
+    let mut seen = HashSet::new();
+    layout
+        .spreads
+        .iter()
+        .flat_map(|s| s.frames.iter())
+        .filter_map(|f| f.key.clone())
+        .filter(|k| seen.insert(k.clone()))
+        .collect()
+}
+
+/// The section a laid out spread opens, if it shows a chapter's title.
+pub fn opens(laid: &Laid) -> Option<SectionId> {
+    laid.frames.iter().find_map(|f| match f.content {
+        Content::Section { section } => Some(section),
+        _ => None,
+    })
+}
+
+impl Book {
+    /// The pinned spread `id`.
+    pub fn spread(&self, id: SpreadId) -> Option<&Spread> {
+        self.spreads.iter().find(|s| s.id == id)
+    }
+}
+
+#[cfg(test)]
+#[path = "book_tests.rs"]
+mod tests;

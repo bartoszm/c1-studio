@@ -1,0 +1,96 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import type { BookFormat } from "../src/lib/api";
+import { centred, clamped, fitZoom, isValid, panned, placement, ppi, scaled, visible } from "../src/lib/bookCrop";
+import { moved, nearest, pageMargins, resized, snapLines } from "../src/lib/book";
+
+type Vector = {
+  aspect: number;
+  frame: [number, number];
+  crop: { zoom: number; cx: number; cy: number };
+  px: number;
+  clamped: { zoom: number; cx: number; cy: number };
+  placement: { w: number; h: number; left: number; top: number };
+  visible: { dx: number; dy: number; width: number; height: number };
+  ppi: number;
+  fit: number;
+};
+
+const vectors: Vector[] = JSON.parse(
+  readFileSync(new URL("../../crates/c1projects/crop_vectors.json", import.meta.url), "utf8"),
+).vectors;
+
+const close = (a: number, b: number, what: string) =>
+  assert.ok(Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b)), `${what}: ${a} != ${b}`);
+
+test("the crop math gives what the vectors Rust reads say", () => {
+  assert.ok(vectors.length >= 40);
+  vectors.forEach((v, n) => {
+    const frame = v.frame[0] / v.frame[1];
+    close(fitZoom(v.aspect, frame), v.fit, `${n} fit`);
+    const c = clamped(v.crop, v.aspect, frame);
+    close(c.zoom, v.clamped.zoom, `${n} zoom`);
+    close(c.cx, v.clamped.cx, `${n} cx`);
+    close(c.cy, v.clamped.cy, `${n} cy`);
+    const p = placement(c, v.aspect, frame);
+    for (const k of ["w", "h", "left", "top"] as const) close(p[k], v.placement[k], `${n} ${k}`);
+    const seen = visible(c, v.aspect, frame);
+    for (const k of ["dx", "dy", "width", "height"] as const) close(seen[k], v.visible[k], `${n} ${k}`);
+    close(ppi(c, v.aspect, frame, v.px, v.frame[0]), v.ppi, `${n} ppi`);
+    assert.ok(isValid(c), `${n}: a clamped crop is valid`);
+  });
+});
+
+test("a crop starts on the subject, pans and scales within bounds", () => {
+  const c = clamped(centred([0.8, 0.3]), 1.5, 0.8);
+  assert.equal(c.zoom, 1);
+  const p = placement(c, 1.5, 0.8);
+  assert.ok(p.left <= 0 && p.left + p.w >= 1 && p.top <= 0 && p.top + p.h >= 1);
+  assert.deepEqual(centred(null), { zoom: 1, cx: 0.5, cy: 0.5 });
+  // Dragged far right: the photo's left edge stops at the frame's.
+  const far = panned(c, 1.5, 0.8, 5, 0);
+  assert.ok(Math.abs(placement(far, 1.5, 0.8).left) < 1e-12);
+  assert.equal(scaled(c, 1.5, 0.8, 100).zoom, 4);
+  assert.equal(scaled(c, 1.5, 0.8, 0.01).zoom, fitZoom(1.5, 0.8));
+  assert.ok(!isValid({ zoom: 5, cx: 0.5, cy: 0.5 }));
+});
+
+const format: BookFormat = { width: 240, height: 300, bleed: 3, margins: { outer: 15, inner: 20, top: 18, bottom: 26 } };
+
+test("the left page has its outer margin on the left", () => {
+  assert.equal(pageMargins(format, 0).left, 15 / 240);
+  assert.equal(pageMargins(format, 1).left, 20 / 240);
+  const { xs, ys } = snapLines(format, [{ x: 0.3, y: 0.2, w: 0.4, h: 0.5 }]);
+  assert.ok(xs.includes(1 + 20 / 240) && xs.includes(0.7) && ys.includes(0.7));
+});
+
+test("a frame moved snaps to a line near it, else to the grid", () => {
+  const rect = { x: 0.2, y: 0.2, w: 0.5, h: 0.5 };
+  // Its left edge 1 mm off the left margin: onto it, with a guide.
+  const m = moved(format, rect, 15 / 240 - 0.2 + 1 / 240, 0, []);
+  close(m.rect.x, 15 / 240, "x on the margin");
+  assert.deepEqual(m.guides[0], { x: 15 / 240 });
+  // Far from any line: to the 5 mm grid.
+  const g = moved(format, rect, 0.013, 0.0, []);
+  close((g.rect.x * 240) / 5, Math.round((g.rect.x * 240) / 5), "on the grid");
+  // Its right edge near another frame's left edge.
+  const other = { x: 1.2, y: 0.1, w: 0.5, h: 0.5 };
+  const r = moved(format, rect, 1.2 - 0.7 - 0.5 / 240, 0, [other]);
+  close(r.rect.x + r.rect.w, 1.2, "touching the other");
+  // Kept on the spread.
+  assert.equal(moved(format, rect, 5, 5, []).rect.x, 2.02 - 0.5);
+  assert.equal(nearest(0.5, [0.1, 0.49, 0.52], 0.05)?.at, 0.49);
+  assert.equal(nearest(0.5, [0.1], 0.05), null);
+});
+
+test("a frame resized snaps its edges and keeps its least size", () => {
+  const rect = { x: 0.2, y: 0.2, w: 0.5, h: 0.5 };
+  const r = resized(format, rect, "se", 0.5 - 0.7 + 1 - 20 / 240 - 0.5 + 0.001, 0, []);
+  assert.ok(r.rect.w > 0);
+  const small = resized(format, rect, "e", -1, 0, []);
+  close(small.rect.w, 15 / 240, "15 mm at least");
+  const up = resized(format, rect, "n", 0, 1, []);
+  close(up.rect.h, 15 / 300, "15 mm at least");
+  close(up.rect.y + up.rect.h, 0.7, "the bottom edge stays");
+});

@@ -1,0 +1,473 @@
+//! A project's editions (books; exhibitions later), kept beside its versions in
+//! `projects.redb`. Each edition is a document with a history of its own
+//! (`c1projects::edition`), kept as a version's is: its revisions, a snapshot every so
+//! many, and where its head is. Its name is not part of the history.
+//!
+//! An edition lays out one version of its project. Spreads laid out from the sequence are
+//! not kept: [`ProjectBook::book_layout`] lays the book out from the version's head and the
+//! project's settings each time, so a change to the sequence reaches the book at once.
+
+use std::collections::HashMap;
+
+use anyhow::{Context, anyhow, bail};
+use c1projects::book::{self, Action, BookLayout, Pairs};
+use c1projects::edition::{Content, Edition, EditionId, EditionMeta, EditionOp};
+use c1projects::history::{self, Batch, Head, Rev, Revision, Revisions};
+use c1projects::{Doc, ProjectId, SlotId, VersionId};
+use redb::{ReadableDatabase, ReadableTable, Table, TableDefinition};
+use serde::{Deserialize, Serialize};
+
+use super::{HEADS, Listed, PROJECTS, ProjectBook, REVS, SNAPS, Stored, keep, read_head, read_project, touch};
+
+/// edition id → JSON [`EditionHead`].
+pub(super) const EDITIONS: TableDefinition<u128, &[u8]> = TableDefinition::new("editions");
+/// (edition id, revision) → JSON [`Revision`] of [`EditionOp`]s.
+pub(super) const EDITION_REVS: TableDefinition<(u128, u64), &[u8]> = TableDefinition::new("edition_revs");
+/// (edition id, revision) → JSON [`Edition`]: at revision 0, and every
+/// [`history::SNAPSHOT_EVERY`] revisions down a path.
+pub(super) const EDITION_SNAPS: TableDefinition<(u128, u64), &[u8]> = TableDefinition::new("edition_snaps");
+
+/// Whose edition it is, what it is called, and where its history stands.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct EditionHead {
+    project: ProjectId,
+    meta: EditionMeta,
+    /// When it was made, epoch ms.
+    created: i64,
+    head: Head,
+}
+
+/// An edition, as a project lists it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EditionInfo {
+    pub id: EditionId,
+    pub project: ProjectId,
+    pub meta: EditionMeta,
+    pub created: i64,
+    /// The version it lays out, as its head says.
+    pub version: VersionId,
+}
+
+/// An edition at its head, as the app shows it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EditionView {
+    pub project: ProjectId,
+    pub edition: EditionId,
+    pub meta: EditionMeta,
+    /// The revision shown.
+    pub rev: Rev,
+    pub doc: Edition,
+    /// Why this build cannot change it, if it cannot.
+    pub read_only: Option<String>,
+    pub can_undo: bool,
+    pub can_redo: bool,
+}
+
+/// An edition laid out: the book as the window draws it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EditionLayout {
+    pub view: EditionView,
+    /// The version laid out: the edition's, or the project's current one when the
+    /// edition's was deleted (`version_gone`).
+    pub version: VersionId,
+    pub version_gone: bool,
+    pub book: BookLayout,
+}
+
+/// An edition's revisions and snapshots, as one transaction sees them.
+struct EditionStored<'t, T> {
+    edition: u128,
+    revs: &'t T,
+    snaps: &'t T,
+}
+
+impl<T: ReadableTable<(u128, u64), &'static [u8]>> Revisions<Edition> for EditionStored<'_, T> {
+    type Error = anyhow::Error;
+
+    fn revision(&self, rev: Rev) -> anyhow::Result<Revision<EditionOp>> {
+        let bytes = self.revs.get((self.edition, rev))?.ok_or_else(|| anyhow!("revision {rev} is missing"))?;
+        serde_json::from_slice(bytes.value()).with_context(|| format!("reading revision {rev} of an edition"))
+    }
+
+    fn snapshot(&self, rev: Rev) -> anyhow::Result<Option<Edition>> {
+        let Some(bytes) = self.snaps.get((self.edition, rev))? else { return Ok(None) };
+        Ok(Some(serde_json::from_slice(bytes.value()).with_context(|| format!("reading an edition at {rev}"))?))
+    }
+
+    fn parent(&self, rev: Rev) -> anyhow::Result<Option<Rev>> {
+        let bytes = self.revs.get((self.edition, rev))?.ok_or_else(|| anyhow!("revision {rev} is missing"))?;
+        let listed: Listed =
+            serde_json::from_slice(bytes.value()).with_context(|| format!("reading revision {rev}"))?;
+        Ok(listed.parent)
+    }
+}
+
+impl ProjectBook {
+    /// The editions of the project `id`, oldest first.
+    pub fn editions(&self, id: ProjectId) -> anyhow::Result<Vec<EditionInfo>> {
+        let tx = self.db.begin_read()?;
+        let (eds, revs, snaps) =
+            (tx.open_table(EDITIONS)?, tx.open_table(EDITION_REVS)?, tx.open_table(EDITION_SNAPS)?);
+        let mut out = Vec::new();
+        for entry in eds.iter()? {
+            let (key, bytes) = entry?;
+            let Ok(stored) = serde_json::from_slice::<EditionHead>(bytes.value()) else { continue };
+            if stored.project != id {
+                continue;
+            }
+            let edition = key.value();
+            // One that cannot be read is left out, so the others can still be opened; it
+            // goes with its project.
+            let opened =
+                match history::materialise(&EditionStored { edition, revs: &revs, snaps: &snaps }, stored.head.rev) {
+                    Ok(opened) => opened,
+                    Err(e) => {
+                        eprintln!("edition {} left out of the list: {e:#}", uuid::Uuid::from_u128(edition));
+                        continue;
+                    }
+                };
+            out.push(EditionInfo {
+                id: EditionId(uuid::Uuid::from_u128(edition)),
+                project: stored.project,
+                meta: stored.meta,
+                created: stored.created,
+                version: opened.doc.version,
+            });
+        }
+        out.sort_by_key(|e| (e.created, e.id));
+        Ok(out)
+    }
+
+    /// A new book of the project `project`, called `name`, laying out `version` (the
+    /// project's current one for none), every spread laid out from its sequence.
+    pub fn create_edition(
+        &self,
+        project: ProjectId,
+        name: &str,
+        version: Option<VersionId>,
+        at: i64,
+    ) -> anyhow::Result<EditionView> {
+        let tx = self.begin_write()?;
+        let id = EditionId::new();
+        {
+            let mut projects = tx.open_table(PROJECTS)?;
+            let p = read_project(&projects, project)?;
+            let version = version.unwrap_or(p.current);
+            if !p.versions.iter().any(|v| v.id == version) {
+                bail!("the project has no version {version}");
+            }
+            let (write, head) = history::start(Edition::book(version), at, "Made");
+            let e = id.0.as_u128();
+            keep(&mut tx.open_table(EDITION_REVS)?, &mut tx.open_table(EDITION_SNAPS)?, e, &write)?;
+            let meta = EditionMeta { name: name.trim().to_owned() };
+            write_edition(&mut tx.open_table(EDITIONS)?, id, &EditionHead { project, meta, created: at, head })?;
+            touch(&mut projects, project, at)?;
+        }
+        tx.commit()?;
+        self.edition(id)
+    }
+
+    /// Renames an edition. Not part of its history.
+    pub fn rename_edition(&self, id: EditionId, name: &str) -> anyhow::Result<EditionView> {
+        let tx = self.begin_write()?;
+        {
+            let mut eds = tx.open_table(EDITIONS)?;
+            let mut stored = read_edition(&eds, id)?;
+            stored.meta.name = name.trim().to_owned();
+            write_edition(&mut eds, id, &stored)?;
+        }
+        tx.commit()?;
+        self.edition(id)
+    }
+
+    /// Deletes an edition and all its history.
+    pub fn delete_edition(&self, id: EditionId, at: i64) -> anyhow::Result<()> {
+        let tx = self.begin_write()?;
+        {
+            let mut eds = tx.open_table(EDITIONS)?;
+            let stored = read_edition(&eds, id)?;
+            eds.remove(id.0.as_u128())?;
+            forget(&tx, id.0.as_u128())?;
+            touch(&mut tx.open_table(PROJECTS)?, stored.project, at)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// An edition at its head.
+    pub fn edition(&self, id: EditionId) -> anyhow::Result<EditionView> {
+        let tx = self.db.begin_read()?;
+        let stored = read_edition(&tx.open_table(EDITIONS)?, id)?;
+        let (revs, snaps) = (tx.open_table(EDITION_REVS)?, tx.open_table(EDITION_SNAPS)?);
+        let opened = history::materialise(
+            &EditionStored { edition: id.0.as_u128(), revs: &revs, snaps: &snaps },
+            stored.head.rev,
+        )?;
+        Ok(EditionView::new(&stored, id, opened.doc, opened.read_only))
+    }
+
+    /// An edition's book, laid out from the head of the version it lays out, as the
+    /// project's settings say.
+    pub fn book_layout(&self, id: EditionId) -> anyhow::Result<EditionLayout> {
+        let tx = self.db.begin_read()?;
+        let stored = read_edition(&tx.open_table(EDITIONS)?, id)?;
+        let (revs, snaps) = (tx.open_table(EDITION_REVS)?, tx.open_table(EDITION_SNAPS)?);
+        let opened = history::materialise(
+            &EditionStored { edition: id.0.as_u128(), revs: &revs, snaps: &snaps },
+            stored.head.rev,
+        )?;
+        let view = EditionView::new(&stored, id, opened.doc, opened.read_only);
+        let laid = Laying::read(
+            &tx.open_table(PROJECTS)?,
+            &tx.open_table(HEADS)?,
+            &tx.open_table(REVS)?,
+            &tx.open_table(SNAPS)?,
+            &view,
+        )?;
+        let book = book::layout(&view.doc, &laid.doc, laid.pairs);
+        Ok(EditionLayout { version: laid.version, version_gone: laid.gone, book, view })
+    }
+
+    /// Applies `batch` to an edition at its head, as one revision (or joined to the
+    /// head's). A batch that fails changes nothing.
+    pub fn edit_edition(&self, id: EditionId, batch: Batch<EditionOp>) -> anyhow::Result<EditionView> {
+        let tx = self.begin_write()?;
+        let (view, changed) = edit_in(&tx, id, batch)?;
+        if changed {
+            tx.commit()?;
+        }
+        Ok(view)
+    }
+
+    /// Makes the window's `actions` in an edition, as one revision called `label`: each
+    /// is read against the book as laid out now (a change to a spread laid out from the
+    /// sequence pins it). A run of one kind of small change (frames dragged, a crop
+    /// adjusted) joins into one revision. All or nothing.
+    pub fn act(&self, id: EditionId, actions: &[Action], label: String, at: i64) -> anyhow::Result<EditionView> {
+        let tx = self.begin_write()?;
+        let (view, changed) = {
+            let stored = read_edition(&tx.open_table(EDITIONS)?, id)?;
+            let (revs, snaps) = (tx.open_table(EDITION_REVS)?, tx.open_table(EDITION_SNAPS)?);
+            let opened = history::materialise(
+                &EditionStored { edition: id.0.as_u128(), revs: &revs, snaps: &snaps },
+                stored.head.rev,
+            )?;
+            drop((revs, snaps));
+            let view = EditionView::new(&stored, id, opened.doc, opened.read_only);
+            if let Some(why) = &view.read_only {
+                bail!("this edition cannot be changed here: {why}");
+            }
+            let laid = Laying::read(
+                &tx.open_table(PROJECTS)?,
+                &tx.open_table(HEADS)?,
+                &tx.open_table(REVS)?,
+                &tx.open_table(SNAPS)?,
+                &view,
+            )?;
+            let project = read_project(&tx.open_table(PROJECTS)?, view.project)?;
+            for action in actions {
+                if let Action::SetVersion { version } = action
+                    && !project.versions.iter().any(|v| v.id == *version)
+                {
+                    bail!("the project has no version {version}");
+                }
+            }
+            let ops = book::plan(&view.doc, &laid.doc, laid.pairs, actions)?;
+            let kinds: Vec<Option<&str>> = actions.iter().map(Action::coalesce).collect();
+            let coalesce = match kinds.first() {
+                Some(Some(kind)) if kinds.iter().all(|k| k == &Some(*kind)) => Some((*kind).to_owned()),
+                _ => None,
+            };
+            edit_in(&tx, id, Batch { ops, label, coalesce, at })?
+        };
+        if changed {
+            tx.commit()?;
+        }
+        Ok(view)
+    }
+
+    /// Lets editions follow the source again where their own caption for a slot is now the
+    /// caption in the source of the photo the slot shows (`written`: photo key to caption).
+    /// One revision per edition that changes; how many changed.
+    pub fn follow_captions(&self, written: &HashMap<String, String>, at: i64) -> anyhow::Result<usize> {
+        if written.is_empty() {
+            return Ok(0);
+        }
+        let mut owning = Vec::new();
+        {
+            let tx = self.db.begin_read()?;
+            let (eds, revs, snaps) =
+                (tx.open_table(EDITIONS)?, tx.open_table(EDITION_REVS)?, tx.open_table(EDITION_SNAPS)?);
+            for entry in eds.iter()? {
+                let (key, bytes) = entry?;
+                let Ok(stored) = serde_json::from_slice::<EditionHead>(bytes.value()) else { continue };
+                let edition = key.value();
+                let revisions = EditionStored { edition, revs: &revs, snaps: &snaps };
+                if history::materialise(&revisions, stored.head.rev).is_ok_and(|o| !o.doc.captions.is_empty()) {
+                    owning.push(EditionId(uuid::Uuid::from_u128(edition)));
+                }
+            }
+        }
+        let mut changed = 0;
+        for id in owning {
+            let laid = self.book_layout(id)?;
+            let shown: HashMap<SlotId, &str> = laid
+                .book
+                .spreads
+                .iter()
+                .flat_map(|s| &s.frames)
+                .filter_map(|f| match (&f.content, &f.key) {
+                    (Content::Slot { slot }, Some(key)) => Some((*slot, key.as_str())),
+                    _ => None,
+                })
+                .collect();
+            let ops: Vec<EditionOp> = laid
+                .view
+                .doc
+                .captions
+                .iter()
+                .filter(|(slot, text)| shown.get(slot).and_then(|key| written.get(*key)) == Some(*text))
+                .map(|(slot, _)| EditionOp::SetCaption { slot: *slot, text: None })
+                .collect();
+            if !ops.is_empty() {
+                let label = "Caption written to the catalog".to_owned();
+                self.edit_edition(id, Batch { ops, label, coalesce: None, at })?;
+                changed += 1;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Moves an edition's head back a revision.
+    pub fn undo_edition(&self, id: EditionId) -> anyhow::Result<EditionView> {
+        self.move_edition_head(id, |stored, head| history::undo(stored, head))
+    }
+
+    /// Moves an edition's head forward to the revision last undone.
+    pub fn redo_edition(&self, id: EditionId) -> anyhow::Result<EditionView> {
+        self.move_edition_head(id, |_, head| Ok(history::redo(head)))
+    }
+
+    fn move_edition_head(
+        &self,
+        id: EditionId,
+        to: impl FnOnce(&EditionStored<'_, Table<'_, (u128, u64), &'static [u8]>>, &Head) -> anyhow::Result<Option<Head>>,
+    ) -> anyhow::Result<EditionView> {
+        let tx = self.begin_write()?;
+        let view = {
+            let mut eds = tx.open_table(EDITIONS)?;
+            let (revs, snaps) = (tx.open_table(EDITION_REVS)?, tx.open_table(EDITION_SNAPS)?);
+            let mut stored = read_edition(&eds, id)?;
+            let revisions = EditionStored { edition: id.0.as_u128(), revs: &revs, snaps: &snaps };
+            if let Some(head) = to(&revisions, &stored.head)? {
+                stored.head = head;
+                write_edition(&mut eds, id, &stored)?;
+            }
+            let opened = history::materialise(&revisions, stored.head.rev)?;
+            EditionView::new(&stored, id, opened.doc, opened.read_only)
+        };
+        tx.commit()?;
+        Ok(view)
+    }
+}
+
+/// What an edition is laid out from: the version's document at its head, and the project's
+/// settings.
+struct Laying {
+    version: VersionId,
+    gone: bool,
+    doc: Doc,
+    pairs: Pairs,
+}
+
+impl Laying {
+    fn read<T: ReadableTable<(u128, u64), &'static [u8]>>(
+        projects: &impl ReadableTable<u128, &'static [u8]>,
+        heads: &impl ReadableTable<u128, &'static [u8]>,
+        revs: &T,
+        snaps: &T,
+        view: &EditionView,
+    ) -> anyhow::Result<Self> {
+        let project = read_project(projects, view.project)?;
+        let gone = !project.versions.iter().any(|v| v.id == view.doc.version);
+        let version = if gone { project.current } else { view.doc.version };
+        let head = read_head(heads, version)?.head.rev;
+        // A version read only in part is laid out as far as it reads.
+        let doc = history::materialise(&Stored { version: version.0.as_u128(), revs, snaps }, head)?.doc;
+        Ok(Laying { version, gone, doc, pairs: Pairs::of(&project.meta) })
+    }
+}
+
+impl EditionView {
+    fn new(stored: &EditionHead, edition: EditionId, doc: Edition, read_only: Option<String>) -> Self {
+        EditionView {
+            project: stored.project,
+            edition,
+            meta: stored.meta.clone(),
+            rev: stored.head.rev,
+            doc,
+            read_only,
+            can_undo: stored.head.can_undo(),
+            can_redo: stored.head.can_redo(),
+        }
+    }
+}
+
+/// Applies `batch` to the edition `id` at its head within `tx`, and says whether it
+/// changed: a batch that changes nothing keeps no revision.
+fn edit_in(tx: &redb::WriteTransaction, id: EditionId, batch: Batch<EditionOp>) -> anyhow::Result<(EditionView, bool)> {
+    let at = batch.at;
+    let mut eds = tx.open_table(EDITIONS)?;
+    let (mut revs, mut snaps) = (tx.open_table(EDITION_REVS)?, tx.open_table(EDITION_SNAPS)?);
+    let mut stored = read_edition(&eds, id)?;
+    let e = id.0.as_u128();
+    let edited = history::edit(&EditionStored { edition: e, revs: &revs, snaps: &snaps }, &stored.head, batch)?;
+    let Some(write) = edited.write else {
+        return Ok((EditionView::new(&stored, id, edited.doc, None), false));
+    };
+    keep(&mut revs, &mut snaps, e, &write)?;
+    stored.head = edited.head;
+    write_edition(&mut eds, id, &stored)?;
+    touch(&mut tx.open_table(PROJECTS)?, stored.project, at)?;
+    Ok((EditionView::new(&stored, id, edited.doc, None), true))
+}
+
+/// Takes out the history of the edition `e`.
+fn forget(tx: &redb::WriteTransaction, e: u128) -> anyhow::Result<()> {
+    tx.open_table(EDITION_REVS)?.retain_in((e, 0)..=(e, u64::MAX), |_, _| false)?;
+    tx.open_table(EDITION_SNAPS)?.retain_in((e, 0)..=(e, u64::MAX), |_, _| false)?;
+    Ok(())
+}
+
+/// Deletes every edition of the project `project`, within `tx`: the project goes.
+pub(super) fn delete_of(tx: &redb::WriteTransaction, project: ProjectId) -> anyhow::Result<()> {
+    let mut eds = tx.open_table(EDITIONS)?;
+    let mut gone = Vec::new();
+    for entry in eds.iter()? {
+        let (key, bytes) = entry?;
+        let stored: Option<EditionHead> = serde_json::from_slice(bytes.value()).ok();
+        if stored.is_some_and(|s| s.project == project) {
+            gone.push(key.value());
+        }
+    }
+    for e in gone {
+        eds.remove(e)?;
+        forget(tx, e)?;
+    }
+    Ok(())
+}
+
+fn read_edition(eds: &impl ReadableTable<u128, &'static [u8]>, id: EditionId) -> anyhow::Result<EditionHead> {
+    let bytes = eds.get(id.0.as_u128())?.ok_or_else(|| anyhow!("no edition {id}"))?;
+    serde_json::from_slice(bytes.value()).with_context(|| format!("reading where edition {id} stands"))
+}
+
+fn write_edition(eds: &mut Table<u128, &[u8]>, id: EditionId, stored: &EditionHead) -> anyhow::Result<()> {
+    eds.insert(id.0.as_u128(), serde_json::to_vec(stored)?.as_slice())?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "editions_tests.rs"]
+mod tests;

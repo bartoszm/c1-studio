@@ -639,6 +639,7 @@ dependencies = [
 name = "c1projects"
 version = "0.12.0"
 dependencies = [
+ "c1model",
  "rand 0.10.3",
  "serde",
  "serde_json",
@@ -678,6 +679,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
