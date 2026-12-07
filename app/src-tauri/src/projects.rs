@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use c1index::edits::now_ms;
+use c1index::library::{AlbumPlan, AlbumQueued, AlbumTarget};
 use c1index::projects::{
     ComparedAt, Comparison, DocView, HistoryPage, HistoryView, PhotoUsage, PoolEdit, PoolEdited, ProjectPhoto,
     ProjectUpdate, Scope,
@@ -361,6 +362,69 @@ pub(crate) async fn project_cherry_pick(
 #[tauri::command]
 pub(crate) async fn project_usage(app: State<'_, App>, id: ProjectId) -> Result<Vec<PhotoUsage>, String> {
     blocking(app, move |s| s.library.projects().usage(id)).await
+}
+
+/// The source can be written an album's order: else nothing is exported.
+fn ordered(s: &Session) -> anyhow::Result<()> {
+    if !s.source.capabilities().ordered_albums {
+        let format = s.source.info().compatibility.format;
+        bail!("{} keeps no order of an album's photos that this build can write ({format})", s.source.wording().name);
+    }
+    Ok(())
+}
+
+/// What exporting `version` as an album to `target` would do (to the album it was
+/// exported to last, for none): the photos added, taken out (if the user agrees), left out
+/// and why, and the variants of one image that share a place.
+#[tauri::command]
+pub(crate) async fn project_album_plan(
+    app: State<'_, App>,
+    version: VersionId,
+    target: Option<AlbumTarget>,
+) -> Result<AlbumPlan, String> {
+    blocking(app, move |s| s.library.project_album_plan(version, target.as_ref(), &s.source.info().id)).await
+}
+
+/// Queues the export `project_album_plan` showed: the album made (or picked), the photos
+/// put in, those `remove` names taken out (the plan's, as confirmed; refused when the album
+/// changed since), the order, and with `captions` the slots' notes as captions. All or
+/// nothing. Written with the other queued edits (the Write window, or autosave).
+#[tauri::command]
+pub(crate) async fn project_album_queue(
+    app: State<'_, App>,
+    version: VersionId,
+    target: AlbumTarget,
+    remove: Option<Vec<String>>,
+    captions: bool,
+) -> Result<AlbumQueued, String> {
+    blocking(app, move |s| {
+        ordered(s)?;
+        s.touched();
+        s.library.project_album_queue(version, &target, s.source.as_ref(), remove.as_deref(), captions, now_ms())
+    })
+    .await
+}
+
+/// An album's photos in the order the source shows them by hand, by row (those the
+/// library does not have left out), and whether it is sorted by hand.
+#[derive(serde::Serialize)]
+pub(crate) struct AlbumOrderView {
+    manual: bool,
+    sort: String,
+    rows: Vec<u64>,
+}
+
+/// Read from the source itself, as it is now: what an export wrote, once written.
+#[tauri::command]
+pub(crate) async fn album_order(app: State<'_, App>, album: String) -> Result<AlbumOrderView, String> {
+    blocking(app, move |s| {
+        ordered(s)?;
+        let order = s.source.album_order(&c1model::CollectionId(album))?;
+        let keys: Vec<String> = order.photos.iter().map(|p| p.key()).collect();
+        let rows = s.library.project_photos(&keys)?.into_iter().filter_map(|p| p.row).collect();
+        Ok(AlbumOrderView { manual: order.manual, sort: order.sort, rows })
+    })
+    .await
 }
 
 #[cfg(test)]

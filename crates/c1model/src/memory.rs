@@ -5,13 +5,13 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use crate::change::{
-    ApplyPlan, ApplyReport, Change, CollectionChange, KeywordRemap, apply_with, collection_problem, plan_after_with,
-    plan_with,
+    ApplyPlan, ApplyReport, Change, CollectionChange, KeywordRemap, Orders, album_order, apply_ordered_with,
+    collection_problem, plan_after_with, plan_with,
 };
 use crate::photo::{Collection, CollectionId, KeywordNode, Photo, PhotoId, SourceId};
 use crate::source::{
-    Capabilities, Compatibility, Cursor, Field, ImageRef, ImageTier, PhotoSource, Removal, RemoveReport, Result,
-    SourceError, SourceEvent, SourceInfo, WriteStatus,
+    AlbumOrder, Capabilities, Compatibility, Cursor, Field, ImageRef, ImageTier, PhotoSource, Removal, RemoveReport,
+    Result, SourceError, SourceEvent, SourceInfo, WriteStatus,
 };
 
 #[derive(Default)]
@@ -24,6 +24,10 @@ struct State {
     /// Collections made so far, for their ids (`m1`, `m2`, ...).
     made: u64,
     removal: Removal,
+    /// Albums put in order by hand: their photos as last ordered.
+    orders: Orders,
+    /// Simulates a source that keeps no album order (`ordered_albums` off).
+    unordered: bool,
 }
 
 pub struct MemorySource {
@@ -41,6 +45,11 @@ impl MemorySource {
     /// Deletes for good as `removal` says (dropping photos, by default).
     pub fn set_removal(&self, removal: Removal) {
         self.state.lock().unwrap().removal = removal;
+    }
+
+    /// Simulates a source that keeps no order of an album's photos: `SetOrder` is refused.
+    pub fn set_ordered_albums(&self, on: bool) {
+        self.state.lock().unwrap().unordered = !on;
     }
 
     /// Simulates another program holding the source open.
@@ -98,6 +107,11 @@ impl PhotoSource for MemorySource {
     }
 
     fn capabilities(&self) -> Capabilities {
+        // Read once: two guards in one expression would wait on each other.
+        let (removes, unordered) = {
+            let state = self.state.lock().unwrap();
+            (state.removal, state.unordered)
+        };
         Capabilities {
             writable: vec![
                 Field::Rating,
@@ -113,9 +127,10 @@ impl PhotoSource for MemorySource {
             collections: true,
             rescan: false,
             makes_images: false,
-            removes: self.state.lock().unwrap().removal,
+            removes,
             progress: false,
             lists_missing_previews: false,
+            ordered_albums: !unordered,
         }
     }
 
@@ -163,11 +178,26 @@ impl PhotoSource for MemorySource {
     }
 
     fn check_collection(&self, earlier: &[CollectionChange], change: &CollectionChange) -> Result<Option<String>> {
-        let mut albums = self.state.lock().unwrap().collections.clone();
+        let state = self.state.lock().unwrap();
+        if state.unordered && matches!(change, CollectionChange::SetOrder { .. }) {
+            return Ok(Some("this source keeps no order of an album's photos".into()));
+        }
+        let mut albums = state.collections.clone();
+        drop(state);
         for c in earlier {
             c.apply_to(&mut albums);
         }
         Ok(collection_problem(&albums, change))
+    }
+
+    fn album_order(&self, id: &CollectionId) -> Result<AlbumOrder> {
+        let state = self.state.lock().unwrap();
+        if !state.collections.iter().any(|c| c.id == *id) {
+            return Err(SourceError::NotFound(format!("album {}", id.0)));
+        }
+        let manual = state.orders.contains_key(id);
+        let sort = if manual { "manual" } else { "id" }.to_owned();
+        Ok(AlbumOrder { manual, sort, photos: album_order(&state.photos, &state.orders, id) })
     }
 
     fn apply(&self, plan: &ApplyPlan) -> Result<ApplyReport> {
@@ -176,9 +206,12 @@ impl PhotoSource for MemorySource {
         if let Some(by) = &state.locked_by {
             return Err(SourceError::Locked { by: by.clone() });
         }
+        if state.unordered && plan.collections.iter().any(|c| matches!(c, CollectionChange::SetOrder { .. })) {
+            return Err(SourceError::Unsupported("album order"));
+        }
         // Collections made here get the source's own ids, as a real source's would.
         let made = &mut state.made;
-        let applied = apply_with(&mut state.photos, &mut state.collections, plan, || {
+        let applied = apply_ordered_with(&mut state.photos, &mut state.collections, &mut state.orders, plan, || {
             *made += 1;
             CollectionId(format!("m{made}"))
         })?;

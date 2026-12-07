@@ -5,7 +5,17 @@
 //! while any of its variants is in the album. A smart album stores its rule
 //! (`ZSMARTCRITERIA`, see [`crate::smart`]), never members. The root (pk 1) holds the
 //! tree and names Capture One's own collections, which are never changed here.
+//!
+//! An album sorted by hand has `ZSORTORDER` `-` (others: `date`, `date_desc`, `filename`)
+//! and shows its photos by `ZIMAGEINCOLLECTIONPROPERTIES.ZMANUALSORTINDEX`, ascending. That
+//! table has one row per image, not per variant, so the variants of one image share a place.
+//! Rows of images no longer in the album are ignored, even when their numbers repeat a
+//! member's, and gaps are fine: Capture One renumbers only the members when the user drags
+//! one. Checked in Capture One 16.9.1 on a copy of a catalog: an album switched from
+//! `filename` to `-` with rows written here (`ZCOLLAPSED` 1, numbers 0..n-1) showed that
+//! order, and so did numbers rewritten in an album already sorted by hand.
 
+use std::cmp::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use c1model::change::collection_problem;
@@ -21,6 +31,7 @@ const ENT_ALBUM: i64 = 2;
 const ENT_SMART: i64 = 5;
 const ENT_PROJECT: i64 = 7;
 const ENT_GROUP: i64 = 8;
+const ENT_IMAGE_IN_COLLECTION_PROPERTIES: i64 = 41;
 const ENT_IMAGE_IN_COLLECTION: i64 = 47;
 const ENT_VARIANT_IN_COLLECTION: i64 = 48;
 
@@ -114,6 +125,12 @@ pub(crate) fn write(con: &Connection, change: &CollectionChange) -> Result<()> {
             .map_err(db_err)?;
             follow(con, pk)?;
             touch(con, pk)?;
+        }
+        CollectionChange::SetOrder { id, .. } => {
+            return Err(SourceError::Other(format!(
+                "the order of album {} is written after its photos, with the variants it names",
+                id.0
+            )));
         }
         CollectionChange::Delete { id } => {
             let pk = row(con, id)?;
@@ -323,6 +340,163 @@ pub(crate) fn remove_members(con: &Connection, collection: i64, variants: &[i64]
     touch(con, collection)
 }
 
+/// `ZSORTORDER` of an album sorted by hand.
+const MANUAL: &str = "-";
+
+/// Whether the catalog has what an order by hand is written to: the sort column of a
+/// collection, and the table of each image's place in it.
+pub(crate) fn can_order(con: &Connection) -> Result<bool> {
+    let columns = |table: &str, wanted: &[&str]| -> Result<bool> {
+        let found: i64 = con
+            .query_row(
+                &format!(
+                    "SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name IN ({})",
+                    wanted.iter().map(|c| format!("'{c}'")).collect::<Vec<_>>().join(", ")
+                ),
+                [],
+                |r| r.get(0),
+            )
+            .map_err(db_err)?;
+        Ok(found == wanted.len() as i64)
+    };
+    Ok(columns("ZCOLLECTION", &["ZSORTORDER"])?
+        && columns(
+            "ZIMAGEINCOLLECTIONPROPERTIES",
+            &["Z_ENT", "ZCOLLECTION", "ZIMAGE", "ZCOLLAPSED", "ZMANUALSORTINDEX"],
+        )?)
+}
+
+/// An album's members (variants) in order, and how it sorts the album (`-` by hand).
+///
+/// By hand, this is Capture One's order (checked): by each image's number. For the rest it is
+/// one rule of this app's, which `set_order` writes as numbers for the members not listed.
+/// That Capture One shows an album sorted by date or file name the same way is not checked,
+/// so the rule is kept simple and fixed:
+/// - by hand: by number; images with none (or -1) after them, as by `date`;
+/// - `date`: by capture date, oldest first; `date_desc`: newest first; undated photos last
+///   either way (and any other sort is taken as `date`);
+/// - `filename`: by file name, letters' case ignored;
+/// - ties: by file name (case ignored), then by image, then by the variants' own order.
+pub(crate) fn order(con: &Connection, collection: i64) -> Result<(String, Vec<i64>)> {
+    let sort: Option<String> = con
+        .query_row("SELECT ZSORTORDER FROM ZCOLLECTION WHERE Z_PK = ?1", [collection], |r| r.get(0))
+        .map_err(db_err)?;
+    let sort = sort.unwrap_or_default();
+    struct Member {
+        variant: i64,
+        image: i64,
+        index: Option<i64>,
+        date: Option<f64>,
+        name: String,
+        nth: i64,
+    }
+    let mut members: Vec<Member> = con
+        .prepare(
+            "SELECT v.Z_PK, v.ZIMAGE, p.ZMANUALSORTINDEX, i.ZEXP_DATE, COALESCE(i.ZIMAGEFILENAME, ''), COALESCE(v.ZINDEX, 0)
+               FROM ZVARIANTINCOLLECTION vc
+               JOIN ZVARIANT v ON v.Z_PK = vc.ZVARIANT
+               JOIN ZIMAGE i ON i.Z_PK = v.ZIMAGE
+               LEFT JOIN ZIMAGEINCOLLECTIONPROPERTIES p ON p.ZCOLLECTION = vc.ZCOLLECTION AND p.ZIMAGE = v.ZIMAGE
+              WHERE vc.ZCOLLECTION = ?1",
+        )
+        .and_then(|mut s| {
+            s.query_map([collection], |r| {
+                Ok(Member {
+                    variant: r.get(0)?,
+                    image: r.get(1)?,
+                    index: r.get::<_, Option<i64>>(2)?.filter(|i| *i >= 0),
+                    date: r.get(3)?,
+                    name: r.get::<_, String>(4)?.to_lowercase(),
+                    nth: r.get(5)?,
+                })
+            })?
+            .collect()
+        })
+        .map_err(db_err)?;
+    // A catalog with two rows for one image (no unique index) joins each variant twice.
+    members.sort_by_key(|m| (m.variant, m.index.is_none(), m.index));
+    members.dedup_by_key(|m| m.variant);
+    // Dated photos by their date (newest first for `date_desc`); undated ones after them,
+    // whichever way.
+    let dated = |a: &Member, b: &Member, newest_first: bool| match (a.date, b.date) {
+        (Some(x), Some(y)) if newest_first => y.total_cmp(&x),
+        (Some(x), Some(y)) => x.total_cmp(&y),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    };
+    members.sort_by(|a, b| {
+        let by_sort = match sort.as_str() {
+            MANUAL => (a.index.is_none(), a.index).cmp(&(b.index.is_none(), b.index)).then(dated(a, b, false)),
+            "filename" => Ordering::Equal,
+            "date_desc" => dated(a, b, true),
+            _ => dated(a, b, false),
+        };
+        by_sort
+            .then(a.name.cmp(&b.name))
+            .then(a.image.cmp(&b.image))
+            .then(a.nth.cmp(&b.nth))
+            .then(a.variant.cmp(&b.variant))
+    });
+    Ok((sort, members.into_iter().map(|m| m.variant).collect()))
+}
+
+/// Sorts an album by hand: the images of `variants` first, in that order (an image once,
+/// where its first variant listed puts it; variants of other albums' photos are left
+/// out), then its other members in the order they are shown now ([`order`]). Every member
+/// image is numbered 0..n-1. Rows for images no longer in the album are deleted: Capture
+/// One ignores them, and they would only make the album's numbers harder to read.
+pub(crate) fn set_order(con: &Connection, collection: i64, variants: &[i64]) -> Result<()> {
+    let (_, shown) = order(con, collection)?;
+    let mut members: Vec<i64> = Vec::with_capacity(shown.len());
+    let mut member = std::collections::HashSet::with_capacity(shown.len());
+    for &variant in &shown {
+        if let Some(image) = image_of(con, variant)?
+            && member.insert(image)
+        {
+            members.push(image);
+        }
+    }
+    let mut images: Vec<i64> = Vec::with_capacity(members.len());
+    let mut placed = std::collections::HashSet::new();
+    for &variant in variants {
+        if let Some(image) = image_of(con, variant)?
+            && member.contains(&image)
+            && placed.insert(image)
+        {
+            images.push(image);
+        }
+    }
+    images.extend(members.into_iter().filter(|image| !placed.contains(image)));
+    con.execute(
+        "DELETE FROM ZIMAGEINCOLLECTIONPROPERTIES WHERE ZCOLLECTION = ?1 AND ZIMAGE NOT IN (
+           SELECT v.ZIMAGE FROM ZVARIANTINCOLLECTION vc JOIN ZVARIANT v ON v.Z_PK = vc.ZVARIANT
+            WHERE vc.ZCOLLECTION = ?1)",
+        [collection],
+    )
+    .map_err(db_err)?;
+    for (index, &image) in images.iter().enumerate() {
+        // Not an upsert: a catalog without the unique index would refuse ON CONFLICT.
+        let updated = con
+            .prepare_cached(
+                "UPDATE ZIMAGEINCOLLECTIONPROPERTIES SET ZMANUALSORTINDEX = ?3 WHERE ZCOLLECTION = ?1 AND ZIMAGE = ?2",
+            )
+            .and_then(|mut s| s.execute(params![collection, image, index as i64]))
+            .map_err(db_err)?;
+        if updated == 0 {
+            con.prepare_cached(
+                "INSERT INTO ZIMAGEINCOLLECTIONPROPERTIES (Z_ENT, ZCOLLECTION, ZIMAGE, ZCOLLAPSED, ZMANUALSORTINDEX)
+                 VALUES (?1, ?2, ?3, 1, ?4)",
+            )
+            .and_then(|mut s| s.execute(params![ENT_IMAGE_IN_COLLECTION_PROPERTIES, collection, image, index as i64]))
+            .map_err(db_err)?;
+        }
+    }
+    con.execute("UPDATE ZCOLLECTION SET ZSORTORDER = ?1 WHERE Z_PK = ?2", params![MANUAL, collection])
+        .map_err(db_err)?;
+    touch(con, collection)
+}
+
 fn image_of(con: &Connection, variant: i64) -> Result<Option<i64>> {
     con.prepare_cached("SELECT ZIMAGE FROM ZVARIANT WHERE Z_PK = ?1")
         .and_then(|mut s| s.query_row([variant], |r| r.get(0)).optional())
@@ -363,8 +537,8 @@ mod tests {
     use crate::write::tests::fixture;
     use crate::write::{plan, write as write_plan};
 
-    fn pk(c: &Change) -> Result<i64> {
-        Ok(c.photo.ext.parse().unwrap())
+    fn pk(p: &PhotoId) -> Result<i64> {
+        Ok(p.ext.parse().unwrap())
     }
 
     fn member(variant: i64, c: &CollectionId, add: bool) -> Change {
@@ -564,5 +738,194 @@ mod tests {
         assert!(check(&con, &[], &into).unwrap().is_some());
         // Albums Capture One made in it are the user's.
         assert!(check(&con, &[], &CollectionChange::Rename { id: id("20"), name: "trip".into() }).unwrap().is_none());
+    }
+
+    /// The rows of an album's order: (image, number), by image.
+    fn places(con: &Connection, collection: i64) -> Vec<(i64, i64)> {
+        let mut stmt = con
+            .prepare(
+                "SELECT ZIMAGE, ZMANUALSORTINDEX FROM ZIMAGEINCOLLECTIONPROPERTIES WHERE ZCOLLECTION = ?1 ORDER BY ZIMAGE",
+            )
+            .unwrap();
+        stmt.query_map([collection], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect()
+    }
+
+    fn sort_of(con: &Connection, collection: i64) -> String {
+        con.query_row("SELECT ZSORTORDER FROM ZCOLLECTION WHERE Z_PK = ?1", [collection], |r| r.get(0)).unwrap()
+    }
+
+    fn ordered(id: &CollectionId, variants: &[i64]) -> CollectionChange {
+        let photos = variants.iter().map(|v| PhotoId::new(&SourceId("t".into()), v.to_string())).collect();
+        CollectionChange::SetOrder { id: id.clone(), photos }
+    }
+
+    /// An album "a-1" made with photos `members` in it, as the app writes one; its row.
+    fn album_with(con: &mut Connection, members: &[i64]) -> i64 {
+        let album = CollectionId::new_local("a-1");
+        let made = [create(&album, "story", CollectionKind::Album, None)];
+        let adds: Vec<Change> = members.iter().map(|&v| member(v, &album, true)).collect();
+        let mut p = plan(con, &[], &made, &adds, pk).unwrap();
+        p.collections = made.to_vec();
+        write_plan(con, &p, pk).unwrap();
+        resolve(con, &album).unwrap().unwrap()
+    }
+
+    #[test]
+    fn an_album_with_no_places_is_numbered_from_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut con) = fixture(&dir.path().join("c.cocatalogdb")) else { return };
+        assert!(can_order(&con).unwrap());
+        let a = album_with(&mut con, &[1, 2, 3]);
+        assert_eq!(places(&con, a), vec![]);
+        assert_eq!(sort_of(&con, a), "date");
+        con.execute("UPDATE ZCOLLECTION SET ZDATEMODIFIED = 0, ZCONTENTMODIFIEDDATE = 0 WHERE Z_PK = ?1", [a]).unwrap();
+
+        let change = [ordered(&CollectionId(a.to_string()), &[3, 1, 2])];
+        assert_eq!(check(&con, &[], &change[0]).unwrap(), None);
+        let mut p = plan(&con, &[], &change, &[], pk).unwrap();
+        p.collections = change.to_vec();
+        write_plan(&mut con, &p, pk).unwrap();
+        assert_eq!(sort_of(&con, a), "-");
+        assert_eq!(places(&con, a), [(1, 1), (2, 2), (3, 0)]);
+        assert_eq!(order(&con, a).unwrap(), ("-".to_owned(), vec![3, 1, 2]));
+        let (ent, collapsed): (i64, i64) = con
+            .query_row("SELECT Z_ENT, ZCOLLAPSED FROM ZIMAGEINCOLLECTIONPROPERTIES WHERE ZIMAGE = 3", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((ent, collapsed), (41, 1));
+        let touched: f64 =
+            con.query_row("SELECT ZCONTENTMODIFIEDDATE FROM ZCOLLECTION WHERE Z_PK = ?1", [a], |r| r.get(0)).unwrap();
+        assert!(touched > 1.0e9, "touched: {touched}");
+
+        // Only one listed: it goes first, the others keep the order they had.
+        set_order(&con, a, &[2]).unwrap();
+        assert_eq!(order(&con, a).unwrap().1, [2, 3, 1]);
+        assert_eq!(places(&con, a), [(1, 2), (2, 0), (3, 1)]);
+    }
+
+    #[test]
+    fn rows_of_images_no_longer_in_the_album_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut con) = fixture(&dir.path().join("c.cocatalogdb")) else { return };
+        let a = album_with(&mut con, &[1, 2, 3]);
+        // As Capture One leaves an album: images 4 and 5 left it long ago, one with a
+        // number a member has, and a member numbered -1 as unsorted albums have them.
+        con.execute_batch(&format!(
+            "INSERT INTO ZIMAGEINCOLLECTIONPROPERTIES (Z_ENT, ZCOLLECTION, ZIMAGE, ZCOLLAPSED, ZMANUALSORTINDEX) VALUES
+               (41, {a}, 4, 1, 0), (41, {a}, 5, 0, 7), (41, {a}, 2, 0, -1);
+             UPDATE ZCOLLECTION SET ZSORTORDER = '-' WHERE Z_PK = {a};"
+        ))
+        .unwrap();
+        // Shown now: none has a number of its own, so by date.
+        assert_eq!(order(&con, a).unwrap().1, [1, 2, 3]);
+        set_order(&con, a, &[3, 4, 99]).unwrap();
+        assert_eq!(places(&con, a), [(1, 1), (2, 2), (3, 0)], "the strangers' rows are gone");
+        assert_eq!(order(&con, a).unwrap().1, [3, 1, 2]);
+        let collapsed: i64 = con
+            .query_row("SELECT ZCOLLAPSED FROM ZIMAGEINCOLLECTIONPROPERTIES WHERE ZIMAGE = 2", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(collapsed, 0, "a row there already keeps what else it says");
+    }
+
+    #[test]
+    fn variants_of_one_image_share_its_place_the_first_listed_deciding() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut con) = fixture(&dir.path().join("c.cocatalogdb")) else { return };
+        let a = album_with(&mut con, &[1, 2, 3]);
+        // A second variant of image 1, also in the album.
+        con.execute("INSERT INTO ZVARIANT (Z_ENT, Z_PK, ZINDEX, ZIMAGE) VALUES (15, 6, 1, 1)", []).unwrap();
+        add_members(&con, a, &[6]).unwrap();
+        set_order(&con, a, &[2, 6, 3, 1]).unwrap();
+        assert_eq!(places(&con, a), [(1, 1), (2, 0), (3, 2)], "one row per image");
+        assert_eq!(order(&con, a).unwrap().1, [2, 1, 6, 3], "the variants together, in their own order");
+    }
+
+    #[test]
+    fn the_order_is_written_after_the_photos_go_in_and_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut con) = fixture(&dir.path().join("c.cocatalogdb")) else { return };
+        // Made, filled and ordered in one write, the order queued before the photos.
+        let album = CollectionId::new_local("a-1");
+        let made = [create(&album, "story", CollectionKind::Album, None), ordered(&album, &[3, 5, 1])];
+        let adds = [member(1, &album, true), member(2, &album, true), member(3, &album, true)];
+        let mut p = plan(&con, &[], &made, &adds, pk).unwrap();
+        p.collections = made.to_vec();
+        assert_eq!(write_plan(&mut con, &p, pk).unwrap(), 5);
+        let a = resolve(&con, &album).unwrap().unwrap();
+        // 5 is no member, and 2 was not listed: after.
+        assert_eq!(order(&con, a).unwrap(), ("-".to_owned(), vec![3, 1, 2]));
+
+        // Again by the catalog's id: 4 in, 3 out, a new order.
+        let id = CollectionId(a.to_string());
+        let again = [ordered(&id, &[3, 4, 2])];
+        let mut p = plan(&con, &[], &again, &[member(4, &id, true), member(3, &id, false)], pk).unwrap();
+        p.collections = again.to_vec();
+        write_plan(&mut con, &p, pk).unwrap();
+        assert_eq!(order(&con, a).unwrap().1, [4, 2, 1]);
+        assert_eq!(places(&con, a), [(1, 2), (2, 1), (4, 0)]);
+    }
+
+    #[test]
+    fn the_rest_follow_the_order_the_album_was_sorted_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut con) = fixture(&dir.path().join("c.cocatalogdb")) else { return };
+        let a = album_with(&mut con, &[1, 2, 3, 4]);
+        // Newest first: 4, 3, 2, 1 (one a day apart).
+        con.execute("UPDATE ZCOLLECTION SET ZSORTORDER = 'date_desc' WHERE Z_PK = ?1", [a]).unwrap();
+        assert_eq!(order(&con, a).unwrap().1, [4, 3, 2, 1]);
+        set_order(&con, a, &[2]).unwrap();
+        assert_eq!(order(&con, a).unwrap().1, [2, 4, 3, 1]);
+        // By file name, whatever the dates.
+        set_order(&con, a, &[]).unwrap();
+        con.execute("UPDATE ZIMAGE SET ZIMAGEFILENAME = 'A.RAF' WHERE Z_PK = 3", []).unwrap();
+        con.execute("UPDATE ZCOLLECTION SET ZSORTORDER = 'filename' WHERE Z_PK = ?1", [a]).unwrap();
+        assert_eq!(order(&con, a).unwrap().1, [3, 1, 2, 4]);
+    }
+
+    #[test]
+    fn the_rest_follow_one_rule_undated_last_ties_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut con) = fixture(&dir.path().join("c.cocatalogdb")) else { return };
+        let a = album_with(&mut con, &[1, 2, 3, 4]);
+        let sorted = |con: &Connection, how: &str| {
+            con.execute("UPDATE ZCOLLECTION SET ZSORTORDER = ?1 WHERE Z_PK = ?2", params![how, a]).unwrap();
+            order(con, a).unwrap().1
+        };
+        // 2 undated: last, oldest first or newest first.
+        con.execute("UPDATE ZIMAGE SET ZEXP_DATE = NULL WHERE Z_PK = 2", []).unwrap();
+        assert_eq!(sorted(&con, "date"), [1, 3, 4, 2]);
+        assert_eq!(sorted(&con, "date_desc"), [4, 3, 1, 2]);
+        assert_eq!(sorted(&con, "something new"), [1, 3, 4, 2], "taken as date");
+        // 3 and 4 taken at once: by name, case ignored, either way.
+        con.execute_batch(
+            "UPDATE ZIMAGE SET ZEXP_DATE = (SELECT ZEXP_DATE FROM ZIMAGE WHERE Z_PK = 3) WHERE Z_PK = 4;
+             UPDATE ZIMAGE SET ZIMAGEFILENAME = 'B.RAF' WHERE Z_PK = 3;
+             UPDATE ZIMAGE SET ZIMAGEFILENAME = 'a.raf' WHERE Z_PK = 4;",
+        )
+        .unwrap();
+        assert_eq!(sorted(&con, "date"), [1, 4, 3, 2]);
+        assert_eq!(sorted(&con, "date_desc"), [4, 3, 1, 2]);
+        assert_eq!(sorted(&con, "filename"), [4, 3, 1, 2]);
+        // Frozen as numbers by an order that lists one: the others as the rule had them.
+        assert_eq!(sorted(&con, "date_desc"), [4, 3, 1, 2]);
+        set_order(&con, a, &[1]).unwrap();
+        assert_eq!(order(&con, a).unwrap().1, [1, 4, 3, 2]);
+        // Same name and date: by image.
+        con.execute("UPDATE ZIMAGE SET ZIMAGEFILENAME = 'a.raf', ZEXP_DATE = NULL WHERE Z_PK IN (1, 3)", []).unwrap();
+        assert_eq!(sorted(&con, "filename"), [1, 3, 4, 2]);
+    }
+
+    #[test]
+    fn a_catalog_without_the_table_is_not_ordered() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut con) = fixture(&dir.path().join("c.cocatalogdb")) else { return };
+        let a = album_with(&mut con, &[1, 2]);
+        con.execute_batch("DROP TABLE ZIMAGEINCOLLECTIONPROPERTIES").unwrap();
+        assert!(!can_order(&con).unwrap());
+        let change = [ordered(&CollectionId(a.to_string()), &[])];
+        let mut p = plan(&con, &[], &change, &[], pk).unwrap();
+        p.collections = change.to_vec();
+        assert!(matches!(write_plan(&mut con, &p, pk), Err(SourceError::Unsupported(_))));
     }
 }

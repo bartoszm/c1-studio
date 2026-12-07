@@ -334,7 +334,7 @@ keeps only the changes themselves, as before, and the app does no history work.
 ## Projects: books, exhibitions, photo stories
 
 The **Projects** tab puts photos in order. A project (the app's own, not one of Capture
-One's, and never written to the catalog) has a pool of candidate photos and a sequence in
+One's, and written to the catalog only when exported as an album) has a pool of candidate photos and a sequence in
 chapters, shown as a storyboard whose tiles shrink until the whole sequence is on screen,
 or as facing pages (`p`). Drag photos in from the grid below or from the pool, drag tiles
 to move them (several at once, in order), or drop one on another to stack it as an
@@ -352,6 +352,11 @@ without restoring it, or branch a new version from it. A version can show other
 alternates as a version of its own, picked slot by slot. *Compare* puts two versions
 side by side, marks what one has added, removed, moved or changed, and brings the
 changes ticked into the other as one step that one undo takes back.
+
+A version can be exported as a Capture One album sorted by hand, in its order: a new
+album, another one, or the one it went to last. A plan shows what goes in, what is left
+out and why, and what is in the album and not in the version (taken out only once you
+agree); it is written with the other queued edits. Slot notes can go along as captions.
 
 [In the guide: Projects](GUIDE.md#projects)
 

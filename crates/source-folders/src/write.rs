@@ -149,6 +149,9 @@ pub(crate) fn check_collection(
     earlier: &[CollectionChange],
     change: &CollectionChange,
 ) -> Result<Option<String>> {
+    if matches!(change, CollectionChange::SetOrder { .. }) {
+        return Ok(Some("the photo folders keep no order of an album's photos".into()));
+    }
     let mut albums = src.store().read().albums.clone();
     for c in earlier {
         c.apply_to(&mut albums);
@@ -983,6 +986,9 @@ mod tests {
         assert_eq!(c1model::conformance::check_incremental(&src, &probe), Vec::<String>::new());
         assert_eq!(c1model::conformance::check_backup(&src, &probe), Vec::<String>::new());
         assert_eq!(c1model::conformance::check_capabilities(&src), Vec::<String>::new());
+        // Keeps no album order: refused, not dropped.
+        let album = c1model::CollectionId("any".into());
+        assert_eq!(c1model::conformance::check_album_order(&src, &album), Vec::<String>::new());
     }
 
     #[test]

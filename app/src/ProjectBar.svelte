@@ -9,7 +9,7 @@
   let {
     projects, project, version, view, pairs, size, max, fit, canUndo, canRedo, readOnly, versionsOn, comparing,
     onopen, oncreate, onrename, ondelete, onversion, onfork, onrenameversion, onstatus, onreceives,
-    onpromote, ondeleteversion, onversions, oncompare, onpairs, onchapterstart, onfirstpage, onsize, onundo, onredo,
+    onpromote, ondeleteversion, onexport, onversions, oncompare, onpairs, onchapterstart, onfirstpage, onsize, onundo, onredo,
   }: {
     projects: Project[];
     project: Project | null;
@@ -38,6 +38,8 @@
     /** A new version with other alternates shown. */
     onpromote: () => void;
     ondeleteversion: () => void;
+    /** Export this version as an album of the source (Capture One), in its order. */
+    onexport: () => void;
     onversions: () => void;
     oncompare: () => void;
     onstatus: (status: VersionStatus) => void;
@@ -141,6 +143,7 @@
     <button role="menuitem" onclick={act(onfork)}>New version (copy of this one)…</button>
     <button role="menuitem" disabled={readOnly} onclick={act(onpromote)}>New version with alternates…</button>
     <button role="menuitem" onclick={act(onrenameversion)}>Rename “{current.meta.name}”…</button>
+    <button role="menuitem" title="Its photos, in its order, as an album the catalog keeps" onclick={act(onexport)}>Export to Capture One album…</button>
     <button
       role="menuitem"
       class="danger"

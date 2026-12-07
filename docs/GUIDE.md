@@ -1182,7 +1182,7 @@ opens one. See [CLI.md](CLI.md#photo-folders).
 The **Projects** tab puts photos in order: a book, an exhibition, a photo story. These are
 the app's own projects, kept in the library (`library\projects.redb`). They are not
 Capture One's projects (the groups of albums in the Albums tree), and nothing in them
-changes the catalog.
+changes the catalog until you export a version as an album (see below).
 
 A project has **versions**. Each version has a **pool** of candidate photos and a
 **sequence** of chapters, and each chapter holds slots. A slot holds a photo (with any
@@ -1325,6 +1325,40 @@ or a double-click opens the tile's photo in the viewer; Esc comes back to that t
 **What became of a photo.** A photo trashed, hidden or offline since it was added is marked
 so on its tile and in the pool. One no longer in the library keeps its file's name, shown
 in place of the thumbnail.
+
+**Exporting a version as a Capture One album.** *Export to Capture One album…* in the
+version menu puts the version's photos into an album, in the version's order, and sorts
+the album by hand (*Sort: Manual* in Capture One). A slot with alternates gives the photo
+it shows; placeholders and texts are left out, and a photo in two slots goes where it comes
+first. Choose where it goes: the album the version went to last (remembered per catalog,
+and offered only while it is still there under the same name and place; renamed, moved or
+deleted, the window says it is not found, to choose again), another album, or a new one
+(at the top level or in a group or Capture One project).
+Before anything is queued the window shows the plan: how many photos go in and how many
+are there already, the ones left out and why (no longer in the catalog, in Capture One's
+trash or the app's, file offline; hidden photos are exported), and the photos in the
+album that are not in the version. Those stay, after the version's photos, unless you
+choose *take them out of the album*, which asks once more and lists them; just those are
+taken out, and if the album has changed since, the export stops and asks you to look
+again. A photo of the version that is left out (trashed, offline) but is in the album
+stays where it is. *Also write captions* writes the slots' notes as those photos'
+captions in Capture One (the project has no caption of its own yet); the window says how
+many captions there it would replace, and a note that is the caption already is left
+alone. Nothing is queued unless all of it can be.
+
+The export is queued like any edit: *Write to Capture One…* (or autosave) writes it, with
+Capture One closed, the album and its order in one write. Exporting again later puts the
+album in the version's new order, adds what is new and (if asked) takes out what is no
+longer in it. Capture One keeps one place per image, so two variants of one image share it,
+where the first of them goes; the window warns when a version has both. Dragging photos in
+the album in Capture One afterwards changes only Capture One's order, not the version.
+This works with Capture One 16.8 and 16.9 catalogs; the order was checked in Capture One
+16.9.1 only (16.8 catalogs have the same tables and are written the same way). On older
+ones, and with photo folders, the window says the order cannot be written. The album's
+other photos keep the order the app gives them: by number if it is sorted by hand, else
+by date (undated photos last, oldest or newest first as the album is sorted) or by file
+name, ties by file name; that Capture One shows an album sorted by date or name in just
+that order was not checked.
 
 ## Keyboard
 

@@ -41,12 +41,14 @@ use crate::trips::{self, Home, Shot, Trip, TripBook, TripEdit, TripSettings};
 use crate::variants::Variants;
 
 mod describing;
+mod export;
 mod history;
 mod locating;
 mod placing;
 mod selection;
 
 pub use describing::{Accept, Accepted, ReviewRow, Seen};
+pub use export::{AlbumPlan, AlbumQueued, AlbumTarget, PlanPhoto, Remembered, Skipped};
 pub use history::{HistoryOff, LogDays, LogPage};
 pub use locating::{LOCATE_WINDOW_MINUTES, sample as scene_sample};
 

@@ -206,6 +206,7 @@ impl PhotoSource for FolderSource {
             removes: Removal::Files,
             progress: true,
             lists_missing_previews: false,
+            ordered_albums: false,
         }
     }
 

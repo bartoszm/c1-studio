@@ -67,6 +67,13 @@ pub(crate) trait Adapter: Sync {
     fn retouching_layers(&self, con: &Connection) -> Result<HashMap<i64, u32>> {
         count_retouching_layers(con)
     }
+
+    /// Whether an album's order by hand (`ZSORTORDER` `-` and the numbers in
+    /// `ZIMAGEINCOLLECTIONPROPERTIES`) was checked against these schemas. Asked only of a
+    /// schema that is written.
+    fn ordered_albums(&self) -> bool {
+        true
+    }
 }
 
 /// The rows of `ZRETOUCHINGLAYER`, counted by variant.
@@ -91,6 +98,10 @@ fn has_table(con: &Connection, name: &str) -> Result<bool> {
 /// built on, and the same catalog after 16.9 upgraded it (a `ZFACE` table and columns on
 /// `ZIMAGE`, `ZVARIANTLAYER` and `ZRETOUCHINGLAYER` were added; none this code reads or
 /// writes was changed, and the differential read and write tests pass on it).
+///
+/// Album order by hand was checked in Capture One 16.9.1. The 16.8 schema (the test
+/// fixture is one) has the same `ZSORTORDER` column and `ZIMAGEINCOLLECTIONPROPERTIES`
+/// table, which 16.9 did not change, so it is written there too.
 struct Current;
 
 impl Adapter for Current {
@@ -118,6 +129,11 @@ impl Adapter for Before168 {
 
     fn retouching_layers(&self, _con: &Connection) -> Result<HashMap<i64, u32>> {
         Ok(HashMap::new())
+    }
+
+    /// Not written at all, and not checked.
+    fn ordered_albums(&self) -> bool {
+        false
     }
 }
 
@@ -147,6 +163,12 @@ impl Chosen {
 
     pub(crate) fn write(&self) -> Support {
         if self.exact.is_some() { self.adapter.write() } else { Support::Off }
+    }
+
+    /// Whether an album can be put in order by hand: only in a catalog that is written, of
+    /// a schema whose order was checked. (The write checks the catalog's own tables too.)
+    pub(crate) fn ordered_albums(&self) -> bool {
+        self.write() == Support::Tested && self.adapter.ordered_albums()
     }
 
     /// How many retouching layers each variant has, by variant. A schema the adapter
@@ -198,6 +220,16 @@ mod tests {
         assert_ne!(older.adapter.name(), new.adapter.name());
         assert_eq!(older.exact.map(|v| v.capture_one), Some("16.5"));
         assert_eq!((older.read(), older.write()), (Support::Tested, Support::Off));
+    }
+
+    #[test]
+    fn albums_are_put_in_order_only_where_that_was_checked() {
+        assert!(choose(160906).ordered_albums());
+        assert!(choose(160800).ordered_albums());
+        // Not written: 16.5, and any schema no adapter lists.
+        for schema in [1650, 1531, 160850, 170000] {
+            assert!(!choose(schema).ordered_albums(), "{schema}");
+        }
     }
 
     #[test]

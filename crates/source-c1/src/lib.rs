@@ -23,9 +23,9 @@ use std::sync::Mutex;
 
 use c1model::source::Result;
 use c1model::{
-    ApplyPlan, ApplyReport, BackupInfo, Capabilities, Change, CollectionChange, Crop, Cursor, Field, ImageFormat,
-    ImageRef, ImageTier, KeywordRemap, PhotoId, PhotoSource, Removal, RemoveReport, SourceError, SourceEvent, SourceId,
-    SourceInfo, Wording, WriteStatus,
+    AlbumOrder, ApplyPlan, ApplyReport, BackupInfo, Capabilities, Change, CollectionChange, CollectionId, Crop, Cursor,
+    Field, ImageFormat, ImageRef, ImageTier, KeywordRemap, PhotoId, PhotoSource, Removal, RemoveReport, SourceError,
+    SourceEvent, SourceId, SourceInfo, Wording, WriteStatus,
 };
 
 pub use config::{catalog_id, data_dir, find_catalog};
@@ -101,6 +101,12 @@ impl CaptureOne {
         Ok(cached.as_ref().and_then(|(_, crops)| crops.get(&variant_pk).copied()))
     }
 
+    /// Whether albums can be put in order by hand in this catalog: by its schema (see
+    /// [`adapter::Adapter::ordered_albums`]).
+    fn ordered_albums(&self) -> bool {
+        adapter::choose(self.version.lock().unwrap().schema).ordered_albums()
+    }
+
     fn variant_pk(&self, id: &PhotoId) -> Result<i64> {
         if id.source != self.id {
             return Err(SourceError::NotFound(format!("{id} belongs to another source")));
@@ -140,6 +146,7 @@ impl PhotoSource for CaptureOne {
             removes: Removal::MarksTrashed,
             progress: false,
             lists_missing_previews: true,
+            ordered_albums: self.ordered_albums(),
         }
     }
 
@@ -290,7 +297,7 @@ impl PhotoSource for CaptureOne {
         changes: &[Change],
     ) -> Result<ApplyPlan> {
         let con = catalog::open_live(&self.catalog)?;
-        let mut plan = write::plan(&con, remaps, collections, changes, |c| self.variant_pk(&c.photo))?;
+        let mut plan = write::plan(&con, remaps, collections, changes, |p| self.variant_pk(p))?;
         plan.remaps = remaps.to_vec();
         plan.collections = collections.to_vec();
         Ok(plan)
@@ -303,7 +310,29 @@ impl PhotoSource for CaptureOne {
 
     fn check_collection(&self, earlier: &[CollectionChange], change: &CollectionChange) -> Result<Option<String>> {
         let con = catalog::open_live(&self.catalog)?;
+        if matches!(change, CollectionChange::SetOrder { .. }) && !(self.ordered_albums() && albums::can_order(&con)?) {
+            let version = self.version.lock().unwrap().clone();
+            return Ok(Some(format!(
+                "an album's order is not written to this catalog ({})",
+                compat::assess(&version).format
+            )));
+        }
         albums::check(&con, earlier, change)
+    }
+
+    /// From the live catalog, so it works while Capture One is open.
+    fn album_order(&self, id: &CollectionId) -> Result<AlbumOrder> {
+        if !self.ordered_albums() {
+            return Err(SourceError::Unsupported("album order in this catalog"));
+        }
+        let con = catalog::open_live(&self.catalog)?;
+        let pk = albums::resolve(&con, id)?.ok_or_else(|| SourceError::NotFound(format!("album {}", id.0)))?;
+        let (sort, variants) = albums::order(&con, pk)?;
+        Ok(AlbumOrder {
+            manual: sort == "-",
+            sort,
+            photos: variants.into_iter().map(|v| PhotoId::new(&self.id, v.to_string())).collect(),
+        })
     }
 
     /// Refuses while Capture One or anything else has the catalog open, backs it up,
@@ -316,7 +345,7 @@ impl PhotoSource for CaptureOne {
         write::preflight(&self.catalog)?;
         let backup = write::backup(&self.catalog, &self.backup_dir(), write::KEEP_BACKUPS)?;
         let mut con = write::open_write(&self.catalog)?;
-        let applied = write::write(&mut con, plan, |c| self.variant_pk(&c.photo))?;
+        let applied = write::write(&mut con, plan, |p| self.variant_pk(p))?;
         drop(con);
         write::wrote(&self.catalog, &backup)?;
         Ok(ApplyReport { applied, backup: Some(backup.backup.display().to_string()), warnings: Vec::new() })
@@ -537,6 +566,47 @@ mod tests {
             assert_eq!(conformance::check_backup(&source, &probe), Vec::<String>::new());
             assert_eq!(conformance::check_remove(&source, &probe), Vec::<String>::new());
         }
+    }
+
+    #[test]
+    fn fixture_conforms_for_album_order() {
+        let Some((_dir, source)) = source() else { return };
+        assert!(source.capabilities().ordered_albums);
+        if !ready(&source) {
+            return;
+        }
+        let sid = source.info().id;
+        let album = CollectionId::new_local("o-1");
+        let made = [CollectionChange::Create {
+            id: album.clone(),
+            name: "story".into(),
+            kind: CollectionKind::Album,
+            parent: None,
+            rule: None,
+        }];
+        let into =
+            |pk: &str| Change { photo: PhotoId::new(&sid, pk), op: Op::AddToCollection { collection: album.clone() } };
+        source.apply(&source.plan_after(&[], &made, &[into("1"), into("2"), into("4")]).unwrap()).unwrap();
+        let (collections, _) = read(&source);
+        let story = collections.iter().find(|c| c.name == "story").unwrap().id.clone();
+        assert_eq!(conformance::check_album_order(&source, &story), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_catalog_not_written_keeps_no_album_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = dir.path().join("old.cocatalogdb");
+        let Some(con) = write::tests::fixture(&catalog) else { return };
+        con.execute_batch(
+            "UPDATE ZVERSIONINFO SET ZVERSION = 1650;
+             INSERT INTO ZCOLLECTION (Z_ENT, Z_PK, ZNAME, ZPARENT, ZPROJECT, ZDOCUMENT, ZCOLLECTIONINDEX)
+               VALUES (2, 30, 'kept', 1, 1, 1, 1);",
+        )
+        .unwrap();
+        drop(con);
+        let source = CaptureOne::open(&catalog, dir.path().join("work")).unwrap();
+        assert!(!source.capabilities().ordered_albums);
+        assert_eq!(conformance::check_album_order(&source, &CollectionId("30".into())), Vec::<String>::new());
     }
 
     #[test]

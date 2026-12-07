@@ -485,10 +485,62 @@ pub fn plan_after_with(
 /// [`crate::PhotoSource::apply`] for a source whose photos and albums fit in memory: applies
 /// `plan` to `photos` and `albums` in place, all or nothing. Keyword remaps first, then album
 /// changes (an album made here gets its id from `mint`), then photo changes. Returns how
-/// many items were applied; on error nothing was changed.
+/// many items were applied; on error nothing was changed. Such a source keeps no album
+/// order: a plan that sets one is refused (see [`apply_ordered_with`]).
 pub fn apply_with(
     photos: &mut BTreeMap<PhotoId, Photo>,
     albums: &mut Vec<Collection>,
+    plan: &ApplyPlan,
+    mint: impl FnMut() -> CollectionId,
+) -> Result<usize, SourceError> {
+    apply_inner(photos, albums, None, plan, mint)
+}
+
+/// The albums' orders a source in memory keeps: each album's photos as last put in order.
+pub type Orders = BTreeMap<CollectionId, Vec<PhotoId>>;
+
+/// [`apply_with`] for a source that keeps album orders in `orders`: each
+/// [`CollectionChange::SetOrder`] is applied after the photo changes, as
+/// [`set_order`] says.
+pub fn apply_ordered_with(
+    photos: &mut BTreeMap<PhotoId, Photo>,
+    albums: &mut Vec<Collection>,
+    orders: &mut Orders,
+    plan: &ApplyPlan,
+    mint: impl FnMut() -> CollectionId,
+) -> Result<usize, SourceError> {
+    apply_inner(photos, albums, Some(orders), plan, mint)
+}
+
+/// An album's members in their order: those `orders` places, as it places them, then the
+/// others by id.
+pub fn album_order(photos: &BTreeMap<PhotoId, Photo>, orders: &Orders, album: &CollectionId) -> Vec<PhotoId> {
+    let member = |id: &PhotoId| photos.get(id).is_some_and(|p| p.collections.contains(album));
+    let placed: Vec<PhotoId> = orders.get(album).into_iter().flatten().filter(|id| member(id)).cloned().collect();
+    let rest = photos.values().filter(|p| p.collections.contains(album) && !placed.contains(&p.id));
+    placed.iter().cloned().chain(rest.map(|p| p.id.clone())).collect()
+}
+
+/// What [`CollectionChange::SetOrder`] makes of an album's order `before` (its members, in
+/// their order): the members `wanted` lists first, as listed (once each), then the other
+/// members as they were.
+pub fn set_order(before: &[PhotoId], wanted: &[PhotoId]) -> Vec<PhotoId> {
+    let member: std::collections::HashSet<&PhotoId> = before.iter().collect();
+    let mut placed = std::collections::HashSet::with_capacity(before.len());
+    let mut out: Vec<PhotoId> = Vec::with_capacity(before.len());
+    for id in wanted.iter().filter(|id| member.contains(id)) {
+        if placed.insert(id) {
+            out.push(id.clone());
+        }
+    }
+    out.extend(before.iter().filter(|id| !placed.contains(id)).cloned());
+    out
+}
+
+fn apply_inner(
+    photos: &mut BTreeMap<PhotoId, Photo>,
+    albums: &mut Vec<Collection>,
+    orders: Option<&mut Orders>,
     plan: &ApplyPlan,
     mut mint: impl FnMut() -> CollectionId,
 ) -> Result<usize, SourceError> {
@@ -500,6 +552,7 @@ pub fn apply_with(
         }
     }
     let mut new_albums = albums.clone();
+    let mut ordering: Vec<(CollectionId, Vec<PhotoId>)> = Vec::new();
     let mut made: HashMap<CollectionId, CollectionId> = HashMap::new();
     let real = |made: &HashMap<CollectionId, CollectionId>, id: &CollectionId| made.get(id).unwrap_or(id).clone();
     for change in &plan.collections {
@@ -513,9 +566,18 @@ pub fn apply_with(
             CollectionChange::Move { id, parent } => {
                 CollectionChange::Move { id: real(&made, &id), parent: parent.map(|p| real(&made, &p)) }
             }
+            CollectionChange::SetOrder { id, photos } => CollectionChange::SetOrder { id: real(&made, &id), photos },
         };
         if let Some(why) = collection_problem(&new_albums, &change) {
             return Err(SourceError::Other(format!("{}: {why}", change.label(&new_albums))));
+        }
+        // After the photos have gone into their albums and out of them.
+        if let CollectionChange::SetOrder { id, photos } = change {
+            if orders.is_none() {
+                return Err(SourceError::Unsupported("album order"));
+            }
+            ordering.push((id, photos));
+            continue;
         }
         if let CollectionChange::Create { id, .. } = &mut change {
             let own = mint();
@@ -554,6 +616,12 @@ pub fn apply_with(
         }
         if let Some(photo) = new_photos.get_mut(&change.photo) {
             change.op.apply_to(photo);
+        }
+    }
+    if let Some(orders) = orders {
+        for (id, wanted) in ordering {
+            let before = album_order(&new_photos, orders, &id);
+            orders.insert(id, set_order(&before, &wanted));
         }
     }
     *photos = new_photos;
@@ -722,6 +790,16 @@ pub enum CollectionChange {
         id: CollectionId,
         parent: Option<CollectionId>,
     },
+    /// An album's photos in this order, by hand: `photos` first, as listed, then its other
+    /// members in the order they had. Photos that are not members are left out, and a
+    /// source that keeps the order per asset (Capture One, per image) places every variant of
+    /// one where the first of them listed goes. Written after the photos are put into albums
+    /// and taken out, whatever its place among the album changes. Only a source with
+    /// [`crate::Capabilities::ordered_albums`] takes it.
+    SetOrder {
+        id: CollectionId,
+        photos: Vec<PhotoId>,
+    },
 }
 
 impl CollectionChange {
@@ -731,7 +809,8 @@ impl CollectionChange {
             | Self::Rename { id, .. }
             | Self::SetRule { id, .. }
             | Self::Delete { id }
-            | Self::Move { id, .. } => id,
+            | Self::Move { id, .. }
+            | Self::SetOrder { id, .. } => id,
         }
     }
 
@@ -758,6 +837,10 @@ impl CollectionChange {
             Self::Delete { id } => format!("Delete {}", name(id)),
             Self::Move { id, parent: Some(p) } => format!("Move {} into {}", name(id), name(p)),
             Self::Move { id, parent: None } => format!("Move {} to the top level", name(id)),
+            Self::SetOrder { id, photos } => {
+                let n = photos.len();
+                format!("Put {} in order ({n} photo{})", name(id), if n == 1 { "" } else { "s" })
+            }
         }
     }
 
@@ -793,6 +876,8 @@ impl CollectionChange {
                     c.parent = parent.clone();
                 }
             }
+            // The order is not part of a collection's description.
+            Self::SetOrder { .. } => return,
         }
         set_paths(collections);
     }
@@ -857,6 +942,10 @@ pub fn collection_problem(collections: &[Collection], change: &CollectionChange)
                 Some("it holds a project; projects are moved in Capture One".into())
             }
             Some(_) => place_problem(collections, parent.as_ref()),
+        },
+        CollectionChange::SetOrder { id, .. } => match collections.iter().find(|c| c.id == *id) {
+            Some(c) if c.system => Some(format!("“{}” is Capture One's own", c.path)),
+            _ => membership_problem(collections, id),
         },
     }
 }
