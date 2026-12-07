@@ -15,6 +15,7 @@
 //! `filename` to `-` with rows written here (`ZCOLLAPSED` 1, numbers 0..n-1) showed that
 //! order, and so did numbers rewritten in an album already sorted by hand.
 
+use std::cmp::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use c1model::change::collection_problem;
@@ -365,11 +366,17 @@ pub(crate) fn can_order(con: &Connection) -> Result<bool> {
         )?)
 }
 
-/// An album's members (variants) in the order Capture One shows them, and how it sorts the
-/// album (`-` by hand). By hand: by each image's number, those without one (or with -1)
-/// after, by capture date. Otherwise as the album is sorted: by file name, or by capture
-/// date, newest first for `date_desc` and oldest first for anything else (`date`). The
-/// variants of one image stay together, in their own order.
+/// An album's members (variants) in order, and how it sorts the album (`-` by hand).
+///
+/// By hand, this is Capture One's order (checked): by each image's number. For the rest it is
+/// one rule of this app's, which `set_order` writes as numbers for the members not listed.
+/// That Capture One shows an album sorted by date or file name the same way is not checked,
+/// so the rule is kept simple and fixed:
+/// - by hand: by number; images with none (or -1) after them, as by `date`;
+/// - `date`: by capture date, oldest first; `date_desc`: newest first; undated photos last
+///   either way (and any other sort is taken as `date`);
+/// - `filename`: by file name, letters' case ignored;
+/// - ties: by file name (case ignored), then by image, then by the variants' own order.
 pub(crate) fn order(con: &Connection, collection: i64) -> Result<(String, Vec<i64>)> {
     let sort: Option<String> = con
         .query_row("SELECT ZSORTORDER FROM ZCOLLECTION WHERE Z_PK = ?1", [collection], |r| r.get(0))
@@ -409,15 +416,27 @@ pub(crate) fn order(con: &Connection, collection: i64) -> Result<(String, Vec<i6
     // A catalog with two rows for one image (no unique index) joins each variant twice.
     members.sort_by_key(|m| (m.variant, m.index.is_none(), m.index));
     members.dedup_by_key(|m| m.variant);
-    let date = |m: &Member| m.date.unwrap_or(f64::INFINITY);
+    // Dated photos by their date (newest first for `date_desc`); undated ones after them,
+    // whichever way.
+    let dated = |a: &Member, b: &Member, newest_first: bool| match (a.date, b.date) {
+        (Some(x), Some(y)) if newest_first => y.total_cmp(&x),
+        (Some(x), Some(y)) => x.total_cmp(&y),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    };
     members.sort_by(|a, b| {
         let by_sort = match sort.as_str() {
-            MANUAL => (a.index.is_none(), a.index).cmp(&(b.index.is_none(), b.index)).then(date(a).total_cmp(&date(b))),
-            "filename" => a.name.cmp(&b.name),
-            "date_desc" => date(b).total_cmp(&date(a)),
-            _ => date(a).total_cmp(&date(b)),
+            MANUAL => (a.index.is_none(), a.index).cmp(&(b.index.is_none(), b.index)).then(dated(a, b, false)),
+            "filename" => Ordering::Equal,
+            "date_desc" => dated(a, b, true),
+            _ => dated(a, b, false),
         };
-        by_sort.then(a.image.cmp(&b.image)).then(a.nth.cmp(&b.nth)).then(a.variant.cmp(&b.variant))
+        by_sort
+            .then(a.name.cmp(&b.name))
+            .then(a.image.cmp(&b.image))
+            .then(a.nth.cmp(&b.nth))
+            .then(a.variant.cmp(&b.variant))
     });
     Ok((sort, members.into_iter().map(|m| m.variant).collect()))
 }
@@ -430,14 +449,14 @@ pub(crate) fn order(con: &Connection, collection: i64) -> Result<(String, Vec<i6
 pub(crate) fn set_order(con: &Connection, collection: i64, variants: &[i64]) -> Result<()> {
     let (_, shown) = order(con, collection)?;
     let mut members: Vec<i64> = Vec::with_capacity(shown.len());
+    let mut member = std::collections::HashSet::with_capacity(shown.len());
     for &variant in &shown {
         if let Some(image) = image_of(con, variant)?
-            && !members.contains(&image)
+            && member.insert(image)
         {
             members.push(image);
         }
     }
-    let member: std::collections::HashSet<i64> = members.iter().copied().collect();
     let mut images: Vec<i64> = Vec::with_capacity(members.len());
     let mut placed = std::collections::HashSet::new();
     for &variant in variants {
@@ -862,6 +881,39 @@ mod tests {
         con.execute("UPDATE ZIMAGE SET ZIMAGEFILENAME = 'A.RAF' WHERE Z_PK = 3", []).unwrap();
         con.execute("UPDATE ZCOLLECTION SET ZSORTORDER = 'filename' WHERE Z_PK = ?1", [a]).unwrap();
         assert_eq!(order(&con, a).unwrap().1, [3, 1, 2, 4]);
+    }
+
+    #[test]
+    fn the_rest_follow_one_rule_undated_last_ties_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut con) = fixture(&dir.path().join("c.cocatalogdb")) else { return };
+        let a = album_with(&mut con, &[1, 2, 3, 4]);
+        let sorted = |con: &Connection, how: &str| {
+            con.execute("UPDATE ZCOLLECTION SET ZSORTORDER = ?1 WHERE Z_PK = ?2", params![how, a]).unwrap();
+            order(con, a).unwrap().1
+        };
+        // 2 undated: last, oldest first or newest first.
+        con.execute("UPDATE ZIMAGE SET ZEXP_DATE = NULL WHERE Z_PK = 2", []).unwrap();
+        assert_eq!(sorted(&con, "date"), [1, 3, 4, 2]);
+        assert_eq!(sorted(&con, "date_desc"), [4, 3, 1, 2]);
+        assert_eq!(sorted(&con, "something new"), [1, 3, 4, 2], "taken as date");
+        // 3 and 4 taken at once: by name, case ignored, either way.
+        con.execute_batch(
+            "UPDATE ZIMAGE SET ZEXP_DATE = (SELECT ZEXP_DATE FROM ZIMAGE WHERE Z_PK = 3) WHERE Z_PK = 4;
+             UPDATE ZIMAGE SET ZIMAGEFILENAME = 'B.RAF' WHERE Z_PK = 3;
+             UPDATE ZIMAGE SET ZIMAGEFILENAME = 'a.raf' WHERE Z_PK = 4;",
+        )
+        .unwrap();
+        assert_eq!(sorted(&con, "date"), [1, 4, 3, 2]);
+        assert_eq!(sorted(&con, "date_desc"), [4, 3, 1, 2]);
+        assert_eq!(sorted(&con, "filename"), [4, 3, 1, 2]);
+        // Frozen as numbers by an order that lists one: the others as the rule had them.
+        assert_eq!(sorted(&con, "date_desc"), [4, 3, 1, 2]);
+        set_order(&con, a, &[1]).unwrap();
+        assert_eq!(order(&con, a).unwrap().1, [1, 4, 3, 2]);
+        // Same name and date: by image.
+        con.execute("UPDATE ZIMAGE SET ZIMAGEFILENAME = 'a.raf', ZEXP_DATE = NULL WHERE Z_PK IN (1, 3)", []).unwrap();
+        assert_eq!(sorted(&con, "filename"), [1, 3, 4, 2]);
     }
 
     #[test]

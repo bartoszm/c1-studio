@@ -75,28 +75,40 @@
     }
   });
 
-  // The plan, again whenever the target changes; only the latest answer counts.
+  // The plan, again whenever the target changes: a moment after the last key typed in the
+  // name, and only the latest answer counts. Another target starts with nothing taken out.
   let asked = 0;
+  let targetKey = $derived(target ? JSON.stringify(target) : "");
+  /** The target the plan shown is for: until it is the one chosen, Export waits. */
+  let planKey = $state("");
   $effect(() => {
-    const to = target;
+    const key = targetKey;
+    const to = target ? ($state.snapshot(target) as AlbumTarget) : null;
     const mine = ++asked;
+    untrack(() => (removing = false));
     if (!to) {
       plan = null;
+      planKey = "";
       return;
     }
-    api.projectAlbumPlan(version, $state.snapshot(to) as AlbumTarget).then(
-      (p) => {
-        if (mine !== asked) return;
-        plan = p;
-        failed = null;
-        if (!p.remove.length) removing = false;
-      },
-      (e) => {
-        if (mine !== asked) return;
-        plan = null;
-        failed = String(e);
-      },
-    );
+    const wait = untrack(() => planKey) ? 250 : 0;
+    const timer = setTimeout(() => {
+      api.projectAlbumPlan(version, to).then(
+        (p) => {
+          if (mine !== asked) return;
+          plan = p;
+          planKey = key;
+          failed = null;
+        },
+        (e) => {
+          if (mine !== asked) return;
+          plan = null;
+          planKey = "";
+          failed = String(e);
+        },
+      );
+    }, wait);
+    return () => clearTimeout(timer);
   });
 
   async function queue() {
@@ -108,7 +120,8 @@
     busy = true;
     failed = null;
     try {
-      done = await api.projectAlbumQueue(version, target, removing, captions);
+      const out = removing && plan.remove.length ? plan.remove.map((p) => p.key) : null;
+      done = await api.projectAlbumQueue(version, target, out, captions);
       confirming = false;
       await onqueued();
     } catch (e) {
@@ -156,7 +169,7 @@
         {#if remembered}
           <label class:gone={!remembered.id}>
             <input type="radio" bind:group={how} value="remembered" disabled={!remembered.id} />
-            the one it went to last: “{remembered.path}”{remembered.id ? "" : " (gone: deleted, or renamed or moved in the catalog)"}
+            the one it went to last: “{remembered.path}”{remembered.id ? "" : ": not found (deleted, renamed or moved since): choose again"}
           </label>
         {/if}
         <label><input type="radio" bind:group={how} value="album" /> an album there already</label>
@@ -204,15 +217,19 @@
           {#if plan.notes}
             <label class="check" title="The project has no caption of its own yet: the slots' notes stand for one">
               <input type="checkbox" bind:checked={captions} />
-              Also write captions: the notes of {plural(plan.notes, "slot")}, as those photos' captions in {source.word} (replacing theirs)
+              Also write captions: the notes of {plural(plan.notes, "slot")}, as those photos' captions in {source.word}{plan.notes_replace
+                ? ` (replacing ${plan.notes_replace.toLocaleString()} caption${plan.notes_replace === 1 ? "" : "s"} there)`
+                : ""}
             </label>
           {/if}
+          {#if plan.notes_same}<p class="muted small indent">{plural(plan.notes_same, "photo")} already {plan.notes_same === 1 ? "has its" : "have their"} slot's note as caption.</p>{/if}
         </div>
       {/if}
       {#if failed}<p class="error">{failed}</p>{/if}
+      <p class="muted small">The order is written as Capture One 16.9.1 was seen to read it; 16.8 catalogs have the same tables and are written the same way, not yet checked in 16.8 itself.</p>
       <div class="buttons">
         <button onclick={onclose} disabled={busy}>Cancel</button>
-        <button class="primary" disabled={busy || !plan || !target || !plan.order.length} onclick={queue}>
+        <button class="primary" disabled={busy || !plan || !target || !plan.order.length || planKey !== targetKey} onclick={queue}>
           {busy ? "Queuing…" : removing && plan?.remove.length ? "Next…" : "Export"}
         </button>
       </div>

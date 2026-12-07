@@ -26,6 +26,8 @@ struct State {
     removal: Removal,
     /// Albums put in order by hand: their photos as last ordered.
     orders: Orders,
+    /// Simulates a source that keeps no album order (`ordered_albums` off).
+    unordered: bool,
 }
 
 pub struct MemorySource {
@@ -43,6 +45,11 @@ impl MemorySource {
     /// Deletes for good as `removal` says (dropping photos, by default).
     pub fn set_removal(&self, removal: Removal) {
         self.state.lock().unwrap().removal = removal;
+    }
+
+    /// Simulates a source that keeps no order of an album's photos: `SetOrder` is refused.
+    pub fn set_ordered_albums(&self, on: bool) {
+        self.state.lock().unwrap().unordered = !on;
     }
 
     /// Simulates another program holding the source open.
@@ -100,6 +107,11 @@ impl PhotoSource for MemorySource {
     }
 
     fn capabilities(&self) -> Capabilities {
+        // Read once: two guards in one expression would wait on each other.
+        let (removes, unordered) = {
+            let state = self.state.lock().unwrap();
+            (state.removal, state.unordered)
+        };
         Capabilities {
             writable: vec![
                 Field::Rating,
@@ -115,10 +127,10 @@ impl PhotoSource for MemorySource {
             collections: true,
             rescan: false,
             makes_images: false,
-            removes: self.state.lock().unwrap().removal,
+            removes,
             progress: false,
             lists_missing_previews: false,
-            ordered_albums: true,
+            ordered_albums: !unordered,
         }
     }
 
@@ -166,7 +178,12 @@ impl PhotoSource for MemorySource {
     }
 
     fn check_collection(&self, earlier: &[CollectionChange], change: &CollectionChange) -> Result<Option<String>> {
-        let mut albums = self.state.lock().unwrap().collections.clone();
+        let state = self.state.lock().unwrap();
+        if state.unordered && matches!(change, CollectionChange::SetOrder { .. }) {
+            return Ok(Some("this source keeps no order of an album's photos".into()));
+        }
+        let mut albums = state.collections.clone();
+        drop(state);
         for c in earlier {
             c.apply_to(&mut albums);
         }
@@ -188,6 +205,9 @@ impl PhotoSource for MemorySource {
         let state = &mut *guard;
         if let Some(by) = &state.locked_by {
             return Err(SourceError::Locked { by: by.clone() });
+        }
+        if state.unordered && plan.collections.iter().any(|c| matches!(c, CollectionChange::SetOrder { .. })) {
+            return Err(SourceError::Unsupported("album order"));
         }
         // Collections made here get the source's own ids, as a real source's would.
         let made = &mut state.made;

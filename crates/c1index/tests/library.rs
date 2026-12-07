@@ -3606,8 +3606,14 @@ fn a_project_version_goes_to_an_album_in_its_order() {
         rule: None,
         system: false,
     };
-    // 6 is a second variant of 5's image; 9 is in the source's trash; 1-4 are in album 10.
-    let photos = (1..=10).map(|n| if n == 6 { Photo { asset: AssetId("5".into()), ..photo(6) } } else { photo(n) });
+    // 6 is a second variant of 5's image; 9 is in the source's trash; 1-4 and 9 are in
+    // album 10; 2 has the caption its slot's note has, 7 another one.
+    let photos = (1..=10).map(|n| match n {
+        6 => Photo { asset: AssetId("5".into()), ..photo(6) },
+        9 => Photo { collections: vec![CollectionId("10".into())], ..photo(9) },
+        2 => Photo { iptc: Iptc { description: Some("Same".into()), ..Iptc::default() }, ..photo(2) },
+        n => photo(n),
+    });
     let source = MemorySource::new("mem", photos.collect(), vec![album]);
     library.sync(&source).unwrap();
     let sid = SourceId("mem".into());
@@ -3623,7 +3629,11 @@ fn a_project_version_goes_to_an_album_in_its_order() {
         .map(|&n| Slot {
             id: SlotId::new(),
             kind: SlotKind::photo(key(n)),
-            note: if n == 7 { "The market square".into() } else { String::new() },
+            note: match n {
+                7 => "The market square".into(),
+                2 => " Same ".into(),
+                _ => String::new(),
+            },
         })
         .collect();
     slots.insert(2, Slot { id: SlotId::new(), kind: SlotKind::Text { text: "Part two".into() }, note: "x".into() });
@@ -3636,27 +3646,30 @@ fn a_project_version_goes_to_an_album_in_its_order() {
     let plan = library.project_album_plan(version, Some(&new), &sid).unwrap();
     let names = |list: &[c1index::library::PlanPhoto]| list.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
     assert_eq!(names(&plan.order), ["DSCF0003.RAF", "DSCF0007.RAF", "DSCF0005.RAF", "DSCF0006.RAF", "DSCF0002.RAF"]);
-    assert_eq!((plan.add.len(), plan.remove.len(), plan.kept, plan.notes), (5, 0, 0, 1));
+    assert_eq!((plan.add.len(), plan.remove.len(), plan.kept), (5, 0, 0));
+    assert_eq!((plan.notes, plan.notes_replace, plan.notes_same), (1, 1, 1), "7's replaces a caption, 2's is it");
     assert_eq!(plan.skipped.len(), 1);
     assert_eq!((plan.skipped[0].photo.name.as_str(), plan.skipped[0].why), ("DSCF0009.RAF", PhotoState::Trashed));
     assert_eq!(plan.shared, [("DSCF0005.RAF".to_owned(), "DSCF0006.RAF".to_owned())]);
     assert_eq!((plan.path.as_str(), plan.new, plan.remembered.is_none()), ("Story", true, true));
 
-    // To album 10, which holds 1-4: 2 and 3 stay, 1 and 4 would go.
+    // To album 10, which holds 1-4 and 9: 2 and 3 stay, 1 and 4 would go; 9, in the
+    // version but left out (trashed), is neither ordered nor taken out.
     let to = AlbumTarget::Album { id: "10".into() };
     let plan = library.project_album_plan(version, Some(&to), &sid).unwrap();
     assert_eq!(names(&plan.add), ["DSCF0007.RAF", "DSCF0005.RAF", "DSCF0006.RAF"]);
     assert_eq!(names(&plan.remove), ["DSCF0001.RAF", "DSCF0004.RAF"]);
     assert_eq!(plan.kept, 2);
+    let keys_of = |plan: &c1index::library::AlbumPlan| plan.remove.iter().map(|p| p.key.clone()).collect::<Vec<_>>();
 
     // Queued without taking any out, captions and all.
-    let queued = library.project_album_queue(version, &to, &sid, false, true, 3).unwrap();
+    let queued = library.project_album_queue(version, &to, &source, None, true, 3).unwrap();
     assert_eq!((queued.added, queued.removed, queued.ordered, queued.captions), (3, 0, 5, 1));
     write_queue(&library, &source);
     let order = source.album_order(&CollectionId("10".into())).unwrap();
     let ext: Vec<String> = order.photos.iter().map(|p| p.ext.clone()).collect();
     assert!(order.manual);
-    assert_eq!(ext, ["3", "7", "5", "6", "2", "1", "4"], "the others after, as they were");
+    assert_eq!(ext, ["3", "7", "5", "6", "2", "1", "4", "9"], "the others after, as they were");
     assert_eq!(source.photo(&PhotoId::new(&sid, "7")).unwrap().iptc.description.as_deref(), Some("The market square"));
 
     // Remembered: planned again with no target, it goes there. Reordered and exported
@@ -3671,22 +3684,44 @@ fn a_project_version_goes_to_an_album_in_its_order() {
     let last = doc.sequence.sections[0].slots.iter().find(|s| s.kind.keys().any(|k| k == key(2))).unwrap().id;
     let mv = P::MoveSlots { ids: vec![last], section, after: None };
     library.projects().edit(version, Batch { ops: vec![mv], label: "Move".into(), coalesce: None, at: 4 }).unwrap();
-    library.project_album_queue(version, &to, &sid, true, false, 5).unwrap();
-    library.project_album_queue(version, &to, &sid, true, false, 6).unwrap();
-    let orders = library
-        .collection_changes()
-        .unwrap()
-        .into_iter()
-        .filter(|(_, q)| matches!(q.change, CollectionChange::SetOrder { .. }))
-        .count();
-    assert_eq!(orders, 1);
+    let out = keys_of(&library.project_album_plan(version, Some(&to), &sid).unwrap());
+    assert_eq!(out.len(), 2);
+    // Taking out other photos than the plan names is refused, and nothing is queued.
+    let before = (library.pending().unwrap().len(), library.collection_changes().unwrap().len());
+    assert!(library.project_album_queue(version, &to, &source, Some(&out[..1]), false, 5).is_err());
+    assert_eq!((library.pending().unwrap().len(), library.collection_changes().unwrap().len()), before);
+    library.project_album_queue(version, &to, &source, Some(&out), false, 5).unwrap();
+    // Those two are out of the album now (queued): the same list again no longer matches.
+    let changed = library.project_album_queue(version, &to, &source, Some(&out), false, 6).unwrap_err();
+    assert!(changed.to_string().contains("changed since the plan"), "{changed}");
+    library.project_album_queue(version, &to, &source, Some(&[]), false, 6).unwrap();
+    let orders = || {
+        library
+            .collection_changes()
+            .unwrap()
+            .into_iter()
+            .filter(|(_, q)| matches!(q.change, CollectionChange::SetOrder { .. }))
+            .count()
+    };
+    assert_eq!(orders(), 1);
+    // A source that refuses the order: nothing queued, and the order queued before stays.
+    source.set_ordered_albums(false);
+    let before = (library.pending().unwrap().len(), library.collection_changes().unwrap().len());
+    assert!(library.project_album_queue(version, &to, &source, None, false, 6).is_err());
+    let again = AlbumTarget::New { name: "Refused".into(), parent: None };
+    assert!(library.project_album_queue(version, &again, &source, None, true, 6).is_err());
+    assert_eq!((library.pending().unwrap().len(), library.collection_changes().unwrap().len()), before);
+    assert!(library.collections().unwrap().iter().all(|c| c.name != "Refused"), "no album left made");
+    assert_eq!(orders(), 1);
+    source.set_ordered_albums(true);
     write_queue(&library, &source);
     let ext: Vec<String> =
         source.album_order(&CollectionId("10".into())).unwrap().photos.iter().map(|p| p.ext.clone()).collect();
-    assert_eq!(ext, ["2", "3", "7", "5", "6"]);
+    assert_eq!(ext, ["2", "3", "7", "5", "6", "9"], "9 is still there, after");
+    assert!(source.photo(&PhotoId::new(&sid, "9")).unwrap().collections.contains(&CollectionId("10".into())));
 
     // A new album made by the export is found again once the source has it under its own id.
-    let made = library.project_album_queue(version, &new, &sid, false, false, 7).unwrap();
+    let made = library.project_album_queue(version, &new, &source, None, false, 7).unwrap();
     assert!(made.album.starts_with("new:"));
     write_queue(&library, &source);
     let plan = library.project_album_plan(version, None, &sid).unwrap();
@@ -3694,6 +3729,40 @@ fn a_project_version_goes_to_an_album_in_its_order() {
     assert!(!found.starts_with("new:"), "{found}");
     assert_eq!((plan.path.as_str(), plan.add.len(), plan.kept), ("Story", 0, 5));
     let ext: Vec<String> =
-        source.album_order(&CollectionId(found)).unwrap().photos.iter().map(|p| p.ext.clone()).collect();
+        source.album_order(&CollectionId(found.clone())).unwrap().photos.iter().map(|p| p.ext.clone()).collect();
     assert_eq!(ext, ["2", "3", "7", "5", "6"]);
+
+    // The album remembered is the one at its id AND its path: renamed (or its number
+    // given to another album), it is not found, and nothing is picked for the user.
+    library.project_album_queue(version, &AlbumTarget::Album { id: found.clone() }, &source, None, false, 8).unwrap();
+    write_queue(&library, &source);
+    assert_eq!(library.project_album_plan(version, None, &sid).unwrap().album.as_deref(), Some(found.as_str()));
+    source.edit_collections_externally(|all| {
+        let c = all.iter_mut().find(|c| c.id.0 == found).unwrap();
+        c.name = "Other".into();
+        c.path = "Other".into();
+    });
+    library.sync(&source).unwrap();
+    let plan = library.project_album_plan(version, None, &sid).unwrap();
+    let remembered = plan.remembered.unwrap();
+    assert_eq!((plan.album, remembered.id, remembered.path.as_str()), (None, None, "Story"));
+
+    // Nothing is exported to the source's own albums, not even planned.
+    source.edit_collections_externally(|all| {
+        all.push(Collection {
+            id: CollectionId("20".into()),
+            name: "Recent Imports".into(),
+            kind: CollectionKind::Album,
+            parent: None,
+            path: "Recent Imports".into(),
+            rule: None,
+            system: true,
+        })
+    });
+    library.sync(&source).unwrap();
+    let own = AlbumTarget::Album { id: "20".into() };
+    assert!(library.project_album_plan(version, Some(&own), &sid).is_err());
+    let before = (library.pending().unwrap().len(), library.collection_changes().unwrap().len());
+    assert!(library.project_album_queue(version, &own, &source, None, true, 9).is_err());
+    assert_eq!((library.pending().unwrap().len(), library.collection_changes().unwrap().len()), before);
 }

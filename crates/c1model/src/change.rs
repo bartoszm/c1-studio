@@ -525,14 +525,15 @@ pub fn album_order(photos: &BTreeMap<PhotoId, Photo>, orders: &Orders, album: &C
 /// their order): the members `wanted` lists first, as listed (once each), then the other
 /// members as they were.
 pub fn set_order(before: &[PhotoId], wanted: &[PhotoId]) -> Vec<PhotoId> {
+    let member: std::collections::HashSet<&PhotoId> = before.iter().collect();
+    let mut placed = std::collections::HashSet::with_capacity(before.len());
     let mut out: Vec<PhotoId> = Vec::with_capacity(before.len());
-    for id in wanted.iter().filter(|id| before.contains(id)) {
-        if !out.contains(id) {
+    for id in wanted.iter().filter(|id| member.contains(id)) {
+        if placed.insert(id) {
             out.push(id.clone());
         }
     }
-    let rest: Vec<PhotoId> = before.iter().filter(|id| !out.contains(id)).cloned().collect();
-    out.extend(rest);
+    out.extend(before.iter().filter(|id| !placed.contains(id)).cloned());
     out
 }
 

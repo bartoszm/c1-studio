@@ -1589,7 +1589,7 @@ export type PlanPhoto = { key: string; row: number | null; name: string };
  *  is picked yet; `order`: the photos the album holds afterwards, in the version's order;
  *  `remove`: members not in the version (taken out only if the user agrees, else after);
  *  `skipped`: photos left out and why; `shared`: pairs of variants of one image, which share a
- *  place; `notes`: photos whose slot has a note (written as captions if asked). */
+ *  place; `notes`: photos whose slot's note differs from their caption (written as captions if asked). */
 export type AlbumPlan = {
   album: string | null;
   path: string;
@@ -1602,15 +1602,20 @@ export type AlbumPlan = {
   skipped: { photo: PlanPhoto; why: PhotoState }[];
   shared: [string, string][];
   notes: number;
+  /** Of `notes`, photos with a caption of their own that it would replace. */
+  notes_replace: number;
+  /** Photos whose slot's note is their caption already. */
+  notes_same: number;
 };
 /** What an export queued; written with the other queued edits. */
 export type AlbumQueued = { album: string; path: string; added: number; removed: number; ordered: number; captions: number };
 /** What exporting `version` to `target` would do; no target: to the album it was exported to last. */
 export const projectAlbumPlan = (version: VersionId, target: AlbumTarget | null) =>
   invoke<AlbumPlan>("project_album_plan", { version, target });
-/** Queues the export: album made or picked, photos in, the others out when `remove`, the order,
- *  and with `captions` the slots' notes as captions. */
-export const projectAlbumQueue = (version: VersionId, target: AlbumTarget, remove: boolean, captions: boolean) =>
+/** Queues the export, all or nothing: album made or picked, photos in, those `remove` names (the
+ *  plan's `remove` keys, as confirmed; null: none) out, the order, and with `captions` the slots'
+ *  notes as captions. Refused when the album changed since the plan. */
+export const projectAlbumQueue = (version: VersionId, target: AlbumTarget, remove: string[] | null, captions: boolean) =>
   invoke<AlbumQueued>("project_album_queue", { version, target, remove, captions });
 /** An album's photos in the order the source shows them by hand, by row, read from the source itself. */
 export const albumOrder = (album: string) => invoke<{ manual: boolean; sort: string; rows: number[] }>("album_order", { album });

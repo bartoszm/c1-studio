@@ -386,20 +386,21 @@ pub(crate) async fn project_album_plan(
 }
 
 /// Queues the export `project_album_plan` showed: the album made (or picked), the photos
-/// put in, the others taken out when `remove`, the order, and with `captions` the slots'
-/// notes as captions. Written with the other queued edits (the Write window, or autosave).
+/// put in, those `remove` names taken out (the plan's, as confirmed; refused when the album
+/// changed since), the order, and with `captions` the slots' notes as captions. All or
+/// nothing. Written with the other queued edits (the Write window, or autosave).
 #[tauri::command]
 pub(crate) async fn project_album_queue(
     app: State<'_, App>,
     version: VersionId,
     target: AlbumTarget,
-    remove: bool,
+    remove: Option<Vec<String>>,
     captions: bool,
 ) -> Result<AlbumQueued, String> {
     blocking(app, move |s| {
         ordered(s)?;
         s.touched();
-        s.library.project_album_queue(version, &target, &s.source.info().id, remove, captions, now_ms())
+        s.library.project_album_queue(version, &target, s.source.as_ref(), remove.as_deref(), captions, now_ms())
     })
     .await
 }

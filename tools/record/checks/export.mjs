@@ -2,8 +2,9 @@
 // of five photos (through the app's own calls), exports it from the version menu to a new
 // album, writes the queue from the Write window, and reads the album's order back through
 // the app and straight from the catalog copy's SQLite. Then moves the last photo first,
-// swaps one photo for another and exports again to the album remembered, taking out the
-// one no longer in the version (asked first): the order, the photos in and out, again in
+// swaps one photo for another, puts one in the app's trash and exports again to the album
+// remembered, taking out the one no longer in the version (asked first) and keeping the
+// one in the trash: the order, the photos in and out, again in
 // both. Real mouse and key input on the dialogs.
 //
 // Writes to the catalog the instance has open: run it ONLY on a test instance on a copy
@@ -187,14 +188,21 @@ export default {
     doc = (await call("project_doc", { version })).doc;
     const last = doc.sequence.sections[0].slots.at(-1).id;
     await call("project_add_rows", { version, rows: [picked[5].row], to: { section: section.id, after: last }, scope: null });
-    const want2 = [picked[4], picked[0], picked[2], picked[3], picked[5]];
+    // The fourth, in the album already, goes to the app's trash: left out of the export,
+    // and left in the album (after the others), even with "take them out".
+    await call("set_binned", { rows: [picked[3].row], binned: true });
+    const want2 = [picked[4], picked[0], picked[2], picked[5], picked[3]];
 
     await openExport();
     await d.waitFor(`${DIALOG} .plan`, "in this order");
     text = await dialogText();
     const remembered = await d.evaluate(`document.querySelector(${JSON.stringify(`${DIALOG} input[value=remembered]`)})?.checked ?? false`);
     check("the album it went to last is chosen", remembered && text.includes(`the one it went to last: “${name}”`), text);
-    check("the plan: 1 put in, 4 there already, 1 not in the version", /5 photos in this order: 1 put in, 4 there already/.test(text) && /1 photo in the album is not in this version/.test(text), text);
+    check(
+      "the plan: 1 put in, 3 there already, 1 left out (binned), 1 not in the version",
+      /4 photos in this order: 1 put in, 3 there already/.test(text) && /1 photo left out/.test(text) && /1 photo in the album is not in this version/.test(text),
+      text,
+    );
     await d.click(`${DIALOG} label`, "take them out of the album");
     await d.click(`${DIALOG} .buttons .primary`, "Next");
     await d.waitFor(DIALOG, "Take 1 photo out of");
@@ -202,12 +210,12 @@ export default {
     await d.click(`${DIALOG} .buttons .primary`, "Take them out");
     await d.waitFor(DIALOG, "Queued for");
     text = await dialogText();
-    check("queued: 1 put in, 1 taken out", /5 photos in this version's order, 1 put in, 1 taken out/.test(text), text);
+    check("queued: 1 put in, 1 taken out", /4 photos in this version's order, 1 put in, 1 taken out/.test(text), text);
     check("written again", await writeAll(), null);
 
     album = await albumAt(name);
     read = album ? await call("album_order", { album: album.id }) : null;
-    check("the app reads the new order, the photo taken out gone", !!read && read.manual && JSON.stringify(read.rows) === JSON.stringify(want2.map((p) => p.row)), { read, want: want2.map((p) => p.row) });
+    check("the app reads the new order, the photo taken out gone, the binned one kept after", !!read && read.manual && JSON.stringify(read.rows) === JSON.stringify(want2.map((p) => p.row)), { read, want: want2.map((p) => p.row) });
     sq = sqliteOrder(name);
     check(
       "the copy's SQLite: the new order, no row left for the photo taken out",
@@ -217,6 +225,7 @@ export default {
     const meta = (await call("project_get", { id: project.id })).versions[0].meta;
     check("the version remembers the album under the catalog's own id", meta.exports?.length === 1 && meta.exports[0].path === name && meta.exports[0].album === album?.id, meta.exports);
 
+    await call("set_binned", { rows: [picked[3].row], binned: false }).catch(() => {});
     await call("project_delete", { id: project.id }).catch(() => {});
     await d.evaluate(`localStorage.removeItem("project")`);
     finish();
