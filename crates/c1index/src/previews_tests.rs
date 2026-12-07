@@ -165,3 +165,75 @@ fn many_asking_for_one_photo_at_once_share_one_making() {
     assert!(lock(&previews.making).is_empty());
     assert_eq!(*lock(&previews.gate.free), MAKERS);
 }
+
+#[test]
+fn no_more_than_makers_are_made_at_once_and_different_photos_do_not_wait_on_each_other() {
+    use std::sync::atomic::AtomicUsize;
+    let dir = tempfile::tempdir().unwrap();
+    let source = Fake::default();
+    *lock(&source.original) = Some(jpeg(dir.path(), "o.jpg", 300, 200, 30));
+    let previews = Previews::new(dir.path().join("previews"));
+    let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (n, m) = (now.clone(), most.clone());
+    *lock(&previews.rendered) = Some(Arc::new(move || {
+        let in_flight = n.fetch_add(1, Ordering::SeqCst) + 1;
+        m.fetch_max(in_flight, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(60));
+        n.fetch_sub(1, Ordering::SeqCst);
+    }));
+    std::thread::scope(|s| {
+        for k in 10..18 {
+            let (previews, source) = (&previews, &source);
+            s.spawn(move || previews.get(source, &id(k), true).unwrap().unwrap());
+        }
+    });
+    assert_eq!(most.load(Ordering::SeqCst), MAKERS, "as many as the gate lets, and no more");
+    assert_eq!(previews.counts().made, 8);
+}
+
+#[test]
+fn a_file_rewritten_while_its_preview_is_made_is_shown_but_not_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Fake::default();
+    *lock(&source.preview) = Some(jpeg(dir.path(), "p.jpg", 64, 48, 10));
+    let previews = Previews::new(dir.path().join("previews"));
+    let file = dir.path().to_owned();
+    *lock(&previews.rendered) = Some(Arc::new(move || {
+        // Capture One renders it again meanwhile.
+        jpeg(&file, "p.jpg", 96, 48, 220);
+    }));
+    assert!(previews.get(&source, &id(1), false).unwrap().is_some());
+    *lock(&previews.rendered) = None;
+    assert!(!previews.path(&id(1)).with_extension("json").exists(), "not kept");
+    let new = previews.get(&source, &id(1), false).unwrap().unwrap();
+    assert_eq!(previews.counts(), Counts { kept: 0, made: 2 }, "made again from the new file");
+    assert_eq!(previews.get(&source, &id(1), false).unwrap().unwrap(), new);
+}
+
+#[test]
+fn a_preview_of_another_renderer_or_with_a_broken_note_is_made_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Fake::default();
+    *lock(&source.preview) = Some(jpeg(dir.path(), "p.jpg", 64, 48, 10));
+    let previews = Previews::new(dir.path().join("previews"));
+    previews.get(&source, &id(1), false).unwrap();
+    let note = previews.path(&id(1)).with_extension("json");
+    // Made by an older build.
+    let mut record: serde_json::Value = serde_json::from_slice(&std::fs::read(&note).unwrap()).unwrap();
+    record.as_object_mut().unwrap().remove("render");
+    std::fs::write(&note, serde_json::to_vec(&record).unwrap()).unwrap();
+    previews.get(&source, &id(1), false).unwrap();
+    assert_eq!(previews.counts(), Counts { kept: 0, made: 2 });
+    // A note cut short, then one with its preview let go.
+    std::fs::write(&note, b"{\"render\": 1, \"fr").unwrap();
+    previews.get(&source, &id(1), false).unwrap();
+    std::fs::remove_file(previews.path(&id(1))).unwrap();
+    assert!(previews.get(&source, &id(1), false).unwrap().is_some());
+    assert_eq!(previews.counts(), Counts { kept: 0, made: 4 });
+    // A note left alone is taken out when the previews are counted.
+    std::fs::write(previews.path(&id(9)).with_extension("json"), b"{}").unwrap();
+    previews.count();
+    assert!(!previews.path(&id(9)).with_extension("json").exists());
+    assert_eq!(previews.get(&source, &id(1), false).unwrap().map(|l| l.tier), Some(ImageTier::Preview));
+    assert_eq!(previews.counts().kept, 1);
+}
