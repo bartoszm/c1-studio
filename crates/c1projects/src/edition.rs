@@ -96,17 +96,11 @@ impl Edition {
 }
 
 /// A crop kept for the photo it was set on.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PhotoCrop {
     pub key: String,
     pub crop: Crop,
-}
-
-impl Default for PhotoCrop {
-    fn default() -> Self {
-        Self { key: String::new(), crop: Crop::default() }
-    }
 }
 
 /// What an edition lays its sequence out as.
@@ -423,9 +417,9 @@ impl EditionOp {
             EditionOp::SetSpread { spread } => spread.id.to_string(),
             EditionOp::SetFrame { frame, .. } | EditionOp::SetText { frame, .. } => frame.to_string(),
             EditionOp::SwapFrames { a, b, .. } => format!("{a}+{b}"),
-            EditionOp::SetCrop { slot, .. }
-            | EditionOp::SetCaption { slot, .. }
-            | EditionOp::Choose { slot, .. } => slot.to_string(),
+            EditionOp::SetCrop { slot, .. } | EditionOp::SetCaption { slot, .. } | EditionOp::Choose { slot, .. } => {
+                slot.to_string()
+            }
             EditionOp::ResetSpread { spread } | EditionOp::Reviewed { spread } => spread.to_string(),
             EditionOp::Unknown => String::new(),
         }

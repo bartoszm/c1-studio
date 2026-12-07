@@ -17,7 +17,12 @@ fn story(chapters: &[(&str, usize)]) -> Doc {
         let slots = (0..*n)
             .map(|j| Slot { id: SlotId::new(), kind: SlotKind::photo(format!("c{c}p{j}")), note: String::new() })
             .collect();
-        doc.sequence.sections.push(Section { id: SectionId::new(), title: (*title).into(), note: String::new(), slots });
+        doc.sequence.sections.push(Section {
+            id: SectionId::new(),
+            title: (*title).into(),
+            note: String::new(),
+            slots,
+        });
     }
     doc.pool = doc
         .sequence
@@ -123,8 +128,11 @@ fn texts_blank_pages_and_pauses_take_pages() {
     let mut doc = story(&[("", 2)]);
     let section = &mut doc.sequence.sections[0];
     let text = Slot { id: SlotId::new(), kind: SlotKind::Text { text: "Words".into() }, note: String::new() };
-    let placeholder =
-        |kind| Slot { id: SlotId::new(), kind: SlotKind::Placeholder { kind, label: String::new() }, note: String::new() };
+    let placeholder = |kind| Slot {
+        id: SlotId::new(),
+        kind: SlotKind::Placeholder { kind, label: String::new() },
+        note: String::new(),
+    };
     let (blank, pause) = (placeholder(PlaceholderKind::BlankPage), placeholder(PlaceholderKind::Pause));
     let (t, b, p) = (text.id, blank.id, pause.id);
     section.slots.insert(1, text);
@@ -246,7 +254,11 @@ fn a_new_format_lays_out_again_and_marks_pinned_spreads() {
     assert_eq!(kept.review, [Why::Marked]);
     assert_eq!(kept.frames.iter().find(|x| x.id == f.id).unwrap().rect, f.rect, "kept in fractions of a page");
     let pick = |l: &BookLayout| l.spreads.iter().find(|x| x.template == [Template::TwoTall, Template::Margin]).cloned();
-    assert_ne!(pick(&after).unwrap().frames[0].rect, pick(&before).unwrap().frames[0].rect, "laid out to the new margins");
+    assert_ne!(
+        pick(&after).unwrap().frames[0].rect,
+        pick(&before).unwrap().frames[0].rect,
+        "laid out to the new margins"
+    );
     act(&mut edition, &doc, LEFT, Action::Reviewed { spread: s.id });
     assert!(layout(&edition, &doc, LEFT).spreads.iter().all(|x| x.review.is_empty()));
     let bad = Format { width: 10.0, ..format };

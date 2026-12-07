@@ -314,7 +314,9 @@ impl Builder<'_> {
         let mut frames = Vec::new();
         for &side in sides {
             let page = &pages[side];
-            for ((_, rect), content) in template_frames(page.template, side, self.format).into_iter().zip(&page.contents) {
+            for ((_, rect), content) in
+                template_frames(page.template, side, self.format).into_iter().zip(&page.contents)
+            {
                 let id = FrameId(derive(id.0, frames.len() as u64 + 1));
                 frames.push(Frame { id, rect, content: content.clone() });
             }
@@ -355,8 +357,15 @@ impl Builder<'_> {
             Some((left, false)) => self.finish([left, Page::blank()]),
             None => {}
         }
-        let laid =
-            self.laid(spread.id, spread.template, true, review, spread.after, spread.slots.clone(), spread.frames.clone());
+        let laid = self.laid(
+            spread.id,
+            spread.template,
+            true,
+            review,
+            spread.after,
+            spread.slots.clone(),
+            spread.frames.clone(),
+        );
         if let Some(slot) = spread.held().last() {
             self.last = Some(*slot);
         }
@@ -463,11 +472,8 @@ pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
     let ids: Vec<SlotId> = order.iter().map(|(slot, _)| slot.id).collect();
     let slots: HashMap<SlotId, &Slot> = order.iter().map(|(slot, _)| (slot.id, *slot)).collect();
     let section_of: HashMap<SlotId, usize> = order.iter().map(|(slot, s)| (slot.id, *s)).collect();
-    let units: Vec<Unit> = book
-        .spreads
-        .iter()
-        .map(|s| Unit { slots: s.held(), after: s.after, review: s.review })
-        .collect();
+    let units: Vec<Unit> =
+        book.spreads.iter().map(|s| Unit { slots: s.held(), after: s.after, review: s.review }).collect();
     let steps = flow::interleave(&ids, &units);
     let rhythm = if book.rhythm.is_empty() { default_rhythm() } else { book.rhythm.clone() };
     let mut b = Builder {
@@ -610,26 +616,59 @@ pub enum Action {
     /// photos and texts go into the new frames in reading order; those left over go back
     /// to the sequence (on the next spreads), and frames left empty take the photos laid
     /// out next, up to the next chapter or pinned spread.
-    SetTemplate { spread: SpreadId, side: Side, template: Template },
+    SetTemplate {
+        spread: SpreadId,
+        side: Side,
+        template: Template,
+    },
     /// A frame (or a caption) moved or resized: `rect` as the window snapped it.
-    MoveFrame { spread: SpreadId, frame: FrameId, rect: Rect },
+    MoveFrame {
+        spread: SpreadId,
+        frame: FrameId,
+        rect: Rect,
+    },
     /// Two photo frames of a spread swap their photos (Alt + drag).
-    SwapFrames { spread: SpreadId, a: FrameId, b: FrameId },
+    SwapFrames {
+        spread: SpreadId,
+        a: FrameId,
+        b: FrameId,
+    },
     /// The words of a text frame.
-    SetText { spread: SpreadId, frame: FrameId, text: String },
+    SetText {
+        spread: SpreadId,
+        frame: FrameId,
+        text: String,
+    },
     /// A slot's photo cropped in its frame (none: centred on its subject again).
-    SetCrop { slot: SlotId, crop: Option<Crop> },
+    SetCrop {
+        slot: SlotId,
+        crop: Option<Crop>,
+    },
     /// A slot's caption in this edition (none: the catalog's again).
-    SetCaption { slot: SlotId, text: Option<String> },
+    SetCaption {
+        slot: SlotId,
+        text: Option<String>,
+    },
     /// The alternate a slot shows in this edition (none: the version's again).
-    Choose { slot: SlotId, key: Option<String> },
+    Choose {
+        slot: SlotId,
+        key: Option<String>,
+    },
     /// Back to the template: the spread is laid out from the sequence again.
-    ResetSpread { spread: SpreadId },
+    ResetSpread {
+        spread: SpreadId,
+    },
     /// The spread's review mark taken off.
-    Reviewed { spread: SpreadId },
-    SetFormat { format: Format },
+    Reviewed {
+        spread: SpreadId,
+    },
+    SetFormat {
+        format: Format,
+    },
     /// Another version of the project laid out.
-    SetVersion { version: crate::VersionId },
+    SetVersion {
+        version: crate::VersionId,
+    },
 }
 
 impl Action {
@@ -814,9 +853,11 @@ fn rebuild(
         Content::Slot { slot } => doc.sequence.slot(*slot).is_none_or(|s| class(s) == Class::Photo),
         _ => false,
     };
-    let mut frames: Vec<&LaidFrame> = s.frames.iter().filter(|f| !matches!(f.content, Content::Caption { .. })).collect();
+    let mut frames: Vec<&LaidFrame> =
+        s.frames.iter().filter(|f| !matches!(f.content, Content::Caption { .. })).collect();
     frames.sort_by(|a, b| reading(&a.rect, &b.rect));
-    let mut photos: VecDeque<Content> = frames.iter().filter(|f| is_photo(&f.content)).map(|f| f.content.clone()).collect();
+    let mut photos: VecDeque<Content> =
+        frames.iter().filter(|f| is_photo(&f.content)).map(|f| f.content.clone()).collect();
     let mut texts: VecDeque<Content> = frames
         .iter()
         .filter(|f| {
@@ -832,11 +873,7 @@ fn rebuild(
         _ => None,
     });
     let mut next: VecDeque<SlotId> = VecDeque::new();
-    for f in spreads[at + 1..]
-        .iter()
-        .take_while(|n| !n.pinned && opens(n).is_none())
-        .flat_map(|n| n.frames.iter())
-    {
+    for f in spreads[at + 1..].iter().take_while(|n| !n.pinned && opens(n).is_none()).flat_map(|n| n.frames.iter()) {
         let Content::Slot { slot } = f.content else { continue };
         if !is_photo(&f.content) {
             continue;
@@ -873,12 +910,8 @@ fn rebuild(
         .collect();
     let mut slots: Vec<SlotId> = s.slots.iter().copied().filter(|slot| !shown.contains(slot)).collect();
     // Captions: where the user moved them, else where they go by default.
-    let mut photos_now: Vec<(usize, Rect)> = out
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| is_photo(&f.content))
-        .map(|(i, f)| (i, f.rect))
-        .collect();
+    let mut photos_now: Vec<(usize, Rect)> =
+        out.iter().enumerate().filter(|(_, f)| is_photo(&f.content)).map(|(i, f)| (i, f.rect)).collect();
     photos_now.sort_by(|a, b| reading(&a.1, &b.1));
     let mut captions = Vec::new();
     for (n, (i, rect)) in photos_now.iter().enumerate() {

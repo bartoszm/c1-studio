@@ -6,11 +6,13 @@ use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use c1index::edits::now_ms;
-use c1index::library::{AlbumPlan, AlbumQueued, AlbumTarget};
+use c1index::library::{AlbumPlan, AlbumQueued, AlbumTarget, BookPhoto};
 use c1index::projects::{
-    ComparedAt, Comparison, DocView, HistoryPage, HistoryView, PhotoUsage, PoolEdit, PoolEdited, ProjectPhoto,
-    ProjectUpdate, Scope,
+    ComparedAt, Comparison, DocView, EditionInfo, EditionLayout, EditionView, HistoryPage, HistoryView, PhotoUsage,
+    PoolEdit, PoolEdited, ProjectPhoto, ProjectUpdate, Scope,
 };
+use c1projects::book::Action;
+use c1projects::edition::{EditionId, Template};
 use c1projects::history::{Batch, Rev};
 use c1projects::{Op, Project, ProjectId, SectionId, Slot, SlotId, SlotKind, Status, VersionId};
 use serde_json::Value;
@@ -427,6 +429,116 @@ pub(crate) async fn album_order(app: State<'_, App>, album: String) -> Result<Al
     .await
 }
 
+/// A project's editions (its books), oldest first.
+#[tauri::command]
+pub(crate) async fn project_editions(app: State<'_, App>, id: ProjectId) -> Result<Vec<EditionInfo>, String> {
+    blocking(app, move |s| s.library.projects().editions(id)).await
+}
+
+/// A new book of a project, laying out `version` (the current one for none).
+#[tauri::command]
+pub(crate) async fn project_edition_create(
+    app: State<'_, App>,
+    id: ProjectId,
+    name: String,
+    version: Option<VersionId>,
+) -> Result<EditionView, String> {
+    blocking(app, move |s| s.library.projects().create_edition(id, &name, version, now_ms())).await
+}
+
+/// Renames an edition: not part of its history.
+#[tauri::command]
+pub(crate) async fn project_edition_rename(
+    app: State<'_, App>,
+    edition: EditionId,
+    name: String,
+) -> Result<EditionView, String> {
+    blocking(app, move |s| s.library.projects().rename_edition(edition, &name)).await
+}
+
+/// Deletes an edition and all its history.
+#[tauri::command]
+pub(crate) async fn project_edition_delete(app: State<'_, App>, edition: EditionId) -> Result<(), String> {
+    blocking(app, move |s| s.library.projects().delete_edition(edition, now_ms())).await
+}
+
+/// An edition's book, laid out from its version's sequence and its own pinned spreads.
+#[tauri::command]
+pub(crate) async fn project_edition_layout(app: State<'_, App>, edition: EditionId) -> Result<EditionLayout, String> {
+    blocking(app, move |s| s.library.projects().book_layout(edition)).await
+}
+
+/// Makes the window's `actions` in an edition as one revision called `label` (a run of
+/// frame drags or crop changes joins into one). All or nothing. The actions are read
+/// strictly, as ops are (see [`strict_ops`]). A caption set to the source's own follows
+/// the source again.
+#[tauri::command]
+pub(crate) async fn project_edition_act(
+    app: State<'_, App>,
+    edition: EditionId,
+    actions: Vec<Value>,
+    label: String,
+) -> Result<EditionView, String> {
+    let actions = strict_actions(actions).map_err(text_of)?;
+    blocking(app, move |s| {
+        if let [Action::SetCaption { slot, text }] = actions.as_slice() {
+            return s.library.edition_caption(edition, *slot, text.clone(), now_ms());
+        }
+        s.library.projects().act(edition, &actions, label, now_ms())
+    })
+    .await
+}
+
+/// The actions the window sent, read strictly: an unknown action or template, or a field
+/// one does not have, is an error that names it.
+fn strict_actions(sent: Vec<Value>) -> anyhow::Result<Vec<Action>> {
+    sent.into_iter()
+        .enumerate()
+        .map(|(i, value)| {
+            let action: Action =
+                serde_json::from_value(value.clone()).with_context(|| format!("action {i} does not read"))?;
+            if let Action::SetTemplate { template: Template::Unknown, .. } = action {
+                bail!("action {i}: not a template this build knows: {value}");
+            }
+            if let Some(field) = unknown_field(&value, &serde_json::to_value(&action)?) {
+                bail!("action {i} has no field {field}: {value}");
+            }
+            Ok(action)
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub(crate) async fn project_edition_undo(app: State<'_, App>, edition: EditionId) -> Result<EditionView, String> {
+    blocking(app, move |s| s.library.projects().undo_edition(edition)).await
+}
+
+#[tauri::command]
+pub(crate) async fn project_edition_redo(app: State<'_, App>, edition: EditionId) -> Result<EditionView, String> {
+    blocking(app, move |s| s.library.projects().redo_edition(edition)).await
+}
+
+/// The photos `keys` as a book needs them: shape, size, caption and subject.
+#[tauri::command]
+pub(crate) async fn project_book_photos(app: State<'_, App>, keys: Vec<String>) -> Result<Vec<BookPhoto>, String> {
+    blocking(app, move |s| s.library.book_photos(&keys)).await
+}
+
+/// Writes a slot's caption in an edition to its photo as the caption in the source,
+/// queued with the other edits, and lets the edition follow the source again.
+#[tauri::command]
+pub(crate) async fn project_edition_caption_to_source(
+    app: State<'_, App>,
+    edition: EditionId,
+    slot: SlotId,
+) -> Result<EditionView, String> {
+    blocking(app, move |s| {
+        s.touched();
+        s.library.caption_to_source(edition, slot, now_ms())
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,5 +562,21 @@ mod tests {
         let deep = json!({"op": "insert_slots", "section": SECTION,
             "slots": [{"id": SLOT, "kind": {"type": "text", "txt": "Title"}}]});
         assert!(error(vec![deep]).contains("no field slots.kind.txt"));
+    }
+
+    #[test]
+    fn actions_from_the_window_are_read_strictly() {
+        let rect = json!({"x": 0.1, "y": 0.1, "w": 0.5, "h": 0.5});
+        let good = json!({"action": "move_frame", "spread": SLOT, "frame": SECTION, "rect": rect});
+        assert_eq!(strict_actions(vec![good.clone()]).unwrap().len(), 1);
+        let error = |a: Vec<Value>| strict_actions(a).unwrap_err().to_string();
+        assert!(error(vec![good, json!({"action": "draw_frame"})]).contains("action 1 does not read"));
+        let typo = json!({"action": "reset_spread", "spread": SLOT, "sprad": SLOT});
+        assert!(error(vec![typo]).contains("no field sprad"));
+        let deep = json!({"action": "move_frame", "spread": SLOT, "frame": SECTION,
+            "rect": {"x": 0.1, "y": 0.1, "w": 0.5, "h": 0.5, "z": 1}});
+        assert!(error(vec![deep]).contains("no field rect.z"));
+        let wall = json!({"action": "set_template", "spread": SLOT, "side": "left", "template": "salon"});
+        assert!(error(vec![wall]).contains("not a template"));
     }
 }

@@ -40,6 +40,7 @@ use crate::store::Store;
 use crate::trips::{self, Home, Shot, Trip, TripBook, TripEdit, TripSettings};
 use crate::variants::Variants;
 
+mod book;
 mod describing;
 mod export;
 mod history;
@@ -47,6 +48,7 @@ mod locating;
 mod placing;
 mod selection;
 
+pub use book::BookPhoto;
 pub use describing::{Accept, Accepted, ReviewRow, Seen};
 pub use export::{AlbumPlan, AlbumQueued, AlbumTarget, PlanPhoto, Remembered, Skipped};
 pub use history::{HistoryOff, LogDays, LogPage};

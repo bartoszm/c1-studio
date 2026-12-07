@@ -2068,3 +2068,68 @@ after the review of #148 (the machine busier than in P1a: compare the edit row).
 
 The history panel read the whole history after every edit at first (14.8 ms p95 at this
 size, growing with it); it now reads the newest page once and then only what is new.
+
+### P4a: the book core (editions, flow, crop, preview cache), no UI yet
+
+- **Editions** (`c1projects::edition`): a project's books, each laying out one version.
+  An edition keeps only what the user changed: pinned spreads (template, frames in
+  fractions of a page, the slots they hold), per-slot crops (with the photo they were set
+  for), captions of its own, alternates shown, and the format (mm, bleed, margins
+  outer/inner/top/bottom). Everything else is laid out from the sequence on every read,
+  so the book follows the sequence at once.
+- **Flow** (`c1projects::flow`, shared with walls in P5): pinned units stand where their
+  first slot is, else after their anchor; free slots flow around them, each once.
+  Pinned spreads are never rewritten; they are marked for review when the format
+  changed, a slot of theirs left the sequence, or their slots are no longer together.
+- **Layout** (`c1projects::book`): chapter openers as `chapter_start` says, the first
+  page as `first_page` says (an inside cover when it is the right), photos on the
+  prototype's rhythm, a caption frame per photo with its number. The window's actions
+  (`set_template`, `move_frame`, `swap_frames`, `set_crop`, `set_caption`, `choose`,
+  `reset_spread`, `reviewed`, `set_format`, `set_version`, `set_text`) become
+  `EditionOp`s; an action on a spread laid out from the sequence pins it first, a crop
+  pins nothing. A template with fewer frames sends photos on; one with more takes the
+  next, up to the next chapter or pinned spread.
+- **History**: `c1projects::history` is now generic over the document, so an edition has
+  the versions' undo, redo, snapshots and joining. A pin and the drags after it are one
+  step; undo unpins.
+- **Crop**: zoom (1 covers the frame) and the photo point at the frame's centre, centred
+  on `Framing.subject`. Rust and TypeScript (`app/src/lib/bookCrop.ts`) are checked
+  against the same 47 vectors (`crates/c1projects/crop_vectors.json`, from the
+  prototype's formulas).
+- **Storage**: `editions`, `edition_revs`, `edition_snaps` in `projects.redb`; an action
+  is one write transaction (edition, version and project settings read, planned, kept).
+  Tauri commands `project_editions` … `project_edition_caption_to_source`, typed in
+  `api.ts`; frame snapping in `lib/book.ts`. *Zapisz do C1* writes the caption through
+  the queue (`Op::SetIptc`), then the edition follows the catalog again.
+- **Previews kept** (`c1index::previews`): `/preview` and `/large` are kept on disk with
+  a note of what they were made from, and made again only when that changes; 2 made at
+  once, one making per photo, the oldest used let go past 1 GB.
+
+### Gate: passed (release build, i7-1365U, `c1cat bench projects`)
+
+The P1a version (1000 slots in 10 sections), and a book of it: 557 spreads laid out
+from the sequence. 300 changes as the book window makes them (frames moved, templates
+set on either page, crops) pinned 197 spreads; every slot was laid out exactly once after.
+
+| | p50 | p95 | max | Budget |
+|---|---|---|---|---|
+| `book::layout` of 1000 slots, in memory | 0.56 ms | 1.13 ms | 1.44 ms | |
+| `project_edition_layout` (edition and version read at their heads, laid out) | 1.68 ms | 2.43 ms | 3.37 ms | < 50 ms ✓ |
+| `project_edition_act` (read, plan, keep: one write transaction) | 6.56 ms | 11.9 ms | 16.6 ms | p95 < 20 ms ✓ |
+| `project_edit`, as in P1a | 2.34 ms | 11.7 ms | 15.5 ms | p95 < 20 ms ✓ |
+
+A first run with clippy building beside it gave act p95 16.9 ms (max 21 ms).
+
+### Previews kept (release build, `c1cat bench previews`, a scratch copy of fuji)
+
+40 photos with a Capture One preview (`.cop`), 0.9 MB of JPEG each:
+
+| | p50 | p95 | max |
+|---|---|---|---|
+| Before: made on every request, as the app did | 613 ms | 1428 ms | 1467 ms |
+| After, first request: made and kept | 587 ms | 1393 ms | 1446 ms |
+| After, every later request: read back | 6.2 ms | 24.5 ms | 28.9 ms |
+
+The window keeps a preview for 10 minutes (`max-age=600`); after that, and in every new
+session, the viewer and Compare paid the whole making again. A book of a hundred spreads
+asks for hundreds of previews, so this is the cost P4b's spreads would have paid.

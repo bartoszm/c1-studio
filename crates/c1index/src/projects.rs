@@ -221,6 +221,10 @@ pub struct PhotoUsage {
 }
 
 /// The name a project's first version gets.
+mod editions;
+
+pub use editions::{EditionInfo, EditionLayout, EditionView};
+
 const FIRST_VERSION: &str = "Version 1";
 
 pub struct ProjectBook {
@@ -277,6 +281,9 @@ impl ProjectBook {
         tx.open_table(HEADS)?;
         tx.open_table(REVS)?;
         tx.open_table(SNAPS)?;
+        tx.open_table(editions::EDITIONS)?;
+        tx.open_table(editions::EDITION_REVS)?;
+        tx.open_table(editions::EDITION_SNAPS)?;
         let newer = {
             let mut meta = tx.open_table(META)?;
             let stored = meta.get("schema")?.map(|v| v.value().parse::<u32>().unwrap_or(u32::MAX));
@@ -443,6 +450,7 @@ impl ProjectBook {
                 snaps.retain_in((v, 0)..=(v, u64::MAX), |_, _| false)?;
             }
         }
+        editions::delete_of(&tx, id)?;
         tx.commit()?;
         Ok(())
     }
@@ -959,12 +967,15 @@ fn start(tx: &redb::WriteTransaction, project: ProjectId, version: VersionId, do
 }
 
 /// Keeps a revision, and its snapshot when it has one.
-fn keep(
+fn keep<D: history::Document + Serialize>(
     revs: &mut Table<(u128, u64), &[u8]>,
     snaps: &mut Table<(u128, u64), &[u8]>,
     version: u128,
-    write: &Write,
-) -> anyhow::Result<()> {
+    write: &Write<D>,
+) -> anyhow::Result<()>
+where
+    D::Op: Serialize,
+{
     revs.insert((version, write.rev), serde_json::to_vec(&write.revision)?.as_slice())?;
     if let Some(doc) = &write.snapshot {
         snaps.insert((version, write.rev), serde_json::to_vec(doc)?.as_slice())?;

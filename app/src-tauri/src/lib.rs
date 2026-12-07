@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock, TryLockError};
 use std::time::{Duration, Instant};
 
+use c1index::previews::Large;
 use c1index::thumbs::{Failure, Kind, Progress, Thumbs};
 use c1index::{
     Filter, Library, OpenControl, OpenStep, Origin, PendingEdit, QueryOptions, QueryResult, SyncReport, SyncStep,
@@ -75,6 +76,8 @@ struct Session {
     /// Thumbnails made here for photos the source has none for, and the run that makes
     /// them all (one at a time, stopped when another source opens).
     thumbs: Thumbs,
+    /// Large previews made for the viewer, Compare and the book, kept on disk.
+    previews: c1index::previews::Previews,
     filling: AtomicBool,
     fill_stop: AtomicBool,
     fill: Mutex<FillState>,
@@ -461,6 +464,7 @@ fn open(spec: &SourceSpec, ctl: &OpenControl) -> anyhow::Result<Session> {
         learn: Mutex::new(ai::LearnState::default()),
         describe_sheets: Mutex::default(),
         thumbs: Thumbs::new(dir.join("thumbs")),
+        previews: c1index::previews::Previews::new(dir.join("previews")),
         filling: AtomicBool::new(false),
         fill_stop: AtomicBool::new(false),
         fill: Mutex::new(FillState::default()),
@@ -2420,10 +2424,12 @@ fn serve(app: &AppHandle, path: &str) -> anyhow::Result<Option<Served>> {
     let s = app.state::<App>().session().map_err(anyhow::Error::msg)?;
     let Some(id) = s.library.photo_id(row) else { return Ok(None) };
     match what {
-        Some("preview") => return Ok(large_image(s.source.as_ref(), &id, false)?.map(|(jpeg, _)| Served::kept(jpeg))),
+        Some("preview") => {
+            return Ok(s.previews.get(s.source.as_ref(), &id, false)?.map(|large| Served::kept(large.jpeg)));
+        }
         Some("large") => {
             s.from_original.lock().unwrap_or_else(|e| e.into_inner()).remove(&row);
-            let Some((jpeg, tier)) = large_image(s.source.as_ref(), &id, true)? else { return Ok(None) };
+            let Some(Large { jpeg, tier }) = s.previews.get(s.source.as_ref(), &id, true)? else { return Ok(None) };
             let from_original = tier == ImageTier::Original;
             if from_original {
                 s.from_original.lock().unwrap_or_else(|e| e.into_inner()).insert(row);
@@ -2458,35 +2464,15 @@ impl Served {
     }
 }
 
-/// The longer edge of a preview made from an original: what Capture One's own mostly are.
-const PREVIEW_EDGE: u32 = 2560;
-
-/// A large JPEG of the photo and the tier it was made from: the source's preview; else,
-/// with `or_original`, its original scaled to [`PREVIEW_EDGE`] when that can be reached,
-/// also when the preview is there but cannot be read (a `.cop` Capture One left empty or
-/// cut short); else none.
+/// A large JPEG of the photo and the tier it was made from, not kept: see
+/// [`c1index::previews::large_image`]. [`serve`] keeps them ([`c1index::previews::Previews`]).
+#[cfg(test)]
 fn large_image(
     source: &dyn PhotoSource,
     id: &PhotoId,
     or_original: bool,
 ) -> anyhow::Result<Option<(Vec<u8>, ImageTier)>> {
-    let unreadable = match source.image_or_make(id, ImageTier::Preview)? {
-        Some(preview) => match c1image::load(&preview) {
-            Ok(pixels) => return Ok(Some((c1image::encode_jpeg(&pixels, 90), ImageTier::Preview))),
-            Err(e) if or_original => Some(e),
-            Err(e) => return Err(e.into()),
-        },
-        None => None,
-    };
-    let original = if or_original { source.image(id, ImageTier::Original)? } else { None };
-    match (original, unreadable) {
-        (Some(original), _) => {
-            let pixels = c1image::load_fitted(&original, PREVIEW_EDGE)?;
-            Ok(Some((c1image::encode_jpeg(&pixels, 90), ImageTier::Original)))
-        }
-        (None, Some(e)) => Err(e.into()),
-        (None, None) => Ok(None),
-    }
+    Ok(c1index::previews::large_image(source, id, or_original)?.map(|l| (l.jpeg, l.tier)))
 }
 
 fn image_response(app: &AppHandle, path: &str) -> Response<Vec<u8>> {
@@ -3011,6 +2997,16 @@ pub fn run() {
             projects::project_usage,
             projects::project_album_plan,
             projects::project_album_queue,
+            projects::project_editions,
+            projects::project_edition_create,
+            projects::project_edition_rename,
+            projects::project_edition_delete,
+            projects::project_edition_layout,
+            projects::project_edition_act,
+            projects::project_edition_undo,
+            projects::project_edition_redo,
+            projects::project_book_photos,
+            projects::project_edition_caption_to_source,
             projects::album_order,
             projects::project_promote,
             projects::project_delete_version,
@@ -3194,7 +3190,7 @@ mod tests {
         // Without one, the original, scaled down to a preview's size.
         let source = Pictures { preview: None, original: Some(original) };
         let (sent, tier) = large_image(&source, &id, true).unwrap().unwrap();
-        assert_eq!((size(&sent), tier), ((PREVIEW_EDGE, 1920), ImageTier::Original));
+        assert_eq!((size(&sent), tier), ((c1index::previews::PREVIEW_EDGE, 1920), ImageTier::Original));
         // A grid tile's `/preview/` does not decode originals.
         assert_eq!(large_image(&source, &id, false).unwrap(), None);
         // Neither: nothing, and the window keeps the thumbnail.
@@ -3211,7 +3207,7 @@ mod tests {
         let original = jpeg(dir.path(), "original.jpg", 4000, 3000);
         let source = Pictures { preview: Some(broken.clone()), original: Some(original) };
         let (sent, tier) = large_image(&source, &id, true).unwrap().unwrap();
-        assert_eq!((size(&sent), tier), ((PREVIEW_EDGE, 1920), ImageTier::Original));
+        assert_eq!((size(&sent), tier), ((c1index::previews::PREVIEW_EDGE, 1920), ImageTier::Original));
         // Without the original to fall back on, or for a grid tile, the failure shows.
         assert!(large_image(&Pictures { preview: Some(broken.clone()), original: None }, &id, true).is_err());
         assert!(large_image(&source, &id, false).is_err());

@@ -13,13 +13,14 @@ use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
 use c1model::{ImageFormat, ImageRef, ImageTier, PhotoId, PhotoSource};
 use serde::{Deserialize, Serialize};
 
 use crate::filter::{Bin, Filter, Hidden, Trashed};
+use crate::gate::{Gate, lock};
 use crate::library::{Library, QueryOptions, Sort};
 
 /// The long edge, as Capture One's own thumbnails.
@@ -145,42 +146,6 @@ fn stale(made: Option<&Record>, now: Option<&Recipe>) -> bool {
 pub struct Made {
     pub image: ImageRef,
     pub new: bool,
-}
-
-/// Lets `limit` through at once; the rest wait.
-struct Gate {
-    free: Mutex<usize>,
-    freed: Condvar,
-}
-
-/// A place through a [`Gate`], given back when dropped, a panic included.
-struct Turn<'a>(&'a Gate);
-
-impl Gate {
-    fn new(limit: usize) -> Self {
-        Self { free: Mutex::new(limit.max(1)), freed: Condvar::new() }
-    }
-
-    fn enter(&self) -> Turn<'_> {
-        let mut free = lock(&self.free);
-        while *free == 0 {
-            free = self.freed.wait(free).unwrap_or_else(|e| e.into_inner());
-        }
-        *free -= 1;
-        Turn(self)
-    }
-}
-
-impl Drop for Turn<'_> {
-    fn drop(&mut self) {
-        *lock(&self.0.free) += 1;
-        self.0.freed.notify_one();
-    }
-}
-
-/// A lock that a panic elsewhere does not spoil: what it guards is always left whole.
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub struct Thumbs {
