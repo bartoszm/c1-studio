@@ -300,6 +300,9 @@ pub struct Spread {
     /// sequence laid out on it.
     pub slots: Vec<SlotId>,
     pub frames: Vec<Frame>,
+    /// The chapter it opened when it was pinned: the layout counts its title as shown here,
+    /// so a title page the user took off stays off (none: it opened none).
+    pub opens: Option<SectionId>,
 }
 
 impl Spread {

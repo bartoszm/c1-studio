@@ -500,16 +500,11 @@ pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
         let k = match &steps[i] {
             Step::Pinned(u, why) => {
                 let spread = &book.spreads[*u];
-                let titled: HashSet<usize> = spread
-                    .frames
-                    .iter()
-                    .filter_map(|f| match f.content {
-                        Content::Section { section } => doc.sequence.section(section),
-                        _ => None,
-                    })
-                    .collect();
+                let titled: HashSet<usize> =
+                    chapters(spread).into_iter().filter_map(|section| doc.sequence.section(section)).collect();
                 // A chapter whose first slot laid out is on this spread opens before it, its
-                // title on a page of its own, unless the spread shows the title itself.
+                // title on a page of its own, unless the spread shows the title itself or
+                // opened the chapter when it was pinned (its title page since taken off).
                 for s in spread.held().iter().filter_map(|s| section_of.get(s).copied()) {
                     if !titled.contains(&s) && opened.insert(s) {
                         open_title(&mut b, &doc.sequence.sections[s], pairs);
@@ -568,21 +563,38 @@ pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
 }
 
 /// A pinned spread as the flow sees it. One that holds no slot of the sequence goes after
-/// the slot it was pinned after; when that slot is gone too, a spread showing a chapter's
-/// title goes just before the chapter (it is where it belongs, so nothing to review), and
+/// the slot it was pinned after; when that slot is gone too, a spread that opens a chapter
+/// (showing its title, or having shown it) goes just before the chapter (it is where it
+/// belongs, so nothing to review), and
 /// any other goes to the end, marked as missing (there is nothing left to place it by).
 fn unit(spread: &Spread, doc: &Doc, live: &HashSet<SlotId>) -> Unit {
     let slots = spread.held();
     let mut after = spread.after;
     let lost = !slots.iter().any(|s| live.contains(s)) && after.is_some_and(|a| !live.contains(&a));
-    let chapter = spread.frames.iter().find_map(|f| match f.content {
-        Content::Section { section } => doc.sequence.section(section),
-        _ => None,
-    });
+    let chapter = chapters(spread).into_iter().find_map(|section| doc.sequence.section(section));
     if lost && let Some(chapter) = chapter {
         after = doc.sequence.sections[..chapter].iter().flat_map(|s| s.slots.iter()).last().map(|s| s.id);
     }
     Unit { slots, after, review: spread.review }
+}
+
+/// The chapters a pinned spread opens: those whose titles it shows, and the one it opened
+/// when it was pinned.
+fn chapters(spread: &Spread) -> Vec<SectionId> {
+    let mut out: Vec<SectionId> = spread
+        .frames
+        .iter()
+        .filter_map(|f| match f.content {
+            Content::Section { section } => Some(section),
+            _ => None,
+        })
+        .collect();
+    if let Some(section) = spread.opens
+        && !out.contains(&section)
+    {
+        out.push(section);
+    }
+    out
 }
 
 /// Opens the chapter `section` before its first slot laid out, `first`: on a spread of its
@@ -754,8 +766,10 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
         Action::SetTemplate { spread, side, template } => {
             let spreads = laid();
             let at = find(&spreads, *spread)?;
-            let rebuilt = rebuild(&spreads, at, *side, *template, &book.format, doc)?;
+            let mut rebuilt = rebuild(&spreads, at, *side, *template, &book.format, doc)?;
             if spreads[at].pinned {
+                // The chapter it opened stays opened, its title page taken off or not.
+                rebuilt.opens = rebuilt.opens.or(book.spread(*spread).and_then(|s| s.opens));
                 vec![EditionOp::SetSpread { spread: rebuilt }]
             } else {
                 vec![EditionOp::PinSpread { spread: rebuilt }]
@@ -850,6 +864,7 @@ fn kept(laid: &Laid) -> Spread {
         after: laid.after,
         slots: laid.slots.clone(),
         frames: laid.frames.iter().map(|f| Frame { id: f.id, rect: f.rect, content: f.content.clone() }).collect(),
+        opens: opens(laid),
     }
 }
 
@@ -977,7 +992,7 @@ fn rebuild(
         }
     }
     out.extend(captions);
-    Ok(Spread { id: s.id, template: pages, review: false, after: s.after, slots, frames: out })
+    Ok(Spread { id: s.id, template: pages, review: false, after: s.after, slots, frames: out, opens: opens(s) })
 }
 
 /// Every photo key a layout shows, once, in the order first shown.

@@ -1668,6 +1668,8 @@ export type BookSpread = {
   after: SlotId | null;
   slots: SlotId[];
   frames: { id: FrameId; rect: BookRect; content: FrameContent }[];
+  /** The chapter it opened when pinned: its title page stays off once taken off. */
+  opens: SectionId | null;
 };
 export type Edition = {
   schema: number;

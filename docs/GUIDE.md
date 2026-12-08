@@ -1379,7 +1379,8 @@ the margins, the middle of a page and the other frames' edges (shown by pink lin
 otherwise to a 5 mm grid, and stays 15 mm at least. Alt and a drag onto another photo
 swaps the two (their captions go along). A change like these *pins* the spread: it stays
 as you made it whatever happens to the sequence, and *Reset to template* lets it follow
-the sequence again. The arrows move the picked frame 1 mm (with Shift 5 mm), Ctrl+arrows
+the sequence again. Another template on a chapter's title page takes the chapter page
+out of this book; *Reset to template* brings it back. The arrows move the picked frame 1 mm (with Shift 5 mm), Ctrl+arrows
 resize it, Alt+← → swap its photo with the one before or after it, Esc lets it go. Tab
 and Shift+Tab pick the frames in turn from the keyboard. Esc during a drag cancels it.
 Some Linux window managers take Alt+drag for moving the window: there, Alt+← → swap.
