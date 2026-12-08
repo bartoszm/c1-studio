@@ -5,20 +5,22 @@
   // (the strip shows a pin), and "Reset to template" lets it follow again. A crop, a caption's
   // words and an alternate chosen pin nothing. Every change is one revision of the book
   // (Ctrl+Z); drags change only the page while they last and send one change when let go.
+  // How chapters open (Chapter pages) is the book's, and a chapter's title page can be taken
+  // out of it alone (Remove chapter page, Delete) and restored from the book bar's chip.
   import { onDestroy, tick, untrack } from "svelte";
   import * as api from "./lib/api";
   import type {
-    BookAction, BookCrop, BookFormat, BookPhoto, BookRect, BookTemplate, EditionInfo, EditionLayout, FrameId, LaidFrame, LaidSpread, Project,
-    ProjectDoc, Slot, SlotId, VersionId,
+    BookAction, BookCrop, BookFormat, BookPhoto, BookRect, BookTemplate, ChapterPages, EditionInfo, EditionLayout, FrameId, LaidFrame, LaidSpread,
+    Project, ProjectDoc, SectionId, Slot, SlotId, VersionId,
   } from "./lib/api";
   import Ask from "./Ask.svelte";
   import Menu from "./Menu.svelte";
   import { MIN_FRAME_MM, SOFT_PPI, frameShape, moved, pageMargins, resized, type Guide, type Handle } from "./lib/book";
   import { centred, clamped, fitZoom, panned, placement, ppi, scaled } from "./lib/bookCrop";
   import {
-    CAPTION_SOURCE, FORMAT_PRESETS, PAGE_TEMPLATES, aspectOf, captionSource, captionText, chooseKey, cornerScale, cropOf, cycledKey, formatProblem,
-    formatText, frameAt, isPhoto, isText, needsSharp, nudged, pagesText, reviewTitle, sameCrop, sameFormat, sideOf, slotOf, stripWindow, takesPhoto,
-    templateFrames, templateName,
+    CAPTION_SOURCE, CHAPTER_PAGES, FORMAT_PRESETS, PAGE_TEMPLATES, aspectOf, captionSource, captionText, chapterName, chapterPageOn, chooseKey,
+    cornerScale, cropOf, cycledKey, formatProblem, formatText, frameAt, isPhoto, isText, needsSharp, nudged, pagesText, removedChapterPages,
+    reviewTitle, sameCrop, sameFormat, sideOf, slotOf, stripWindow, takesPhoto, templateFrames, templateName,
   } from "./lib/bookView";
   import { keepChoice, keepFlag, readChoice, readFlag } from "./lib/stored";
   import { typingIn } from "./lib/keys";
@@ -68,7 +70,8 @@
   let side = $state<0 | 1>(1);
   let guidesOn = $state(!readFlag("book-guides-off"));
   let formatOpen = $state(false);
-  let menu = $state.raw<{ x: number; y: number } | null>(null);
+  /** A menu open: the books' (Book ▾), or the chapter pages taken out ("removed"). */
+  let menu = $state.raw<{ x: number; y: number; removed?: boolean } | null>(null);
   type Asking = { text: string; note?: string; value?: string; verb: string; danger?: boolean; versions?: boolean; ok: (value: string) => unknown };
   let asking = $state.raw<Asking | null>(null);
   let askValue = $state<string | undefined>(undefined);
@@ -85,10 +88,20 @@
   let spread = $derived<LaidSpread | null>(cur >= 0 ? spreads[cur] : null);
   let edoc = $derived(layout ? (layout.version === docVersion ? doc : ownDoc?.version === layout.version ? ownDoc.doc : null) : null);
   let slots = $derived(new Map<SlotId, Slot>((edoc?.sequence.sections ?? []).flatMap((s) => s.slots.map((x) => [x.id, x] as const))));
-  let titles = $derived(new Map((edoc?.sequence.sections ?? []).map((s, i) => [s.id, s.title || `Chapter ${i + 1}`])));
+  let titles = $derived(new Map((edoc?.sequence.sections ?? []).map((s, i) => [s.id, chapterName(s.title, i)])));
+  /** How the book opens its chapters, and the chapter pages taken out of it. */
+  let chapterPages = $derived<ChapterPages | null>(layout?.view.doc.layout.type === "book" ? (layout.view.doc.layout.chapter_pages ?? "title_and_photo") : null);
+  let removed = $derived(layout && edoc ? removedChapterPages(layout.view.doc, layout.book.spreads, edoc.sequence.sections) : []);
   let keptNames = $derived(new Map((edoc?.pool ?? []).map((e) => [e.photo.key, e.photo.name])));
   let readOnly = $derived(!!layout?.view.read_only);
   let selFrame = $derived(spread?.frames.find((f) => f.id === sel) ?? null);
+  /** The chapter whose title page is picked: its title's frame, or with no frame picked, the
+   *  page the template strip sets. */
+  let pageChapter = $derived.by<SectionId | null>(() => {
+    if (!spread) return null;
+    if (selFrame) return selFrame.content.type === "section" ? selFrame.content.section : null;
+    return chapterPageOn(spread, spread.cover ? 1 : side);
+  });
   let info = $derived(editions.find((e) => e.id === edition) ?? null);
   $effect(() => {
     canUndo = !!layout?.view.can_undo && !readOnly;
@@ -533,7 +546,7 @@
     if (!f) return;
     if (isPhoto(f)) startCrop(f);
     else if (isText(f)) editText(f);
-    else if (f.content.type === "section") say("A chapter's title is the sequence's: rename the chapter in the Sequence view");
+    else if (f.content.type === "section") say("A chapter's title is the sequence's: rename the chapter in the Sequence view. Remove chapter page (or Delete) takes the page out of this book");
   }
 
   // Words: the book's own text frames and the photos' captions, typed in place.
@@ -674,6 +687,24 @@
     void act([{ action: "reviewed", spread: spread.id }], "Reviewed", () => "Marked as reviewed");
   }
 
+  // Chapter pages: how the book opens its chapters, and one chapter's page taken out of it.
+  function setChapterPages(mode: Exclude<ChapterPages, "unknown">) {
+    if (readOnly || chapterPages === mode) return;
+    const way = CHAPTER_PAGES.find((m) => m.id === mode)?.name ?? "";
+    void act([{ action: "set_chapter_pages", mode }], "Chapter pages", () => `Chapter pages: ${way}`);
+  }
+  function removeChapterPage(section: SectionId) {
+    if (readOnly) return;
+    const name = titles.get(section) ?? "";
+    sel = null;
+    void act([{ action: "remove_chapter_page", section }], "Remove a chapter page", () => `Chapter page of “${name}” removed`);
+  }
+  function restoreChapterPages(sections: SectionId[]) {
+    if (readOnly || !sections.length) return;
+    const what = sections.length === 1 ? `Chapter page of “${titles.get(sections[0]) ?? ""}”` : plural(sections.length, "chapter page");
+    void act(sections.map((section) => ({ action: "restore_chapter_page", section })), "Restore chapter pages", () => `${what} restored`);
+  }
+
   // The keyboard's moves: by 1 mm, 5 mm with Shift, sent once the keys stop.
   let nudgeAt = 0;
   let nudgeSend: (() => void) | null = null;
@@ -714,11 +745,12 @@
     if (spread) side = spread.cover ? 1 : sideOf(f.rect);
     const what =
       isPhoto(f) ? `Photo ${f.number ?? ""}: ${nameOf(f.key!)}`
-      : f.content.type === "section" ? "The chapter's title"
+      : f.content.type === "section" ? `The chapter page of “${titles.get(f.content.section) ?? ""}”`
       : isText(f) ? "A text frame"
       : f.content.type === "empty" ? "An empty frame"
       : "A frame";
-    say(`${what}, picked: the arrows move it, Ctrl+arrows resize it${isPhoto(f) ? ", Enter crops it" : isText(f) ? ", Enter types in it" : ""}`);
+    const more = isPhoto(f) ? ", Enter crops it" : isText(f) ? ", Enter types in it" : f.content.type === "section" ? ", Delete takes the page out of this book" : "";
+    say(`${what}, picked: the arrows move it, Ctrl+arrows resize it${more}`);
   }
   /** The photo frames of the spread in reading order, for Alt+← → (swap with a neighbour). */
   const photoFrames = () => (spread?.frames ?? []).filter(isPhoto).sort((a, b) => (a.number ?? 0) - (b.number ?? 0));
@@ -807,6 +839,14 @@
       return true;
     }
     if (t?.closest?.(".pool")) return false;
+    // Delete on a chapter's title page (its frame picked, or the page with the spread
+    // focused) takes the page out of this book.
+    if (e.key === "Delete" || e.key === "Backspace") {
+      const page = pageChapter;
+      if (!page || readOnly || e.shiftKey || (!sel && t !== spreadEl)) return false;
+      removeChapterPage(page);
+      return true;
+    }
     if (e.key === "ArrowLeft" || e.key === "PageUp") go(cur - 1);
     else if (e.key === "ArrowRight" || e.key === "PageDown") go(cur + 1);
     else if (e.key === "Home") go(0);
@@ -989,8 +1029,22 @@
       {#if layout}
         <span class="chip" title="The version whose sequence this book lays out">lays out “{names.get(layout.version) ?? "?"}”</span>
         {#if format}<span class="chip">{formatText(format)}</span>{/if}
+        {#if removed.length}
+          <button class="chip removed" aria-haspopup="menu" title="Chapters whose title page is out of this book: restore them here" onclick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            menu = { x: r.left, y: r.bottom + 2, removed: true };
+          }}>{plural(removed.length, "chapter page")} removed ▾</button>
+        {/if}
       {/if}
       <span class="tools">
+        {#if chapterPages && chapterPages !== "unknown"}
+          <span class="seg" role="group" aria-label="Chapter pages">
+            <span class="muted">Chapter pages</span>
+            {#each CHAPTER_PAGES as m (m.id)}
+              <button class="toggle" class:on={chapterPages === m.id} aria-pressed={chapterPages === m.id} title={m.title} disabled={readOnly} onclick={() => setChapterPages(m.id)}>{m.name}</button>
+            {/each}
+          </span>
+        {/if}
         <button class="toggle" class:on={guidesOn} aria-pressed={guidesOn} title="Show the bleed (red) and the margins (blue)" onclick={() => keepFlag("book-guides-off", !(guidesOn = !guidesOn))}>Bleed and margins</button>
         <button class="toggle" class:on={formatOpen} aria-expanded={formatOpen} disabled={!format || readOnly} onclick={openFormat}>Format…</button>
       </span>
@@ -1052,6 +1106,14 @@
           <span class="chip" class:own={src === "own"} class:c1={src === "c1"}>{CAPTION_SOURCE[src]}</span>
           <button class="toggle" disabled={src !== "own" || readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => capSel && restoreCaption(capSel)}>Restore from C1</button>
           <button class="toggle" disabled={src !== "own" || readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => capSel && captionToSource(capSel)}>Save to C1</button>
+        {:else if pageChapter}
+          {@const page = pageChapter}
+          <span class="sep" aria-hidden="true"></span>
+          <b>Chapter page · “{titles.get(page) ?? ""}”</b>
+          {#if !readOnly}
+            <button class="toggle" title="Take this chapter's title page out of this book (Delete); “chapter pages removed” in the book bar puts it back" onclick={() => removeChapterPage(page)}>Remove chapter page</button>
+          {/if}
+          <span class="muted">The title is the chapter's: rename it in the Sequence view</span>
         {:else if selFrame && isPhoto(selFrame)}
           {@const stack = stackOf(selFrame)}
           <span class="sep" aria-hidden="true"></span>
@@ -1156,7 +1218,15 @@
               </div>
             {:else}
               {@const w = slotWords(fr)}
-              <div class="frame words-frame" class:sel={sel === fr.id} class:empty={w.muted} class:target={swapTo === fr.id} data-frame={fr.id} style={boxStyle(r)}>
+              <div
+                class="frame words-frame"
+                class:sel={sel === fr.id}
+                class:empty={w.muted}
+                class:target={swapTo === fr.id}
+                data-frame={fr.id}
+                title={fr.content.type === "section" ? `Chapter page of “${w.text}”: Remove chapter page in the bar above (or Delete) takes it out of this book` : undefined}
+                style={boxStyle(r)}
+              >
                 {#if editing === fr.id && fr.content.type === "text"}
                   <span
                     class="text"
@@ -1265,7 +1335,17 @@
   {/if}
 {/snippet}
 
-{#if menu}
+{#if menu?.removed}
+  <Menu x={menu.x} y={menu.y} title="Chapter pages removed from “{info?.meta.name ?? ''}”" onclose={() => (menu = null)}>
+    {#each removed as id (id)}
+      <button role="menuitem" disabled={readOnly} onclick={() => { menu = null; restoreChapterPages([id]); }}>Restore “{titles.get(id) ?? ""}”</button>
+    {/each}
+    {#if removed.length > 1}
+      <div class="menu-sep" role="separator"></div>
+      <button role="menuitem" disabled={readOnly} onclick={() => { menu = null; restoreChapterPages(removed); }}>Restore all</button>
+    {/if}
+  </Menu>
+{:else if menu}
   <Menu x={menu.x} y={menu.y} title="Books of “{project.meta.name}”" onclose={() => (menu = null)}>
     {#each editions as b (b.id)}
       <button role="menuitemradio" aria-checked={b.id === edition} onclick={() => { menu = null; void openEdition(b.id); }}>
@@ -1318,13 +1398,16 @@
   .chip.review, .chip.own { color: #ffc46b; border-color: #ffc46b; }
   .chip.review { max-width: 340px; overflow: hidden; text-overflow: ellipsis; }
   .chip.c1 { color: #5fcf8e; }
+  .chip.removed { color: #ffc46b; border-color: #ffc46b; cursor: pointer; }
+  .chip.removed:hover { background: var(--hover); }
+  .top .seg .muted { font-size: 12px; margin-right: 4px; align-self: center; }
   .sep { width: 1px; height: 18px; background: var(--line); }
   .alts { display: inline-flex; align-items: center; gap: 4px; }
   .alts .toggle { padding: 0 7px; }
   .note { margin: 0; padding: 4px 12px; color: #f0c674; background: #2a2618; font-size: 12px; }
   .toggle { padding: 2px 9px; font-size: 12px; }
   .toggle:disabled { opacity: 0.45; cursor: default; }
-  .toggle:focus-visible, .pick:focus-visible, .tp:focus-visible, .mini:focus-visible, .grip:focus-visible { outline: 2px solid var(--queued); outline-offset: 1px; }
+  .toggle:focus-visible, .pick:focus-visible, .chip.removed:focus-visible, .tp:focus-visible, .mini:focus-visible, .grip:focus-visible { outline: 2px solid var(--queued); outline-offset: 1px; }
 
   .stage { flex: 1 1 auto; min-height: 220px; display: grid; place-items: center; overflow: hidden; background: #141414; position: relative; }
   .spread { position: relative; container-type: inline-size; background: #efebe4; box-shadow: 0 10px 30px #000a; user-select: none; touch-action: none; outline: none; }

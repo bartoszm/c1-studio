@@ -1239,8 +1239,8 @@ when you drag near its top or bottom. Without the mouse:
   after this ▸* inserts a placeholder or a text.
 - Enter opens the focused photo in the viewer; ← → step through the sequence's photos.
 
-A chapter's title and note are edited in place; its ⋯ menu moves it, adds one after it or
-deletes it. Right-click › *New chapter from here* splits a chapter. After each move the
+A chapter's title and note are edited in place (one with no title is called *Part 1*,
+*Part 2* and so on); its ⋯ menu moves it, adds one after it or deletes it. Right-click › *New chapter from here* splits a chapter. After each move the
 status line says what happened (*Moved 12 → after 07*), and so does a screen reader.
 
 **Alternates.** A slot with alternates shows a counter (*1/3*). Click it to see them in a
@@ -1366,10 +1366,24 @@ several books, each laying out one version: *Book ▾* makes one (*New book…*,
 for its name and the version), renames, deletes or switches between them, and *Lays
 out* points it at another version. A book keeps only what you changed in it; every other
 spread is laid out from the sequence each time, so a slot moved in the sequence moves in
-the book at once. Chapters open with their title as *Chapters on new spreads* and *First
-page* say. The strip under the spread shows every spread (a pin on the ones you changed,
-a mark on the ones to look at again); a click, ← →, Page Up, Page Down, Home and End go
-from one to another.
+the book at once. Chapters start as *Chapters on new spreads* and *First page* say. The
+strip under the spread shows every spread (a pin on the ones you changed, a mark on the
+ones to look at again); a click, ← →, Page Up, Page Down, Home and End go from one to
+another.
+
+**Chapter pages.** *Chapter pages* in the book bar says how this book opens its chapters:
+*Title + photo* (the title on a page, and when that is the left page, the chapter's first
+photo full on the right), *Title only* (the title page, the photos going on from the
+next page) or *None* (no title pages; each chapter still starts on a spread of its own
+when the project says so). A chapter with no title has no title page; the app calls it
+*Part 1*, *Part 2* and so on. To take one chapter's page out of this book alone, click
+its title page (the bar says *Chapter page*) and press *Remove chapter page*, or
+Delete. *N chapter pages removed ▾* in the book bar lists those taken out, each with
+*Restore*. Another template on a chapter's title page takes the page out too, and the
+chapter starts with that spread; *Reset to template* puts the page back on it, and
+*Restore* puts it back on a page of its own before that spread, keeping the spread as you
+made it. A title page on a pinned spread, taken out, leaves its page blank until restored.
+The sequence and its titles stay as they are.
 
 *Template* under the spread sets the left page, the right page or the whole spread
 (*Full*, *Margin*, *Window*, *2 tall*, *2 wide*, *4*, *Text*, *Blank*, *Spread*): photos
@@ -1379,8 +1393,7 @@ the margins, the middle of a page and the other frames' edges (shown by pink lin
 otherwise to a 5 mm grid, and stays 15 mm at least. Alt and a drag onto another photo
 swaps the two (their captions go along). A change like these *pins* the spread: it stays
 as you made it whatever happens to the sequence, and *Reset to template* lets it follow
-the sequence again. Another template on a chapter's title page takes the chapter page
-out of this book; *Reset to template* brings it back. The arrows move the picked frame 1 mm (with Shift 5 mm), Ctrl+arrows
+the sequence again. The arrows move the picked frame 1 mm (with Shift 5 mm), Ctrl+arrows
 resize it, Alt+← → swap its photo with the one before or after it, Esc lets it go. Tab
 and Shift+Tab pick the frames in turn from the keyboard. Esc during a drag cancels it.
 Some Linux window managers take Alt+drag for moving the window: there, Alt+← → swap.
@@ -1474,6 +1487,7 @@ caption sent with *Save to C1*.
 | `[` `]` (spreads) | Show the picked photo slot's previous, next alternate, in this book only |
 | Enter, double-click (spreads) | Crop the picked photo, or type in a text frame; cropping, keep the crop |
 | Wheel, `+` `-` (spreads) | Cropping: zoom the photo in its frame |
+| Delete, Backspace (spreads) | On a chapter's title page: take the chapter page out of this book |
 | Esc (spreads) | Cancel a drag; cropping, leave the crop as it was; else let go of the picked frame, close a menu |
 | Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z (spreads) | Undo; redo, in the book shown |
 

@@ -269,7 +269,7 @@ export function changeText(c: ChangeEntry, cmp: Pick<Comparison, "a" | "b">, nam
   const inB = new Map(fb.map((p) => [p.slot.id, p]));
   const chapter = (sections: Section[], id: SectionId) => {
     const s = sections.findIndex((x) => x.id === id);
-    return s < 0 ? "a chapter" : `“${sections[s].title || `Chapter ${s + 1}`}”`;
+    return s < 0 ? "a chapter" : `“${sections[s].title || `Part ${s + 1}`}”`;
   };
   const slot = (p: Placed | undefined) => (p ? `${pos(p.n)} “${cut(slotName(p.slot, nameOf))}”` : "a slot");
   const where = (section: SectionId, after: SlotId | null) =>

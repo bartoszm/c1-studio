@@ -80,6 +80,7 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: "[ · ]", what: "Show the picked photo slot's previous, next alternate, in this book only", where: "Spreads" },
   { keys: "Enter · double-click", what: "Crop the picked photo, or type in a text frame; cropping, keep the crop", where: "Spreads" },
   { keys: "Wheel · + · -", what: "Cropping: zoom the photo in its frame", where: "Spreads" },
+  { keys: "Delete · Backspace", what: "On a chapter's title page: take the chapter page out of this book", where: "Spreads" },
   { keys: "Esc", what: "Cancel a drag; cropping, leave the crop as it was; else let go of the picked frame, close a menu", where: "Spreads" },
   { keys: "Ctrl+Z · Ctrl+Y · Ctrl+Shift+Z", what: "Undo; redo, in the book shown", where: "Spreads" },
 ];

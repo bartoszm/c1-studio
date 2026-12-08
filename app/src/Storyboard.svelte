@@ -321,7 +321,7 @@
         <span class="filler" title="Blank page: the next chapter starts on a new spread">blank</span>
       {/if}
     {:else if page}
-      {#if chapterStarts.has(page.slot.id)}<span class="chap">{page.section.title || `Chapter ${page.s + 1}`}</span>{/if}
+      {#if chapterStarts.has(page.slot.id)}<span class="chap">{page.section.title || `Part ${page.s + 1}`}</span>{/if}
       {@render tile(page)}
     {:else}
       <span class="blank">—</span>
@@ -364,12 +364,12 @@
     </div>
   {:else}
     {#each doc.sequence.sections as section, s (section.id)}
-      <section class="chapter" aria-label={section.title || `Chapter ${s + 1}`}>
+      <section class="chapter" aria-label={section.title || `Part ${s + 1}`}>
         <div class="chapter-head">
           <input
             class="title"
             value={section.title}
-            placeholder="Chapter {s + 1}"
+            placeholder="Part {s + 1}"
             aria-label="Title of chapter {s + 1}"
             disabled={readOnly}
             onchange={(e) => rename(section, e.currentTarget.value)}

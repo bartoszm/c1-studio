@@ -1,9 +1,12 @@
 // The book window's own sums, kept out of the components: the templates as the strip draws
 // them, the format dialog's presets and checks, what a frame shows, where its photo sits,
-// the keyboard's nudges, the alternates of a slot, the caption's source, and which of the
-// strip's spreads are drawn. Rects are fractions of a page (x 0..2 across the spread).
+// the keyboard's nudges, the alternates of a slot, the caption's source, which of the
+// strip's spreads are drawn, and the chapter pages. Rects are fractions of a page (x 0..2
+// across the spread).
 
-import type { BookCrop, BookFormat, BookPhoto, BookRect, BookTemplate, Edition, LaidFrame, LaidSpread, ReviewWhy, SlotId } from "./api";
+import type {
+  BookCrop, BookFormat, BookPhoto, BookRect, BookTemplate, ChapterPages, Edition, LaidFrame, LaidSpread, ReviewWhy, SectionId, SlotId,
+} from "./api";
 import { pageMargins, reviewText } from "./book";
 import { centred, clamped } from "./bookCrop";
 
@@ -209,4 +212,33 @@ export function frameAt<T extends { rect: BookRect }>(frames: readonly T[], x: n
     if (only(f) && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return f;
   }
   return null;
+}
+
+/** How a book opens its chapters, as the book bar names the ways. */
+export const CHAPTER_PAGES: { id: Exclude<ChapterPages, "unknown">; name: string; title: string }[] = [
+  { id: "title_and_photo", name: "Title + photo", title: "Each chapter opens with its title on a page and its first photo full facing it" },
+  { id: "title_only", name: "Title only", title: "Each chapter opens with its title on a page; its photos go on from the next page" },
+  { id: "none", name: "None", title: "No chapter pages: each chapter starts with its photos" },
+];
+
+/** What the app calls a chapter: its title, else "Part N" (`at` counts from 0). */
+export const chapterName = (title: string, at: number) => title.trim() || `Part ${at + 1}`;
+
+/** The chapter whose title page is page `side` of a spread (a frame on it shows the
+ *  chapter's title), or null. */
+export function chapterPageOn(s: Pick<LaidSpread, "frames">, side: 0 | 1): SectionId | null {
+  for (const f of s.frames) if (f.content.type === "section" && sideOf(f.rect) === side) return f.content.section;
+  return null;
+}
+
+/** The chapters whose title page is out of a book, in the sequence's order: those taken
+ *  out, and those whose page went with another template on a pinned spread (one that
+ *  opened the chapter and shows its title no more, nor does any other spread). None while
+ *  the book has no chapter pages at all. */
+export function removedChapterPages(e: Pick<Edition, "layout">, laid: readonly LaidSpread[], sections: readonly { id: SectionId; title: string }[]): SectionId[] {
+  if (e.layout.type !== "book" || e.layout.chapter_pages === "none") return [];
+  const untitled = new Set(e.layout.untitled ?? []);
+  const shown = new Set(laid.flatMap((s) => s.frames.flatMap((f) => (f.content.type === "section" ? [f.content.section] : []))));
+  const gone = new Set(e.layout.spreads.flatMap((s) => (s.opens && !shown.has(s.opens) ? [s.opens] : [])));
+  return sections.filter((s) => untitled.has(s.id) || (gone.has(s.id) && s.title.trim())).map((s) => s.id);
 }

@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { BookFormat, BookPhoto, LaidFrame } from "../src/lib/api";
+import type { BookFormat, BookPhoto, BookSpread, Edition, LaidFrame, LaidSpread } from "../src/lib/api";
 import {
-  FORMAT_PRESETS, PAGE_TEMPLATES, aspectOf, captionSource, captionText, chooseKey, cornerScale, cropOf, cycledKey, formatProblem, formatText,
-  frameAt, isPhoto, needsSharp, nudged, pagesText, sameCrop, sameFormat, sideOf, slotOf, stripWindow, takesPhoto, templateFrames, templateName,
+  CHAPTER_PAGES, FORMAT_PRESETS, PAGE_TEMPLATES, aspectOf, captionSource, captionText, chapterName, chapterPageOn, chooseKey, cornerScale, cropOf,
+  cycledKey, formatProblem, formatText, frameAt, isPhoto, needsSharp, nudged, pagesText, removedChapterPages, sameCrop, sameFormat, sideOf, slotOf,
+  stripWindow, takesPhoto, templateFrames, templateName,
 } from "../src/lib/bookView";
 
 const F: BookFormat = { width: 240, height: 300, bleed: 3, margins: { outer: 15, inner: 20, top: 18, bottom: 26 } };
@@ -150,4 +151,68 @@ test("the frame under a point: the topmost one that counts", () => {
   assert.equal(frameAt(frames, 0.6, 0.6)?.id, "b");
   assert.equal(frameAt(frames, 0.6, 0.6, (f) => f.id !== "b")?.id, "a");
   assert.equal(frameAt(frames, 1.5, 0.5), null);
+});
+
+test("a chapter with no title is a part, numbered from 1", () => {
+  assert.equal(chapterName("Night", 0), "Night");
+  assert.equal(chapterName("", 0), "Part 1");
+  assert.equal(chapterName("  ", 2), "Part 3");
+  assert.deepEqual(
+    CHAPTER_PAGES.map((m) => m.name),
+    ["Title + photo", "Title only", "None"],
+  );
+});
+
+const title = (section: string, x: number): LaidFrame => frame({ id: `t-${section}`, rect: { x, y: 0.36, w: 0.8, h: 0.16 }, content: { type: "section", section }, key: null, number: null });
+const laid = (frames: LaidFrame[]): LaidSpread => ({
+  id: "s",
+  template: ["text", "full"],
+  pinned: false,
+  review: [],
+  cover: false,
+  pages: [1, 2],
+  after: null,
+  slots: [],
+  frames,
+});
+const kept = (over: Partial<BookSpread>): BookSpread => ({ id: "p", template: ["blank", "full"], review: false, after: null, slots: [], frames: [], opens: null, ...over });
+const edition = (over: { chapter_pages?: "title_and_photo" | "title_only" | "none"; untitled?: string[]; spreads?: BookSpread[] }): Pick<Edition, "layout"> => ({
+  layout: {
+    type: "book",
+    format: F,
+    rhythm: [],
+    spreads: over.spreads ?? [],
+    chapter_pages: over.chapter_pages ?? "title_and_photo",
+    untitled: over.untitled ?? [],
+  },
+});
+
+test("a chapter page is the page its title's frame is on", () => {
+  const s = laid([frame(), title("c2", 0.1)]);
+  assert.equal(chapterPageOn(s, 0), "c2");
+  assert.equal(chapterPageOn(s, 1), null);
+  assert.equal(chapterPageOn(laid([title("c3", 1.1)]), 1), "c3");
+});
+
+test("chapter pages out of a book: taken out, or gone with another template, in the sequence's order", () => {
+  const sections = [
+    { id: "c1", title: "One" },
+    { id: "c2", title: "Two" },
+    { id: "c3", title: "" },
+    { id: "c4", title: "Four" },
+  ];
+  // Taken out, in the sequence's order whatever the order kept.
+  assert.deepEqual(removedChapterPages(edition({ untitled: ["c4", "c2"] }), [], sections), ["c2", "c4"]);
+  // A pinned spread that opened "Four" and shows its title nowhere: out too.
+  const gone = edition({ spreads: [kept({ opens: "c4" })] });
+  assert.deepEqual(removedChapterPages(gone, [laid([title("c1", 0.1)])], sections), ["c4"]);
+  // Its title shown (on it, or before it once restored): not out.
+  assert.deepEqual(removedChapterPages(gone, [laid([title("c4", 0.1)])], sections), []);
+  // An untitled chapter has no page to lose with a template.
+  assert.deepEqual(removedChapterPages(edition({ spreads: [kept({ opens: "c3" })] }), [], sections), []);
+  // A chapter no longer in the version is not listed.
+  assert.deepEqual(removedChapterPages(edition({ untitled: ["gone"] }), [], sections), []);
+  // No chapter pages at all: nothing to restore one by one.
+  assert.deepEqual(removedChapterPages(edition({ chapter_pages: "none", untitled: ["c2"] }), [], sections), []);
+  assert.deepEqual(removedChapterPages({ layout: { type: "unknown" } }, [], sections), []);
 });

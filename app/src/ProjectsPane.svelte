@@ -1179,7 +1179,7 @@
       {#if m.page === "chapters"}
         {#each doc.sequence.sections as section, s (section.id)}
           <button role="menuitem" onclick={closeAnd(() => move(many, { section: section.id, after: section.slots.filter((x) => !many.includes(x.id)).at(-1)?.id ?? null }))}>
-            {section.title || `Chapter ${s + 1}`}<span class="key">{plural(section.slots.length, "slot")}</span>
+            {section.title || `Part ${s + 1}`}<span class="key">{plural(section.slots.length, "slot")}</span>
           </button>
         {/each}
       {:else if m.page === "insert"}
@@ -1248,7 +1248,7 @@
   {@const m = menu}
   {@const s = doc.sequence.sections.findIndex((x) => x.id === m.section.id)}
   {@const sections = doc.sequence.sections}
-  <Menu x={m.x} y={m.y} title={m.section.title || `Chapter ${s + 1}`} onclose={() => (menu = null)}>
+  <Menu x={m.x} y={m.y} title={m.section.title || `Part ${s + 1}`} onclose={() => (menu = null)}>
     {#if !readOnly}
       <button role="menuitem" disabled={s <= 0} onclick={closeAnd(() => edit([{ op: "move_section", id: m.section.id, after: s >= 2 ? sections[s - 2].id : null }], "Move a chapter"))}>Move up</button>
       <button role="menuitem" disabled={s < 0 || s >= sections.length - 1} onclick={closeAnd(() => edit([{ op: "move_section", id: m.section.id, after: sections[s + 1].id }], "Move a chapter"))}>Move down</button>
