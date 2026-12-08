@@ -266,9 +266,11 @@ fn blank_pages_and_pauses_move_into_the_books_once_on_open() {
         v.iter().map(|(t, slots)| (*t, slots.iter().copied().filter(|x| !legacy.contains(x)).collect())).collect()
     };
     assert_eq!(photos(&after), photos(&before), "the same pages, the same photos on them");
-    // Undone in the version: the blank page and pause are back in the story.
+    // Undone in the version: the blank page and pause are back in the story, but the book
+    // that took them over does not show them twice.
     book.undo(version).unwrap();
     assert_eq!(story(&book, version).len(), s.len() + 2);
+    assert_eq!(shape(&book.book_layout(ed).unwrap()), after, "the book as the migration left it");
     book.redo(version).unwrap();
     // Opened again: nothing moved twice.
     drop(book);
@@ -353,4 +355,107 @@ fn a_slot_taken_out_of_the_story_keeps_the_books_pages_in_place() {
     // Still laid out: a page of its own.
     let laid = book.book_layout(ed).unwrap();
     assert!(laid.book.spreads.iter().any(|x| x.sides.iter().any(|p| p.insert == Some(insert.id))));
+}
+
+/// Whether the book lays out its own page `id`.
+fn shows(book: &ProjectBook, ed: EditionId, id: c1projects::edition::InsertId) -> bool {
+    book.book_layout(ed).unwrap().book.spreads.iter().any(|x| x.sides.iter().any(|p| p.insert == Some(id)))
+}
+
+#[test]
+fn pages_stay_in_place_when_a_slot_leaves_by_a_change_brought_over_or_an_undo() {
+    use c1projects::book::Near;
+    use c1projects::edition::{InsertKind, Place};
+    let dir = tempfile::tempdir().unwrap();
+    let book = open(&dir);
+    let (id, version) = project(&book, 5);
+    let s = story(&book, version);
+    let ed = book.create_edition(id, "Print", None, 10).unwrap().edition;
+    let page = Action::InsertPage {
+        near: Near::Slot { slot: s[2] },
+        place: Place::After,
+        kind: InsertKind::Text,
+        text: "A".into(),
+    };
+    book.act(ed, &[page], "Insert".into(), 11).unwrap();
+    let first = book.edition(ed).unwrap().doc.as_book().unwrap().inserts[0].id;
+    // Another version takes s2 out; that change, brought here from Compare.
+    let (_, other) = book.fork(version, None, "B", 12).unwrap();
+    let out = Batch { ops: vec![Op::RemoveSlots { ids: vec![s[2]] }], label: "Out".into(), coalesce: None, at: 13 };
+    book.edit(other, out).unwrap();
+    let compared = book.compare(version, other).unwrap();
+    let keys: Vec<String> = compared.changes.iter().map(|e| e.key.clone()).collect();
+    assert_eq!(keys.len(), 1, "{keys:?}");
+    book.cherry_pick(version, other, &compared.heads, &keys, "Bring".into(), 14).unwrap();
+    assert!(!story(&book, version).contains(&s[2]));
+    let anchor = book.edition(ed).unwrap().doc.as_book().unwrap().inserts[0].anchor;
+    assert!(anchor == s[1] || anchor == s[3], "next to a neighbour");
+    assert!(shows(&book, ed, first), "still in the book");
+    // A slot an undo takes out of the story: its page goes to a neighbour too.
+    let section = book.doc(version).unwrap().doc.sequence.sections[0].id;
+    let x = Slot { id: SlotId::new(), kind: SlotKind::photo("p0"), note: String::new() };
+    let add = Batch {
+        ops: vec![Op::InsertSlots { section, after: Some(s[4]), slots: vec![x.clone()] }],
+        label: "Add".into(),
+        coalesce: None,
+        at: 20,
+    };
+    book.edit(version, add).unwrap();
+    let page = Action::InsertPage {
+        near: Near::Slot { slot: x.id },
+        place: Place::Before,
+        kind: InsertKind::Blank,
+        text: String::new(),
+    };
+    book.act(ed, &[page], "Insert".into(), 21).unwrap();
+    let second = book.edition(ed).unwrap().doc.as_book().unwrap().inserts.iter().find(|i| i.anchor == x.id).unwrap().id;
+    book.undo(version).unwrap();
+    assert!(!story(&book, version).contains(&x.id));
+    let moved = book.edition(ed).unwrap().doc.as_book().unwrap().insert(second).unwrap().anchor;
+    assert_eq!(moved, s[4], "after the slot before it");
+    assert!(shows(&book, ed, second));
+}
+
+#[test]
+fn a_book_this_build_cannot_change_keeps_the_storys_blank_pages_and_pauses() {
+    use c1projects::PlaceholderKind;
+    let dir = tempfile::tempdir().unwrap();
+    let book = open(&dir);
+    let (id, version) = project(&book, 4);
+    let s = story(&book, version);
+    let section = book.doc(version).unwrap().doc.sequence.sections[0].id;
+    let pause = Slot {
+        id: SlotId::new(),
+        kind: SlotKind::Placeholder { kind: PlaceholderKind::Pause, label: String::new() },
+        note: String::new(),
+    };
+    let ops = vec![Op::InsertSlots { section, after: Some(s[1]), slots: vec![pause.clone()] }];
+    book.edit(version, Batch { ops, label: "0.12 layout".into(), coalesce: None, at: 3 }).unwrap();
+    let good = book.create_edition(id, "Print", None, 10).unwrap().edition;
+    let newer = book.create_edition(id, "Wall", None, 11).unwrap().edition;
+    let rev = book.edition(good).unwrap().rev;
+    // "Wall" holds an op of a newer build, and the layout is not moved yet.
+    let op = serde_json::json!({ "parent": 0, "at": 12, "label": "Wall", "ops": [{ "op": "hang_on_wall" }] });
+    {
+        let tx = book.db.begin_write().unwrap();
+        {
+            let e = newer.0.as_u128();
+            tx.open_table(EDITION_REVS).unwrap().insert((e, 1), serde_json::to_vec(&op).unwrap().as_slice()).unwrap();
+            let mut eds = tx.open_table(EDITIONS).unwrap();
+            let mut stored = read_edition(&eds, newer).unwrap();
+            stored.head = Head { rev: 1, last: 1, redo: Vec::new() };
+            write_edition(&mut eds, newer, &stored).unwrap();
+            tx.open_table(crate::projects::META).unwrap().remove(crate::projects::LAYOUT_MOVED).unwrap();
+        }
+        tx.commit().unwrap();
+    }
+    drop(book);
+    let book = open(&dir);
+    assert!(story(&book, version).contains(&pause.id), "the story keeps its pause: a book could not take it");
+    assert_eq!(book.edition(good).unwrap().rev, rev, "nor did the other book");
+    let tx = book.db.begin_read().unwrap();
+    assert!(
+        tx.open_table(crate::projects::META).unwrap().get(crate::projects::LAYOUT_MOVED).unwrap().is_none(),
+        "tried again next time"
+    );
 }

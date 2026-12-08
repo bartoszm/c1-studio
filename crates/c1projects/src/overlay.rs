@@ -34,9 +34,17 @@ pub fn story_order(doc: &Doc) -> Vec<Placed> {
 
 /// The edition's order of the story's slots: the story's, with the edition's moves made
 /// in turn. A slot moved goes into the section of its anchor. Slots left out keep their
-/// places (pages anchored to them stay where they are).
+/// places (pages anchored to them stay where they are). A book that took the story's blank
+/// pages and pauses over has none of them (one an undo brought back to the story).
 pub fn effective(edition: &Edition, doc: &Doc) -> Vec<Placed> {
-    order_with(story_order(doc), edition.moves.iter())
+    let mut order = order_with(story_order(doc), edition.moves.iter());
+    if edition.as_book().is_some_and(|b| b.layout_taken) {
+        let legacy: HashSet<SlotId> = legacy_layout(doc).into_iter().collect();
+        if !legacy.is_empty() {
+            order.retain(|p| !legacy.contains(&p.0));
+        }
+    }
+    order
 }
 
 fn order_with<'a>(mut order: Vec<Placed>, moves: impl Iterator<Item = &'a LocalMove>) -> Vec<Placed> {
@@ -155,8 +163,72 @@ pub fn changes(edition: &Edition, doc: &Doc) -> Vec<Change> {
 
 /// The ops that make `change` of `edition` in the story of `doc` instead, and those that
 /// drop it from the edition: an order becomes the story's (`Op::MoveSlots`), a slot left
-/// out leaves the story (`Op::RemoveSlots`).
+/// out leaves the story (`Op::RemoveSlots`). The edition's order stays as it was (but for a
+/// slot gone from the story): its other moves are made again against the new story when
+/// they would give another order, and a change they cannot keep the order of is refused.
 pub fn apply_to_story(edition: &Edition, doc: &Doc, change: &Change) -> Result<(Vec<Op>, Vec<EditionOp>), Error> {
+    let (story, mut own) = story_ops(edition, doc, change)?;
+    let (slot, gone) = match change {
+        Change::Moved { slot, .. } => (*slot, false),
+        Change::LeftOut { slot } => (*slot, true),
+        _ => unreachable!("story_ops refuses the others"),
+    };
+    let mut after = doc.clone();
+    crate::apply(&mut after, &story)?;
+    let target: Vec<Placed> = effective(edition, doc).into_iter().filter(|p| !gone || p.0 != slot).collect();
+    let mut rest = edition.clone();
+    crate::edition::apply(&mut rest, &own)?;
+    const DEPENDS: Error = Error::Invalid("the book's other moves depend on this one: apply those to the story first");
+    let keep = keep_order(&rest, &after, &target).ok_or(DEPENDS)?;
+    // The book's order kept only by making the same move again: the story cannot take it alone.
+    crate::edition::apply(&mut rest, &keep)?;
+    if changes(&rest, &after).contains(change) {
+        return Err(DEPENDS);
+    }
+    own.extend(keep);
+    Ok((story, own))
+}
+
+/// The ops that make the moves of `edition` give the order `target` on the story of `doc`:
+/// none when they do already, else its moves made again (each slot after the one before it
+/// in its section, or before the next one there), or none at all when that cannot give it.
+fn keep_order(edition: &Edition, doc: &Doc, target: &[Placed]) -> Option<Vec<EditionOp>> {
+    let story = story_order(doc);
+    if effective(edition, doc) == target {
+        return Some(Vec::new());
+    }
+    let mut now: Vec<Placed> = story.iter().copied().filter(|p| target.iter().any(|t| t.0 == p.0)).collect();
+    let mut made = Vec::new();
+    for i in 0..target.len() {
+        if now.get(i) == Some(&target[i]) {
+            continue;
+        }
+        let (slot, section) = target[i];
+        let m = if i > 0 && target[i - 1].1 == section {
+            LocalMove { slot, anchor: target[i - 1].0, place: Place::After }
+        } else {
+            let next = target[i + 1..].iter().find(|p| p.1 == section)?;
+            LocalMove { slot, anchor: next.0, place: Place::Before }
+        };
+        move_in(&mut now, &m);
+        made.push(m);
+    }
+    let has: HashSet<SlotId> = story.iter().map(|p| p.0).collect();
+    let mut ops: Vec<EditionOp> = edition
+        .moves
+        .iter()
+        .filter(|m| has.contains(&m.slot))
+        .map(|m| EditionOp::FollowOrder { slot: m.slot })
+        .collect();
+    ops.extend(made.iter().map(|m| EditionOp::MoveLocal { slot: m.slot, anchor: m.anchor, place: m.place }));
+    let mut check = edition.clone();
+    crate::edition::apply(&mut check, &ops).ok()?;
+    (effective(&check, doc) == target).then_some(ops)
+}
+
+/// [`apply_to_story`]'s change alone: the story's ops, and those that drop it from the
+/// edition.
+fn story_ops(edition: &Edition, doc: &Doc, change: &Change) -> Result<(Vec<Op>, Vec<EditionOp>), Error> {
     match change {
         Change::Moved { slot, .. } => {
             let m = edition
@@ -221,7 +293,8 @@ fn slot_in(edition: &Edition, anchor: SlotId, place: Place, skip: &HashSet<Inser
 }
 
 /// The ops that anchor the pages and breaks of `edition` whose slots the story lost (from
-/// `before` to `after`) to their nearest neighbour that stayed, so they keep their places.
+/// `before` to `after`) to their nearest neighbour that stayed, in the order the edition
+/// laid them out, so they keep their places.
 pub fn reanchor(edition: &Edition, before: &Doc, after: &Doc) -> Vec<EditionOp> {
     let Some(book) = edition.as_book() else { return Vec::new() };
     let now: HashSet<SlotId> = after.sequence.slots().map(|s| s.id).collect();
@@ -229,7 +302,7 @@ pub fn reanchor(edition: &Edition, before: &Doc, after: &Doc) -> Vec<EditionOp> 
     if lost.is_empty() {
         return Vec::new();
     }
-    let old = story_order(before);
+    let old = effective(edition, before);
     let moving: HashSet<InsertId> = lost.iter().map(|i| i.id).collect();
     let mut ops = Vec::new();
     for insert in lost {
@@ -255,16 +328,18 @@ pub fn legacy_layout(doc: &Doc) -> Vec<SlotId> {
 /// and breaks of its own, where they were: a blank page as a blank page (its label as its
 /// words, kept), a pause as a break and a blank spread (two blank pages). Each is anchored
 /// to its nearest slot that stays in the story. A pinned spread that held one holds its
-/// pages instead.
-pub fn layout_moved(edition: &Edition, doc: &Doc) -> Vec<EditionOp> {
-    let Some(book) = edition.as_book() else { return Vec::new() };
+/// pages instead, and one laid out after one follows the slot before it. The book then lays
+/// out no blank page or pause of the story ([`EditionOp::TakeLayout`]). None when one has
+/// no slot to anchor to (a story of nothing else): the story keeps them.
+pub fn layout_moved(edition: &Edition, doc: &Doc) -> Option<Vec<EditionOp>> {
+    let Some(book) = edition.as_book() else { return Some(Vec::new()) };
     let order = story_order(doc);
     let content: HashSet<SlotId> = doc.sequence.slots().filter(|s| !legacy(&s.kind)).map(|s| s.id).collect();
-    let mut ops = Vec::new();
+    let mut ops = vec![EditionOp::TakeLayout];
     let mut made: HashSet<InsertId> = HashSet::new();
     let mut became: Vec<(SlotId, Vec<InsertId>)> = Vec::new();
     for slot in doc.sequence.slots().filter(|s| legacy(&s.kind)) {
-        let Some((anchor, place)) = nearest(&order, slot.id, Place::After, |s| content.contains(&s)) else { continue };
+        let (anchor, place) = nearest(&order, slot.id, Place::After, |s| content.contains(&s))?;
         let kinds: &[InsertKind] = match slot.kind {
             SlotKind::Placeholder { kind: PlaceholderKind::Pause, .. } => {
                 &[InsertKind::Break, InsertKind::Blank, InsertKind::Blank]
@@ -291,19 +366,30 @@ pub fn layout_moved(edition: &Edition, doc: &Doc) -> Vec<EditionOp> {
         }
         became.push((slot.id, ids));
     }
+    // The content slot at or before a legacy one in the story: what a spread laid out
+    // after it follows now (none: the start).
+    let before = |slot: SlotId| -> Option<SlotId> {
+        let at = order.iter().position(|p| p.0 == slot)?;
+        order[..at].iter().rev().find(|p| content.contains(&p.0)).map(|p| p.0)
+    };
     for spread in &book.spreads {
         let mine: Vec<&(SlotId, Vec<InsertId>)> =
             became.iter().filter(|(slot, _)| spread.slots.contains(slot)).collect();
-        if mine.is_empty() {
+        let after_legacy = spread.after.filter(|a| became.iter().any(|(slot, _)| slot == a));
+        if mine.is_empty() && after_legacy.is_none() {
             continue;
         }
         let gone: HashSet<SlotId> = mine.iter().map(|(slot, _)| *slot).collect();
         let mut inserts = spread.inserts.clone();
         inserts.extend(mine.iter().flat_map(|(_, ids)| ids.iter().copied()));
         let slots = spread.slots.iter().copied().filter(|s| !gone.contains(s)).collect();
-        ops.push(EditionOp::SetSpread { spread: Spread { slots, inserts, ..spread.clone() } });
+        let after = match after_legacy {
+            Some(a) => before(a),
+            None => spread.after,
+        };
+        ops.push(EditionOp::SetSpread { spread: Spread { slots, inserts, after, ..spread.clone() } });
     }
-    ops
+    Some(ops)
 }
 
 #[cfg(test)]

@@ -425,9 +425,15 @@ fn edition_in(tx: &redb::WriteTransaction, id: EditionId) -> anyhow::Result<Edit
     Ok(EditionView::new(&stored, id, opened.doc, opened.read_only))
 }
 
-/// The editions of `project` that lay out `version`, at their heads, as `tx` sees them;
-/// those this build cannot change left out.
-fn laying(tx: &redb::WriteTransaction, project: ProjectId, version: VersionId) -> anyhow::Result<Vec<EditionView>> {
+/// The editions of `project` that lay out `version` (those whose own version is gone lay
+/// out the project's current one), at their heads, as `tx` sees them; those this build
+/// cannot change left out. And whether any was left out: one of them read only, or one
+/// that does not read (which may lay out `version`).
+fn laying(
+    tx: &redb::WriteTransaction,
+    project: ProjectId,
+    version: VersionId,
+) -> anyhow::Result<(Vec<EditionView>, bool)> {
     let mut ids = Vec::new();
     for entry in tx.open_table(EDITIONS)?.iter()? {
         let (key, bytes) = entry?;
@@ -435,15 +441,32 @@ fn laying(tx: &redb::WriteTransaction, project: ProjectId, version: VersionId) -
             ids.push(EditionId(uuid::Uuid::from_u128(key.value())));
         }
     }
-    let mut out = Vec::new();
+    if ids.is_empty() {
+        return Ok((Vec::new(), false));
+    }
+    let p = read_project(&tx.open_table(PROJECTS)?, project)?;
+    let (mut out, mut blocked) = (Vec::new(), false);
     for id in ids {
         match edition_in(tx, id) {
-            Ok(view) if view.read_only.is_none() && view.doc.version == version => out.push(view),
-            Ok(_) => {}
-            Err(e) => eprintln!("edition {id} passed over: {e:#}"),
+            Ok(view) => {
+                let lays =
+                    if p.versions.iter().any(|v| v.id == view.doc.version) { view.doc.version } else { p.current };
+                if lays != version {
+                    continue;
+                }
+                if view.read_only.is_some() {
+                    blocked = true;
+                } else {
+                    out.push(view);
+                }
+            }
+            Err(e) => {
+                eprintln!("edition {id} passed over: {e:#}");
+                blocked = true;
+            }
         }
     }
-    Ok(out)
+    Ok((out, blocked))
 }
 
 /// Anchors the pages and breaks of every edition of `version` whose slots the story lost
@@ -461,7 +484,11 @@ pub(super) fn reanchor_in(
     then: Option<(EditionId, Vec<EditionOp>)>,
 ) -> anyhow::Result<()> {
     let mut then = then;
-    for view in laying(tx, project, version)? {
+    // No slot lost: nothing to anchor elsewhere.
+    let now: std::collections::HashSet<SlotId> = after.sequence.slots().map(|s| s.id).collect();
+    let views =
+        if before.sequence.slots().all(|s| now.contains(&s.id)) { Vec::new() } else { laying(tx, project, version)?.0 };
+    for view in views {
         let mut ops = overlay::reanchor(&view.doc, before, after);
         let own = then.as_ref().is_some_and(|(id, _)| *id == view.edition);
         if own && let Some((_, more)) = then.take() {
@@ -482,7 +509,10 @@ pub(super) fn reanchor_in(
 }
 
 /// Gives every edition of `version` the blank pages and pauses of its story `doc` as pages
-/// and breaks of its own, one revision in each that changes, within `tx`.
+/// and breaks of its own, one revision in each, within `tx`; whether they all took them (and
+/// the story can let them go). None does when one cannot: one this build cannot change, one
+/// that took them already (the story got them back by an undo), or nothing in the story to
+/// anchor them to.
 pub(super) fn layout_moved_in(
     tx: &redb::WriteTransaction,
     project: ProjectId,
@@ -490,14 +520,22 @@ pub(super) fn layout_moved_in(
     doc: &Doc,
     label: &str,
     at: i64,
-) -> anyhow::Result<()> {
-    for view in laying(tx, project, version)? {
-        let ops = overlay::layout_moved(&view.doc, doc);
+) -> anyhow::Result<bool> {
+    let (views, blocked) = laying(tx, project, version)?;
+    if blocked || views.iter().any(|v| v.doc.as_book().is_some_and(|b| b.layout_taken)) {
+        return Ok(false);
+    }
+    let mut all = Vec::new();
+    for view in views {
+        let Some(ops) = overlay::layout_moved(&view.doc, doc) else { return Ok(false) };
+        all.push((view.edition, ops));
+    }
+    for (edition, ops) in all {
         if !ops.is_empty() {
-            edit_in(tx, view.edition, Batch { ops, label: label.to_owned(), coalesce: None, at })?;
+            edit_in(tx, edition, Batch { ops, label: label.to_owned(), coalesce: None, at })?;
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// What an edition is laid out from: the version's document at its head, and the project's

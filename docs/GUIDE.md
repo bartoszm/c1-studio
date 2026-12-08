@@ -1190,7 +1190,9 @@ alternates stacked under it), a *Missing photo* (room for a photo still to be fo
 taken, with a description) or a text. Blank pages and breaks are a book's own (see *A book:
 the spreads*); a blank page or pause put in a sequence before 0.13 moved into the
 version's books, at the same place, the first time 0.13 opened the projects (one step
-*Layout moved to editions* in the version and in each book, which Ctrl+Z takes back). Every change to a version is one step of its history: Ctrl+Z and Ctrl+Y
+*Layout moved to editions* in the version and in each book; Ctrl+Z in the version puts
+them back in the sequence, and the books that took them over still show them once). A
+version with a book this build cannot change keeps them in its sequence. Every change to a version is one step of its history: Ctrl+Z and Ctrl+Y
 (or ↶ ↷ in the tab's bar) undo and redo it, version by version.
 
 **The bar.** *Project ▾* opens, makes, renames or deletes a project (deleting asks
@@ -1399,11 +1401,12 @@ before*, *after*, *Insert text page before*, *after* (double-click it to type), 
 here* (the next page starts a new spread) or *Remove break*, *Leave out of this book* (the
 page's slots; the story and the other books keep them) and, on a page of the book's own,
 *Delete page* (or Delete). Each is put next to the story's slots, so it stays in place as
-the sequence changes; when a slot it was next to leaves the sequence, it moves next to the
-nearest slot left (one step in the book, *Pages kept in place*). *N changes vs story ▾* in
+the sequence changes; when a slot it was next to leaves the sequence (an edit, a change
+brought from Compare, an undo), it moves next to the nearest slot left in the book (one step in the book, *Pages kept in place*). *N changes vs story ▾* in
 the book bar lists them: *Apply to story* makes a slot moved or left out the story's (the
-sequence changes, and every book with it; Ctrl+Z in the Sequence view undoes it there),
-*Follow story* drops a change from this book, and *Follow story everywhere* drops them
+sequence changes, and every book with it; Ctrl+Z in the Sequence view undoes it there;
+the book's order stays as it was, and a move that only holds with another move of the
+book is refused until that one goes to the story first), *Follow story* drops a change from this book, and *Follow story everywhere* drops them
 all.
 
 *Template* under the spread sets the left page, the right page or the whole spread

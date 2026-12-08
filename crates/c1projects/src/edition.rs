@@ -229,6 +229,10 @@ pub struct Book {
     /// Which page of its first spread it starts on; none for a book from before the
     /// setting: the project's.
     pub first_page: Option<FirstPage>,
+    /// It took the story's blank pages and pauses over as pages and breaks of its own
+    /// ([`EditionOp::TakeLayout`]): it lays out none that come back to the story (an undo
+    /// there), so they are never shown twice.
+    pub layout_taken: bool,
 }
 
 impl Default for Book {
@@ -242,6 +246,7 @@ impl Default for Book {
             inserts: Vec::new(),
             chapter_start: None,
             first_page: None,
+            layout_taken: false,
         }
     }
 }
@@ -584,6 +589,8 @@ pub enum EditionOp {
     SetChapterStart { start: ChapterOpening },
     /// Which page of its first spread the book starts on.
     SetFirstPage { page: FirstPage },
+    /// The book took the story's blank pages and pauses over (see [`Book::layout_taken`]).
+    TakeLayout,
     /// An op a newer build wrote: applying it fails, and the edition opens read-only.
     #[serde(other)]
     Unknown,
@@ -632,6 +639,7 @@ impl EditionOp {
             | EditionOp::Reanchor { insert, .. } => insert.to_string(),
             EditionOp::SetChapterStart { .. } => "chapter start".to_owned(),
             EditionOp::SetFirstPage { .. } => "first page".to_owned(),
+            EditionOp::TakeLayout => "layout taken".to_owned(),
             EditionOp::Unknown => String::new(),
         }
     }
@@ -874,6 +882,10 @@ fn apply_one(edition: &mut Edition, op: &EditionOp) -> Result<(), Error> {
         }
         EditionOp::SetFirstPage { page } => {
             edition.book_mut()?.first_page = Some(*page);
+            Ok(())
+        }
+        EditionOp::TakeLayout => {
+            edition.book_mut()?.layout_taken = true;
             Ok(())
         }
         EditionOp::Unknown => Err(Error::Unknown),

@@ -405,7 +405,7 @@ fn blank_pages_and_pauses_of_the_story_move_into_its_books_where_they_were() {
     ] {
         let edition = Edition::book(VersionId::new());
         let was = layout(&edition, &old, pairs);
-        let ops = layout_moved(&edition, &old);
+        let ops = layout_moved(&edition, &old).unwrap();
         let mut moved = edition.clone();
         apply(&mut moved, &ops).unwrap();
         let mut story = old.clone();
@@ -441,7 +441,7 @@ fn a_pinned_spread_that_held_a_blank_page_holds_its_page_instead() {
     let f = s.frames.iter().find(|f| matches!(f.content, Content::Slot { .. })).unwrap();
     act(&mut edition, &old, Action::MoveFrame { spread: s.id, frame: f.id, rect: f.rect });
     let pinned = layout(&edition, &old, LEFT);
-    let ops = layout_moved(&edition, &old);
+    let ops = layout_moved(&edition, &old).unwrap();
     apply(&mut edition, &ops).unwrap();
     let mut story = old.clone();
     crate::apply(&mut story, &[Op::RemoveSlots { ids: legacy_layout(&old) }]).unwrap();
@@ -470,8 +470,8 @@ fn a_document_of_0_12_with_blank_pages_and_pauses_reads_and_its_ops_still_apply(
     )
     .unwrap();
     assert!(op.is_known(), "a history of 0.12 replays");
-    let ops = layout_moved(&Edition::book(VersionId::new()), &doc);
-    assert_eq!(ops.len(), 4);
+    let ops = layout_moved(&Edition::book(VersionId::new()), &doc).unwrap();
+    assert_eq!(ops.len(), 5, "taken over, a blank page, a break and a blank spread");
     let back: Vec<EditionOp> = serde_json::from_str(&serde_json::to_string(&ops).unwrap()).unwrap();
     assert_eq!(back, ops);
 }
@@ -602,4 +602,163 @@ fn five_thousand_random_story_edits_never_lose_or_repeat_a_slot_or_page_of_an_ed
     }
     assert!(acted > 1000, "{acted}");
     assert!(!edition.moves.is_empty() || !edition.left_out.is_empty() || !book(&edition).inserts.is_empty());
+}
+
+#[test]
+fn applying_a_move_another_depends_on_keeps_the_books_order() {
+    // The review's case: story [A B C D]; the book moves B after D, then C after B.
+    let doc = story(&[("One", 4)]);
+    let s = ids(&doc);
+    let (a, b, c, d) = (s[0], s[1], s[2], s[3]);
+    let mut edition = Edition::book(VersionId::new());
+    act(&mut edition, &doc, Action::MoveLocal { slots: vec![b], anchor: d, place: Place::After });
+    act(&mut edition, &doc, Action::MoveLocal { slots: vec![c], anchor: b, place: Place::After });
+    assert_eq!(order(&edition, &doc), [a, d, b, c]);
+    for change in changes(&edition, &doc).into_iter().filter(Change::applies) {
+        let (story_ops, edition_ops) = apply_to_story(&edition, &doc, &change).unwrap();
+        let mut applied = doc.clone();
+        crate::apply(&mut applied, &story_ops).unwrap();
+        let mut followed = edition.clone();
+        apply(&mut followed, &edition_ops).unwrap();
+        assert_eq!(order(&followed, &applied), [a, d, b, c], "{change:?}: the book as it was");
+    }
+}
+
+#[test]
+fn applying_changes_to_the_story_never_changes_the_books_order() {
+    let mut rng = SmallRng::seed_from_u64(7);
+    let (mut applied_some, mut refused) = (0, 0);
+    for round in 0..400 {
+        let doc = doc_with(&mut rng, 12, 3);
+        let mut edition = Edition::book(VersionId::new());
+        for _ in 0..rng.random_range(1..8) {
+            let all = ids(&doc);
+            if all.len() < 2 {
+                break;
+            }
+            let pick = |rng: &mut SmallRng| all[rng.random_range(0..all.len())];
+            let action = if rng.random_bool(0.2) {
+                Action::LeaveOut { slots: vec![pick(&mut rng)] }
+            } else {
+                let place = if rng.random_bool(0.5) { Place::Before } else { Place::After };
+                Action::MoveLocal { slots: vec![pick(&mut rng)], anchor: pick(&mut rng), place }
+            };
+            if let Ok(ops) = plan(&edition, &doc, LEFT, &[action]) {
+                apply(&mut edition, &ops).unwrap();
+            }
+        }
+        let seen = order(&edition, &doc);
+        for change in changes(&edition, &doc).into_iter().filter(Change::applies) {
+            let Ok((story_ops, edition_ops)) = apply_to_story(&edition, &doc, &change) else {
+                refused += 1;
+                continue;
+            };
+            applied_some += 1;
+            let mut applied = doc.clone();
+            crate::apply(&mut applied, &story_ops).unwrap();
+            let mut followed = edition.clone();
+            apply(&mut followed, &edition_ops).unwrap();
+            let gone = match change {
+                Change::LeftOut { slot } => Some(slot),
+                _ => None,
+            };
+            let want: Vec<SlotId> = seen.iter().copied().filter(|x| Some(*x) != gone).collect();
+            assert_eq!(order(&followed, &applied), want, "round {round}, {change:?}");
+            assert!(!changes(&followed, &applied).contains(&change), "round {round}: {change:?} is the story's now");
+        }
+    }
+    // Refused: a move whose anchor the book moves too (the story cannot take it alone).
+    assert!(applied_some > 300 && refused * 5 < applied_some, "{applied_some} applied, {refused} refused");
+}
+
+#[test]
+fn pages_of_a_slot_the_book_moved_stay_where_the_book_had_them() {
+    // The book moves X (end of One) to the end of Two, with a text page after it; the
+    // story then loses X: the page stays at the end of Two.
+    let mut doc = story(&[("One", 3), ("Two", 3)]);
+    let s = ids(&doc);
+    let x = s[1];
+    let mut edition = Edition::book(VersionId::new());
+    act(&mut edition, &doc, Action::MoveLocal { slots: vec![x], anchor: s[5], place: Place::After });
+    let page = Action::InsertPage {
+        near: Near::Slot { slot: x },
+        place: Place::After,
+        kind: InsertKind::Text,
+        text: "End".into(),
+    };
+    act(&mut edition, &doc, page);
+    let before = doc.clone();
+    crate::apply(&mut doc, &[Op::RemoveSlots { ids: vec![x] }]).unwrap();
+    let ops = reanchor(&edition, &before, &doc);
+    apply(&mut edition, &ops).unwrap();
+    let insert = &book(&edition).inserts[0];
+    assert_eq!((insert.anchor, insert.place), (s[5], Place::After), "after the last of Two, where the book had it");
+}
+
+#[test]
+fn a_book_that_took_the_blank_pages_over_never_shows_them_twice() {
+    let old = legacy_story();
+    let mut edition = Edition::book(VersionId::new());
+    let ops = layout_moved(&edition, &old).unwrap();
+    apply(&mut edition, &ops).unwrap();
+    assert!(book(&edition).layout_taken);
+    let mut story = old.clone();
+    crate::apply(&mut story, &[Op::RemoveSlots { ids: legacy_layout(&old) }]).unwrap();
+    let now = layout(&edition, &story, LEFT);
+    // An undo in the version brings them back to the story: the book is as it was.
+    let undone = layout(&edition, &old, LEFT);
+    assert_eq!(pages(&undone), pages(&now));
+    assert_eq!(
+        undone.spreads.iter().map(|s| (s.template, s.slots.clone())).collect::<Vec<_>>(),
+        now.spreads.iter().map(|s| (s.template, s.slots.clone())).collect::<Vec<_>>()
+    );
+    assert_eq!(order(&edition, &old), ids(&story));
+    // A book that did not take them over lays them out.
+    assert_ne!(
+        pages(&layout(&Edition::book(VersionId::new()), &old, LEFT)),
+        pages(&layout(&Edition::book(VersionId::new()), &story, LEFT))
+    );
+}
+
+#[test]
+fn a_story_of_nothing_but_blank_pages_keeps_them() {
+    let mut doc = legacy_story();
+    for section in &mut doc.sequence.sections {
+        section.slots.retain(|s| legacy(&s.kind));
+    }
+    assert!(layout_moved(&Edition::book(VersionId::new()), &doc).is_none(), "nothing to anchor to: not moved");
+}
+
+#[test]
+fn a_pinned_spread_laid_after_a_pause_follows_the_slot_before_it() {
+    let old = legacy_story();
+    let mut edition = Edition::book(VersionId::new());
+    let pause = old.sequence.sections[0].slots[4].id;
+    let previous = old.sequence.sections[0].slots[3].id;
+    assert!(matches!(
+        old.sequence.sections[0].slots[4].kind,
+        SlotKind::Placeholder { kind: PlaceholderKind::Pause, .. }
+    ));
+    // A spread of text alone, pinned after the pause.
+    let spread = Spread {
+        id: crate::edition::SpreadId::new(),
+        template: [Template::Text, Template::Text],
+        review: false,
+        after: Some(pause),
+        slots: Vec::new(),
+        frames: Vec::new(),
+        opens: None,
+        inserts: Vec::new(),
+    };
+    apply(&mut edition, &[EditionOp::PinSpread { spread: spread.clone() }]).unwrap();
+    let ops = layout_moved(&edition, &old).unwrap();
+    apply(&mut edition, &ops).unwrap();
+    let kept = book(&edition).spreads.iter().find(|s| s.id == spread.id).unwrap();
+    assert_eq!(kept.after, Some(previous), "after the photo before the pause");
+    let mut story = old.clone();
+    crate::apply(&mut story, &[Op::RemoveSlots { ids: legacy_layout(&old) }]).unwrap();
+    let laid = layout(&edition, &story, LEFT);
+    let at = laid.spreads.iter().position(|s| s.id == spread.id).unwrap();
+    assert!(laid.spreads[at].review.is_empty(), "nothing missing: {:?}", laid.spreads[at].review);
+    assert!(at + 1 < laid.spreads.len(), "not sent to the end of the book");
 }
