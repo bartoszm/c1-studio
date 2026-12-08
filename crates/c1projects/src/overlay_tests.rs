@@ -178,7 +178,7 @@ fn a_change_goes_to_the_story_or_is_dropped() {
     apply(&mut followed, &edition_ops).unwrap();
     assert_eq!(ids(&applied), seen, "the story in the edition's order");
     assert_eq!(order(&followed, &applied), seen);
-    assert_eq!(changes(&followed, &applied), [out.clone()]);
+    assert_eq!(changes(&followed, &applied), std::slice::from_ref(&out));
     // A slot left out, to the story: gone from it, and from the edition's changes.
     let (story_ops, edition_ops) = apply_to_story(&followed, &applied, &out).unwrap();
     assert_eq!(story_ops, [Op::RemoveSlots { ids: vec![s[2]] }]);

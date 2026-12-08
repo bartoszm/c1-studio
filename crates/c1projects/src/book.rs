@@ -1365,8 +1365,8 @@ fn next_to(edition: &Edition, doc: &Doc, near: Near, place: Place) -> Result<(Sl
                 Place::Before => {
                     let last = order
                         .iter()
-                        .filter(|p| p.1 < s)
-                        .last()
+                        .rev()
+                        .find(|p| p.1 < s)
                         .ok_or(Error::Invalid("nothing comes before the first chapter"))?
                         .0;
                     Ok((last, Place::After, None))
