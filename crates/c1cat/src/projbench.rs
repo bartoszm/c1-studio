@@ -21,9 +21,9 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, ensure};
 use c1index::OpenControl;
 use c1index::projects::{DocView, EditionLayout, HistoryPage, ProjectBook};
-use c1projects::book::{self, Action, BookLayout, Pairs, Side};
+use c1projects::book::{self, Action, BookLayout, Near, Pairs, Side};
 use c1projects::crop::Crop;
-use c1projects::edition::{Content, EditionId, Rect, Template};
+use c1projects::edition::{Content, EditionId, InsertKind, Place, Rect, Template};
 use c1projects::history::Batch;
 use c1projects::{Doc, Op, PhotoRef, SectionId, Slot, SlotId, SlotKind, VersionId, diff};
 use rand::rngs::SmallRng;
@@ -447,7 +447,23 @@ impl Acts {
 fn random_action(rng: &mut SmallRng, laid: &BookLayout) -> Action {
     let spread = &laid.spreads[rng.random_range(0..laid.spreads.len())];
     let photos: Vec<_> = spread.frames.iter().filter(|f| matches!(f.content, Content::Slot { .. })).collect();
-    match rng.random_range(0..10) {
+    let slots: Vec<SlotId> = laid.spreads.iter().flat_map(|s| s.slots.iter().copied()).collect();
+    let any = |rng: &mut SmallRng| slots[rng.random_range(0..slots.len())];
+    let place = |rng: &mut SmallRng| if rng.random_bool(0.5) { Place::Before } else { Place::After };
+    match rng.random_range(0..13) {
+        // The book's own changes against the story: a page, a break, a slot elsewhere.
+        10 if !slots.is_empty() => {
+            let kind = if rng.random_bool(0.5) { InsertKind::Blank } else { InsertKind::Text };
+            Action::InsertPage { near: Near::Slot { slot: any(rng) }, place: place(rng), kind, text: String::new() }
+        }
+        11 if !slots.is_empty() => Action::BreakAfter { near: Near::Slot { slot: any(rng) } },
+        12 if slots.len() > 1 => {
+            let (slot, anchor) = (any(rng), any(rng));
+            if slot == anchor {
+                return Action::Reviewed { spread: spread.id };
+            }
+            Action::MoveLocal { slots: vec![slot], anchor, place: place(rng) }
+        }
         0..=5 if !photos.is_empty() => {
             let f = photos[rng.random_range(0..photos.len())];
             let rect = Rect {

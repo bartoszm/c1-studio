@@ -25,6 +25,15 @@ export function stackable(what: Dragged, byId: ReadonlyMap<SlotId, Placed>): boo
   return what.type !== "slots" || what.ids.every((id) => byId.get(id)?.slot.kind.type === "photo");
 }
 
+/** Whether a slot is a missing photo (a placeholder of one still to be found or taken). */
+export const isMissing = (slot: Slot | undefined): boolean => slot?.kind.type === "placeholder" && slot.kind.kind === "wanted";
+
+/** Whether `what`, dropped on `target`, fills it: photos of the pool on a missing photo (the
+ *  first shown, any others its alternates). */
+export function fills(what: Dragged, target: Slot | undefined): boolean {
+  return isMissing(target) && what.type === "photos" && what.keys.length > 0;
+}
+
 /** Every slot in order, with where it is. */
 export function flatten(doc: ProjectDoc): Placed[] {
   const out: Placed[] = [];
@@ -217,11 +226,13 @@ export function cycled(slot: Slot, dir: -1 | 1): string | null {
   return stack[(stack.indexOf(chosen) + dir + stack.length) % stack.length];
 }
 
-/** What a placeholder is called in the tile and the menu. */
+/** What a placeholder is called in the tile and the menu. A blank page or a pause is a
+ *  book's now (a page or a break of its own): one written before stays readable, and its
+ *  books took it over when the projects were first opened by 0.13. */
 export const PLACEHOLDERS: Record<Exclude<PlaceholderKind, "unknown">, string> = {
-  wanted: "Wanted",
-  blank_page: "Blank page",
-  pause: "Pause",
+  wanted: "Missing photo",
+  blank_page: "Blank page (old)",
+  pause: "Pause (old)",
 };
 
 /** What a slot is called: its photo's name, a placeholder's label or kind, a text's start. */

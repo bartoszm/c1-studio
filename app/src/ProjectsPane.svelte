@@ -27,7 +27,7 @@
   import { tileZoom } from "./lib/tiles.svelte";
   import { conflicted, copyName, outcomeText, reachedCount, scopeText, statusLabel, versionNames, type View } from "./lib/projects";
   import {
-    PLACEHOLDERS, cycled, fitSize, flatten, movedText, movesNothing, newId, nextUnused, otherUses, placeAt, placeholderSlot, positionOf,
+    PLACEHOLDERS, cycled, fills, fitSize, flatten, isMissing, movedText, movesNothing, newId, nextUnused, otherUses, placeAt, placeholderSlot, positionOf,
     photoSlot, pos, slotName, stackOp, stepPlace, textSlot, maxTile, unstackOp, usageOf, type Dragged, type Place, type Target,
   } from "./lib/storyboard";
 
@@ -724,6 +724,7 @@
     if (!doc) return;
     if ("onto" in to) {
       const target = byId.get(to.onto);
+      if (target && fills(what, target.slot)) return fill(target.slot.id, what.type === "photos" ? what.keys : []);
       if (target?.slot.kind.type !== "photo") return;
       const label = target ? pos(target.n) : "";
       if (what.type === "slots") {
@@ -788,10 +789,28 @@
    *  keyboard (Shift+Enter) or the pool's menu. */
   function alternateFromPool(keys: string[]) {
     const p = focus ? byId.get(focus) : undefined;
+    if (p && isMissing(p.slot)) return fill(p.slot.id, keys);
     if (p?.slot.kind.type !== "photo") return say("Focus a photo slot first: the photos become its alternates");
     const stackKeys = p.slot.kind.stack;
     if (keys.every((k) => stackKeys.includes(k))) return say(`${keys.length === 1 ? "It is" : "They are"} in ${pos(p.n)} already`);
     dropped({ type: "photos", keys }, { onto: p.slot.id });
+  }
+  /** A missing photo filled from the pool, in the story: the first photo shown, any others
+   *  its alternates. Every book of the version shows it. */
+  function fill(id: SlotId, keys: string[]) {
+    const p = byId.get(id);
+    if (!p || !isMissing(p.slot) || !keys.length) return;
+    const kind = { type: "photo" as const, stack: keys, chosen: keys[0] };
+    edit([{ op: "set_kind", id, kind }], "Fill a missing photo", () =>
+      say(`${pos(p.n)} filled with ${nameOf(keys[0])}${keys.length > 1 ? ` and ${plural(keys.length - 1, "alternate")}` : ""}: in the story, so every book shows it`),
+    );
+  }
+  /** "Fill from pool…": the slot focused and the pool open; Shift+Enter there (or its menu)
+   *  fills it. */
+  function fillFromPool(id: SlotId) {
+    focus = id;
+    if (poolOff) togglePool();
+    say("Pick a photo in the pool, then Shift+Enter (or its menu: Fill) fills the missing photo; or drop one on it");
   }
   function insertFromPool(keys: string[], end = false) {
     const last = doc?.sequence.sections.at(-1);
@@ -989,8 +1008,6 @@
     onstatus={(status) => view && setStatus(view.version, status)}
     onreceives={(on) => view && update({ version: { id: view.version, receives_pool_updates: on } })}
     onpairs={togglePairs}
-    onfirstpage={(page) => update({ first_page: page }).then(() => say(page === "left" ? "The first page is on the left: the first spread is two pages" : "The first page is on the right, a blank page facing it, as a book opens"))}
-    onchapterstart={(start) => update({ chapter_start: start }).then(() => say(start === "continuous" ? "Chapters run on from one spread to the next" : "Each chapter starts on a spread of its own"))}
     onsize={zoom.set}
     onundo={() => (mode === "spreads" ? book?.undo() : undo())}
     onredo={() => (mode === "spreads" ? book?.redo() : redo())}
@@ -1041,6 +1058,7 @@
             {say}
             {onerror}
             {onqueued}
+            onstory={() => view && openVersion(view.version)}
           />
         </div>
       {:else if comparing && view}
@@ -1184,9 +1202,7 @@
         {/each}
       {:else if m.page === "insert"}
         <button role="menuitem" onclick={closeAnd(insertNext)}>Next unused photo<span class="key">N</span></button>
-        {#each Object.entries(PLACEHOLDERS) as [kind, label]}
-          <button role="menuitem" onclick={closeAnd(() => insert([placeholderSlot(kind as keyof typeof PLACEHOLDERS)], `Insert ${label.toLowerCase()}`))}>{label} (placeholder)</button>
-        {/each}
+        <button role="menuitem" title="Room for a photo still to be found or taken: fill it from the pool later" onclick={closeAnd(() => insert([placeholderSlot("wanted")], "Insert a missing photo"))}>{PLACEHOLDERS.wanted}</button>
         <button role="menuitem" onclick={closeAnd(() => ask({ text: "Text to put in the sequence", value: "", verb: "Insert", ok: (t) => insert([textSlot(t)], "Insert text") }))}>Text…</button>
       {:else}
         {#if k.type === "photo"}
@@ -1211,7 +1227,10 @@
           {#if k.type === "text"}
             <button role="menuitem" onclick={closeAnd(() => askText(p.slot.id, k.text))}>Edit text…</button>
           {:else if k.type === "placeholder" && k.kind !== "unknown"}
-            <button role="menuitem" onclick={closeAnd(() => askLabel(p.slot.id, k.kind, k.label))}>Edit label…</button>
+            {#if k.kind === "wanted"}
+              <button role="menuitem" onclick={closeAnd(() => fillFromPool(p.slot.id))}>Fill from pool…<span class="key">drop a photo on it</span></button>
+            {/if}
+            <button role="menuitem" onclick={closeAnd(() => askLabel(p.slot.id, k.kind, k.label))}>{k.kind === "wanted" ? "Describe the photo…" : "Edit label…"}</button>
           {/if}
           <button role="menuitem" onclick={closeAnd(() => askNote(p.slot.id, p.slot.note))}>Note…</button>
           {#if p.i > 0}
@@ -1229,12 +1248,17 @@
     {#if !readOnly}
       <button role="menuitem" onclick={closeAnd(() => insertFromPool(m.keys))}>Add after the focused slot<span class="key">Enter</span></button>
       <button role="menuitem" onclick={closeAnd(() => insertFromPool(m.keys, true))}>Add at the end of the sequence</button>
-      <button
-        role="menuitem"
-        disabled={!focus || byId.get(focus)?.slot.kind.type !== "photo"}
-        title={focus && byId.get(focus)?.slot.kind.type === "photo" ? "" : "Focus a photo slot in the sequence first"}
-        onclick={closeAnd(() => alternateFromPool(m.keys))}
-      >Add as alternates of {focus && byId.has(focus) ? pos(byId.get(focus)!.n) : "the focused slot"}<span class="key">Shift+Enter</span></button>
+      {@const target = focus ? byId.get(focus) : undefined}
+      {#if target && isMissing(target.slot)}
+        <button role="menuitem" onclick={closeAnd(() => alternateFromPool(m.keys))}>Fill missing photo {pos(target.n)}<span class="key">Shift+Enter</span></button>
+      {:else}
+        <button
+          role="menuitem"
+          disabled={target?.slot.kind.type !== "photo"}
+          title={target?.slot.kind.type === "photo" ? "" : "Focus a photo slot in the sequence first"}
+          onclick={closeAnd(() => alternateFromPool(m.keys))}
+        >Add as alternates of {target ? pos(target.n) : "the focused slot"}<span class="key">Shift+Enter</span></button>
+      {/if}
       {#if m.keys.length === 1}
         <button role="menuitem" onclick={closeAnd(() => notePool(m.keys[0]))}>Note…</button>
       {/if}

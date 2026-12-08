@@ -14,6 +14,7 @@ use c1index::projects::{
 use c1projects::book::Action;
 use c1projects::edition::{EditionId, Template};
 use c1projects::history::{Batch, Rev};
+use c1projects::overlay::Change;
 use c1projects::{Op, Project, ProjectId, SectionId, Slot, SlotId, SlotKind, Status, VersionId};
 use serde_json::Value;
 use tauri::State;
@@ -508,6 +509,30 @@ fn strict_actions(sent: Vec<Value>) -> anyhow::Result<Vec<Action>> {
         .collect()
 }
 
+/// Makes an edition's `change` (an order of its own, or a slot it leaves out) in the story
+/// of the version it lays out instead, and drops it from the edition: one revision in the
+/// version and one in the edition (and one in each other book whose pages anchored to a slot
+/// that leaves the story move to its neighbour), all called `label`. Read strictly.
+#[tauri::command]
+pub(crate) async fn project_edition_apply_to_story(
+    app: State<'_, App>,
+    edition: EditionId,
+    change: Value,
+    label: String,
+) -> Result<EditionView, String> {
+    let change = strict_change(change).map_err(text_of)?;
+    blocking(app, move |s| s.library.projects().apply_to_story(edition, &change, label, now_ms())).await
+}
+
+/// A change the window sent back, read strictly.
+fn strict_change(sent: Value) -> anyhow::Result<Change> {
+    let change: Change = serde_json::from_value(sent.clone()).context("the change does not read")?;
+    if let Some(field) = unknown_field(&sent, &serde_json::to_value(&change)?) {
+        bail!("the change has no field {field}: {sent}");
+    }
+    Ok(change)
+}
+
 #[tauri::command]
 pub(crate) async fn project_edition_undo(app: State<'_, App>, edition: EditionId) -> Result<EditionView, String> {
     blocking(app, move |s| s.library.projects().undo_edition(edition)).await
@@ -578,5 +603,19 @@ mod tests {
         assert!(error(vec![deep]).contains("no field rect.z"));
         let wall = json!({"action": "set_template", "spread": SLOT, "side": "left", "template": "salon"});
         assert!(error(vec![wall]).contains("not a template"));
+        let page = json!({"action": "insert_page", "near": {"type": "slot", "slot": SLOT}, "place": "after",
+            "kind": "blank"});
+        let out = json!({"action": "follow_story", "change": {"type": "left_out", "slot": SLOT}});
+        assert_eq!(strict_actions(vec![page, out]).unwrap().len(), 2);
+        let typo = json!({"action": "move_local", "slots": [SLOT], "anchor": SLOT, "place": "after", "side": "x"});
+        assert!(error(vec![typo]).contains("no field side"));
+    }
+
+    #[test]
+    fn a_change_sent_back_is_read_strictly() {
+        let moved = json!({"type": "moved", "slot": SLOT, "anchor": SLOT, "place": "before"});
+        assert!(matches!(strict_change(moved).unwrap(), Change::Moved { .. }));
+        assert!(strict_change(json!({"type": "left_out", "slot": SLOT, "slott": SLOT})).is_err());
+        assert!(strict_change(json!({"type": "repainted"})).is_err());
     }
 }

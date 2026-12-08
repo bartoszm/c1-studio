@@ -14,7 +14,7 @@
   import { stateText } from "./lib/projects";
   import SlotThumb from "./SlotThumb.svelte";
   import {
-    BLANK, edgeSpeed, endOf, newId, pagesOf, placeBeside, pos, slotName, spreads, stackable,
+    BLANK, edgeSpeed, endOf, fills, newId, pagesOf, placeBeside, pos, slotName, spreads, stackable,
     type Dragged, type Page, type Placed, type Target,
   } from "./lib/storyboard";
 
@@ -203,8 +203,10 @@
     // half of a middle) the one before that.
     const mid = inCentre(boxes[near.i], x, y, ONTO_ZONE) ? near.i : near.side === "before" && near.i > 0 && inCentre(boxes[near.i - 1], x, y, ONTO_ZONE) ? near.i - 1 : -1;
     const under = mid < 0 ? null : tiles[mid];
-    const middle = !!under && byId.get(under.dataset.slot!)?.slot.kind.type === "photo" && stackable(what, byId);
-    if (middle && under && (e.altKey || dwelt(under, e))) return mark.set(under, "drop-onto");
+    const onto = under ? byId.get(under.dataset.slot!)?.slot : undefined;
+    // A photo takes others as alternates; a missing photo is filled by photos of the pool.
+    const middle = !!under && ((onto?.kind.type === "photo" && stackable(what, byId)) || fills(what, onto));
+    if (middle && under && (e.altKey || fills(what, onto) || dwelt(under, e))) return mark.set(under, "drop-onto");
     if (!middle) stopDwell();
     // The bar in the gap, and the tiles either side of it moved apart.
     const k = near.side === "before" ? near.i - 1 : near.i + 1;

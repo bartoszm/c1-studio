@@ -209,3 +209,148 @@ fn an_edition_that_does_not_read_is_left_out_of_the_list() {
     let listed = book.editions(id).unwrap();
     assert_eq!(listed.iter().map(|e| e.id).collect::<Vec<_>>(), [good]);
 }
+
+/// The ids of the slots of the version's story, in order.
+fn story(book: &ProjectBook, version: VersionId) -> Vec<SlotId> {
+    book.doc(version).unwrap().doc.sequence.sections.iter().flat_map(|s| s.slots.iter().map(|x| x.id)).collect()
+}
+
+/// What a book's spreads show: their templates and the slots on them.
+fn shape(layout: &EditionLayout) -> Vec<([Template; 2], Vec<SlotId>)> {
+    layout.book.spreads.iter().map(|s| (s.template, s.slots.clone())).collect()
+}
+
+#[test]
+fn blank_pages_and_pauses_move_into_the_books_once_on_open() {
+    use c1projects::PlaceholderKind;
+    use c1projects::edition::InsertKind;
+    let dir = tempfile::tempdir().unwrap();
+    let book = open(&dir);
+    let (id, version) = project(&book, 8);
+    let s = story(&book, version);
+    let section = book.doc(version).unwrap().doc.sequence.sections[0].id;
+    let held = |kind, label: &str| Slot {
+        id: SlotId::new(),
+        kind: SlotKind::Placeholder { kind, label: label.into() },
+        note: String::new(),
+    };
+    let (blank, pause) = (held(PlaceholderKind::BlankPage, "Map here"), held(PlaceholderKind::Pause, ""));
+    let ops = vec![
+        Op::InsertSlots { section, after: Some(s[1]), slots: vec![blank.clone()] },
+        Op::InsertSlots { section, after: Some(s[4]), slots: vec![pause.clone()] },
+    ];
+    book.edit(version, Batch { ops, label: "0.12 layout".into(), coalesce: None, at: 3 }).unwrap();
+    let ed = book.create_edition(id, "Print", None, 10).unwrap().edition;
+    let before = shape(&book.book_layout(ed).unwrap());
+    let revs = (book.history(version).unwrap().revisions.len(), book.edition(ed).unwrap().rev);
+    // As a 0.12 book was: the layout not moved yet.
+    {
+        let tx = book.db.begin_write().unwrap();
+        tx.open_table(crate::projects::META).unwrap().remove(crate::projects::LAYOUT_MOVED).unwrap();
+        tx.commit().unwrap();
+    }
+    drop(book);
+    let book = open(&dir);
+    assert_eq!(story(&book, version), s, "the story keeps its photos and no blank page or pause");
+    let history = book.history(version).unwrap();
+    assert_eq!(history.revisions.len(), revs.0 + 1);
+    assert_eq!(history.revisions.last().unwrap().label, crate::projects::LAYOUT_MOVED_LABEL);
+    let view = book.edition(ed).unwrap();
+    assert_eq!(view.rev, revs.1 + 1, "one revision in the book");
+    let kinds: Vec<InsertKind> = view.doc.as_book().unwrap().inserts.iter().map(|i| i.kind).collect();
+    assert_eq!(kinds, [InsertKind::Blank, InsertKind::Break, InsertKind::Blank, InsertKind::Blank]);
+    assert_eq!(view.doc.as_book().unwrap().inserts[0].text, "Map here", "the blank page's label kept");
+    let after = shape(&book.book_layout(ed).unwrap());
+    let legacy = [blank.id, pause.id];
+    let photos = |v: &[([Template; 2], Vec<SlotId>)]| -> Vec<([Template; 2], Vec<SlotId>)> {
+        v.iter().map(|(t, slots)| (*t, slots.iter().copied().filter(|x| !legacy.contains(x)).collect())).collect()
+    };
+    assert_eq!(photos(&after), photos(&before), "the same pages, the same photos on them");
+    // Undone in the version: the blank page and pause are back in the story.
+    book.undo(version).unwrap();
+    assert_eq!(story(&book, version).len(), s.len() + 2);
+    book.redo(version).unwrap();
+    // Opened again: nothing moved twice.
+    drop(book);
+    let book = open(&dir);
+    assert_eq!(book.history(version).unwrap().revisions.len(), revs.0 + 1);
+    assert_eq!(book.edition(ed).unwrap().rev, revs.1 + 1);
+}
+
+#[test]
+fn changes_go_to_the_story_or_the_book_follows_it_again() {
+    use c1projects::book::Near;
+    use c1projects::edition::{InsertKind, Place};
+    use c1projects::overlay::Change;
+    let dir = tempfile::tempdir().unwrap();
+    let book = open(&dir);
+    let (id, version) = project(&book, 6);
+    let s = story(&book, version);
+    let ed = book.create_edition(id, "Print", None, 10).unwrap().edition;
+    let other = book.create_edition(id, "Proof", None, 11).unwrap().edition;
+    book.act(ed, &[Action::LeaveOut { slots: vec![s[2]] }], "Leave out".into(), 20).unwrap();
+    let moving = Action::MoveLocal { slots: vec![s[5]], anchor: s[0], place: Place::After };
+    book.act(ed, &[moving], "Move".into(), 21).unwrap();
+    let changes = book.book_layout(ed).unwrap().changes;
+    assert_eq!(
+        changes,
+        [Change::Moved { slot: s[5], anchor: s[0], place: Place::After }, Change::LeftOut { slot: s[2] }]
+    );
+    assert!(book.book_layout(other).unwrap().changes.is_empty(), "the other book follows the story");
+    // The move to the story: every book follows it, this one has no change of it left.
+    book.apply_to_story(ed, &changes[0], "Apply to story".into(), 30).unwrap();
+    assert_eq!(story(&book, version), [s[0], s[5], s[1], s[2], s[3], s[4]]);
+    assert_eq!(book.book_layout(ed).unwrap().changes, [Change::LeftOut { slot: s[2] }]);
+    let proof = book.book_layout(other).unwrap();
+    assert_eq!(proof.book.spreads.iter().flat_map(|x| x.slots.clone()).collect::<Vec<_>>(), story(&book, version));
+    // Left out, then out of the story: gone from every book.
+    book.apply_to_story(ed, &Change::LeftOut { slot: s[2] }, "Apply to story".into(), 31).unwrap();
+    assert!(!story(&book, version).contains(&s[2]));
+    assert!(book.book_layout(ed).unwrap().changes.is_empty());
+    assert!(book.edition(ed).unwrap().doc.left_out.is_empty());
+    // A change the story cannot take is refused, and nothing changes.
+    let revs = book.history(version).unwrap().revisions.len();
+    let page = Action::InsertPage {
+        near: Near::Slot { slot: s[0] },
+        place: Place::After,
+        kind: InsertKind::Blank,
+        text: String::new(),
+    };
+    book.act(ed, &[page], "Insert".into(), 32).unwrap();
+    let insert = book.book_layout(ed).unwrap().changes[0].clone();
+    assert!(book.apply_to_story(ed, &insert, "Apply to story".into(), 33).is_err());
+    assert_eq!(book.history(version).unwrap().revisions.len(), revs);
+    // Follow story: the page is gone from the book.
+    book.act(ed, &[Action::FollowStory { change: insert }], "Follow story".into(), 34).unwrap();
+    assert!(book.book_layout(ed).unwrap().changes.is_empty());
+}
+
+#[test]
+fn a_slot_taken_out_of_the_story_keeps_the_books_pages_in_place() {
+    use c1projects::book::Near;
+    use c1projects::edition::{InsertKind, Place};
+    let dir = tempfile::tempdir().unwrap();
+    let book = open(&dir);
+    let (id, version) = project(&book, 5);
+    let s = story(&book, version);
+    let ed = book.create_edition(id, "Print", None, 10).unwrap().edition;
+    let page = Action::InsertPage {
+        near: Near::Slot { slot: s[2] },
+        place: Place::After,
+        kind: InsertKind::Text,
+        text: "Interlude".into(),
+    };
+    book.act(ed, &[page], "Insert".into(), 20).unwrap();
+    let rev = book.edition(ed).unwrap().rev;
+    let out =
+        Batch { ops: vec![Op::RemoveSlots { ids: vec![s[2]] }], label: "Take out".into(), coalesce: None, at: 30 };
+    book.edit(version, out).unwrap();
+    let view = book.edition(ed).unwrap();
+    assert_eq!(view.rev, rev + 1, "one revision in the book");
+    let insert = view.doc.as_book().unwrap().inserts[0].clone();
+    let at = (insert.anchor, insert.place);
+    assert!(at == (s[1], Place::After) || at == (s[3], Place::Before), "next to a neighbour: {insert:?}");
+    // Still laid out: a page of its own.
+    let laid = book.book_layout(ed).unwrap();
+    assert!(laid.book.spreads.iter().any(|x| x.sides.iter().any(|p| p.insert == Some(insert.id))));
+}

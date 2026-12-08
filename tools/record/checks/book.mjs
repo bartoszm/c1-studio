@@ -9,7 +9,7 @@
 // C1 right after typing act on the words typed), moves a caption by its grip, changes the
 // format by a preset (pinned spreads to review, one marked reviewed), undoes and redoes,
 // resets a spread to its template, takes a chapter's title page out and puts it back (by
-// the bar, the book bar's chip, Delete and Ctrl+Z, and Chapter pages: None), renames the book (the spread shown stays), and times
+// the bar, the book bar's "changes vs story" chip, Delete and Ctrl+Z, and Chapter start: Continue), renames the book (the spread shown stays), and times
 // opening a book of a 1000-slot version. Real mouse and key input on the page; the projects
 // are made through the app's own calls. Only the test instance's library is written; the
 // projects made, and the caption queued, are taken away at the end.
@@ -442,8 +442,9 @@ export default {
       });
       check("Reset to template unpins the spread", s, { ...s, said: await said() });
 
-      // Chapter pages: "Harbour"'s title page taken out from its frame's bar, put back from
-      // the book bar's chip; Delete on it, and Ctrl+Z; then no chapter pages at all, and back.
+      // Chapter start: "Harbour"'s title page taken out from its frame's bar, put back from
+      // the book bar's "changes vs story" chip; Delete on it, and Ctrl+Z; then no chapter
+      // pages at all (Continue), and back.
       const harbour = (await inv("project_doc", { version: setup.version })).doc.sequence.sections[1].id;
       const titleOf = (x) => x.frames.find((f) => f.content.type === "section" && f.content.section === harbour);
       const titled = async () => (await lay()).book.spreads.some((x) => titleOf(x));
@@ -459,10 +460,10 @@ export default {
       await d.click(".book .ebar button", "Remove chapter page");
       check("Remove chapter page takes it out of the book", await poll(async () => !(await titled())), { said: await said() });
       check("the said line tells which", await saidLike(/Chapter page of “Harbour” removed/), { said: await said() });
-      check("the book bar counts it", await when(`(document.querySelector(".book .top .chip.removed")?.innerText ?? "").includes("1 chapter page removed")`));
+      check("the book bar counts it", await when(`(document.querySelector(".book .top .chip.removed")?.innerText ?? "").includes("1 change vs story")`));
       await d.click(".book .top .chip.removed");
-      await d.waitFor(".menu button", "Restore");
-      await d.click(".menu button", "Restore");
+      await d.waitFor(".menu button", "Follow story");
+      await d.click(".menu button", "Follow story");
       check("Restore puts it back", await poll(titled), { said: await said() });
       check("and the chip goes", await when(`!document.querySelector(".book .top .chip.removed")`));
       await pickTitle();
@@ -470,10 +471,10 @@ export default {
       check("Delete on it takes it out too", await poll(async () => !(await titled())), { said: await said() });
       await d.key("z", { modifiers: 2 });
       check("Ctrl+Z puts it back", await poll(titled));
-      await d.click(".book .top .seg button", "None");
-      check("Chapter pages: None leaves no title page", await poll(async () => (await lay()).book.spreads.every((x) => !x.frames.some((f) => f.content.type === "section"))));
-      await d.click(".book .top .seg button", "Title + photo");
-      check("Title + photo brings them back", await poll(titled));
+      await d.click(".book .top .seg button", "Continue");
+      check("Chapter start: Continue leaves no title page", await poll(async () => (await lay()).book.spreads.every((x) => !x.frames.some((f) => f.content.type === "section"))));
+      await d.click(".book .top .seg button", "Title spread");
+      check("Title spread brings them back", await poll(titled));
 
       // Renaming the book keeps the spread shown (it is not opened again from the start).
       book = await lay();

@@ -5,25 +5,29 @@
   // (the strip shows a pin), and "Reset to template" lets it follow again. A crop, a caption's
   // words and an alternate chosen pin nothing. Every change is one revision of the book
   // (Ctrl+Z); drags change only the page while they last and send one change when let go.
-  // How chapters open (Chapter pages) is the book's, and a chapter's title page can be taken
-  // out of it alone (Remove chapter page, Delete) and restored from the book bar's chip.
+  // A book follows its story (the version's sequence) live, with changes of its own: slots
+  // left out or put elsewhere, pages of its own (blank, text) and breaks, chapter pages taken
+  // out (a page's menu, right-click). The book bar's "changes vs story" chip lists them, each
+  // to Apply to story (a move, a slot left out) or Follow story (drop it). How chapters
+  // open (Chapter start) and the first page are the book's.
   import { onDestroy, tick, untrack } from "svelte";
   import * as api from "./lib/api";
   import type {
-    BookAction, BookCrop, BookFormat, BookPhoto, BookRect, BookTemplate, ChapterPages, EditionInfo, EditionLayout, FrameId, LaidFrame, LaidSpread,
-    Project, ProjectDoc, SectionId, Slot, SlotId, VersionId,
+    BookAction, BookCrop, BookFormat, BookPhoto, BookRect, BookTemplate, ChapterOpening, EditionInfo, EditionLayout, FrameId, LaidFrame, LaidSpread,
+    FirstPage, InsertId, PageInfo, Place, Project, ProjectDoc, SectionId, Slot, SlotId, StoryChange, VersionId,
   } from "./lib/api";
   import Ask from "./Ask.svelte";
   import Menu from "./Menu.svelte";
   import { MIN_FRAME_MM, SOFT_PPI, frameShape, moved, pageMargins, resized, type Guide, type Handle } from "./lib/book";
   import { centred, clamped, fitZoom, panned, placement, ppi, scaled } from "./lib/bookCrop";
   import {
-    CAPTION_SOURCE, CHAPTER_PAGES, FORMAT_PRESETS, PAGE_TEMPLATES, aspectOf, captionSource, captionText, chapterName, chapterPageOn, chooseKey,
+    CAPTION_SOURCE, CHAPTER_START, FORMAT_PRESETS, INSERT_NAMES, appliesToStory, changeText, nearOf, PAGE_TEMPLATES, aspectOf, captionSource, captionText, chapterName, chapterPageOn, chooseKey,
     cornerScale, cropOf, cycledKey, formatProblem, formatText, frameAt, isPhoto, isText, needsSharp, nudged, pagesText, removedChapterPages,
     reviewTitle, sameCrop, sameFormat, sideOf, slotOf, stripWindow, takesPhoto, templateFrames, templateName,
   } from "./lib/bookView";
   import { keepChoice, keepFlag, readChoice, readFlag } from "./lib/stored";
   import { typingIn } from "./lib/keys";
+  import { slotName } from "./lib/storyboard";
 
   let {
     project,
@@ -36,6 +40,7 @@
     say,
     onerror,
     onqueued,
+    onstory,
   }: {
     project: Project;
     /** The version open in the tab (its pool is docked beside the book). */
@@ -51,6 +56,9 @@
     onerror: (text: string) => void;
     /** A caption was queued for the source ("Save to C1"). */
     onqueued: () => Promise<void> | void;
+    /** The story (the version's sequence) was changed from the book (Apply to story): the
+     *  tab reads it again. */
+    onstory?: () => void;
   } = $props();
 
   const fail = (e: unknown) => onerror(String(e));
@@ -70,8 +78,9 @@
   let side = $state<0 | 1>(1);
   let guidesOn = $state(!readFlag("book-guides-off"));
   let formatOpen = $state(false);
-  /** A menu open: the books' (Book ▾), or the chapter pages taken out ("removed"). */
-  let menu = $state.raw<{ x: number; y: number; removed?: boolean } | null>(null);
+  /** A menu open: the books' (Book ▾), the changes against the story ("changes"), or a
+   *  page's (right-click on it: `page` is its side). */
+  let menu = $state.raw<{ x: number; y: number; changes?: boolean; page?: 0 | 1 } | null>(null);
   type Asking = { text: string; note?: string; value?: string; verb: string; danger?: boolean; versions?: boolean; ok: (value: string) => unknown };
   let asking = $state.raw<Asking | null>(null);
   let askValue = $state<string | undefined>(undefined);
@@ -90,8 +99,20 @@
   let slots = $derived(new Map<SlotId, Slot>((edoc?.sequence.sections ?? []).flatMap((s) => s.slots.map((x) => [x.id, x] as const))));
   let titles = $derived(new Map((edoc?.sequence.sections ?? []).map((s, i) => [s.id, chapterName(s.title, i)])));
   /** How the book opens its chapters, and the chapter pages taken out of it. */
-  let chapterPages = $derived<ChapterPages | null>(layout?.view.doc.layout.type === "book" ? (layout.view.doc.layout.chapter_pages ?? "title_and_photo") : null);
-  let removed = $derived(layout && edoc ? removedChapterPages(layout.view.doc, layout.book.spreads, edoc.sequence.sections) : []);
+  let chapterStart = $derived<ChapterOpening | null>(layout?.book.chapter_start ?? null);
+  let firstPage = $derived<FirstPage | null>(layout?.book.first_page ?? null);
+  let removed = $derived(layout && edoc ? removedChapterPages(layout.view.doc, layout.book.spreads, edoc.sequence.sections, layout.book.chapter_start) : []);
+  /** How the book differs from its story: the chapter pages out of it are `removed`. */
+  let changes = $derived((layout?.changes ?? []).filter((c) => c.type !== "chapter_page"));
+  let changeCount = $derived(changes.length + removed.length);
+  /** The book's own pages and breaks, by id. */
+  let inserts = $derived(new Map((layout?.view.doc.layout.type === "book" ? (layout.view.doc.layout.inserts ?? []) : []).map((i) => [i.id, i])));
+  /** Where each slot is in the story, from 1. */
+  let storyAt = $derived(new Map((edoc?.sequence.sections ?? []).flatMap((s) => s.slots).map((x, i) => [x.id, i + 1] as const)));
+  const slotLabel = (id: SlotId) => {
+    const s = slots.get(id);
+    return s ? `${storyAt.get(id)}. ${slotName(s, nameOf)}` : "a slot";
+  };
   let keptNames = $derived(new Map((edoc?.pool ?? []).map((e) => [e.photo.key, e.photo.name])));
   let readOnly = $derived(!!layout?.view.read_only);
   let selFrame = $derived(spread?.frames.find((f) => f.id === sel) ?? null);
@@ -545,7 +566,7 @@
     const f = frameAt(spread.frames, p.x, p.y, (x) => x.content.type !== "caption");
     if (!f) return;
     if (isPhoto(f)) startCrop(f);
-    else if (isText(f)) editText(f);
+    else if (isText(f) || ownText(f)) editText(f);
     else if (f.content.type === "section") say("A chapter's title is the sequence's: rename the chapter in the Sequence view. Remove chapter page (or Delete) takes the page out of this book");
   }
 
@@ -687,11 +708,95 @@
     void act([{ action: "reviewed", spread: spread.id }], "Reviewed", () => "Marked as reviewed");
   }
 
-  // Chapter pages: how the book opens its chapters, and one chapter's page taken out of it.
-  function setChapterPages(mode: Exclude<ChapterPages, "unknown">) {
-    if (readOnly || chapterPages === mode) return;
-    const way = CHAPTER_PAGES.find((m) => m.id === mode)?.name ?? "";
-    void act([{ action: "set_chapter_pages", mode }], "Chapter pages", () => `Chapter pages: ${way}`);
+  // Chapter start: how the book opens its chapters, and one chapter's page taken out of it.
+  function setChapterStart(start: Exclude<ChapterOpening, "unknown">) {
+    if (readOnly || chapterStart === start) return;
+    const way = CHAPTER_START.find((m) => m.id === start)?.name ?? "";
+    void act([{ action: "set_chapter_start", start }], "Chapter start", () => `Chapter start: ${way}`);
+  }
+  function setFirstPage(page: FirstPage) {
+    if (readOnly || firstPage === page) return;
+    void act([{ action: "set_first_page", page }], "First page", () =>
+      page === "left" ? "The book starts on a left page: its first spread is two pages" : "The book starts on a right page, a blank page facing it, as a book opens",
+    );
+  }
+
+  // The book's own changes, from a page's menu: in this book only, the story as it is.
+  /** What page `s` of the spread shown is (one across both pages: the left). */
+  function pageInfo(s: 0 | 1): PageInfo | null {
+    if (!spread) return null;
+    return s === 1 && spread.template[0] === "spread" ? spread.sides[0] : spread.sides[s];
+  }
+  function pageMenu(e: MouseEvent) {
+    if (!spread || !spreadEl || cropping || drag) return;
+    e.preventDefault();
+    const s: 0 | 1 = spread.cover || at(e, spreadEl.getBoundingClientRect()).x >= 1 ? 1 : 0;
+    side = s;
+    menu = { x: e.clientX, y: e.clientY, page: s };
+  }
+  function insertPage(page: PageInfo, place: Place, kind: "blank" | "text") {
+    const near = nearOf(page, place);
+    if (!near || readOnly) return;
+    void act([{ action: "insert_page", near, place, kind }], kind === "text" ? "Insert a text page" : "Insert a blank page", () =>
+      `${INSERT_NAMES[kind]} ${place} this page, in this book only${kind === "text" ? ": double-click it to type" : ""}`,
+    );
+  }
+  function breakAfter(page: PageInfo) {
+    const near = nearOf(page, "after");
+    if (!near || readOnly) return;
+    void act([{ action: "break_after", near }], "Break", () => "Break: the next page starts a new spread, in this book only");
+  }
+  function removeBreaks(ids: InsertId[]) {
+    if (!ids.length || readOnly) return;
+    void act(ids.map((insert) => ({ action: "remove_break" as const, insert })), "Remove a break", () => "Break removed: the pages run on");
+  }
+  function leaveOut(ids: SlotId[]) {
+    if (!ids.length || readOnly) return;
+    sel = null;
+    void act([{ action: "leave_out", slots: ids }], "Leave out of this book", () =>
+      `${ids.length === 1 ? slotLabel(ids[0]) : plural(ids.length, "slot")} left out of this book; the story keeps ${ids.length === 1 ? "it" : "them"} (“changes vs story” brings ${ids.length === 1 ? "it" : "them"} back)`,
+    );
+  }
+  function deletePage(insert: InsertId) {
+    if (readOnly) return;
+    sel = null;
+    const kind = inserts.get(insert)?.kind ?? "unknown";
+    void act([{ action: "delete_page", insert }], `Delete a ${INSERT_NAMES[kind].toLowerCase()}`, (before) => `${INSERT_NAMES[kind]} deleted${pinNote(before) ? "; the spread follows its template again" : ""}`);
+  }
+  function setPageText(insert: InsertId, text: string) {
+    if (inserts.get(insert)?.text === text) return;
+    void act([{ action: "set_page_text", insert, text }], "Page text", () => "Text kept");
+  }
+
+  // The changes against the story: each to the story, or dropped.
+  function followStory(cs: StoryChange[], chapters: SectionId[] = []) {
+    if (readOnly || (!cs.length && !chapters.length)) return;
+    const n = cs.length + chapters.length;
+    const actions: BookAction[] = [
+      ...cs.map((change) => ({ action: "follow_story" as const, change })),
+      ...chapters.map((section) => ({ action: "restore_chapter_page" as const, section })),
+    ];
+    void act(actions, "Follow story", () => (n === 1 ? "The book follows the story there again" : `${plural(n, "change")} dropped: the book follows the story`));
+  }
+  function applyToStory(c: StoryChange) {
+    const id = edition;
+    if (!id || readOnly || !appliesToStory(c)) return;
+    flushNudge();
+    const what = changeText(c, slotLabel, (s) => titles.get(s) ?? "");
+    chain = chain.then(async () => {
+      if (edition !== id) return;
+      try {
+        await api.projectEditionApplyToStory(id, c, "Apply to story");
+        // The story changed: the tab reads it again (and the book with it).
+        ownDoc = null;
+        onstory?.();
+        await relayout();
+        say(`${what}: in the story now, so in every book that follows it (Ctrl+Z in the Sequence view undoes it there)`);
+      } catch (e) {
+        fail(e);
+        await relayout();
+      }
+    });
   }
   function removeChapterPage(section: SectionId) {
     if (readOnly) return;
@@ -746,10 +851,15 @@
     const what =
       isPhoto(f) ? `Photo ${f.number ?? ""}: ${nameOf(f.key!)}`
       : f.content.type === "section" ? `The chapter page of “${titles.get(f.content.section) ?? ""}”`
-      : isText(f) ? "A text frame"
+      : isText(f) || ownText(f) ? "A text frame"
       : f.content.type === "empty" ? "An empty frame"
       : "A frame";
-    const more = isPhoto(f) ? ", Enter crops it" : isText(f) ? ", Enter types in it" : f.content.type === "section" ? ", Delete takes the page out of this book" : "";
+    const more =
+      isPhoto(f) ? ", Enter crops it"
+      : ownText(f) ? ", Enter types in it, Delete deletes the page"
+      : isText(f) ? ", Enter types in it"
+      : f.content.type === "section" ? ", Delete takes the page out of this book"
+      : "";
     say(`${what}, picked: the arrows move it, Ctrl+arrows resize it${more}`);
   }
   /** The photo frames of the spread in reading order, for Alt+← → (swap with a neighbour). */
@@ -830,7 +940,7 @@
     }
     if (f && e.key === "Enter") {
       if (isPhoto(f)) startCrop(f);
-      else if (isText(f)) editText(f);
+      else if (isText(f) || ownText(f)) editText(f);
       return true;
     }
     if (e.key === "Escape" && sel) {
@@ -842,6 +952,12 @@
     // Delete on a chapter's title page (its frame picked, or the page with the spread
     // focused) takes the page out of this book.
     if (e.key === "Delete" || e.key === "Backspace") {
+      // A page of the book's own: its frame picked, or the page with the spread focused.
+      const own = selFrame ? (selFrame.content.type === "insert" ? selFrame.content.insert : null) : (pageInfo(spread?.cover ? 1 : side)?.insert ?? null);
+      if (own && !readOnly && !e.shiftKey && (sel || t === spreadEl)) {
+        deletePage(own);
+        return true;
+      }
       const page = pageChapter;
       if (!page || readOnly || e.shiftKey || (!sel && t !== spreadEl)) return false;
       removeChapterPage(page);
@@ -994,14 +1110,20 @@
     if (!p?.shown || !format) return null;
     return Math.round(ppi(c, aspectOf(p), frameShape(format, r), p.shown[0], r.w * format.width));
   }
+  /** A text page of the book's own: typed in place, as a text frame is. */
+  const ownText = (f: LaidFrame) => f.content.type === "insert" && inserts.get(f.content.insert)?.kind === "text";
   function slotWords(f: LaidFrame): { text: string; muted: boolean } {
+    if (f.content.type === "insert") {
+      const t = inserts.get(f.content.insert)?.text ?? "";
+      return t ? { text: t, muted: false } : { text: "text page: double-click to type", muted: true };
+    }
     if (f.content.type === "section") return { text: titles.get(f.content.section) ?? "", muted: false };
     if (f.content.type === "text") return { text: f.content.text, muted: false };
     if (f.content.type === "empty") return { text: "empty frame", muted: true };
     if (f.content.type === "unknown") return { text: "?", muted: true };
     const s = slots.get(slotOf(f) ?? "");
     if (s?.kind.type === "text") return { text: s.kind.text, muted: false };
-    if (s?.kind.type === "placeholder") return { text: s.kind.label || "photo wanted", muted: true };
+    if (s?.kind.type === "placeholder") return { text: s.kind.label || "missing photo", muted: true };
     return { text: f.key ? nameOf(f.key) : "photo missing", muted: true };
   }
   const HANDLES: Handle[] = ["nw", "ne", "sw", "se"];
@@ -1029,20 +1151,27 @@
       {#if layout}
         <span class="chip" title="The version whose sequence this book lays out">lays out “{names.get(layout.version) ?? "?"}”</span>
         {#if format}<span class="chip">{formatText(format)}</span>{/if}
-        {#if removed.length}
-          <button class="chip removed" aria-haspopup="menu" title="Chapters whose title page is out of this book: restore them here" onclick={(e) => {
+        {#if changeCount}
+          <button class="chip removed" aria-haspopup="menu" title="How this book differs from its story (the version's sequence): apply a change to the story, or follow the story again" onclick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
-            menu = { x: r.left, y: r.bottom + 2, removed: true };
-          }}>{plural(removed.length, "chapter page")} removed ▾</button>
+            menu = { x: r.left, y: r.bottom + 2, changes: true };
+          }}>{plural(changeCount, "change")} vs story ▾</button>
         {/if}
       {/if}
       <span class="tools">
-        {#if chapterPages && chapterPages !== "unknown"}
-          <span class="seg" role="group" aria-label="Chapter pages">
-            <span class="muted">Chapter pages</span>
-            {#each CHAPTER_PAGES as m (m.id)}
-              <button class="toggle" class:on={chapterPages === m.id} aria-pressed={chapterPages === m.id} title={m.title} disabled={readOnly} onclick={() => setChapterPages(m.id)}>{m.name}</button>
+        {#if chapterStart && chapterStart !== "unknown"}
+          <span class="seg" role="group" aria-label="Chapter start">
+            <span class="muted">Chapter start</span>
+            {#each CHAPTER_START as m (m.id)}
+              <button class="toggle" class:on={chapterStart === m.id} aria-pressed={chapterStart === m.id} title={m.title} disabled={readOnly} onclick={() => setChapterStart(m.id)}>{m.name}</button>
             {/each}
+          </span>
+        {/if}
+        {#if firstPage}
+          <span class="seg" role="group" aria-label="First page" title="Which page the book starts on: right, as a book opens (a blank page facing it), or left">
+            <span class="muted">First page</span>
+            <button class="toggle" class:on={firstPage === "left"} aria-pressed={firstPage === "left"} disabled={readOnly} onclick={() => setFirstPage("left")}>Left</button>
+            <button class="toggle" class:on={firstPage === "right"} aria-pressed={firstPage === "right"} disabled={readOnly} onclick={() => setFirstPage("right")}>Right</button>
           </span>
         {/if}
         <button class="toggle" class:on={guidesOn} aria-pressed={guidesOn} title="Show the bleed (red) and the margins (blue)" onclick={() => keepFlag("book-guides-off", !(guidesOn = !guidesOn))}>Bleed and margins</button>
@@ -1069,7 +1198,7 @@
           <label>Top margin <span><input type="number" min="0" bind:value={fmt.margins.top} /> mm</span></label>
           <label>Bottom margin <span><input type="number" min="0" bind:value={fmt.margins.bottom} /> mm</span></label>
         </div>
-        <p class="muted">The first page and where chapters start are the project's settings (Pairs). After a change, spreads that follow the sequence are laid out again; pinned ones keep their frames in proportion and are marked to review.</p>
+        <p class="muted">The first page and how chapters start are the book's own, in the bar above. After a change, spreads that follow the sequence are laid out again; pinned ones keep their frames in proportion and are marked to review.</p>
         {#if fmtProblem}<p class="problem" role="alert">{fmtProblem}</p>{/if}
         <div class="buttons">
           <button class="toggle on" disabled={!!fmtProblem} onclick={applyFormat}>Apply</button>
@@ -1114,6 +1243,12 @@
             <button class="toggle" title="Take this chapter's title page out of this book (Delete); “chapter pages removed” in the book bar puts it back" onclick={() => removeChapterPage(page)}>Remove chapter page</button>
           {/if}
           <span class="muted">The title is the chapter's: rename it in the Sequence view</span>
+        {:else if selFrame?.content.type === "insert"}
+          {@const own = selFrame.content.insert}
+          <span class="sep" aria-hidden="true"></span>
+          <b>Text page of this book's own</b>
+          {#if !readOnly}<button class="toggle" title="Delete this page (Delete)" onclick={() => deletePage(own)}>Delete page</button>{/if}
+          <span class="muted">Double-click or Enter: type in it</span>
         {:else if selFrame && isPhoto(selFrame)}
           {@const stack = stackOf(selFrame)}
           <span class="sep" aria-hidden="true"></span>
@@ -1151,6 +1286,7 @@
           onpointercancel={cancelDrag}
           onlostpointercapture={() => drag && cancelDrag()}
           ondblclick={dbl}
+          oncontextmenu={pageMenu}
         >
           {#if spread.cover}<div class="cover" aria-hidden="true"></div>{/if}
           {#if guidesOn}
@@ -1227,7 +1363,18 @@
                 title={fr.content.type === "section" ? `Chapter page of “${w.text}”: Remove chapter page in the bar above (or Delete) takes it out of this book` : undefined}
                 style={boxStyle(r)}
               >
-                {#if editing === fr.id && fr.content.type === "text"}
+                {#if editing === fr.id && fr.content.type === "insert"}
+                  {@const own = fr.content.insert}
+                  <span
+                    class="text"
+                    contenteditable="plaintext-only"
+                    role="textbox"
+                    tabindex="0"
+                    aria-label="Text page"
+                    spellcheck="false"
+                    use:editable={{ text: inserts.get(own)?.text ?? "", commit: (t) => setPageText(own, t), onblur: () => (editing = null) }}
+                  ></span>
+                {:else if editing === fr.id && fr.content.type === "text"}
                   <span
                     class="text"
                     contenteditable="plaintext-only"
@@ -1335,14 +1482,57 @@
   {/if}
 {/snippet}
 
-{#if menu?.removed}
-  <Menu x={menu.x} y={menu.y} title="Chapter pages removed from “{info?.meta.name ?? ''}”" onclose={() => (menu = null)}>
-    {#each removed as id (id)}
-      <button role="menuitem" disabled={readOnly} onclick={() => { menu = null; restoreChapterPages([id]); }}>Restore “{titles.get(id) ?? ""}”</button>
+{#if menu?.changes}
+  <Menu x={menu.x} y={menu.y} class="changes" title="“{info?.meta.name ?? ''}”: {plural(changeCount, 'change')} vs story" onclose={() => (menu = null)}>
+    {#each changes as c, i (i)}
+      <div class="menu-note">{changeText(c, slotLabel, (s) => titles.get(s) ?? "")}</div>
+      {#if appliesToStory(c)}
+        <button role="menuitem" disabled={readOnly} title="Make it the story's: every book that follows the story gets it" onclick={() => { menu = null; applyToStory(c); }}>Apply to story</button>
+      {/if}
+      <button role="menuitem" disabled={readOnly} title="Drop it from this book: the book shows the story there again" onclick={() => { menu = null; followStory([c]); }}>Follow story</button>
     {/each}
-    {#if removed.length > 1}
+    {#each removed as id (id)}
+      <div class="menu-note">Chapter page of “{titles.get(id) ?? ""}” removed</div>
+      <button role="menuitem" disabled={readOnly} onclick={() => { menu = null; restoreChapterPages([id]); }}>Follow story (restore it)</button>
+    {/each}
+    {#if changeCount > 1}
       <div class="menu-sep" role="separator"></div>
-      <button role="menuitem" disabled={readOnly} onclick={() => { menu = null; restoreChapterPages(removed); }}>Restore all</button>
+      <button role="menuitem" disabled={readOnly} onclick={() => { menu = null; followStory(changes, removed); }}>Follow story everywhere ({changeCount})</button>
+    {/if}
+  </Menu>
+{:else if menu?.page !== undefined}
+  {@const page = pageInfo(menu.page)}
+  {@const own = page?.insert ? inserts.get(page.insert) : undefined}
+  <Menu x={menu.x} y={menu.y} title={own ? INSERT_NAMES[own.kind] : page?.chapter ? `Chapter page · “${titles.get(page.chapter) ?? ""}”` : page?.slots.length ? plural(page.slots.length, "slot") : "Blank page"} onclose={() => (menu = null)}>
+    {#if readOnly || !page}
+      <div class="menu-note">This book cannot be changed here.</div>
+    {:else if !nearOf(page, "after")}
+      <div class="menu-note">A blank page the layout keeps (for the next page to start a spread): nothing to change on it.</div>
+    {:else}
+      {@const close = (run: () => void) => () => { menu = null; run(); }}
+      <button role="menuitem" onclick={close(() => insertPage(page, "before", "blank"))}>Insert blank page before</button>
+      <button role="menuitem" onclick={close(() => insertPage(page, "after", "blank"))}>Insert blank page after</button>
+      <button role="menuitem" onclick={close(() => insertPage(page, "before", "text"))}>Insert text page before</button>
+      <button role="menuitem" onclick={close(() => insertPage(page, "after", "text"))}>Insert text page after</button>
+      <div class="menu-sep" role="separator"></div>
+      {#if page.breaks.length}
+        <button role="menuitem" title="The pages after it run on, on this spread when there is room" onclick={close(() => removeBreaks(page.breaks))}>Remove break</button>
+      {:else}
+        <button role="menuitem" title="The next page starts a new spread, in this book only" onclick={close(() => breakAfter(page))}>Break here</button>
+      {/if}
+      {#if page.slots.length}
+        <button role="menuitem" title="Out of this book only: the story and other books keep {page.slots.length === 1 ? 'it' : 'them'}" onclick={close(() => leaveOut(page.slots))}>
+          Leave out of this book{page.slots.length > 1 ? ` (${page.slots.length})` : ""}
+        </button>
+      {/if}
+      {#if page.chapter && !own}
+        {@const section = page.chapter}
+        <button role="menuitem" onclick={close(() => removeChapterPage(section))}>Remove chapter page<span class="key">Del</span></button>
+      {/if}
+      {#if own}
+        {@const id = own.id}
+        <button role="menuitem" class="danger" onclick={close(() => deletePage(id))}>Delete page<span class="key">Del</span></button>
+      {/if}
     {/if}
   </Menu>
 {:else if menu}

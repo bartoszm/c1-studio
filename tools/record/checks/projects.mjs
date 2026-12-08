@@ -472,39 +472,14 @@ export default {
     const layout = () => d.evaluate(`(() => { const t = document.querySelector(".projects .board [data-slot]"); const page = t?.closest(".page"); return { spreads: document.querySelectorAll(".projects .spread").length, blanks: document.querySelectorAll(".projects .filler:not([data-lead])").length, lead: document.querySelectorAll(".projects .filler[data-lead]").length, first: page ? (page === page.parentElement.firstElementChild ? "left" : "right") : null }; })()`);
     const sizes = () => d.evaluate(`window.__TAURI_INTERNALS__.invoke("project_doc", { version: ${JSON.stringify(twoCh.version)} }).then((v) => v.doc.sequence.sections.map((s) => s.slots.length))`);
     const onNew = await layout();
-    await d.click(".projects .bar button", "Chapters on new spreads");
-    await d.sleep(600);
-    const runOn = await layout();
-    const startKept = await d.evaluate(`window.__TAURI_INTERNALS__.invoke("project_list").then((l) => l.find((p) => p.id === ${JSON.stringify(twoCh.id)})?.meta.chapter_start)`);
-    await d.click(".projects .bar button", "Chapters on new spreads");
-    await d.sleep(600);
-    check("pairs: each chapter on a new spread by default (a blank page), run on when turned off, kept with the project", onNew.spreads === 4 && onNew.blanks === 1 && runOn.spreads === 3 && runOn.blanks === 0 && startKept === "continuous" && (await layout()).spreads === 4, { onNew, runOn, startKept });
-    // First page: right by default (a blank before it), left on a click, with chapters on
-    // new spreads and run on, kept when the project is opened again.
-    const segment = (side) => d.click(".projects .bar .seg button", side);
-    await segment("Left");
-    await d.sleep(600);
-    const leftNew = await layout();
-    await d.click(".projects .bar button", "Chapters on new spreads");
-    await d.sleep(600);
-    const leftRunOn = await layout();
-    await d.click(".projects .bar button", "Chapters on new spreads");
-    await d.sleep(600);
-    await d.click("nav.tabs button", "Photos");
-    await d.sleep(400);
-    await d.click("nav.tabs button", "Projects");
-    await d.waitFor(null, null, { fn: `${TILES}.length === 5`, timeout: 10000 }).catch(() => {});
-    await d.sleep(300);
-    const reopened = await layout();
-    const pressed = await d.evaluate(`document.querySelector(".projects .bar .seg button[aria-pressed=true]")?.innerText`);
-    await segment("Right");
-    await d.sleep(600);
-    const backRight = await layout();
-    check("pairs: the first page on the right by default, on the left when set, with chapters on new spreads and run on, kept on reopening",
-      onNew.first === "right" && onNew.lead === 1 && leftNew.first === "left" && leftNew.lead === 0 && leftNew.spreads === 3 && leftNew.blanks === 0 &&
-      leftRunOn.spreads === 3 && leftRunOn.first === "left" && reopened.first === "left" && reopened.spreads === 3 && pressed === "Left" &&
-      backRight.first === "right" && backRight.spreads === 4 && backRight.blanks === 1 && /first page is on the right/.test(await d.evaluate(SAID)),
-      { onNew, leftNew, leftRunOn, reopened, pressed, backRight });
+    // How a book starts and opens its chapters is each book's now (Spreads): the pairs show
+    // the first page on the right and each chapter on a spread of its own.
+    check("pairs: the first page on the right (a blank before it), each chapter on a new spread (a blank page before it)", onNew.first === "right" && onNew.lead === 1 && onNew.spreads === 4 && onNew.blanks === 1, { onNew });
+    check(
+      "pairs: no first-page or chapter settings in the project bar (they are each book's)",
+      await d.evaluate(`!document.querySelector(".projects .bar .seg") && ![...document.querySelectorAll(".projects .bar button")].some((b) => b.innerText.includes("Chapters on new spreads"))`),
+    );
+
     before = await tiles();
     a = await d.evaluate(TILE(4));
     const blank = await d.evaluate(BOX(".projects .filler:not([data-lead])"));

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ProjectDoc, Section, SlotId } from "../src/lib/api";
 import {
-  BLANK, cycled, edgeSpeed, endOf, fitSize, flatten, movedText, movesNothing, nextUnused, otherUses, pagesOf, photoSlot, placeAt,
+  BLANK, cycled, edgeSpeed, endOf, fills, fitSize, flatten, isMissing, movedText, movesNothing, nextUnused, otherUses, pagesOf, photoSlot, placeAt,
   placeBeside, positionOf, slotName, spreads, stackOp, stepPlace, tileSize, maxTile, unstackOp, usageOf, zoomKey, zoomStep, type Page, type Place,
 } from "../src/lib/storyboard";
 
@@ -235,7 +235,21 @@ test("stacks: S onto the first photo picked, unstack and the keys that cycle", (
   assert.equal(split.new.length, 2);
   assert.equal(new Set(split.new).size, 2);
   assert.equal(slotName(e.sequence.sections[0].slots[1], (k) => k), "Title");
-  assert.equal(slotName({ id: "p", kind: { type: "placeholder", kind: "blank_page", label: "" }, note: "" }, (k) => k), "Blank page");
+  assert.equal(slotName({ id: "p", kind: { type: "placeholder", kind: "blank_page", label: "" }, note: "" }, (k) => k), "Blank page (old)");
+  assert.equal(slotName({ id: "w", kind: { type: "placeholder", kind: "wanted", label: "" }, note: "" }, (k) => k), "Missing photo");
+});
+
+test("a missing photo is filled by photos of the pool dropped on it, nothing else", () => {
+  const missing = { id: "m", kind: { type: "placeholder" as const, kind: "wanted" as const, label: "the harbour at dawn" }, note: "" };
+  const old = { id: "b", kind: { type: "placeholder" as const, kind: "blank_page" as const, label: "" }, note: "" };
+  assert.ok(isMissing(missing));
+  assert.ok(!isMissing(old));
+  assert.ok(!isMissing(photoSlot("a")));
+  assert.ok(fills({ type: "photos", keys: ["a"] }, missing));
+  assert.ok(!fills({ type: "photos", keys: [] }, missing));
+  assert.ok(!fills({ type: "slots", ids: ["x"] }, missing));
+  assert.ok(!fills({ type: "photos", keys: ["a"] }, old));
+  assert.ok(!fills({ type: "photos", keys: ["a"] }, undefined));
 });
 
 test("fitSize: every slot on screen, chapters starting rows of their own", () => {

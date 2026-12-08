@@ -1656,13 +1656,39 @@ export type FrameContent =
   | { type: "section"; section: SectionId }
   | { type: "text"; text: string }
   | { type: "caption"; slot: SlotId }
+  /** The words of a text page of the book's own (`Edition.layout.inserts`). */
+  | { type: "insert"; insert: InsertId }
   | { type: "unknown" };
 /** A photo in its frame: zoom (1 covers the frame) and the photo point at the frame's
  *  centre. See lib/bookCrop.ts; the same numbers as `c1projects::crop`. */
 export type BookCrop = { zoom: number; cx: number; cy: number };
-/** How a book opens its chapters: the title on a page and the first photo full facing it,
- *  the title page alone (the photos go on from the next page), or no title page. */
+/** How a book opened its chapters before Chapter start (0.12): read only while the book has
+ *  not set its `chapter_start`. */
 export type ChapterPages = "title_and_photo" | "title_only" | "none" | "unknown";
+/** A book's Chapter start: no title page (the chapter runs on), the title on a page where it
+ *  comes, or a title spread (a new spread, the title on its left page, the first photo full
+ *  facing it; an automatic blank before when needed). Untitled chapters never get a title page. */
+export type ChapterOpening = "continue" | "title_page" | "title_spread" | "unknown";
+export type InsertId = string;
+/** Before or after the slot something is anchored to. */
+export type Place = "before" | "after";
+/** A page of the book's own (blank or text), or a break: the next page starts on a new spread. */
+export type InsertKind = "blank" | "text" | "break" | "unknown";
+/** A page or break of the book's own, anchored before or after a slot of the story. */
+export type BookInsert = { id: InsertId; kind: InsertKind; anchor: SlotId; place: Place; text: string };
+/** What a page of the book's own is put next to: a slot's page, another page of its own, or a
+ *  chapter's title page. */
+export type Near =
+  | { type: "slot"; slot: SlotId }
+  | { type: "insert"; insert: InsertId }
+  | { type: "chapter"; section: SectionId };
+/** A way an edition differs from its story. `moved` and `left_out` can go to the story
+ *  (Apply to story); every one can be dropped (Follow story). */
+export type StoryChange =
+  | { type: "moved"; slot: SlotId; anchor: SlotId; place: Place }
+  | { type: "left_out"; slot: SlotId }
+  | { type: "insert"; insert: InsertId; kind: InsertKind; anchor: SlotId; place: Place }
+  | { type: "chapter_page"; section: SectionId };
 /** A spread the user changed, as the edition keeps it. */
 export type BookSpread = {
   id: SpreadId;
@@ -1673,6 +1699,8 @@ export type BookSpread = {
   frames: { id: FrameId; rect: BookRect; content: FrameContent }[];
   /** The chapter it opened when pinned: its title page stays off once taken off. */
   opens: SectionId | null;
+  /** The book's own pages on it. */
+  inserts?: InsertId[];
 };
 export type Edition = {
   schema: number;
@@ -1683,6 +1711,10 @@ export type Edition = {
   captions: Record<SlotId, string>;
   /** A slot's crop, for the photo it was set for. */
   crops: Record<SlotId, { key: string; crop: BookCrop }>;
+  /** The story's slots this edition leaves out. */
+  left_out?: SlotId[];
+  /** Slots this edition puts elsewhere than the story, each right before or after its anchor. */
+  moves?: { slot: SlotId; anchor: SlotId; place: Place }[];
   layout:
     | {
         type: "book";
@@ -1692,6 +1724,11 @@ export type Edition = {
         chapter_pages: ChapterPages;
         /** Chapters whose title page is taken out of this book. */
         untitled: SectionId[];
+        /** Its pages and breaks of its own. */
+        inserts?: BookInsert[];
+        /** null: a book from before the setting (see `BookLayout.chapter_start` for what it shows). */
+        chapter_start?: ChapterOpening | null;
+        first_page?: FirstPage | null;
       }
     | { type: "unknown" };
 };
@@ -1735,14 +1772,31 @@ export type LaidSpread = {
   after: SlotId | null;
   slots: SlotId[];
   frames: LaidFrame[];
+  /** The book's own pages on it. */
+  inserts: InsertId[];
+  /** What each page is, left and right (one across both: the left). */
+  sides: [PageInfo, PageInfo];
+};
+/** A page of a laid out spread: the story's slots on it, the page of the book's own it is,
+ *  the chapter whose title it shows, whether the layout left it blank (`auto`, for the next
+ *  page to start a spread), and the breaks right after it. */
+export type PageInfo = {
+  slots: SlotId[];
+  insert: InsertId | null;
+  chapter: SectionId | null;
+  auto: boolean;
+  breaks: InsertId[];
 };
 /** An edition's book. `version`: the one laid out (the project's current one when the
- *  edition's was deleted: `version_gone`). */
+ *  edition's was deleted: `version_gone`). `changes`: how it differs from the story.
+ *  `first_page` and `chapter_start` as the book lays out (its own, or what it showed before
+ *  it had its own). */
 export type EditionLayout = {
   view: EditionView;
   version: VersionId;
   version_gone: boolean;
-  book: { format: BookFormat; spreads: LaidSpread[] };
+  book: { format: BookFormat; spreads: LaidSpread[]; first_page: FirstPage; chapter_start: ChapterOpening };
+  changes: StoryChange[];
 };
 /** A change made in the book window. One to a spread laid out from the sequence pins it
  *  (a crop pins nothing). `set_template` with "spread" goes across both pages. */
@@ -1758,10 +1812,23 @@ export type BookAction =
   | { action: "reviewed"; spread: SpreadId }
   | { action: "set_format"; format: BookFormat }
   | { action: "set_version"; version: VersionId }
-  | { action: "set_chapter_pages"; mode: Exclude<ChapterPages, "unknown"> }
   | { action: "remove_chapter_page"; section: SectionId }
   /** Also one gone with another template on a pinned spread: it comes back before it. */
-  | { action: "restore_chapter_page"; section: SectionId };
+  | { action: "restore_chapter_page"; section: SectionId }
+  | { action: "leave_out"; slots: SlotId[] }
+  | { action: "bring_back"; slots: SlotId[] }
+  /** In this book only, right before or after `anchor`, in the order given. */
+  | { action: "move_local"; slots: SlotId[]; anchor: SlotId; place: Place }
+  | { action: "insert_page"; near: Near; place: Place; kind: "blank" | "text"; text?: string }
+  /** A page of the book's own; one on a pinned spread lets the spread go (back to its template). */
+  | { action: "delete_page"; insert: InsertId }
+  | { action: "break_after"; near: Near }
+  | { action: "remove_break"; insert: InsertId }
+  | { action: "set_page_text"; insert: InsertId; text: string }
+  | { action: "set_chapter_start"; start: Exclude<ChapterOpening, "unknown"> }
+  | { action: "set_first_page"; page: FirstPage }
+  /** The change dropped: the book follows the story there again. */
+  | { action: "follow_story"; change: StoryChange };
 /** A photo as a book needs it: `shown` its size in pixels as shown (shape, and print
  *  sharpness), `caption` the catalog's, `subject` where a crop starts centred. */
 export type BookPhoto = {
@@ -1786,6 +1853,10 @@ export const projectEditionLayout = (edition: EditionId) => invoke<EditionLayout
  *  the drag that made it are one step. A caption equal to the catalog's follows it again. */
 export const projectEditionAct = (edition: EditionId, actions: BookAction[], label: string) =>
   invoke<EditionView>("project_edition_act", { edition, actions, label });
+/** An order or a slot left out made in the story instead (one revision in the version, and
+ *  one in each book whose pages move along), and dropped from the edition. */
+export const projectEditionApplyToStory = (edition: EditionId, change: StoryChange, label: string) =>
+  invoke<EditionView>("project_edition_apply_to_story", { edition, change, label });
 export const projectEditionUndo = (edition: EditionId) => invoke<EditionView>("project_edition_undo", { edition });
 export const projectEditionRedo = (edition: EditionId) => invoke<EditionView>("project_edition_redo", { edition });
 export const projectBookPhotos = (keys: string[]) => invoke<BookPhoto[]>("project_book_photos", { keys });

@@ -1186,8 +1186,11 @@ changes the catalog until you export a version as an album (see below).
 
 A project has **versions**. Each version has a **pool** of candidate photos and a
 **sequence** of chapters, and each chapter holds slots. A slot holds a photo (with any
-alternates stacked under it), a placeholder (*Wanted*, *Blank page*, *Pause*, with a
-label) or a text. Every change to a version is one step of its history: Ctrl+Z and Ctrl+Y
+alternates stacked under it), a *Missing photo* (room for a photo still to be found or
+taken, with a description) or a text. Blank pages and breaks are a book's own (see *A book:
+the spreads*); a blank page or pause put in a sequence before 0.13 moved into the
+version's books, at the same place, the first time 0.13 opened the projects (one step
+*Layout moved to editions* in the version and in each book, which Ctrl+Z takes back). Every change to a version is one step of its history: Ctrl+Z and Ctrl+Y
 (or ↶ ↷ in the tab's bar) undo and redo it, version by version.
 
 **The bar.** *Project ▾* opens, makes, renames or deletes a project (deleting asks
@@ -1197,12 +1200,11 @@ first). The version button (*Version 1 · Draft ▾*) switches versions, sets th
 *Versions* and *Compare* beside it are below. *Sequence
 · Spreads · Walls* are views of the same version; this release has the sequence only.
 *Pairs* (`p`) shows the sequence as facing pages. The first page is on the right, as a
-book opens, with a blank page facing it; *First page: Left | Right*, beside *Pairs*, puts
-it on the left instead, for the project. Each chapter starts on a spread of its own:
+book opens, with a blank page facing it, and each chapter starts on a spread of its own:
 where one would start on a right-hand page, the page before it is left blank. Blank pages
 are drawn faint and dashed; a drop on one goes beside the page it faces (on the first
-one, to the start of the sequence). *Chapters on new spreads* turns this off for the
-project, and the chapters run on. The slider
+one, to the start of the sequence). How a book starts and opens its chapters is the
+book's own (*First page* and *Chapter start* in the Spreads view). The slider
 sets the tile size, and so do Ctrl+wheel over the sequence, Ctrl+plus and Ctrl+minus; at
 its left end, with *Fit* or with Ctrl+0, the whole sequence is on screen, and at its right
 end one tile (in pairs, one spread) is as big as the board. Big tiles show the preview, as
@@ -1236,7 +1238,11 @@ when you drag near its top or bottom. Without the mouse:
 - Ctrl+X, then Ctrl+V after another slot.
 - Delete takes the picked slots out of the sequence; their photos stay in the pool.
 - `n` inserts the pool's next unused photo after the focused slot; right-click › *Insert
-  after this ▸* inserts a placeholder or a text.
+  after this ▸* inserts a *Missing photo* or a text.
+- A *Missing photo* is filled from the pool: drop a pool photo on it (more than one: the
+  first is shown, the others are its alternates), or right-click it › *Fill from pool…*,
+  pick a photo in the pool and press Shift+Enter. It is filled in the version's sequence,
+  so every book of the version shows the photo.
 - Enter opens the focused photo in the viewer; ← → step through the sequence's photos.
 
 A chapter's title and note are edited in place (one with no title is called *Part 1*,
@@ -1366,24 +1372,39 @@ several books, each laying out one version: *Book ▾* makes one (*New book…*,
 for its name and the version), renames, deletes or switches between them, and *Lays
 out* points it at another version. A book keeps only what you changed in it; every other
 spread is laid out from the sequence each time, so a slot moved in the sequence moves in
-the book at once. Chapters start as *Chapters on new spreads* and *First page* say. The
+the book at once. *First page: Left | Right* in the book bar says which page the book
+starts on (right, as a book opens, a blank page facing it). The
 strip under the spread shows every spread (a pin on the ones you changed, a mark on the
 ones to look at again); a click, ← →, Page Up, Page Down, Home and End go from one to
 another.
 
-**Chapter pages.** *Chapter pages* in the book bar says how this book opens its chapters:
-*Title + photo* (the title on a page, and when that is the left page, the chapter's first
-photo full on the right), *Title only* (the title page, the photos going on from the
-next page) or *None* (no title pages; each chapter still starts on a spread of its own
-when the project says so). A chapter with no title has no title page; the app calls it
-*Part 1*, *Part 2* and so on. To take one chapter's page out of this book alone, click
-its title page (the bar says *Chapter page*) and press *Remove chapter page*, or
-Delete. *N chapter pages removed ▾* in the book bar lists those taken out, each with
-*Restore*. Another template on a chapter's title page takes the page out too, and the
+**Chapter start.** *Chapter start* in the book bar says how this book opens its
+chapters: *Continue* (no title pages: the chapter runs on from the one before), *Title
+page* (the title on a page where the chapter comes) or *Title spread* (a new spread, the
+title on its left page and the chapter's first photo full facing it; the page before is
+left blank when needed). A chapter with no title never gets a title page; the app calls it
+*Part 1*, *Part 2* and so on. A book from before 0.13 shows what it showed: *Title +
+photo* or *Title only* with chapters on new spreads became *Title spread*, with chapters
+running on *Title page*, and *None* became *Continue*. To take one chapter's page out of
+this book alone, click its title page (the bar says *Chapter page*) and press *Remove
+chapter page*, or Delete; *changes vs story* (below) brings it back. Another template on a chapter's title page takes the page out too, and the
 chapter starts with that spread; *Reset to template* puts the page back on it, and
 *Restore* puts it back on a page of its own before that spread, keeping the spread as you
 made it. A title page on a pinned spread, taken out, leaves its page blank until restored.
 The sequence and its titles stay as they are.
+
+**A book's own changes.** A book follows its *story*, the version's sequence, as it
+changes, and keeps a few changes of its own on top. Right-click a page: *Insert blank page
+before*, *after*, *Insert text page before*, *after* (double-click it to type), *Break
+here* (the next page starts a new spread) or *Remove break*, *Leave out of this book* (the
+page's slots; the story and the other books keep them) and, on a page of the book's own,
+*Delete page* (or Delete). Each is put next to the story's slots, so it stays in place as
+the sequence changes; when a slot it was next to leaves the sequence, it moves next to the
+nearest slot left (one step in the book, *Pages kept in place*). *N changes vs story ▾* in
+the book bar lists them: *Apply to story* makes a slot moved or left out the story's (the
+sequence changes, and every book with it; Ctrl+Z in the Sequence view undoes it there),
+*Follow story* drops a change from this book, and *Follow story everywhere* drops them
+all.
 
 *Template* under the spread sets the left page, the right page or the whole spread
 (*Full*, *Margin*, *Window*, *2 tall*, *2 wide*, *4*, *Text*, *Blank*, *Spread*): photos
@@ -1487,7 +1508,7 @@ caption sent with *Save to C1*.
 | `[` `]` (spreads) | Show the picked photo slot's previous, next alternate, in this book only |
 | Enter, double-click (spreads) | Crop the picked photo, or type in a text frame; cropping, keep the crop |
 | Wheel, `+` `-` (spreads) | Cropping: zoom the photo in its frame |
-| Delete, Backspace (spreads) | On a chapter's title page: take the chapter page out of this book |
+| Delete, Backspace (spreads) | On a chapter's title page: take the chapter page out of this book; on a page of the book's own: delete it |
 | Esc (spreads) | Cancel a drag; cropping, leave the crop as it was; else let go of the picked frame, close a menu |
 | Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z (spreads) | Undo; redo, in the book shown |
 

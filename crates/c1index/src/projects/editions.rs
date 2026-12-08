@@ -13,6 +13,7 @@ use anyhow::{Context, anyhow, bail};
 use c1projects::book::{self, Action, BookLayout, Pairs};
 use c1projects::edition::{Content, Edition, EditionId, EditionMeta, EditionOp};
 use c1projects::history::{self, Batch, Head, Rev, Revision, Revisions};
+use c1projects::overlay::{self, Change};
 use c1projects::{Doc, ProjectId, SlotId, VersionId};
 use redb::{ReadableDatabase, ReadableTable, Table, TableDefinition};
 use serde::{Deserialize, Serialize};
@@ -73,6 +74,8 @@ pub struct EditionLayout {
     pub version: VersionId,
     pub version_gone: bool,
     pub book: BookLayout,
+    /// How the edition differs from the story it lays out, change by change.
+    pub changes: Vec<Change>,
 }
 
 /// An edition's revisions and snapshots, as one transaction sees them.
@@ -226,7 +229,48 @@ impl ProjectBook {
             &view,
         )?;
         let book = book::layout(&view.doc, &laid.doc, laid.pairs);
-        Ok(EditionLayout { version: laid.version, version_gone: laid.gone, book, view })
+        let changes = overlay::changes(&view.doc, &laid.doc);
+        Ok(EditionLayout { version: laid.version, version_gone: laid.gone, book, view, changes })
+    }
+
+    /// Makes the edition's `change` (an order, or a slot left out) in the story of the
+    /// version it lays out instead, and drops it from the edition: a revision in each,
+    /// called `label`. The pages of any edition anchored to a slot that leaves the story go
+    /// to its neighbour.
+    pub fn apply_to_story(
+        &self,
+        id: EditionId,
+        change: &Change,
+        label: String,
+        at: i64,
+    ) -> anyhow::Result<EditionView> {
+        let tx = self.begin_write()?;
+        let view = {
+            let view = edition_in(&tx, id)?;
+            if let Some(why) = &view.read_only {
+                bail!("this edition cannot be changed here: {why}");
+            }
+            let laid = Laying::read(
+                &tx.open_table(PROJECTS)?,
+                &tx.open_table(HEADS)?,
+                &tx.open_table(REVS)?,
+                &tx.open_table(SNAPS)?,
+                &view,
+            )?;
+            if laid.gone {
+                bail!("the version this edition laid out is gone: there is no story to change");
+            }
+            let (story, own) = overlay::apply_to_story(&view.doc, &laid.doc, change)?;
+            let batch = Batch { ops: story, label: label.clone(), coalesce: None, at };
+            let (after, _) = super::edit_in(&tx, laid.version, batch)?;
+            if let Some(why) = &after.read_only {
+                bail!("the story cannot be changed here: {why}");
+            }
+            reanchor_in(&tx, view.project, laid.version, &laid.doc, &after.doc, &label, at, Some((id, own)))?;
+            edition_in(&tx, id)?
+        };
+        tx.commit()?;
+        Ok(view)
     }
 
     /// Applies `batch` to an edition at its head, as one revision (or joined to the
@@ -370,6 +414,90 @@ impl ProjectBook {
         tx.commit()?;
         Ok(view)
     }
+}
+
+/// The edition `id` at its head, as `tx` sees it.
+fn edition_in(tx: &redb::WriteTransaction, id: EditionId) -> anyhow::Result<EditionView> {
+    let stored = read_edition(&tx.open_table(EDITIONS)?, id)?;
+    let (revs, snaps) = (tx.open_table(EDITION_REVS)?, tx.open_table(EDITION_SNAPS)?);
+    let opened =
+        history::materialise(&EditionStored { edition: id.0.as_u128(), revs: &revs, snaps: &snaps }, stored.head.rev)?;
+    Ok(EditionView::new(&stored, id, opened.doc, opened.read_only))
+}
+
+/// The editions of `project` that lay out `version`, at their heads, as `tx` sees them;
+/// those this build cannot change left out.
+fn laying(tx: &redb::WriteTransaction, project: ProjectId, version: VersionId) -> anyhow::Result<Vec<EditionView>> {
+    let mut ids = Vec::new();
+    for entry in tx.open_table(EDITIONS)?.iter()? {
+        let (key, bytes) = entry?;
+        if serde_json::from_slice::<EditionHead>(bytes.value()).is_ok_and(|s| s.project == project) {
+            ids.push(EditionId(uuid::Uuid::from_u128(key.value())));
+        }
+    }
+    let mut out = Vec::new();
+    for id in ids {
+        match edition_in(tx, id) {
+            Ok(view) if view.read_only.is_none() && view.doc.version == version => out.push(view),
+            Ok(_) => {}
+            Err(e) => eprintln!("edition {id} passed over: {e:#}"),
+        }
+    }
+    Ok(out)
+}
+
+/// Anchors the pages and breaks of every edition of `version` whose slots the story lost
+/// (from `before` to `after`) to their neighbours, one revision in each that changes, and
+/// makes `then`'s ops in its edition too (in the same revision). Within `tx`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn reanchor_in(
+    tx: &redb::WriteTransaction,
+    project: ProjectId,
+    version: VersionId,
+    before: &Doc,
+    after: &Doc,
+    label: &str,
+    at: i64,
+    then: Option<(EditionId, Vec<EditionOp>)>,
+) -> anyhow::Result<()> {
+    let mut then = then;
+    for view in laying(tx, project, version)? {
+        let mut ops = overlay::reanchor(&view.doc, before, after);
+        let own = then.as_ref().is_some_and(|(id, _)| *id == view.edition);
+        if own && let Some((_, more)) = then.take() {
+            ops.extend(more);
+        }
+        if ops.is_empty() {
+            continue;
+        }
+        let label = if own { label.to_owned() } else { format!("Pages kept in place ({label})") };
+        edit_in(tx, view.edition, Batch { ops, label, coalesce: None, at })?;
+    }
+    if let Some((id, ops)) = then
+        && !ops.is_empty()
+    {
+        edit_in(tx, id, Batch { ops, label: label.to_owned(), coalesce: None, at })?;
+    }
+    Ok(())
+}
+
+/// Gives every edition of `version` the blank pages and pauses of its story `doc` as pages
+/// and breaks of its own, one revision in each that changes, within `tx`.
+pub(super) fn layout_moved_in(
+    tx: &redb::WriteTransaction,
+    project: ProjectId,
+    version: VersionId,
+    doc: &Doc,
+    label: &str,
+    at: i64,
+) -> anyhow::Result<()> {
+    for view in laying(tx, project, version)? {
+        let ops = overlay::layout_moved(&view.doc, doc);
+        if !ops.is_empty() {
+            edit_in(tx, view.edition, Batch { ops, label: label.to_owned(), coalesce: None, at })?;
+        }
+    }
+    Ok(())
 }
 
 /// What an edition is laid out from: the version's document at its head, and the project's
