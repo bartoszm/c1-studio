@@ -3,7 +3,9 @@
 //!
 //! The layout follows the prototype the user chose. Each chapter (section) opens on a
 //! spread of its own (unless the project lays chapters out continuously), with its title on
-//! the left page and its first photo full on the right. Its photos are then laid out on the
+//! the left page and its first photo full on the right; a book may open them with the title
+//! alone, or with no title page, and take one chapter's title page out. Its photos are then
+//! laid out on the
 //! book's rhythm of templates, in turn; a template with more frames than the photos left
 //! gives way to one that fits. A text of the sequence takes a page; a blank page a page; a
 //! pause leaves the rest of the spread and one more blank. The first page is the right one
@@ -20,7 +22,8 @@ use uuid::Uuid;
 
 use crate::crop::Crop;
 use crate::edition::{
-    Book, Content, Edition, EditionOp, Format, Frame, FrameId, Rect, Spread, SpreadId, Template, default_rhythm,
+    Book, ChapterPages, Content, Edition, EditionOp, Format, Frame, FrameId, Rect, Spread, SpreadId, Template,
+    default_rhythm,
 };
 use crate::flow::{self, Step, Unit, Why};
 use crate::{ChapterStart, Doc, Error, FirstPage, PlaceholderKind, ProjectMeta, SectionId, Slot, SlotId, SlotKind};
@@ -239,6 +242,7 @@ fn derive(seed: Uuid, n: u64) -> Uuid {
 /// Lays out the pages the rules give, around the pinned spreads.
 struct Builder<'a> {
     edition: &'a Edition,
+    book: &'a Book,
     format: &'a Format,
     slots: &'a HashMap<SlotId, &'a Slot>,
     out: Vec<Laid>,
@@ -360,15 +364,14 @@ impl Builder<'_> {
             Some((left, false)) => self.finish([left, Page::blank()]),
             None => {}
         }
-        let laid = self.laid(
-            spread.id,
-            spread.template,
-            true,
-            review,
-            spread.after,
-            spread.slots.clone(),
-            spread.frames.clone(),
-        );
+        // A title taken out of the book is not shown on it either: its page is left blank.
+        let frames = spread
+            .frames
+            .iter()
+            .filter(|f| !matches!(f.content, Content::Section { section } if !self.book.titles(section)))
+            .cloned()
+            .collect();
+        let laid = self.laid(spread.id, spread.template, true, review, spread.after, spread.slots.clone(), frames);
         if let Some(slot) = spread.held().last() {
             self.last = Some(*slot);
         }
@@ -486,6 +489,7 @@ pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
     let rhythm = if book.rhythm.is_empty() { default_rhythm() } else { book.rhythm.clone() };
     let mut b = Builder {
         edition,
+        book,
         format: &book.format,
         slots: &slots,
         out: Vec::new(),
@@ -500,14 +504,17 @@ pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
         let k = match &steps[i] {
             Step::Pinned(u, why) => {
                 let spread = &book.spreads[*u];
-                opened.extend(spread.held().iter().filter_map(|s| section_of.get(s)));
-                for f in &spread.frames {
-                    if let Content::Section { section } = f.content
-                        && let Some(s) = doc.sequence.section(section)
-                    {
-                        opened.insert(s);
+                let titled: HashSet<usize> =
+                    chapters(spread).into_iter().filter_map(|section| doc.sequence.section(section)).collect();
+                // A chapter whose first slot laid out is on this spread opens before it, its
+                // title on a page of its own, unless the spread shows the title itself or
+                // opened the chapter when it was pinned (its title page since taken off).
+                for s in spread.held().iter().filter_map(|s| section_of.get(s).copied()) {
+                    if !titled.contains(&s) && opened.insert(s) {
+                        open_title(&mut b, &doc.sequence.sections[s], pairs);
                     }
                 }
+                opened.extend(titled);
                 b.pinned(spread, why.clone());
                 i += 1;
                 continue;
@@ -560,40 +567,76 @@ pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
 }
 
 /// A pinned spread as the flow sees it. One that holds no slot of the sequence goes after
-/// the slot it was pinned after; when that slot is gone too, a spread showing a chapter's
-/// title goes just before the chapter (it is where it belongs, so nothing to review), and
+/// the slot it was pinned after; when that slot is gone too, a spread that opens a chapter
+/// (showing its title, or having shown it) goes just before the chapter (it is where it
+/// belongs, so nothing to review), and
 /// any other goes to the end, marked as missing (there is nothing left to place it by).
 fn unit(spread: &Spread, doc: &Doc, live: &HashSet<SlotId>) -> Unit {
     let slots = spread.held();
     let mut after = spread.after;
     let lost = !slots.iter().any(|s| live.contains(s)) && after.is_some_and(|a| !live.contains(&a));
-    let chapter = spread.frames.iter().find_map(|f| match f.content {
-        Content::Section { section } => doc.sequence.section(section),
-        _ => None,
-    });
+    let chapter = chapters(spread).into_iter().find_map(|section| doc.sequence.section(section));
     if lost && let Some(chapter) = chapter {
         after = doc.sequence.sections[..chapter].iter().flat_map(|s| s.slots.iter()).last().map(|s| s.id);
     }
     Unit { slots, after, review: spread.review }
 }
 
+/// The chapters a pinned spread opens: those whose titles it shows, and the one it opened
+/// when it was pinned.
+fn chapters(spread: &Spread) -> Vec<SectionId> {
+    let mut out: Vec<SectionId> = spread
+        .frames
+        .iter()
+        .filter_map(|f| match f.content {
+            Content::Section { section } => Some(section),
+            _ => None,
+        })
+        .collect();
+    if let Some(section) = spread.opens
+        && !out.contains(&section)
+    {
+        out.push(section);
+    }
+    out
+}
+
+/// Whether the chapter `section` opens with a title page in this book: it has a title, and
+/// the book shows chapter pages, this one's too.
+fn has_title_page(b: &Builder<'_>, section: &crate::Section) -> bool {
+    !section.title.trim().is_empty() && b.book.titles(section.id)
+}
+
 /// Opens the chapter `section` before its first slot laid out, `first`: on a spread of its
-/// own when the project says so, with its title (when it has one) on a page, and on the
-/// left, its first photo full on the right. Whether that took `first`.
+/// own when the project says so, with its title (when it has one, and the book shows it) on
+/// a page, and on the left, as the book says, its first photo full on the right. Whether
+/// that took `first`.
 fn open_chapter(b: &mut Builder<'_>, section: &crate::Section, first: &Slot, pairs: Pairs) -> bool {
     if pairs.chapter_start == ChapterStart::NewSpread {
         b.close();
     }
-    if section.title.trim().is_empty() {
+    if !has_title_page(b, section) {
         return false;
     }
     let at_left = b.at_left();
     b.page(Page::text(Content::Section { section: section.id }, Vec::new()));
-    if at_left && class(first) == Class::Photo {
+    if at_left && class(first) == Class::Photo && b.book.chapter_pages == ChapterPages::TitleAndPhoto {
         b.page(Page::photos(Template::Full, vec![first.id], b.format));
         return true;
     }
     false
+}
+
+/// Opens the chapter `section` before a pinned spread that holds its first slot: on a spread
+/// of its own when the project says so, with its title (when it has one, and the book
+/// shows it) on a page.
+fn open_title(b: &mut Builder<'_>, section: &crate::Section, pairs: Pairs) {
+    if pairs.chapter_start == ChapterStart::NewSpread {
+        b.close();
+    }
+    if has_title_page(b, section) {
+        b.page(Page::text(Content::Section { section: section.id }, Vec::new()));
+    }
 }
 
 /// Lays a run of photo slots out on the rhythm: a page on its own when a right page is
@@ -695,6 +738,20 @@ pub enum Action {
     SetVersion {
         version: crate::VersionId,
     },
+    /// How the book's chapters open: title and photo, title only, or with no title page.
+    SetChapterPages {
+        mode: ChapterPages,
+    },
+    /// A chapter's title page taken out of this book (its title shown nowhere in it).
+    RemoveChapterPage {
+        section: SectionId,
+    },
+    /// A chapter's title page put back: one taken out, and one gone with another template
+    /// on a pinned spread (it comes back before that spread; *Reset to template* puts it
+    /// back on it).
+    RestoreChapterPage {
+        section: SectionId,
+    },
 }
 
 impl Action {
@@ -735,8 +792,11 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
         Action::SetTemplate { spread, side, template } => {
             let spreads = laid();
             let at = find(&spreads, *spread)?;
-            let rebuilt = rebuild(&spreads, at, *side, *template, &book.format, doc)?;
+            let mut rebuilt = rebuild(&spreads, at, *side, *template, &book.format, doc)?;
             if spreads[at].pinned {
+                // The chapter it opened stays opened, its title page taken off or not.
+                rebuilt.opens =
+                    rebuilt.opens.or_else(|| book.spread(*spread).and_then(|s| chapters(s).first().copied()));
                 vec![EditionOp::SetSpread { spread: rebuilt }]
             } else {
                 vec![EditionOp::PinSpread { spread: rebuilt }]
@@ -809,6 +869,37 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
         Action::ResetSpread { spread } => vec![EditionOp::ResetSpread { spread: *spread }],
         Action::Reviewed { spread } => vec![EditionOp::Reviewed { spread: *spread }],
         Action::SetFormat { format } => vec![EditionOp::SetFormat { format: *format }],
+        Action::SetChapterPages { mode } => {
+            if *mode == ChapterPages::Unknown {
+                return Err(Error::Unknown);
+            }
+            vec![EditionOp::SetChapterPages { pages: *mode }]
+        }
+        Action::RemoveChapterPage { section } => {
+            if doc.sequence.section(*section).is_none() {
+                return Err(Error::Invalid("the version has no such chapter"));
+            }
+            if book.untitled.contains(section) {
+                return Err(Error::Invalid("that chapter's page is out of the book already"));
+            }
+            vec![EditionOp::RemoveChapterPage { section: *section }]
+        }
+        Action::RestoreChapterPage { section } => {
+            let mut ops = Vec::new();
+            if book.untitled.contains(section) {
+                ops.push(EditionOp::RestoreChapterPage { section: *section });
+            }
+            // A pinned spread that opened the chapter and no longer shows its title (another
+            // template on its title page) lets it go: the title page comes back before it.
+            let shows = |s: &Spread| s.frames.iter().any(|f| f.content == Content::Section { section: *section });
+            for s in book.spreads.iter().filter(|s| s.opens == Some(*section) && !shows(s)) {
+                ops.push(EditionOp::SetSpread { spread: Spread { opens: None, ..s.clone() } });
+            }
+            if ops.is_empty() {
+                return Err(Error::Invalid("that chapter's page is in the book"));
+            }
+            ops
+        }
         Action::SetVersion { version } => vec![EditionOp::SetVersion { version: *version }],
     })
 }
@@ -831,6 +922,7 @@ fn kept(laid: &Laid) -> Spread {
         after: laid.after,
         slots: laid.slots.clone(),
         frames: laid.frames.iter().map(|f| Frame { id: f.id, rect: f.rect, content: f.content.clone() }).collect(),
+        opens: opens(laid),
     }
 }
 
@@ -958,7 +1050,7 @@ fn rebuild(
         }
     }
     out.extend(captions);
-    Ok(Spread { id: s.id, template: pages, review: false, after: s.after, slots, frames: out })
+    Ok(Spread { id: s.id, template: pages, review: false, after: s.after, slots, frames: out, opens: opens(s) })
 }
 
 /// Every photo key a layout shows, once, in the order first shown.

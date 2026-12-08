@@ -12,7 +12,7 @@
 //! edge) to 2 (the right page's), `y` from 0 (top) to 1 (bottom), so a pinned spread keeps
 //! its look when the format changes.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -130,12 +130,48 @@ pub struct Book {
     /// The spreads changed by hand, which the layout keeps as they are (any order: each
     /// goes where its slots are in the sequence).
     pub spreads: Vec<Spread>,
+    /// How its chapters open.
+    pub chapter_pages: ChapterPages,
+    /// The chapters whose title page was taken out of this book: their titles are shown
+    /// nowhere in it (on a pinned spread, the title's frame is left out).
+    pub untitled: BTreeSet<SectionId>,
 }
 
 impl Default for Book {
     fn default() -> Self {
-        Self { format: Format::default(), rhythm: default_rhythm(), spreads: Vec::new() }
+        Self {
+            format: Format::default(),
+            rhythm: default_rhythm(),
+            spreads: Vec::new(),
+            chapter_pages: ChapterPages::default(),
+            untitled: BTreeSet::new(),
+        }
     }
+}
+
+impl Book {
+    /// Whether the chapter `section` has its title page in this book (when it has a title).
+    pub fn titles(&self, section: SectionId) -> bool {
+        self.chapter_pages != ChapterPages::None && !self.untitled.contains(&section)
+    }
+}
+
+/// How a book opens its chapters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChapterPages {
+    /// The title on a page, and the chapter's first photo full on the page facing it (when
+    /// the title is on the left).
+    #[default]
+    TitleAndPhoto,
+    /// The title on a page; the chapter's photos go on from the next page, on the rhythm.
+    TitleOnly,
+    /// No title pages: each chapter starts with its photos (on a spread of its own, as the
+    /// project says).
+    None,
+    /// A way a newer build wrote: the edition opens read-only.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The prototype's rhythm: a breath, two on a page, a photo across the spread, …
@@ -300,6 +336,9 @@ pub struct Spread {
     /// sequence laid out on it.
     pub slots: Vec<SlotId>,
     pub frames: Vec<Frame>,
+    /// The chapter it opened when it was pinned: the layout counts its title as shown here,
+    /// so a title page the user took off stays off (none: it opened none).
+    pub opens: Option<SectionId>,
 }
 
 impl Spread {
@@ -388,6 +427,12 @@ pub enum EditionOp {
     ResetSpread { spread: SpreadId },
     /// Takes a pinned spread's review mark off.
     Reviewed { spread: SpreadId },
+    /// How the book's chapters open.
+    SetChapterPages { pages: ChapterPages },
+    /// Takes a chapter's title page out of the book.
+    RemoveChapterPage { section: SectionId },
+    /// Puts a chapter's title page taken out of the book back.
+    RestoreChapterPage { section: SectionId },
     /// An op a newer build wrote: applying it fails, and the edition opens read-only.
     #[serde(other)]
     Unknown,
@@ -401,7 +446,7 @@ impl EditionOp {
                 && s.frames.iter().all(|f| !matches!(f.content, Content::Unknown))
         };
         match self {
-            EditionOp::Unknown => false,
+            EditionOp::Unknown | EditionOp::SetChapterPages { pages: ChapterPages::Unknown } => false,
             EditionOp::PinSpread { spread } | EditionOp::SetSpread { spread } => spread_known(spread),
             _ => true,
         }
@@ -421,6 +466,8 @@ impl EditionOp {
                 slot.to_string()
             }
             EditionOp::ResetSpread { spread } | EditionOp::Reviewed { spread } => spread.to_string(),
+            EditionOp::SetChapterPages { .. } => "chapter pages".to_owned(),
+            EditionOp::RemoveChapterPage { section } | EditionOp::RestoreChapterPage { section } => section.to_string(),
             EditionOp::Unknown => String::new(),
         }
     }
@@ -441,8 +488,9 @@ impl Document for Edition {
             return Some("is laid out in a way only a newer C1 Studio knows".to_owned());
         };
         let unknown = book.rhythm.iter().flatten().any(|t| *t == Template::Unknown)
+            || book.chapter_pages == ChapterPages::Unknown
             || book.spreads.iter().any(|s| !EditionOp::PinSpread { spread: s.clone() }.is_known());
-        unknown.then(|| "holds a template or frame only a newer C1 Studio knows".to_owned())
+        unknown.then(|| "holds a template, frame or setting only a newer C1 Studio knows".to_owned())
     }
 
     fn target(op: &EditionOp) -> String {
@@ -569,6 +617,21 @@ fn apply_one(edition: &mut Edition, op: &EditionOp) -> Result<(), Error> {
             let book = edition.book_mut()?;
             let at = pinned(book, *spread)?;
             book.spreads[at].review = false;
+            Ok(())
+        }
+        EditionOp::SetChapterPages { pages } => {
+            if *pages == ChapterPages::Unknown {
+                return Err(Error::Unknown);
+            }
+            edition.book_mut()?.chapter_pages = *pages;
+            Ok(())
+        }
+        EditionOp::RemoveChapterPage { section } => {
+            edition.book_mut()?.untitled.insert(*section);
+            Ok(())
+        }
+        EditionOp::RestoreChapterPage { section } => {
+            edition.book_mut()?.untitled.remove(section);
             Ok(())
         }
         EditionOp::Unknown => Err(Error::Unknown),

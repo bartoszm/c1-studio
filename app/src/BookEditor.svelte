@@ -1,0 +1,1492 @@
+<script lang="ts">
+  // The Projects tab's Spreads view: a project's books (editions), each laying out one of its
+  // versions as spreads, and the spread editor. Spreads follow the sequence until changed:
+  // a template, a frame moved or resized, two photos swapped, a caption moved pin the spread
+  // (the strip shows a pin), and "Reset to template" lets it follow again. A crop, a caption's
+  // words and an alternate chosen pin nothing. Every change is one revision of the book
+  // (Ctrl+Z); drags change only the page while they last and send one change when let go.
+  // How chapters open (Chapter pages) is the book's, and a chapter's title page can be taken
+  // out of it alone (Remove chapter page, Delete) and restored from the book bar's chip.
+  import { onDestroy, tick, untrack } from "svelte";
+  import * as api from "./lib/api";
+  import type {
+    BookAction, BookCrop, BookFormat, BookPhoto, BookRect, BookTemplate, ChapterPages, EditionInfo, EditionLayout, FrameId, LaidFrame, LaidSpread,
+    Project, ProjectDoc, SectionId, Slot, SlotId, VersionId,
+  } from "./lib/api";
+  import Ask from "./Ask.svelte";
+  import Menu from "./Menu.svelte";
+  import { MIN_FRAME_MM, SOFT_PPI, frameShape, moved, pageMargins, resized, type Guide, type Handle } from "./lib/book";
+  import { centred, clamped, fitZoom, panned, placement, ppi, scaled } from "./lib/bookCrop";
+  import {
+    CAPTION_SOURCE, CHAPTER_PAGES, FORMAT_PRESETS, PAGE_TEMPLATES, aspectOf, captionSource, captionText, chapterName, chapterPageOn, chooseKey,
+    cornerScale, cropOf, cycledKey, formatProblem, formatText, frameAt, isPhoto, isText, needsSharp, nudged, pagesText, removedChapterPages,
+    reviewTitle, sameCrop, sameFormat, sideOf, slotOf, stripWindow, takesPhoto, templateFrames, templateName,
+  } from "./lib/bookView";
+  import { keepChoice, keepFlag, readChoice, readFlag } from "./lib/stored";
+  import { typingIn } from "./lib/keys";
+
+  let {
+    project,
+    doc,
+    docVersion,
+    names,
+    libVersion,
+    canUndo = $bindable(false),
+    canRedo = $bindable(false),
+    say,
+    onerror,
+    onqueued,
+  }: {
+    project: Project;
+    /** The version open in the tab (its pool is docked beside the book). */
+    doc: ProjectDoc | null;
+    docVersion: VersionId | null;
+    names: Map<VersionId, string>;
+    /** Bumped after edits in the library: captions and photos are read again. */
+    libVersion: number;
+    /** Whether the book shown can be undone, redone now: the tab's ↶ ↷ read them. */
+    canUndo?: boolean;
+    canRedo?: boolean;
+    say: (text: string) => void;
+    onerror: (text: string) => void;
+    /** A caption was queued for the source ("Save to C1"). */
+    onqueued: () => Promise<void> | void;
+  } = $props();
+
+  const fail = (e: unknown) => onerror(String(e));
+
+  let editions = $state.raw<EditionInfo[]>([]);
+  let edition = $state<string | null>(null);
+  let layout = $state.raw<EditionLayout | null>(null);
+  let listed = $state(false);
+  /** The doc of the version the book lays out, when it is not the one open in the tab. */
+  let ownDoc = $state.raw<{ version: VersionId; doc: ProjectDoc } | null>(null);
+  let photos = $state.raw(new Map<string, BookPhoto>());
+  /** The spread shown, by id (kept through a relayout), and its place when the id is gone. */
+  let curId = $state<string | null>(null);
+  let curAt = $state(0);
+  let sel = $state<FrameId | null>(null);
+  /** The page the template strip sets: left or right. */
+  let side = $state<0 | 1>(1);
+  let guidesOn = $state(!readFlag("book-guides-off"));
+  let formatOpen = $state(false);
+  /** A menu open: the books' (Book ▾), or the chapter pages taken out ("removed"). */
+  let menu = $state.raw<{ x: number; y: number; removed?: boolean } | null>(null);
+  type Asking = { text: string; note?: string; value?: string; verb: string; danger?: boolean; versions?: boolean; ok: (value: string) => unknown };
+  let asking = $state.raw<Asking | null>(null);
+  let askValue = $state<string | undefined>(undefined);
+  let askVersion = $state<VersionId>("");
+
+  let book = $derived(layout?.book ?? null);
+  let format = $derived(book?.format ?? null);
+  let spreads = $derived(book?.spreads ?? []);
+  let cur = $derived.by(() => {
+    if (!spreads.length) return -1;
+    const at = curId ? spreads.findIndex((s) => s.id === curId) : -1;
+    return at >= 0 ? at : Math.min(curAt, spreads.length - 1);
+  });
+  let spread = $derived<LaidSpread | null>(cur >= 0 ? spreads[cur] : null);
+  let edoc = $derived(layout ? (layout.version === docVersion ? doc : ownDoc?.version === layout.version ? ownDoc.doc : null) : null);
+  let slots = $derived(new Map<SlotId, Slot>((edoc?.sequence.sections ?? []).flatMap((s) => s.slots.map((x) => [x.id, x] as const))));
+  let titles = $derived(new Map((edoc?.sequence.sections ?? []).map((s, i) => [s.id, chapterName(s.title, i)])));
+  /** How the book opens its chapters, and the chapter pages taken out of it. */
+  let chapterPages = $derived<ChapterPages | null>(layout?.view.doc.layout.type === "book" ? (layout.view.doc.layout.chapter_pages ?? "title_and_photo") : null);
+  let removed = $derived(layout && edoc ? removedChapterPages(layout.view.doc, layout.book.spreads, edoc.sequence.sections) : []);
+  let keptNames = $derived(new Map((edoc?.pool ?? []).map((e) => [e.photo.key, e.photo.name])));
+  let readOnly = $derived(!!layout?.view.read_only);
+  let selFrame = $derived(spread?.frames.find((f) => f.id === sel) ?? null);
+  /** The chapter whose title page is picked: its title's frame, or with no frame picked, the
+   *  page the template strip sets. */
+  let pageChapter = $derived.by<SectionId | null>(() => {
+    if (!spread) return null;
+    if (selFrame) return selFrame.content.type === "section" ? selFrame.content.section : null;
+    return chapterPageOn(spread, spread.cover ? 1 : side);
+  });
+  let info = $derived(editions.find((e) => e.id === edition) ?? null);
+  $effect(() => {
+    canUndo = !!layout?.view.can_undo && !readOnly;
+    canRedo = !!layout?.view.can_redo && !readOnly;
+  });
+
+  const nameOf = (key: string) => keptNames.get(key) ?? key;
+  const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+  // Editions: listed when the project is opened, the one kept opened.
+  let listing = 0;
+  $effect(() => {
+    const id = project.id;
+    untrack(() => list(id));
+  });
+  async function list(id: string, open?: string) {
+    const n = ++listing;
+    try {
+      const all = await api.projectEditions(id);
+      if (n !== listing) return;
+      editions = all;
+      listed = true;
+      const want = open ?? readChoice(`book:${id}`, all.map((e) => e.id), all[0]?.id ?? "");
+      // The same book (renamed, or laying out another version): read again, in place.
+      if (want && want === edition && layout) await relayout();
+      else if (want) await openEdition(want);
+      else {
+        edition = null;
+        layout = null;
+      }
+    } catch (e) {
+      fail(e);
+    }
+  }
+  async function openEdition(id: string) {
+    // A nudge not sent yet, a crop being made: kept, in the book they were made in.
+    flushNudge();
+    if (cropping) done();
+    held = null;
+    live = null;
+    edition = id;
+    keepChoice(`book:${project.id}`, id);
+    sel = null;
+    cropping = null;
+    curId = null;
+    curAt = 0;
+    layout = null;
+    await relayout();
+  }
+
+  /** Counts the reads of the layout: an older one answering late is dropped. */
+  let reading = 0;
+  async function relayout() {
+    const id = edition;
+    if (!id) return;
+    const n = ++reading;
+    try {
+      const next = await api.projectEditionLayout(id);
+      if (n !== reading || edition !== id) return;
+      if (next.version !== docVersion && ownDoc?.version !== next.version) {
+        ownDoc = { version: next.version, doc: (await api.projectDoc(next.version)).doc };
+        if (n !== reading) return;
+      }
+      // The photos of the spread shown first, so it is drawn in place; the rest after.
+      const at = curId ? next.book.spreads.findIndex((s) => s.id === curId) : -1;
+      const shown = next.book.spreads[at >= 0 ? at : Math.min(curAt, next.book.spreads.length - 1)];
+      await readPhotos(keysOf(shown ? [shown] : []));
+      if (n !== reading) return;
+      layout = next;
+      if (!curId && shown) curId = shown.id;
+      if (sel && !spread?.frames.some((f) => f.id === sel)) sel = null;
+      void readPhotos(keysOf(next.book.spreads));
+    } catch (e) {
+      fail(e);
+    }
+  }
+  const keysOf = (ss: readonly LaidSpread[]) => [...new Set(ss.flatMap((s) => s.frames.map((f) => f.key).filter((k): k is string => !!k)))];
+  async function readPhotos(keys: string[], all = false) {
+    const want = keys.filter((k) => all || !photos.has(k));
+    if (!want.length) return;
+    try {
+      const read = await api.projectBookPhotos(want);
+      const next = new Map(photos);
+      for (const p of read) next.set(p.key, p);
+      photos = next;
+    } catch (e) {
+      fail(e);
+    }
+  }
+  // The version laid out changed (an edit in the sequence, the pool): laid out again.
+  let seenDoc = untrack(() => doc);
+  $effect(() => {
+    const d = doc;
+    if (d === seenDoc) return;
+    seenDoc = d;
+    // The other version's doc may have changed too while this one was open: read it again.
+    ownDoc = null;
+    untrack(() => relayout());
+  });
+  // The project's settings for pairs (the first page, where chapters start) lay it out too.
+  const pairsOf = (p: Project) => `${p.meta.first_page ?? "right"}/${p.meta.chapter_start ?? "new_spread"}`;
+  let seenPairs = untrack(() => pairsOf(project));
+  $effect(() => {
+    const now = pairsOf(project);
+    if (now === seenPairs) return;
+    seenPairs = now;
+    untrack(() => relayout());
+  });
+  // Edits in the library (a caption written to the catalog): captions and photos again.
+  let seenLib = untrack(() => libVersion);
+  $effect(() => {
+    const v = libVersion;
+    if (v === seenLib) return;
+    seenLib = v;
+    untrack(async () => {
+      await readPhotos([...photos.keys()], true);
+      await relayout();
+    });
+  });
+
+  // Changes: one at a time, in order; the book is read again after each.
+  let chain: Promise<unknown> = Promise.resolve();
+  function act(actions: BookAction[], label: string, done?: (before: LaidSpread | null) => string | void, on: string | null = edition): Promise<unknown> {
+    // A nudge still waiting goes first: changes reach the book in the order they were made.
+    flushNudge();
+    const id = on;
+    if (!id || id !== edition || readOnly || !actions.length) return Promise.resolve();
+    const before = spread;
+    chain = chain.then(async () => {
+      try {
+        await api.projectEditionAct(id, actions, label);
+        await relayout();
+        const text = done?.(before);
+        if (text) say(text);
+      } catch (e) {
+        fail(e);
+        await relayout();
+      }
+    });
+    return chain;
+  }
+  // Undo and redo go after the changes still on their way (a drop, a nudge), and ask the
+  // book itself: what the window last read may not know of them yet.
+  export function undo() {
+    step(api.projectEditionUndo, "Undone", "Nothing to undo in this book");
+  }
+  export function redo() {
+    step(api.projectEditionRedo, "Redone", "Nothing to redo in this book");
+  }
+  function step(call: (id: string) => Promise<api.EditionView>, did: string, none: string) {
+    const id = edition;
+    if (!id || readOnly) return;
+    flushNudge();
+    cancelDrag();
+    cropping = null;
+    chain = chain.then(async () => {
+      if (edition !== id) return;
+      try {
+        const was = layout?.view.rev;
+        const view = await call(id);
+        await relayout();
+        say(view.rev === was ? none : did);
+      } catch (e) {
+        fail(e);
+      }
+    });
+  }
+
+  // Leaving the Spreads view: a nudge not sent yet and a crop being made are kept.
+  onDestroy(() => {
+    flushNudge();
+    cancelDrag();
+    if (cropping) done();
+  });
+
+  // Spreads.
+  function go(to: number) {
+    if (!spreads.length) return;
+    flushNudge();
+    if (cropping) done();
+    const at = Math.max(0, Math.min(spreads.length - 1, to));
+    curAt = at;
+    curId = spreads[at].id;
+    sel = null;
+    capSel = null;
+    side = spreads[at].cover ? 1 : side;
+  }
+  const pinNote = (before: LaidSpread | null) => (before && !before.pinned ? "; the spread is pinned now" : "");
+
+  // The stage: the spread as big as the room allows.
+  let stageW = $state(0);
+  let stageH = $state(0);
+  let ar = $derived(format ? (2 * format.width) / format.height : 1.6);
+  let spreadW = $derived(Math.max(200, Math.min(stageW - 48, (stageH - 48) * ar)));
+  let spreadEl = $state<HTMLElement>();
+
+  // Frames being dragged: their place on the page only, until let go.
+  let live = $state.raw<{ id: FrameId; rect: BookRect } | null>(null);
+  /** A frame's place sent and not read back yet (or nudged by keys, not sent yet). */
+  let held = $state.raw<{ id: FrameId; rect: BookRect } | null>(null);
+  let guides = $state.raw<Guide[]>([]);
+  let swapTo = $state<FrameId | null>(null);
+  const rectOf = (f: LaidFrame) => (live?.id === f.id ? live.rect : held?.id === f.id ? held.rect : f.rect);
+
+  type Drag =
+    | { kind: "move" | "resize"; id: FrameId; handle?: Handle; start: BookRect; x0: number; y0: number; r: DOMRect; others: BookRect[]; on: boolean; caption: boolean }
+    | { kind: "swap"; id: FrameId; x0: number; y0: number; r: DOMRect; on: boolean }
+    | { kind: "pan"; start: BookCrop; x0: number; y0: number; fw: number; fh: number; on: boolean }
+    | { kind: "scale"; start: BookCrop; x0: number; y0: number; cx: number; cy: number; on: boolean };
+  let drag: Drag | null = null;
+  let frame = 0;
+  let pending: (() => void) | null = null;
+  /** Runs `fn` at the next frame, the last one asked: the page changes at most once a frame. */
+  function paint(fn: () => void) {
+    pending = fn;
+    frame ||= requestAnimationFrame(() => {
+      frame = 0;
+      const run = pending;
+      pending = null;
+      run?.();
+    });
+  }
+  const at = (e: { clientX: number; clientY: number }, r: DOMRect) => ({ x: ((e.clientX - r.left) / r.width) * 2, y: (e.clientY - r.top) / r.height });
+
+  function down(e: PointerEvent) {
+    if (e.button !== 0 || !spread || !format || !spreadEl) return;
+    flushNudge();
+    const t = e.target as HTMLElement;
+    if (t.closest("[contenteditable]")) return;
+    const r = spreadEl.getBoundingClientRect();
+    const fe = t.closest<HTMLElement>("[data-frame]");
+    const f = fe ? spread.frames.find((x) => x.id === fe.dataset.frame) : undefined;
+    if (cropping && f?.id === cropping.frame && fe) {
+      const box = fe.getBoundingClientRect();
+      const corner = t.closest("[data-corner]");
+      drag = corner
+        ? { kind: "scale", start: cropping.now, x0: e.clientX, y0: e.clientY, cx: box.left + box.width / 2, cy: box.top + box.height / 2, on: false }
+        : { kind: "pan", start: cropping.now, x0: e.clientX, y0: e.clientY, fw: box.width, fh: box.height, on: false };
+      capture(e);
+      return;
+    }
+    if (readOnly && !f) return;
+    const grip = t.closest<HTMLElement>("[data-grip]");
+    if (grip) {
+      const c = spread.frames.find((x) => x.id === grip.dataset.grip);
+      if (!c) return;
+      sel = c.id;
+      if (readOnly) return;
+      startMove(e, c, r, true);
+      return;
+    }
+    const handle = t.closest<HTMLElement>("[data-handle]");
+    if (handle && selFrame && !readOnly) {
+      drag = { kind: "resize", id: selFrame.id, handle: handle.dataset.handle as Handle, start: rectOf(selFrame), x0: e.clientX, y0: e.clientY, r, others: othersOf(selFrame), on: false, caption: false };
+      capture(e);
+      return;
+    }
+    spreadEl.focus({ preventScroll: true });
+    if (!f || f.content.type === "caption") {
+      sel = null;
+      const p = at(e, r);
+      side = spread.cover ? 1 : p.x < 1 ? 0 : 1;
+      return;
+    }
+    sel = f.id;
+    side = spread.cover ? 1 : sideOf(f.rect);
+    if (readOnly) return;
+    if (e.altKey && isPhoto(f)) {
+      drag = { kind: "swap", id: f.id, x0: e.clientX, y0: e.clientY, r, on: false };
+      capture(e);
+      return;
+    }
+    startMove(e, f, r, false);
+  }
+  /** Where a frame's edges snap: the other frames, captions apart (a caption snaps to all). */
+  const othersOf = (f: LaidFrame, caption = false) =>
+    (spread?.frames ?? []).filter((x) => x.id !== f.id && (caption || x.content.type !== "caption")).map(rectOf);
+  function startMove(e: PointerEvent, f: LaidFrame, r: DOMRect, caption: boolean) {
+    drag = { kind: "move", id: f.id, start: rectOf(f), x0: e.clientX, y0: e.clientY, r, others: othersOf(f, caption), on: false, caption };
+    capture(e);
+  }
+  let pid = -1;
+  function capture(e: PointerEvent) {
+    e.preventDefault();
+    pid = e.pointerId;
+    spreadEl?.setPointerCapture(e.pointerId);
+  }
+  /** Ends a drag with nothing sent: the pointer taken away (pointercancel, the capture
+   *  lost) or Esc. The frame goes back to where it was; a crop to where the press found it. */
+  function cancelDrag(): boolean {
+    const d = drag;
+    drag = null;
+    if (!d) return false;
+    if (pid >= 0 && spreadEl?.hasPointerCapture?.(pid)) spreadEl.releasePointerCapture(pid);
+    cancelAnimationFrame(frame);
+    frame = 0;
+    pending = null;
+    live = null;
+    guides = [];
+    swapTo = null;
+    if ((d.kind === "pan" || d.kind === "scale") && cropping) cropping = { ...cropping, now: d.start };
+    return d.on;
+  }
+  function moveTo(e: PointerEvent) {
+    const d = drag;
+    if (!d || !format || !spread) return;
+    const [dx, dy] = [e.clientX - d.x0, e.clientY - d.y0];
+    if (!d.on && Math.hypot(dx, dy) < 3) return;
+    d.on = true;
+    const f = format;
+    if (d.kind === "move" || d.kind === "resize") {
+      const fx = (dx / d.r.width) * 2;
+      const fy = dy / d.r.height;
+      const got = d.kind === "move" ? moved(f, d.start, fx, fy, d.others) : resized(f, d.start, d.handle!, fx, fy, d.others);
+      paint(() => {
+        live = { id: d.id, rect: got.rect };
+        guides = got.guides;
+      });
+    } else if (d.kind === "swap") {
+      const p = at(e, d.r);
+      const t = frameAt(spread.frames, p.x, p.y, (x) => x.id !== d.id && takesPhoto(x));
+      swapTo = t?.id ?? null;
+    } else if (cropping && (d.kind === "pan" || d.kind === "scale")) {
+      const c = cropping;
+      const s0 = d.start;
+      const next =
+        d.kind === "pan"
+          ? panned(s0, c.aspect, c.shape, dx / d.fw, dy / d.fh)
+          : scaled(s0, c.aspect, c.shape, cornerScale(d.cx, d.cy, d.x0, d.y0, e.clientX, e.clientY));
+      paint(() => {
+        if (cropping === c) cropping = { ...c, now: next };
+      });
+    }
+  }
+  function up(e: PointerEvent) {
+    const d = drag;
+    drag = null;
+    if (!d) return;
+    spreadEl?.releasePointerCapture?.(e.pointerId);
+    cancelAnimationFrame(frame);
+    frame = 0;
+    pending?.();
+    pending = null;
+    guides = [];
+    if (!d.on || !spread) {
+      live = null;
+      swapTo = null;
+      return;
+    }
+    const s = spread;
+    if (d.kind === "move" || d.kind === "resize") {
+      const rect = live?.id === d.id ? live.rect : null;
+      live = null;
+      if (!rect) return;
+      held = { id: d.id, rect };
+      const what = d.caption ? "caption" : "frame";
+      void act([{ action: "move_frame", spread: s.id, frame: d.id, rect }], d.kind === "move" ? `Move a ${what}` : "Resize a frame", (before) =>
+        `${d.kind === "move" ? `Moved the ${what}` : "Resized the frame"}${pinNote(before)}`,
+      ).then(() => {
+        if (held?.id === d.id && held.rect === rect) held = null;
+      });
+    } else if (d.kind === "swap") {
+      const to = swapTo;
+      swapTo = null;
+      if (to) swap(d.id, to);
+    }
+  }
+  function swap(a: FrameId, b: FrameId) {
+    if (!spread) return;
+    void act([{ action: "swap_frames", spread: spread.id, a, b }], "Swap photos", (before) => `Swapped the photos${pinNote(before)}`);
+  }
+
+  // Crop mode: a double-click on a photo; the photo drawn whole, faint outside its frame.
+  type Cropping = { frame: FrameId; slot: SlotId; key: string; aspect: number; shape: number; subject: [number, number] | null; orig: BookCrop; now: BookCrop };
+  let cropping = $state.raw<Cropping | null>(null);
+  function startCrop(f: LaidFrame) {
+    if (!format || !isPhoto(f) || readOnly) return;
+    flushNudge();
+    const p = photos.get(f.key!);
+    const shape = frameShape(format, rectOf(f));
+    const c = cropOf(f, p, shape);
+    sel = f.id;
+    cropping = { frame: f.id, slot: slotOf(f)!, key: f.key!, aspect: aspectOf(p), shape, subject: p?.subject ?? null, orig: c, now: c };
+    say("Cropping: drag the photo to move it in its frame, a corner to scale it; Enter keeps it, Esc leaves it as it was");
+  }
+  /** Keeps the crop: sent only when changed; the subject's own centring is sent as none. */
+  function done() {
+    const c = cropping;
+    cropping = null;
+    if (!c || sameCrop(c.now, c.orig)) return;
+    const auto = clamped(centred(c.subject), c.aspect, c.shape);
+    const crop = sameCrop(c.now, auto) ? null : c.now;
+    void act([{ action: "set_crop", slot: c.slot, crop }], "Crop", () => `Cropped ${nameOf(c.key)} (${Math.round(c.now.zoom * 100)}%)`);
+  }
+  function cancelCrop() {
+    if (!cropping) return;
+    cropping = null;
+    say("Crop left as it was");
+  }
+  function cropTo(how: "fill" | "fit" | "subject") {
+    const c = cropping;
+    if (!c) return;
+    const next =
+      how === "fill" ? { ...c.now, zoom: 1 }
+      : how === "fit" ? { ...c.now, zoom: fitZoom(c.aspect, c.shape) }
+      : { ...c.now, cx: c.subject?.[0] ?? 0.5, cy: c.subject?.[1] ?? 0.5 };
+    cropping = { ...c, now: clamped(next, c.aspect, c.shape) };
+  }
+  // A click outside the frame (and the bar) keeps the crop.
+  $effect(() => {
+    if (!cropping) return;
+    const id = cropping.frame;
+    const outside = (e: PointerEvent) => {
+      const t = e.target as Element;
+      if (t.closest(`[data-frame="${id}"]`) || t.closest(".book .ebar")) return;
+      done();
+    };
+    addEventListener("pointerdown", outside, true);
+    return () => removeEventListener("pointerdown", outside, true);
+  });
+  function wheel(e: WheelEvent) {
+    const c = cropping;
+    if (!c || !e.deltaY || !(e.target as Element).closest(`[data-frame="${c.frame}"]`)) return;
+    e.preventDefault();
+    cropping = { ...c, now: scaled(c.now, c.aspect, c.shape, Math.exp(-e.deltaY * 0.0015)) };
+  }
+  $effect(() => {
+    const el = spreadEl;
+    if (!el) return;
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  });
+
+  function dbl(e: MouseEvent) {
+    if (!spread || !spreadEl) return;
+    const t = e.target as HTMLElement;
+    if (t.closest("[contenteditable]") || t.closest("[data-grip]")) return;
+    // By the point, not the target: the press captured the pointer, so the click's target is
+    // the spread itself.
+    const p = at(e, spreadEl.getBoundingClientRect());
+    const f = frameAt(spread.frames, p.x, p.y, (x) => x.content.type !== "caption");
+    if (!f) return;
+    if (isPhoto(f)) startCrop(f);
+    else if (isText(f)) editText(f);
+    else if (f.content.type === "section") say("A chapter's title is the sequence's: rename the chapter in the Sequence view. Remove chapter page (or Delete) takes the page out of this book");
+  }
+
+  // Words: the book's own text frames and the photos' captions, typed in place.
+  let editing = $state<FrameId | null>(null);
+  async function editText(f: LaidFrame) {
+    if (readOnly) return;
+    editing = f.id;
+    sel = f.id;
+    await tick();
+    const el = spreadEl?.querySelector<HTMLElement>(`[data-frame="${f.id}"] [contenteditable]`);
+    el?.focus();
+    if (el) getSelection()?.selectAllChildren(el);
+  }
+  /** The slot whose caption is being typed: the bar shows where it comes from. */
+  let capSel = $state<SlotId | null>(null);
+  /** Text as kept: with no blank at its end (a caption from Capture One may have one). */
+  const trimEnd = (t: string) => t.replace(/\s+$/, "");
+  function editable(node: HTMLElement, o: { text: string; commit: (t: string) => void; onfocus?: () => void; onblur?: () => void }) {
+    let opts = o;
+    let before = trimEnd(o.text);
+    node.textContent = o.text;
+    const focus = () => {
+      before = trimEnd(node.textContent ?? "");
+      opts.onfocus?.();
+    };
+    const blur = () => {
+      // Focused and left, or only blanks added at the end: nothing changed.
+      const t = trimEnd(node.textContent ?? "");
+      if (t !== before) opts.commit(t);
+      opts.onblur?.();
+    };
+    const key = (e: KeyboardEvent) => {
+      // The field's keys are its own; Ctrl+Z there undoes the typing.
+      e.stopPropagation();
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        node.blur();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        node.textContent = before;
+        node.blur();
+      }
+    };
+    node.addEventListener("focus", focus);
+    node.addEventListener("blur", blur);
+    node.addEventListener("keydown", key);
+    return {
+      update(n: typeof o) {
+        const was = opts.text;
+        opts = n;
+        // Words changed elsewhere (Restore from C1, undo) show at once, typed in or not.
+        if (n.text !== was || document.activeElement !== node) {
+          if (node.textContent !== n.text) node.textContent = n.text;
+          if (n.text !== was) before = trimEnd(n.text);
+        }
+      },
+      destroy() {
+        node.removeEventListener("focus", focus);
+        node.removeEventListener("blur", blur);
+        node.removeEventListener("keydown", key);
+      },
+    };
+  }
+  function setCaption(slot: SlotId, text: string | null) {
+    void act([{ action: "set_caption", slot, text }], "Caption", () =>
+      text === null ? "The caption is Capture One's again" : "Caption kept in this book; Save to C1 writes it to the catalog",
+    );
+  }
+  /** The caption being typed is kept first (its field left), the bar staying on it: what
+   *  the bar's buttons then do is done to the words as typed. */
+  let holdCap = false;
+  function commitTyping() {
+    const el = document.activeElement as HTMLElement | null;
+    if (!el?.isContentEditable || !spreadEl?.contains(el)) return;
+    holdCap = true;
+    el.blur();
+    setTimeout(() => (holdCap = false), 0);
+  }
+  function restoreCaption(slot: SlotId) {
+    commitTyping();
+    setCaption(slot, null);
+  }
+  async function captionToSource(slot: SlotId) {
+    const id = edition;
+    if (!id || readOnly) return;
+    commitTyping();
+    await chain;
+    if (edition !== id) return;
+    try {
+      await api.projectEditionCaptionToSource(id, slot);
+      await onqueued();
+      await relayout();
+      say("Caption queued for Capture One: Write saves it to the catalog, and the book keeps its own words until then");
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  // Alternates of the slot a photo frame shows, chosen for this book only.
+  function stackOf(f: LaidFrame | null): string[] {
+    const s = f ? slots.get(slotOf(f) ?? "") : undefined;
+    return s?.kind.type === "photo" ? s.kind.stack : [];
+  }
+  function cycle(dir: -1 | 1) {
+    const f = selFrame;
+    if (!f || !isPhoto(f)) return;
+    const slot = slots.get(slotOf(f)!);
+    if (slot?.kind.type !== "photo") return;
+    const stack = slot.kind.stack;
+    const next = cycledKey(stack, f.key!, dir);
+    if (!next) return say("This slot has no alternates");
+    void act([{ action: "choose", slot: slot.id, key: chooseKey(next, slot.kind.chosen) }], "Choose an alternate", () =>
+      `Photo ${f.number ?? ""} shows ${stack.indexOf(next) + 1} of ${stack.length} in this book: ${nameOf(next)}`,
+    );
+  }
+
+  // Templates.
+  function setTemplate(t: BookTemplate) {
+    if (!spread || readOnly) return;
+    const s = spread;
+    const pageSide = t === "spread" ? "left" : side === 0 ? "left" : "right";
+    const had = new Set(s.slots);
+    sel = null;
+    void act([{ action: "set_template", spread: s.id, side: pageSide, template: t }], "Template", () => {
+      const now = new Set(spreads.find((x) => x.id === s.id)?.slots ?? []);
+      const gone = [...had].filter((x) => !now.has(x) && slots.get(x)?.kind.type === "photo").length;
+      const where = t === "spread" ? "across the spread" : `on the ${pageSide} page`;
+      return `Template “${templateName(t)}” ${where}${s.pinned ? "" : "; the spread is pinned now"}${gone ? `; ${plural(gone, "photo")} go${gone === 1 ? "es" : ""} on to the next spreads` : ""}`;
+    });
+  }
+  function resetSpread() {
+    if (!spread?.pinned) return;
+    sel = null;
+    void act([{ action: "reset_spread", spread: spread.id }], "Reset to template", () => "Back to the template: the spread follows the sequence again");
+  }
+  function reviewed() {
+    if (!spread?.review.length) return;
+    void act([{ action: "reviewed", spread: spread.id }], "Reviewed", () => "Marked as reviewed");
+  }
+
+  // Chapter pages: how the book opens its chapters, and one chapter's page taken out of it.
+  function setChapterPages(mode: Exclude<ChapterPages, "unknown">) {
+    if (readOnly || chapterPages === mode) return;
+    const way = CHAPTER_PAGES.find((m) => m.id === mode)?.name ?? "";
+    void act([{ action: "set_chapter_pages", mode }], "Chapter pages", () => `Chapter pages: ${way}`);
+  }
+  function removeChapterPage(section: SectionId) {
+    if (readOnly) return;
+    const name = titles.get(section) ?? "";
+    sel = null;
+    void act([{ action: "remove_chapter_page", section }], "Remove a chapter page", () => `Chapter page of “${name}” removed`);
+  }
+  function restoreChapterPages(sections: SectionId[]) {
+    if (readOnly || !sections.length) return;
+    const what = sections.length === 1 ? `Chapter page of “${titles.get(sections[0]) ?? ""}”` : plural(sections.length, "chapter page");
+    void act(sections.map((section) => ({ action: "restore_chapter_page", section })), "Restore chapter pages", () => `${what} restored`);
+  }
+
+  // The keyboard's moves: by 1 mm, 5 mm with Shift, sent once the keys stop.
+  let nudgeAt = 0;
+  let nudgeSend: (() => void) | null = null;
+  function flushNudge() {
+    clearTimeout(nudgeAt);
+    const send = nudgeSend;
+    nudgeSend = null;
+    send?.();
+  }
+  function nudge(f: LaidFrame, dx: number, dy: number, grow: boolean) {
+    if (!format || !spread || readOnly) return;
+    if (held && held.id !== f.id) flushNudge();
+    const base = rectOf(f);
+    let rect: BookRect;
+    if (grow) {
+      const w = Math.max(MIN_FRAME_MM / format.width, base.w + dx / format.width);
+      const h = Math.max(MIN_FRAME_MM / format.height, base.h + dy / format.height);
+      rect = { ...base, w: Math.min(w, 2.02 - base.x), h: Math.min(h, 1.02 - base.y) };
+    } else rect = nudged(format, base, dx, dy);
+    held = { id: f.id, rect };
+    const s = spread;
+    const caption = f.content.type === "caption";
+    const ed = edition;
+    clearTimeout(nudgeAt);
+    nudgeSend = () =>
+      void act([{ action: "move_frame", spread: s.id, frame: f.id, rect }], grow ? "Resize a frame" : caption ? "Move a caption" : "Move a frame", (before) => {
+        const mm = format ? `${Math.round(rect.x * format.width)}, ${Math.round(rect.y * format.height)} mm` : "";
+        return `${grow ? "Resized the frame" : caption ? "Moved the caption" : "Moved the frame"} (${mm})${pinNote(before)}`;
+      }, ed).then(() => {
+        if (held?.id === f.id && held.rect === rect) held = null;
+      });
+    nudgeAt = setTimeout(flushNudge, 400) as unknown as number;
+  }
+  /** Picks a frame from the keyboard, saying which. */
+  function pick(f: LaidFrame) {
+    sel = f.id;
+    capSel = null;
+    if (spread) side = spread.cover ? 1 : sideOf(f.rect);
+    const what =
+      isPhoto(f) ? `Photo ${f.number ?? ""}: ${nameOf(f.key!)}`
+      : f.content.type === "section" ? `The chapter page of “${titles.get(f.content.section) ?? ""}”`
+      : isText(f) ? "A text frame"
+      : f.content.type === "empty" ? "An empty frame"
+      : "A frame";
+    const more = isPhoto(f) ? ", Enter crops it" : isText(f) ? ", Enter types in it" : f.content.type === "section" ? ", Delete takes the page out of this book" : "";
+    say(`${what}, picked: the arrows move it, Ctrl+arrows resize it${more}`);
+  }
+  /** The photo frames of the spread in reading order, for Alt+← → (swap with a neighbour). */
+  const photoFrames = () => (spread?.frames ?? []).filter(isPhoto).sort((a, b) => (a.number ?? 0) - (b.number ?? 0));
+
+  /** The book's keys; true when one was handled (the tab then does nothing more with it). */
+  export function key(e: KeyboardEvent): boolean {
+    if (asking) return false;
+    if (menu) {
+      if (e.key === "Escape") menu = null;
+      return e.key === "Escape";
+    }
+    if (formatOpen && e.key === "Escape") {
+      formatOpen = false;
+      return true;
+    }
+    if (drag && e.key === "Escape") {
+      if (cancelDrag()) say("Drag cancelled: nothing changed");
+      return true;
+    }
+    if (typingIn(e)) return false;
+    const t = e.target as Element | null;
+    // Tab and Shift+Tab pick the spread's frames in turn; past the last (or before the
+    // first) the focus goes on as usual, to the captions and out.
+    if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey && t === spreadEl && spread && !cropping) {
+      const order = spread.frames.filter((x) => x.content.type !== "caption");
+      const i = order.findIndex((x) => x.id === sel);
+      const next = e.shiftKey ? (i < 0 ? -1 : i - 1) : i + 1;
+      if (next < 0 || next >= order.length) {
+        sel = null;
+        return false;
+      }
+      pick(order[next]);
+      return true;
+    }
+    // A button's own Enter and Space (the bar's, the template strip's) are the button's.
+    if ((e.key === "Enter" || e.key === " ") && t?.closest?.("button")) return false;
+    const ctrl = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    if (ctrl && !e.altKey && (k === "z" || k === "y")) {
+      if (k === "y" || e.shiftKey) redo();
+      else undo();
+      return true;
+    }
+    if (cropping) {
+      const c = cropping;
+      const step = e.shiftKey ? 0.05 : 0.01;
+      const pan = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+      if (e.key === "Enter") done();
+      else if (e.key === "Escape") cancelCrop();
+      else if (pan) cropping = { ...c, now: panned(c.now, c.aspect, c.shape, -pan[0], -pan[1]) };
+      else if (e.key === "+" || e.key === "=") cropping = { ...c, now: scaled(c.now, c.aspect, c.shape, 1.05) };
+      else if (e.key === "-") cropping = { ...c, now: scaled(c.now, c.aspect, c.shape, 1 / 1.05) };
+      else return false;
+      return true;
+    }
+    const arrow = e.key.startsWith("Arrow");
+    const f = selFrame;
+    if (f && !ctrl && e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      if (!isPhoto(f) || readOnly) return true;
+      const all = photoFrames();
+      const other = all[all.findIndex((x) => x.id === f.id) + (e.key === "ArrowLeft" ? -1 : 1)];
+      if (other) swap(f.id, other.id);
+      else say(e.key === "ArrowLeft" ? "No photo before it on this spread" : "No photo after it on this spread");
+      return true;
+    }
+    if (e.altKey) return false;
+    if (f && arrow) {
+      const mm = e.shiftKey ? 5 : 1;
+      const [dx, dy] = { ArrowLeft: [-mm, 0], ArrowRight: [mm, 0], ArrowUp: [0, -mm], ArrowDown: [0, mm] }[e.key as "ArrowLeft"];
+      nudge(f, dx, dy, ctrl);
+      return true;
+    }
+    if (ctrl) return false;
+    if (f && (e.key === "[" || e.key === "]")) {
+      cycle(e.key === "]" ? 1 : -1);
+      return true;
+    }
+    if (f && e.key === "Enter") {
+      if (isPhoto(f)) startCrop(f);
+      else if (isText(f)) editText(f);
+      return true;
+    }
+    if (e.key === "Escape" && sel) {
+      flushNudge();
+      sel = null;
+      return true;
+    }
+    if (t?.closest?.(".pool")) return false;
+    // Delete on a chapter's title page (its frame picked, or the page with the spread
+    // focused) takes the page out of this book.
+    if (e.key === "Delete" || e.key === "Backspace") {
+      const page = pageChapter;
+      if (!page || readOnly || e.shiftKey || (!sel && t !== spreadEl)) return false;
+      removeChapterPage(page);
+      return true;
+    }
+    if (e.key === "ArrowLeft" || e.key === "PageUp") go(cur - 1);
+    else if (e.key === "ArrowRight" || e.key === "PageDown") go(cur + 1);
+    else if (e.key === "Home") go(0);
+    else if (e.key === "End") go(spreads.length - 1);
+    else return false;
+    return true;
+  }
+
+  // Previews: a photo drawn big on the stage takes the source's preview over its thumbnail,
+  // once the spread has been still a moment, as the grid's tiles do.
+  let sharp = $state.raw<ReadonlySet<string>>(new Set());
+  $effect(() => {
+    const s = spread;
+    const w = spreadW;
+    const f = format;
+    if (!s || !f) return;
+    const wait = setTimeout(() => {
+      const dpr = devicePixelRatio || 1;
+      const want = new Set<string>();
+      for (const x of s.frames) {
+        if (!isPhoto(x)) continue;
+        const p = photos.get(x.key!);
+        const shape = frameShape(f, x.rect);
+        const drawn = ((x.rect.w * w) / 2) * placement(cropOf(x, p, shape), aspectOf(p), shape).w;
+        if (needsSharp(drawn, dpr)) want.add(x.key!);
+      }
+      const was = untrack(() => sharp);
+      if (want.size && [...want].some((k) => !was.has(k))) sharp = new Set([...(was.size > 60 ? [] : was), ...want]);
+    }, 300);
+    return () => clearTimeout(wait);
+  });
+
+  // The strip of spreads: only those on or near the screen are drawn.
+  const MINI = 142;
+  let stripEl = $state<HTMLElement>();
+  let stripLeft = $state(0);
+  let stripW = $state(0);
+  let shownMinis = $derived(stripWindow(stripLeft, stripW, MINI, spreads.length));
+  $effect(() => {
+    const i = cur;
+    const el = stripEl;
+    if (!el || i < 0) return;
+    const left = i * MINI;
+    if (left < el.scrollLeft || left + MINI > el.scrollLeft + el.clientWidth) el.scrollLeft = Math.max(0, left - el.clientWidth / 2 + MINI / 2);
+  });
+
+  // Format.
+  let fmt = $state<BookFormat | null>(null);
+  function openFormat() {
+    if (!format) return;
+    fmt = structuredClone($state.snapshot(format) as BookFormat);
+    formatOpen = !formatOpen;
+  }
+  let fmtProblem = $derived(fmt ? formatProblem(fmt) : null);
+  function applyFormat() {
+    if (!fmt || fmtProblem || !format) return;
+    const next = $state.snapshot(fmt) as BookFormat;
+    formatOpen = false;
+    if (sameFormat(next, format)) return;
+    void act([{ action: "set_format", format: next }], "Format", () => {
+      const pinned = spreads.filter((s) => s.review.includes("marked")).length;
+      return `Format ${next.width} × ${next.height} mm${pinned ? `: ${plural(pinned, "pinned spread")} to review` : ": every spread laid out again"}`;
+    });
+  }
+
+  // Books: made, renamed, deleted; each lays out a version.
+  function newBook() {
+    askValue = "";
+    askVersion = docVersion ?? project.current;
+    asking = {
+      text: "Name of the new book",
+      note: "It lays out a version's sequence as spreads. Changes to the spreads are the book's own: the sequence stays as it is.",
+      value: "",
+      verb: "Create",
+      versions: true,
+      ok: async (name) => {
+        try {
+          const made = await api.projectEditionCreate(project.id, name.trim() || "Book", askVersion || undefined);
+          await list(project.id, made.edition);
+          say(`Made the book “${made.meta.name}”, laying out “${names.get(askVersion) ?? ""}”`);
+        } catch (e) {
+          fail(e);
+        }
+      },
+    };
+  }
+  function renameBook() {
+    const b = info;
+    if (!b) return;
+    askValue = b.meta.name;
+    asking = {
+      text: "New name of the book",
+      value: b.meta.name,
+      verb: "Rename",
+      ok: async (name) => {
+        if (!name.trim()) return;
+        try {
+          await api.projectEditionRename(b.id, name.trim());
+          await list(project.id, b.id);
+        } catch (e) {
+          fail(e);
+        }
+      },
+    };
+  }
+  function deleteBook() {
+    const b = info;
+    if (!b) return;
+    askValue = undefined;
+    asking = {
+      text: `Delete the book “${b.meta.name}” and all its history?`,
+      note: "This cannot be undone. The sequence and its photos stay as they are.",
+      verb: "Delete",
+      danger: true,
+      ok: async () => {
+        try {
+          await api.projectEditionDelete(b.id);
+          await list(project.id, "");
+          const rest = editions[0];
+          if (rest) await openEdition(rest.id);
+          say(`Deleted the book “${b.meta.name}”`);
+        } catch (e) {
+          fail(e);
+        }
+      },
+    };
+  }
+  function layOut(v: VersionId) {
+    if (!layout || layout.version === v) return;
+    void act([{ action: "set_version", version: v }], "Lay out another version", () => `The book lays out “${names.get(v) ?? ""}” now`).then(() =>
+      list(project.id, edition ?? undefined),
+    );
+  }
+
+  // What a frame shows.
+  const PIN = "M9 3h6l-1 6 4 4H6l4-4z M12 13v8";
+  const pct = (v: number) => `${v * 100}%`;
+  const boxStyle = (r: BookRect) => `left:${pct(r.x / 2)};top:${pct(r.y)};width:${pct(r.w / 2)};height:${pct(r.h)}`;
+  function photoStyle(c: BookCrop, aspect: number, shape: number) {
+    const p = placement(c, aspect, shape);
+    return `left:${pct(p.left)};top:${pct(p.top)};width:${pct(p.w)};height:${pct(p.h)}`;
+  }
+  function ppiOf(f: LaidFrame, r: BookRect, c: BookCrop): number | null {
+    const p = photos.get(f.key ?? "");
+    if (!p?.shown || !format) return null;
+    return Math.round(ppi(c, aspectOf(p), frameShape(format, r), p.shown[0], r.w * format.width));
+  }
+  function slotWords(f: LaidFrame): { text: string; muted: boolean } {
+    if (f.content.type === "section") return { text: titles.get(f.content.section) ?? "", muted: false };
+    if (f.content.type === "text") return { text: f.content.text, muted: false };
+    if (f.content.type === "empty") return { text: "empty frame", muted: true };
+    if (f.content.type === "unknown") return { text: "?", muted: true };
+    const s = slots.get(slotOf(f) ?? "");
+    if (s?.kind.type === "text") return { text: s.kind.text, muted: false };
+    if (s?.kind.type === "placeholder") return { text: s.kind.label || "photo wanted", muted: true };
+    return { text: f.key ? nameOf(f.key) : "photo missing", muted: true };
+  }
+  const HANDLES: Handle[] = ["nw", "ne", "sw", "se"];
+  const SIDES: (0 | 1)[] = [0, 1];
+  const cornerAt = (h: string) => `left:${h.includes("e") ? 100 : 0}%;top:${h.includes("s") ? 100 : 0}%`;
+</script>
+
+<div class="book">
+  {#if !listed}
+    <!-- Reading the project's books. -->
+  {:else if !editions.length}
+    <div class="intro">
+      <p><b>Books</b> lay out a version's sequence as spreads, by a rhythm of templates. Change a spread and it stays as you left it; the rest follows the sequence.</p>
+      <p class="muted">Crops, captions and alternates chosen are the book's own: the sequence and the catalog stay as they are until you save a caption to Capture One.</p>
+      <button class="toggle on" onclick={newBook}>New book…</button>
+    </div>
+  {:else}
+    <div class="top" role="toolbar" aria-label="Book">
+      <button class="pick" aria-haspopup="menu" title="Open, make, rename or delete a book; the version it lays out" onclick={(e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        menu = { x: r.left, y: r.bottom + 2 };
+      }}>
+        <span class="muted">Book</span> <b>{info?.meta.name ?? "…"}</b> ▾
+      </button>
+      {#if layout}
+        <span class="chip" title="The version whose sequence this book lays out">lays out “{names.get(layout.version) ?? "?"}”</span>
+        {#if format}<span class="chip">{formatText(format)}</span>{/if}
+        {#if removed.length}
+          <button class="chip removed" aria-haspopup="menu" title="Chapters whose title page is out of this book: restore them here" onclick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            menu = { x: r.left, y: r.bottom + 2, removed: true };
+          }}>{plural(removed.length, "chapter page")} removed ▾</button>
+        {/if}
+      {/if}
+      <span class="tools">
+        {#if chapterPages && chapterPages !== "unknown"}
+          <span class="seg" role="group" aria-label="Chapter pages">
+            <span class="muted">Chapter pages</span>
+            {#each CHAPTER_PAGES as m (m.id)}
+              <button class="toggle" class:on={chapterPages === m.id} aria-pressed={chapterPages === m.id} title={m.title} disabled={readOnly} onclick={() => setChapterPages(m.id)}>{m.name}</button>
+            {/each}
+          </span>
+        {/if}
+        <button class="toggle" class:on={guidesOn} aria-pressed={guidesOn} title="Show the bleed (red) and the margins (blue)" onclick={() => keepFlag("book-guides-off", !(guidesOn = !guidesOn))}>Bleed and margins</button>
+        <button class="toggle" class:on={formatOpen} aria-expanded={formatOpen} disabled={!format || readOnly} onclick={openFormat}>Format…</button>
+      </span>
+    </div>
+    {#if layout?.version_gone}<p class="note">The version this book laid out was deleted: it lays out “{names.get(layout.version) ?? "?"}” now.</p>{/if}
+    {#if layout?.view.read_only}<p class="note">This book cannot be changed here: it {layout.view.read_only}.</p>{/if}
+
+    {#if formatOpen && fmt}
+      <div class="format" role="dialog" aria-label="Book format">
+        <b>Book format</b>
+        <div class="presets">
+          {#each FORMAT_PRESETS as p}
+            <button class="toggle" class:on={fmt.width === p.width && fmt.height === p.height} onclick={() => fmt && ((fmt.width = p.width), (fmt.height = p.height))}>{p.name}</button>
+          {/each}
+        </div>
+        <div class="fields">
+          <label>Page width <span><input type="number" min="50" max="1000" bind:value={fmt.width} /> mm</span></label>
+          <label>Page height <span><input type="number" min="50" max="1000" bind:value={fmt.height} /> mm</span></label>
+          <label>Bleed <span><input type="number" min="0" max="25" bind:value={fmt.bleed} /> mm</span></label>
+          <label>Outer margin <span><input type="number" min="0" bind:value={fmt.margins.outer} /> mm</span></label>
+          <label>Inner margin <span><input type="number" min="0" bind:value={fmt.margins.inner} /> mm</span></label>
+          <label>Top margin <span><input type="number" min="0" bind:value={fmt.margins.top} /> mm</span></label>
+          <label>Bottom margin <span><input type="number" min="0" bind:value={fmt.margins.bottom} /> mm</span></label>
+        </div>
+        <p class="muted">The first page and where chapters start are the project's settings (Pairs). After a change, spreads that follow the sequence are laid out again; pinned ones keep their frames in proportion and are marked to review.</p>
+        {#if fmtProblem}<p class="problem" role="alert">{fmtProblem}</p>{/if}
+        <div class="buttons">
+          <button class="toggle on" disabled={!!fmtProblem} onclick={applyFormat}>Apply</button>
+          <button class="toggle" onclick={() => (formatOpen = false)}>Close</button>
+        </div>
+      </div>
+    {/if}
+
+    <div class="ebar" aria-label="Spread">
+      {#if spread}
+        <span class="muted">Spread {cur + 1} of {spreads.length}{pagesText(spread) ? ` · ${pagesText(spread)}` : ""}</span>
+        {#if spread.pinned}<span class="chip pin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={PIN} /></svg>pinned</span>{/if}
+        {#if spread.review.length}
+          <span class="chip review" title={reviewTitle(spread.review)}>to review: {reviewTitle(spread.review)}</span>
+          <button class="toggle" disabled={readOnly} onclick={reviewed}>Mark reviewed</button>
+        {/if}
+        {#if spread.pinned && !readOnly}<button class="toggle" title="Lay the spread out from the sequence again, as its template has it" onclick={resetSpread}>Reset to template</button>{/if}
+        {#if cropping}
+          {@const c = cropping}
+          <span class="sep" aria-hidden="true"></span>
+          <b>Cropping {nameOf(c.key)}</b>
+          <span class="muted" aria-live="polite">{Math.round(c.now.zoom * 100)}%</span>
+          <button class="toggle" title="The photo just covers the frame" onclick={() => cropTo("fill")}>Fill</button>
+          <button class="toggle" title="The whole photo inside the frame" onclick={() => cropTo("fit")}>Fit</button>
+          <button class="toggle" title="Centred on the subject Capture One's framing found" onclick={() => cropTo("subject")}>Centre from C1</button>
+          <button class="toggle on" onclick={done}>Done ↵</button>
+          <button class="toggle" onclick={cancelCrop}>Cancel (Esc)</button>
+        {:else if capSel}
+          {@const key = spread.frames.find((x) => x.content.type === "caption" && x.content.slot === capSel)?.key ?? null}
+          {@const p = key ? photos.get(key) : undefined}
+          {@const src = layout ? captionSource(layout.view.doc, capSel, p) : "none"}
+          <span class="sep" aria-hidden="true"></span>
+          <b>Caption{key ? ` of ${nameOf(key)}` : ""}</b>
+          <span class="chip" class:own={src === "own"} class:c1={src === "c1"}>{CAPTION_SOURCE[src]}</span>
+          <button class="toggle" disabled={src !== "own" || readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => capSel && restoreCaption(capSel)}>Restore from C1</button>
+          <button class="toggle" disabled={src !== "own" || readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => capSel && captionToSource(capSel)}>Save to C1</button>
+        {:else if pageChapter}
+          {@const page = pageChapter}
+          <span class="sep" aria-hidden="true"></span>
+          <b>Chapter page · “{titles.get(page) ?? ""}”</b>
+          {#if !readOnly}
+            <button class="toggle" title="Take this chapter's title page out of this book (Delete); “chapter pages removed” in the book bar puts it back" onclick={() => removeChapterPage(page)}>Remove chapter page</button>
+          {/if}
+          <span class="muted">The title is the chapter's: rename it in the Sequence view</span>
+        {:else if selFrame && isPhoto(selFrame)}
+          {@const stack = stackOf(selFrame)}
+          <span class="sep" aria-hidden="true"></span>
+          <b>{selFrame.number ? `${selFrame.number} · ` : ""}{nameOf(selFrame.key!)}</b>
+          {#if stack.length > 1}
+            <span class="alts" role="group" aria-label="Alternates in this book">
+              <button class="toggle" aria-label="Previous alternate" title="Previous alternate ([)" disabled={readOnly} onclick={() => cycle(-1)}>‹</button>
+              <span>{stack.indexOf(selFrame.key!) + 1}/{stack.length}</span>
+              <button class="toggle" aria-label="Next alternate" title="Next alternate (])" disabled={readOnly} onclick={() => cycle(1)}>›</button>
+            </span>
+          {/if}
+          <span class="muted">Double-click or Enter: crop · Alt+drag onto another photo, or Alt+← →: swap</span>
+        {:else if !readOnly}
+          <span class="muted">Click a frame (or Tab to it), then drag it or a corner; arrows move it by 1 mm (Shift: 5 mm)</span>
+        {/if}
+      {/if}
+    </div>
+
+    <div class="stage" bind:clientWidth={stageW} bind:clientHeight={stageH}>
+      {#if spread && format}
+        {@const f = format}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (the editor takes the keys: arrows, [ ], Enter) -->
+        <div
+          class="spread"
+          class:crop-mode={!!cropping}
+          bind:this={spreadEl}
+          style="width:{spreadW}px;aspect-ratio:{2 * f.width}/{f.height}"
+          tabindex="0"
+          role="application"
+          aria-roledescription="spread"
+          aria-label="Spread {cur + 1} of {spreads.length}{pagesText(spread) ? `, ${pagesText(spread)}` : ''}{spread.pinned ? ', pinned' : ''}"
+          onpointerdown={down}
+          onpointermove={moveTo}
+          onpointerup={up}
+          onpointercancel={cancelDrag}
+          onlostpointercapture={() => drag && cancelDrag()}
+          ondblclick={dbl}
+        >
+          {#if spread.cover}<div class="cover" aria-hidden="true"></div>{/if}
+          {#if guidesOn}
+            <div class="bleed" style="inset:{(-f.bleed / f.height) * 100}% {(-f.bleed / (2 * f.width)) * 100}%"></div>
+            {#each SIDES as s}
+              {#if !(spread.cover && s === 0)}
+                {@const m = pageMargins(f, s)}
+                <div class="margin" style="left:{(s + m.left) * 50}%;top:{m.top * 100}%;width:{(1 - m.left - m.right) * 50}%;height:{(1 - m.top - m.bottom) * 100}%"></div>
+              {/if}
+            {/each}
+          {/if}
+          {#each spread.frames as fr (fr.id)}
+            {@const r = rectOf(fr)}
+            {#if fr.content.type === "caption"}
+              {@const slot = fr.content.slot}
+              {@const p = fr.key ? photos.get(fr.key) : undefined}
+              {@const own = !!layout && captionSource(layout.view.doc, slot, p) === "own"}
+              <div class="capf" class:sel={sel === fr.id} data-frame={fr.id} style="left:{pct(r.x / 2)};top:{pct(r.y)};width:{pct(r.w / 2)}">
+                <button class="grip" data-grip={fr.id} aria-label="Move the caption of photo {fr.number ?? ''} (or select it and use the arrows)" title="Drag to move the caption" disabled={readOnly} onclick={() => (sel = fr.id)}>⠿</button>
+                {#if fr.number}<i class="num" aria-hidden="true">{fr.number}</i>{/if}
+                <span
+                  class="words"
+                  class:own
+                  contenteditable={readOnly ? "false" : "plaintext-only"}
+                  role="textbox"
+                  tabindex="0"
+                  aria-label="Caption of photo {fr.number ?? ''}"
+                  data-ph="Add a caption"
+                  spellcheck="false"
+                  use:editable={{
+                    text: layout ? captionText(layout.view.doc, slot, p) : "",
+                    // The words of Capture One's caption again: the book follows it again.
+                    commit: (t) => setCaption(slot, t === trimEnd(p?.caption ?? "") ? null : t),
+                    onfocus: () => (capSel = slot),
+                    onblur: () => setTimeout(() => {
+                      if (!holdCap && !(document.activeElement as HTMLElement | null)?.closest?.(".book .ebar")) capSel = null;
+                    }, 0),
+                  }}
+                ></span>
+              </div>
+            {:else if isPhoto(fr)}
+              {@const p = photos.get(fr.key!)}
+              {@const shape = frameShape(f, r)}
+              {@const inCrop = cropping?.frame === fr.id}
+              {@const c = inCrop && cropping ? cropping.now : cropOf(fr, p, shape)}
+              {@const aspect = aspectOf(p)}
+              {@const q = ppiOf(fr, r, c)}
+              {@const stack = stackOf(fr)}
+              <div class="frame photo" class:sel={sel === fr.id && !inCrop} class:cropping={inCrop} class:target={swapTo === fr.id} data-frame={fr.id} style={boxStyle(r)}>
+                {#if inCrop}
+                  <div class="ph ghost" style={photoStyle(c, aspect, shape)}>{@render pic(p, fr.key!)}</div>
+                {/if}
+                <div class="clip"><div class="ph" style={photoStyle(c, aspect, shape)}>{@render pic(p, fr.key!)}</div></div>
+                {#if fr.number}<i class="num" aria-hidden="true">{fr.number}</i>{/if}
+                {#if q !== null && q < 300}<i class="ppi" class:bad={q < SOFT_PPI} title="Prints at {q} ppi: {q < SOFT_PPI ? 'too soft for print' : 'on the edge'}">{q} ppi</i>{/if}
+                {#if stack.length > 1}<i class="count" title="Alternates in this book: [ ]">{stack.indexOf(fr.key!) + 1}/{stack.length}</i>{/if}
+                {#if inCrop}
+                  {@const pl = placement(c, aspect, shape)}
+                  {#each HANDLES as h}
+                    <div class="handle" data-corner={h} style="left:{pct(pl.left + (h.includes('e') ? pl.w : 0))};top:{pct(pl.top + (h.includes('s') ? pl.h : 0))}"></div>
+                  {/each}
+                {:else if sel === fr.id && !readOnly}
+                  {#each HANDLES as h}<div class="handle" data-handle={h} style={cornerAt(h)}></div>{/each}
+                {/if}
+              </div>
+            {:else}
+              {@const w = slotWords(fr)}
+              <div
+                class="frame words-frame"
+                class:sel={sel === fr.id}
+                class:empty={w.muted}
+                class:target={swapTo === fr.id}
+                data-frame={fr.id}
+                title={fr.content.type === "section" ? `Chapter page of “${w.text}”: Remove chapter page in the bar above (or Delete) takes it out of this book` : undefined}
+                style={boxStyle(r)}
+              >
+                {#if editing === fr.id && fr.content.type === "text"}
+                  <span
+                    class="text"
+                    contenteditable="plaintext-only"
+                    role="textbox"
+                    tabindex="0"
+                    aria-label="Text"
+                    spellcheck="false"
+                    use:editable={{ text: w.text, commit: (t) => spread && act([{ action: "set_text", spread: spread.id, frame: fr.id, text: t }], "Text", (before) => `Text kept${pinNote(before)}`), onblur: () => (editing = null) }}
+                  ></span>
+                {:else}
+                  <span class="text">{w.text}</span>
+                {/if}
+                {#if sel === fr.id && !readOnly && editing !== fr.id}
+                  {#each HANDLES as h}<div class="handle" data-handle={h} style={cornerAt(h)}></div>{/each}
+                {/if}
+              </div>
+            {/if}
+          {/each}
+          {#each guides as g}
+            {#if "x" in g}<div class="guide" style="left:{g.x * 50}%;top:-2%;bottom:-2%;width:1px"></div>
+            {:else}<div class="guide" style="top:{g.y * 100}%;left:-1%;right:-1%;height:1px"></div>{/if}
+          {/each}
+          {#if spread.pages[0] != null}<i class="folio l">{spread.pages[0]}</i>{/if}
+          {#if spread.pages[1] != null}<i class="folio r">{spread.pages[1]}</i>{/if}
+        </div>
+      {:else if layout && !spreads.length}
+        <p class="muted">Nothing to lay out: the sequence of “{names.get(layout.version) ?? ""}” is empty.</p>
+      {/if}
+    </div>
+
+    {#if spread && format && !readOnly}
+      {@const across = spread.template[0] === "spread"}
+      {@const now = across ? "spread" : spread.template[side]}
+      <div class="templates" role="toolbar" aria-label="Template">
+        <span class="muted">Template</span>
+        <span class="seg" role="group" aria-label="Page">
+          <button class="toggle" class:on={side === 0} aria-pressed={side === 0} disabled={spread.cover} onclick={() => (side = 0)}>left</button>
+          <button class="toggle" class:on={side === 1} aria-pressed={side === 1} onclick={() => (side = 1)}>right</button>
+        </span>
+        {#each PAGE_TEMPLATES as t}
+          <button class="tp" class:on={now === t.id} aria-pressed={now === t.id} disabled={spread.cover && side === 0} title="“{t.name}” on the {side ? 'right' : 'left'} page" onclick={() => setTemplate(t.id)}>
+            <svg viewBox="0 0 30 38" width="30" height="38" aria-hidden="true">
+              <rect width="30" height="38" fill="#ece8e1" />
+              {#each templateFrames(t.id, side, format) as tf}
+                {#if tf.text}<rect x={(tf.rect.x - side) * 30 + 3} y={(tf.rect.y + tf.rect.h / 2) * 38 - 1} width={tf.rect.w * 30 - 6} height="2" fill="#6b655c" />
+                {:else}<rect x={(tf.rect.x - side) * 30} y={tf.rect.y * 38} width={tf.rect.w * 30} height={tf.rect.h * 38} fill="#8d97a6" />{/if}
+              {/each}
+            </svg>
+            <span>{t.name}</span>
+          </button>
+        {/each}
+        <button class="tp" class:on={across} aria-pressed={across} disabled={spread.cover} title="One photo across both pages" onclick={() => setTemplate("spread")}>
+          <svg viewBox="0 0 60 38" width="60" height="38" aria-hidden="true"><rect width="60" height="38" fill="#8d97a6" /><path d="M30 0v38" stroke="#0004" /></svg>
+          <span>Spread</span>
+        </button>
+      </div>
+    {/if}
+
+    <div class="strip" bind:this={stripEl} bind:clientWidth={stripW} onscroll={(e) => (stripLeft = e.currentTarget.scrollLeft)} aria-label="Spreads">
+      <div class="run" style="width:{spreads.length * MINI}px">
+        {#each spreads.slice(shownMinis[0], shownMinis[1]) as s, k (s.id)}
+          {@const i = shownMinis[0] + k}
+          <button
+            class="mini"
+            class:on={i === cur}
+            style="left:{i * MINI}px"
+            data-spread={s.id}
+            aria-current={i === cur ? "true" : undefined}
+            aria-label="Spread {i + 1}{pagesText(s) ? `, ${pagesText(s)}` : ''}{s.pinned ? ', pinned' : ''}{s.review.length ? ', to review' : ''}"
+            onclick={() => go(i)}
+          >
+            <span class="page" style="aspect-ratio:{format ? (2 * format.width) / format.height : 1.6}">
+              {#if s.cover}<span class="cover"></span>{/if}
+              {#each s.frames as fr (fr.id)}
+                {#if isPhoto(fr)}
+                  {@const p = photos.get(fr.key!)}
+                  <span class="mf" style={boxStyle(fr.rect)}>
+                    {#if p?.row != null}<img src={api.thumbUrl(p.row)} alt="" loading="lazy" decoding="async" draggable="false" style="object-position:{(fr.crop?.cx ?? p.subject?.[0] ?? 0.5) * 100}% {(fr.crop?.cy ?? p.subject?.[1] ?? 0.5) * 100}%" />{/if}
+                  </span>
+                {:else if fr.content.type === "text" || fr.content.type === "section" || (fr.content.type === "slot" && slots.get(fr.content.slot)?.kind.type === "text")}
+                  <span class="mt" style={boxStyle(fr.rect)}></span>
+                {:else if fr.content.type !== "caption"}
+                  <span class="me" style={boxStyle(fr.rect)}></span>
+                {/if}
+              {/each}
+            </span>
+            <span class="label">{pagesText(s) || "cover"}</span>
+            {#if s.pinned}<i class="badge pin" title="pinned"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={PIN} /></svg></i>{/if}
+            {#if s.review.length}<i class="badge review" title="to review: {reviewTitle(s.review)}">!</i>{/if}
+          </button>
+        {/each}
+      </div>
+    </div>
+  {/if}
+</div>
+
+{#snippet pic(p: BookPhoto | undefined, key: string)}
+  {#if p?.row != null}
+    <img src={api.thumbUrl(p.row)} alt="" decoding="async" draggable="false" />
+    {#if sharp.has(key)}
+      <img class="sharp" src={api.previewUrl(p.row)} alt="" decoding="async" draggable="false" onload={(e) => e.currentTarget.classList.add("ready")} />
+    {/if}
+  {:else}
+    <span class="gone">{nameOf(key)}</span>
+  {/if}
+{/snippet}
+
+{#if menu?.removed}
+  <Menu x={menu.x} y={menu.y} title="Chapter pages removed from “{info?.meta.name ?? ''}”" onclose={() => (menu = null)}>
+    {#each removed as id (id)}
+      <button role="menuitem" disabled={readOnly} onclick={() => { menu = null; restoreChapterPages([id]); }}>Restore “{titles.get(id) ?? ""}”</button>
+    {/each}
+    {#if removed.length > 1}
+      <div class="menu-sep" role="separator"></div>
+      <button role="menuitem" disabled={readOnly} onclick={() => { menu = null; restoreChapterPages(removed); }}>Restore all</button>
+    {/if}
+  </Menu>
+{:else if menu}
+  <Menu x={menu.x} y={menu.y} title="Books of “{project.meta.name}”" onclose={() => (menu = null)}>
+    {#each editions as b (b.id)}
+      <button role="menuitemradio" aria-checked={b.id === edition} onclick={() => { menu = null; void openEdition(b.id); }}>
+        {b.id === edition ? "✓ " : ""}{b.meta.name}<span class="key">{names.get(b.version) ?? ""}</span>
+      </button>
+    {/each}
+    <div class="menu-sep" role="separator"></div>
+    <button role="menuitem" onclick={() => { menu = null; newBook(); }}>New book…</button>
+    {#if info}
+      <button role="menuitem" onclick={() => { menu = null; renameBook(); }}>Rename “{info.meta.name}”…</button>
+      <button role="menuitem" class="danger" onclick={() => { menu = null; deleteBook(); }}>Delete “{info.meta.name}”…</button>
+      {#if !readOnly && layout}
+        <div class="menu-note">Lays out</div>
+        {#each project.versions as v (v.id)}
+          <button role="menuitemradio" aria-checked={layout.version === v.id} onclick={() => { menu = null; layOut(v.id); }}>
+            {layout.version === v.id ? "● " : "○ "}{v.meta.name}
+          </button>
+        {/each}
+      {/if}
+    {/if}
+  </Menu>
+{/if}
+
+{#if asking}
+  {@const a = asking}
+  <Ask text={a.text} note={a.note} bind:value={askValue} verb={a.verb} danger={a.danger} onok={a.ok} onclose={() => (asking = null)}>
+    {#if a.versions}
+      <label class="ask-version">Lays out
+        <select bind:value={askVersion} aria-label="The version the book lays out">
+          {#each project.versions as v (v.id)}<option value={v.id}>{v.meta.name}</option>{/each}
+        </select>
+      </label>
+    {/if}
+  </Ask>
+{/if}
+
+<style>
+  .book { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
+  .intro { padding: 24px; max-width: 560px; }
+  .intro p { margin: 0 0 10px; }
+  .muted { color: var(--muted); }
+  .top, .ebar, .templates { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 5px 12px; border-bottom: 1px solid var(--line); }
+  .ebar { min-height: 37px; font-size: 12px; }
+  .top .tools { margin-left: auto; display: flex; gap: 6px; }
+  .pick { padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pick:hover { background: var(--hover); }
+  .chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 99px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .chip svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2; }
+  .chip.pin { color: var(--queued); border-color: var(--queued); }
+  .chip.review, .chip.own { color: #ffc46b; border-color: #ffc46b; }
+  .chip.review { max-width: 340px; overflow: hidden; text-overflow: ellipsis; }
+  .chip.c1 { color: #5fcf8e; }
+  .chip.removed { color: #ffc46b; border-color: #ffc46b; cursor: pointer; }
+  .chip.removed:hover { background: var(--hover); }
+  .top .seg .muted { font-size: 12px; margin-right: 4px; align-self: center; }
+  .sep { width: 1px; height: 18px; background: var(--line); }
+  .alts { display: inline-flex; align-items: center; gap: 4px; }
+  .alts .toggle { padding: 0 7px; }
+  .note { margin: 0; padding: 4px 12px; color: #f0c674; background: #2a2618; font-size: 12px; }
+  .toggle { padding: 2px 9px; font-size: 12px; }
+  .toggle:disabled { opacity: 0.45; cursor: default; }
+  .toggle:focus-visible, .pick:focus-visible, .chip.removed:focus-visible, .tp:focus-visible, .mini:focus-visible, .grip:focus-visible { outline: 2px solid var(--queued); outline-offset: 1px; }
+
+  .stage { flex: 1 1 auto; min-height: 220px; display: grid; place-items: center; overflow: hidden; background: #141414; position: relative; }
+  .spread { position: relative; container-type: inline-size; background: #efebe4; box-shadow: 0 10px 30px #000a; user-select: none; touch-action: none; outline: none; }
+  .spread:focus-visible { box-shadow: 0 0 0 2px var(--queued), 0 10px 30px #000a; }
+  .spread::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 6px; margin-left: -3px; background: linear-gradient(90deg, #0000, #0000001f, #0000); z-index: 3; pointer-events: none; }
+  .cover { position: absolute; left: 0; top: 0; bottom: 0; width: 50%; background: repeating-linear-gradient(45deg, #c2bbaf 0 5px, #b8b1a5 5px 10px); }
+  .bleed { position: absolute; border: 1px dashed #e0565b; pointer-events: none; z-index: 4; }
+  .margin { position: absolute; border: 1px dashed #6ea8ffaa; pointer-events: none; z-index: 4; }
+  .frame { position: absolute; background: #d8d2c8; }
+  .frame .clip { position: absolute; inset: 0; overflow: hidden; }
+  .ph { position: absolute; pointer-events: none; }
+  .ph :global(img) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .ph :global(img.sharp) { transition: opacity 0.15s; }
+  .ph :global(img.sharp:not(.ready)) { opacity: 0; }
+  .ph .gone { position: absolute; inset: 0; display: grid; place-items: center; color: #7d766c; font-size: 11px; }
+  .ghost { opacity: 0.36; outline: 1px solid #fff9; }
+  .frame.photo { cursor: move; }
+  .frame.sel { outline: 2px solid var(--queued); outline-offset: 1px; z-index: 5; }
+  .frame.cropping { z-index: 8; cursor: grab; }
+  .frame.cropping .clip { outline: 2px solid var(--queued); }
+  .frame.target { outline: 3px solid #5fcf8e; outline-offset: 1px; z-index: 5; }
+  .words-frame { background: none; display: flex; align-items: center; justify-content: center; text-align: center; font: 400 3.1cqw/1.15 Georgia, "Times New Roman", serif; color: #2a2622; cursor: move; }
+  .words-frame.empty { border: 1px dashed #9e978c; color: #7d766c; font: 1.2cqw "Segoe UI", sans-serif; }
+  .words-frame .text { white-space: pre-wrap; overflow: hidden; max-height: 100%; outline: none; }
+  .words-frame .text[contenteditable] { cursor: text; background: #4fa3e02a; box-shadow: 0 0 0 1px var(--queued); min-width: 2em; }
+  .handle { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; background: #fff; border: 2px solid var(--queued); border-radius: 2px; z-index: 9; cursor: nwse-resize; }
+  .handle[data-handle="ne"], .handle[data-handle="sw"], .handle[data-corner="ne"], .handle[data-corner="sw"] { cursor: nesw-resize; }
+  .num { position: absolute; left: 0.7cqw; top: 0.7cqw; z-index: 3; background: #fff; color: #222; border-radius: 50%; width: 2.1cqw; height: 2.1cqw; min-width: 16px; min-height: 16px; display: grid; place-items: center; font: 700 max(10px, 1.05cqw) "Segoe UI", sans-serif; font-style: normal; }
+  .ppi { position: absolute; right: 4px; top: 4px; z-index: 3; font: 600 11px/1 "Segoe UI", sans-serif; background: #ffc46bee; color: #221; padding: 3px 5px; border-radius: 3px; font-style: normal; }
+  .ppi.bad { background: #ff7b7bee; }
+  .count { position: absolute; right: 4px; bottom: 4px; z-index: 3; font: 600 11px/1 "Segoe UI", sans-serif; background: #000b; color: #fff; padding: 3px 6px; border-radius: 10px; font-style: normal; }
+  .capf { position: absolute; z-index: 6; font: 1.2cqw/1.3 Georgia, serif; color: #3a352f; display: flex; gap: 0.6cqw; align-items: baseline; padding: 0.3cqw; border: 1px dashed #0000; border-radius: 2px; }
+  .capf:hover, .capf.sel { border-color: #6ea8ffaa; }
+  .capf .num { position: static; flex: none; background: #2a2622; color: #fff; width: 1.9cqw; height: 1.9cqw; font-size: max(9px, 1cqw); }
+  .grip { cursor: grab; color: #8a8378; font: 14px/1 "Segoe UI", sans-serif; touch-action: none; padding: 0 2px; }
+  .capf .words { flex: 1; min-width: 1em; outline: none; cursor: text; border-radius: 2px; padding: 0 1px; white-space: pre-wrap; }
+  .capf .words:focus { background: #4fa3e02a; box-shadow: 0 0 0 1px var(--queued); }
+  .capf .words:empty::before { content: attr(data-ph); color: #9b948a; font-style: italic; }
+  .capf .words.own::after { content: " ●"; color: #d9902a; font-size: 0.8em; }
+  .guide { position: absolute; background: #ff4fa3; z-index: 10; pointer-events: none; }
+  .folio { position: absolute; bottom: 2.6%; font: normal 1.05cqw Georgia, serif; color: #6b655c; font-style: normal; pointer-events: none; }
+  .folio.l { left: 2.8%; }
+  .folio.r { right: 2.8%; }
+
+  .templates { flex: none; border-top: 1px solid var(--line); border-bottom: 0; overflow-x: auto; overflow-y: hidden; flex-wrap: nowrap; }
+  .templates > * { flex: none; }
+  .seg { display: inline-flex; gap: 2px; }
+  .tp { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 3px 5px; border: 1px solid var(--line); border-radius: 4px; font-size: 11px; color: var(--muted); min-width: 52px; }
+  .tp.on { border-color: var(--queued); color: var(--text); }
+  .tp:disabled { opacity: 0.4; cursor: default; }
+  .tp:hover:not(:disabled) { background: var(--hover); }
+
+  .strip { flex: none; overflow-x: auto; overflow-y: hidden; border-top: 1px solid var(--line); background: var(--panel); height: 134px; }
+  .run { position: relative; height: 100%; }
+  .mini { position: absolute; top: 6px; width: 132px; display: flex; flex-direction: column; gap: 3px; padding: 4px; border: 2px solid transparent; border-radius: 5px; }
+  .mini.on { border-color: var(--queued); }
+  .mini:hover { background: var(--hover); }
+  .mini .page { position: relative; display: block; width: 100%; background: #efebe4; overflow: hidden; }
+  .mini .cover { position: absolute; }
+  .mf, .mt, .me { position: absolute; overflow: hidden; }
+  .mf { background: #b9b2a6; }
+  .mf img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .mt { background: linear-gradient(#0000 45%, #6b655c 45% 55%, #0000 55%); }
+  .me { border: 1px dashed #9e978c; }
+  .label { font-size: 11px; color: var(--muted); text-align: left; }
+  .badge { position: absolute; top: 7px; width: 17px; height: 17px; border-radius: 50%; display: grid; place-items: center; font: 700 11px "Segoe UI", sans-serif; font-style: normal; }
+  .badge.pin { right: 7px; background: var(--queued); color: #0b1220; }
+  .badge.pin svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2; }
+  .badge.review { left: 7px; background: #ffc46b; color: #221; }
+
+  .format { position: absolute; right: 10px; top: 40px; z-index: 40; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; width: min(440px, calc(100% - 20px)); box-shadow: 0 20px 40px #000a; }
+  .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
+  .fields label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+  .fields span { display: flex; gap: 6px; align-items: center; color: var(--text); }
+  .fields input { width: 90px; padding: 3px 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; color: var(--text); }
+  .format p { font-size: 12px; margin: 0 0 8px; }
+  .problem { color: var(--error); }
+  .buttons { display: flex; gap: 6px; }
+  .ask-version { display: flex; gap: 8px; align-items: center; margin: 0 0 8px; font-size: 12px; }
+  .ask-version select { flex: 1; }
+</style>

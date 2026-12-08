@@ -107,11 +107,11 @@ test("changeText: each change in words, with positions in A", () => {
   const name = (k: string) => `${k}.raf`;
   const text = (c: ChangeEntry) => changeText(c, cmp, name);
   assert.equal(text({ key: "", kind: "added", b: "x", section: "s0", after: "a" }), "“x.raf” after 01 “a.raf”");
-  assert.equal(text({ key: "", kind: "moved", a: "c", b: "c", section: "s0", after: null }), "03 “c.raf” → at the start of “Chapter 1”");
+  assert.equal(text({ key: "", kind: "moved", a: "c", b: "c", section: "s0", after: null }), "03 “c.raf” → at the start of “Part 1”");
   assert.equal(text({ key: "", kind: "removed", a: "b" }), "02 “b.raf”");
   assert.equal(text({ key: "", kind: "alternates", a: "d", b: "d" }), "04 “d.raf”: 1 → 2 photos, showing “y.raf”");
   assert.equal(text({ key: "", kind: "section_renamed", a: "s1", b: "s1" }), "“Night” → “Night, later”");
-  assert.equal(text({ key: "", kind: "section_added", b: "s1", after: "s0" }), "“Night, later”, after “Chapter 1”");
+  assert.equal(text({ key: "", kind: "section_added", b: "s1", after: "s0" }), "“Night, later”, after “Part 1”");
 });
 
 /** Revisions `revs` of a line 0 ─ 1 ─ 2 …, each on the path up to `head`. */

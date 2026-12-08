@@ -358,6 +358,14 @@ album, another one, or the one it went to last. A plan shows what goes in, what 
 out and why, and what is in the album and not in the version (taken out only once you
 agree); it is written with the other queued edits. Slot notes can go along as captions.
 
+A version can be laid out as a book: spreads from templates, kept in step with the
+sequence until you change one. Frames move and resize with snapping to the margins, the
+middle and each other; Alt and a drag swaps two photos; a double-click crops a photo in
+its frame; each photo's caption is a frame of its own, Capture One's caption until you
+type another (*Save to C1* writes it back). The page size, bleed and margins can change
+at any time, and the spreads you changed are marked to look at again. A project can have
+several books, each with its own undo.
+
 [In the guide: Projects](GUIDE.md#projects)
 
 ## Describe photos with AI

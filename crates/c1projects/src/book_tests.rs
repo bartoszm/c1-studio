@@ -6,7 +6,7 @@ use rand::rngs::SmallRng;
 use rand::{RngExt, SeedableRng};
 
 use super::*;
-use crate::edition::{Margins, apply};
+use crate::edition::{ChapterPages, Margins, apply};
 use crate::history::{self, Batch, Head, Revision, Revisions};
 use crate::{Op, PhotoRef, Section, VersionId};
 
@@ -333,7 +333,19 @@ fn random_changes_keep_every_slot_laid_out_once() {
             let s = &l.spreads[rng.random_range(0..l.spreads.len())];
             let frames: Vec<&LaidFrame> =
                 s.frames.iter().filter(|f| matches!(f.content, Content::Slot { .. } | Content::Empty)).collect();
-            let action = match rng.random_range(0..6) {
+            let action = match rng.random_range(0..8) {
+                6 if !doc.sequence.sections.is_empty() => {
+                    let section = doc.sequence.sections[rng.random_range(0..doc.sequence.sections.len())].id;
+                    if edition.as_book().unwrap().untitled.contains(&section) {
+                        Action::RestoreChapterPage { section }
+                    } else {
+                        Action::RemoveChapterPage { section }
+                    }
+                }
+                7 => {
+                    let modes = [ChapterPages::TitleAndPhoto, ChapterPages::TitleOnly, ChapterPages::None];
+                    Action::SetChapterPages { mode: modes[rng.random_range(0..3)] }
+                }
                 0 if !frames.is_empty() => {
                     let f = frames[rng.random_range(0..frames.len())];
                     Action::MoveFrame { spread: s.id, frame: f.id, rect: Rect { y: f.rect.y + 0.01, ..f.rect } }
@@ -394,6 +406,9 @@ fn a_batch_that_fails_part_way_changes_nothing_and_ops_read_back() {
         EditionOp::Choose { slot, key: None },
         EditionOp::ResetSpread { spread: s.id },
         EditionOp::Reviewed { spread: s.id },
+        EditionOp::SetChapterPages { pages: ChapterPages::TitleOnly },
+        EditionOp::RemoveChapterPage { section: SectionId::new() },
+        EditionOp::RestoreChapterPage { section: SectionId::new() },
     ];
     let json = serde_json::to_string(&all).unwrap();
     assert_eq!(serde_json::from_str::<Vec<EditionOp>>(&json).unwrap(), all);
@@ -528,6 +543,151 @@ fn a_pinned_spread_that_comes_first_is_never_drawn_on_the_inside_cover() {
 }
 
 #[test]
+fn a_pinned_spread_with_a_chapters_first_photo_keeps_the_title_before_it() {
+    use Template::*;
+    // Starting on the right, "One" has its title on page 1 and its first photo on the next
+    // spread; pinning that spread must not lose the title, nor put the photos on the cover.
+    let doc = story(&[("One", 6), ("Two", 3)]);
+    for chapter_start in [ChapterStart::NewSpread, ChapterStart::Continuous] {
+        let pairs = Pairs { chapter_start, first_page: FirstPage::Right };
+        let mut edition = Edition::book(VersionId::new());
+        let before = layout(&edition, &doc, pairs);
+        assert_eq!(before.spreads[0].template, [Blank, Text]);
+        let first = before.spreads[1].clone();
+        assert_eq!(first.slots[0], doc.sequence.sections[0].slots[0].id);
+        act(&mut edition, &doc, pairs, Action::SetTemplate { spread: first.id, side: Side::Right, template: TwoTall });
+        let after = layout(&edition, &doc, pairs);
+        let one = doc.sequence.sections[0].id;
+        assert_eq!(opens(&after.spreads[0]), Some(one), "the title stays first");
+        assert!(after.spreads[0].cover && !after.spreads[0].pinned);
+        assert_eq!(after.spreads[0].template, [Blank, Text]);
+        let kept = &after.spreads[1];
+        assert!(kept.pinned && kept.id == first.id && kept.template == [Blank, TwoTall]);
+        assert_eq!(photo_frames(kept).iter().filter(|f| f.key.is_some()).count(), 2);
+        assert_eq!(after.spreads.iter().filter(|s| opens(s).is_some()).count(), 2, "each title once");
+        whole(&after, &doc);
+    }
+}
+
+/// Each titled chapter's title laid out once, on or before the first spread holding one of
+/// its slots; an untitled chapter's nowhere.
+fn titles_lead(layout: &BookLayout, doc: &Doc) {
+    for section in &doc.sequence.sections {
+        let shows =
+            |s: &Laid| s.frames.iter().filter(|f| f.content == Content::Section { section: section.id }).count();
+        let at: Vec<usize> = (0..layout.spreads.len()).filter(|&i| shows(&layout.spreads[i]) > 0).collect();
+        if section.title.trim().is_empty() {
+            assert!(at.is_empty(), "an untitled chapter has no title page");
+            continue;
+        }
+        assert_eq!(at.len(), 1, "“{}” laid out once", section.title);
+        assert_eq!(shows(&layout.spreads[at[0]]), 1);
+        let ids: HashSet<SlotId> = section.slots.iter().map(|s| s.id).collect();
+        if let Some(first) = layout.spreads.iter().position(|s| s.slots.iter().any(|x| ids.contains(x))) {
+            assert!(at[0] <= first, "“{}” comes before its first photo", section.title);
+        }
+    }
+}
+
+#[test]
+fn a_pinned_spread_opens_its_chapters_in_every_case() {
+    use Template::*;
+    let starts = [ChapterStart::NewSpread, ChapterStart::Continuous];
+    // Starting on the left: the title faces the first photo. Pinning the next spreads (one
+    // mid-chapter) or the opener itself keeps the title once, first.
+    for chapter_start in starts {
+        let pairs = Pairs { chapter_start, first_page: FirstPage::Left };
+        let doc = story(&[("One", 6), ("Two", 4)]);
+        for at in 0..3 {
+            let mut edition = Edition::book(VersionId::new());
+            let before = layout(&edition, &doc, pairs);
+            let s = before.spreads[at].clone();
+            act(&mut edition, &doc, pairs, Action::SetTemplate { spread: s.id, side: Side::Right, template: TwoTall });
+            let after = layout(&edition, &doc, pairs);
+            assert!(spread(&after, s.id).pinned);
+            assert_eq!(after.spreads.iter().filter(|x| x.id == s.id).count(), 1, "the pinned spread once");
+            assert!(!after.spreads[0].cover, "no inside cover starting on the left");
+            titles_lead(&after, &doc);
+            whole(&after, &doc);
+        }
+    }
+    // An untitled chapter: pinning its first photo's spread adds no title page, and the
+    // inside cover stays empty.
+    for chapter_start in starts {
+        let pairs = Pairs { chapter_start, first_page: FirstPage::Right };
+        let doc = story(&[("", 6)]);
+        let mut edition = Edition::book(VersionId::new());
+        let before = layout(&edition, &doc, pairs);
+        let s = before
+            .spreads
+            .iter()
+            .find(|x| x.slots.first() == Some(&doc.sequence.sections[0].slots[0].id))
+            .unwrap()
+            .clone();
+        act(&mut edition, &doc, pairs, Action::SetTemplate { spread: s.id, side: Side::Right, template: TwoTall });
+        let after = layout(&edition, &doc, pairs);
+        assert!(after.spreads.iter().all(|x| opens(x).is_none()));
+        assert!(
+            after.spreads.iter().take_while(|x| x.id != s.id).all(|x| x.slots.is_empty()),
+            "nothing laid out before it"
+        );
+        assert!(after.spreads.len() <= before.spreads.len() + 1);
+        titles_lead(&after, &doc);
+        whole(&after, &doc);
+    }
+    // A pinned spread holding the first photos of two chapters not opened yet (the second
+    // photo moved to the start of "Two" after the pin): both titles, in order, before it.
+    for chapter_start in starts {
+        let pairs = Pairs { chapter_start, first_page: FirstPage::Right };
+        let mut doc = story(&[("One", 4), ("Two", 4)]);
+        let mut edition = Edition::book(VersionId::new());
+        let before = layout(&edition, &doc, pairs);
+        let s = before.spreads[1].clone();
+        act(&mut edition, &doc, pairs, Action::SetTemplate { spread: s.id, side: Side::Right, template: TwoTall });
+        let pinned = layout(&edition, &doc, pairs);
+        let held = spread(&pinned, s.id).slots.clone();
+        assert_eq!(held.len(), 2);
+        let (si, i) = doc.sequence.find(held[1]).unwrap();
+        let moved = doc.sequence.sections[si].slots.remove(i);
+        doc.sequence.sections[1].slots.insert(0, moved);
+        let after = layout(&edition, &doc, pairs);
+        let k = after.spreads.iter().position(|x| x.id == s.id).unwrap();
+        let (one, two) = (doc.sequence.sections[0].id, doc.sequence.sections[1].id);
+        let title_at = |id: SectionId| {
+            after.spreads.iter().position(|x| x.frames.iter().any(|f| f.content == Content::Section { section: id }))
+        };
+        assert!(title_at(one) < title_at(two) && title_at(two) < Some(k), "One's title, Two's, then the spread");
+        titles_lead(&after, &doc);
+        whole(&after, &doc);
+    }
+    // A pinned spread whose first photo is mid-chapter, the chapter's earlier photos moved
+    // after it: the chapter opens before the pinned spread, not after it.
+    for chapter_start in starts {
+        let pairs = Pairs { chapter_start, first_page: FirstPage::Right };
+        let mut doc = story(&[("One", 8)]);
+        let mut edition = Edition::book(VersionId::new());
+        let before = layout(&edition, &doc, pairs);
+        let s = before.spreads.iter().find(|x| x.template == [TwoTall, Margin]).unwrap().clone();
+        let f = photo_frames(&s)[0].clone();
+        act(&mut edition, &doc, pairs, Action::MoveFrame { spread: s.id, frame: f.id, rect: f.rect });
+        let slots = &mut doc.sequence.sections[0].slots;
+        let k = slots.iter().position(|x| x.id == s.slots[0]).unwrap();
+        assert!(k > 0, "mid-chapter");
+        slots.rotate_left(k);
+        let after = layout(&edition, &doc, pairs);
+        let at = after.spreads.iter().position(|x| x.id == s.id).unwrap();
+        assert!(spread(&after, s.id).pinned);
+        assert!(
+            after.spreads[..at].iter().all(|x| x.slots.is_empty()),
+            "the pinned spread holds the chapter's first photos now"
+        );
+        assert_eq!(opens(&after.spreads[at - 1]), Some(doc.sequence.sections[0].id), "the title right before it");
+        titles_lead(&after, &doc);
+        whole(&after, &doc);
+    }
+}
+
+#[test]
 fn a_chapter_title_spread_whose_anchor_went_goes_back_before_its_chapter() {
     let mut doc = story(&[("One", 3), ("Two", 3)]);
     let mut edition = Edition::book(VersionId::new());
@@ -549,4 +709,289 @@ fn a_chapter_title_spread_whose_anchor_went_goes_back_before_its_chapter() {
     assert_eq!(next, at + 1, "right before its chapter's photos");
     assert!(after.spreads[at].review.is_empty());
     whole(&after, &doc);
+}
+
+#[test]
+fn a_chapter_page_given_another_template_is_gone_until_reset() {
+    use Template::*;
+    let doc = story(&[("One", 6), ("Two", 5), ("Three", 2)]);
+    let (one, two) = (doc.sequence.sections[0].id, doc.sequence.sections[1].id);
+    let first_of_two = doc.sequence.sections[1].slots[0].id;
+    let shows = |s: &Laid, id: SectionId| s.frames.iter().any(|f| f.content == Content::Section { section: id });
+    for chapter_start in [ChapterStart::NewSpread, ChapterStart::Continuous] {
+        for first_page in [FirstPage::Left, FirstPage::Right] {
+            let pairs = Pairs { chapter_start, first_page };
+            for template in [Blank, Margin] {
+                let case = format!("{chapter_start:?} {first_page:?} {template:?}");
+                let mut edition = Edition::book(VersionId::new());
+                let before = layout(&edition, &doc, pairs);
+                let at = before.spreads.iter().position(|s| shows(s, two)).unwrap();
+                let s = before.spreads[at].clone();
+                let title = s.frames.iter().find(|f| f.content == Content::Section { section: two }).unwrap();
+                let side = if title.rect.side() == 0 { Side::Left } else { Side::Right };
+                act(&mut edition, &doc, pairs, Action::SetTemplate { spread: s.id, side, template });
+                assert_eq!(edition.as_book().unwrap().spread(s.id).unwrap().opens, Some(two), "{case}");
+                let after = layout(&edition, &doc, pairs);
+                assert!(after.spreads.len() <= before.spreads.len(), "{case}: no spread added");
+                assert_eq!(after.spreads.iter().position(|x| x.id == s.id), Some(at), "{case}: no page before it");
+                assert!(after.spreads.iter().all(|x| !shows(x, two)), "{case}: Two's title page gone");
+                assert_eq!(after.spreads.iter().filter(|x| shows(x, one)).count(), 1, "{case}: One's title kept");
+                let kept = spread(&after, s.id);
+                assert!(kept.pinned);
+                if template == Blank {
+                    // The photos facing the title stay where they were.
+                    let photos =
+                        |x: &Laid| photo_frames(x).iter().map(|f| (f.rect, f.content.clone())).collect::<Vec<_>>();
+                    assert_eq!(photos(kept), photos(&s), "{case}: the photos stay");
+                }
+                if s.slots.contains(&first_of_two) {
+                    assert!(kept.slots.contains(&first_of_two), "{case}: Two's first photo stays on it");
+                }
+                whole(&after, &doc);
+                // The other page changed too: the chapter stays opened, still without its title.
+                let other = if side == Side::Left { Side::Right } else { Side::Left };
+                act(&mut edition, &doc, pairs, Action::SetTemplate { spread: s.id, side: other, template: TwoTall });
+                let again = layout(&edition, &doc, pairs);
+                assert!(again.spreads.iter().all(|x| !shows(x, two)), "{case}: still no title page");
+                assert_eq!(again.spreads.iter().position(|x| x.id == s.id), Some(at), "{case}: still none before it");
+                whole(&again, &doc);
+                // Back to the template: the chapter page is back, as it was.
+                act(&mut edition, &doc, pairs, Action::ResetSpread { spread: s.id });
+                assert_eq!(layout(&edition, &doc, pairs), before, "{case}: reset lays it out as before");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_chapter_opener_without_its_title_whose_slots_went_goes_back_before_its_chapter() {
+    let mut doc = story(&[("One", 3), ("Two", 3)]);
+    let mut edition = Edition::book(VersionId::new());
+    let l = layout(&edition, &doc, LEFT);
+    let two = doc.sequence.sections[1].id;
+    let opener = l.spreads.iter().find(|s| opens(s) == Some(two)).unwrap().clone();
+    assert_eq!(opener.template, [Template::Text, Template::Full]);
+    // The title page taken off: pinned, its first photo kept, the chapter still opened.
+    act(
+        &mut edition,
+        &doc,
+        LEFT,
+        Action::SetTemplate { spread: opener.id, side: Side::Left, template: Template::Blank },
+    );
+    let pinned = edition.as_book().unwrap().spread(opener.id).unwrap().clone();
+    assert_eq!(pinned.opens, Some(two));
+    // Its photo and its anchor deleted: it still goes before its chapter, not to the end.
+    for slot in [pinned.held()[0], pinned.after.unwrap()] {
+        let (si, i) = doc.sequence.find(slot).unwrap();
+        doc.sequence.sections[si].slots.remove(i);
+    }
+    let after = layout(&edition, &doc, LEFT);
+    let at = after.spreads.iter().position(|s| s.id == opener.id).unwrap();
+    let first_of_two = doc.sequence.sections[1].slots[0].id;
+    let next = after.spreads.iter().position(|s| s.slots.contains(&first_of_two)).unwrap();
+    assert_eq!(next, at + 1, "right before its chapter's photos");
+    assert!(after.spreads.iter().all(|s| opens(s) != Some(two)), "no title page added");
+}
+
+/// `edition` with its chapters opening as `pages`.
+fn with_pages(edition: &Edition, pages: ChapterPages) -> Edition {
+    let mut e = edition.clone();
+    apply(&mut e, &[EditionOp::SetChapterPages { pages }]).unwrap();
+    e
+}
+
+/// The chapters whose title a layout shows.
+fn shown_titles(layout: &BookLayout) -> Vec<SectionId> {
+    layout
+        .spreads
+        .iter()
+        .flat_map(|s| s.frames.iter())
+        .filter_map(|f| match f.content {
+            Content::Section { section } => Some(section),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn chapters_open_with_title_and_photo_title_only_or_no_title_page() {
+    use Template::*;
+    let mut doc = story(&[("One", 6), ("Two", 5), ("", 3), ("Four", 2)]);
+    let words = Slot { id: SlotId::new(), kind: SlotKind::Text { text: "Words".into() }, note: String::new() };
+    doc.sequence.sections[1].slots.insert(2, words);
+    let chapter_of: HashMap<SlotId, usize> =
+        doc.sequence.sections.iter().enumerate().flat_map(|(c, s)| s.slots.iter().map(move |x| (x.id, c))).collect();
+    let firsts: HashSet<SlotId> = doc.sequence.sections.iter().filter_map(|s| s.slots.first().map(|x| x.id)).collect();
+    for chapter_start in [ChapterStart::NewSpread, ChapterStart::Continuous] {
+        for first_page in [FirstPage::Left, FirstPage::Right] {
+            let pairs = Pairs { chapter_start, first_page };
+            let start = Edition::book(VersionId::new());
+            for pages in [ChapterPages::TitleAndPhoto, ChapterPages::TitleOnly, ChapterPages::None] {
+                let case = format!("{chapter_start:?} {first_page:?} {pages:?}");
+                let edition = with_pages(&start, pages);
+                let l = layout(&edition, &doc, pairs);
+                whole(&l, &doc);
+                if pages == ChapterPages::None {
+                    assert!(shown_titles(&l).is_empty(), "{case}: no title page");
+                } else {
+                    titles_lead(&l, &doc);
+                }
+                // A title on the left with the chapter's first photo full facing it: only
+                // with title and photo.
+                let opener = |s: &Laid| {
+                    s.template == [Text, Full]
+                        && opens(s).is_some()
+                        && photo_frames(s)
+                            .iter()
+                            .any(|f| matches!(f.content, Content::Slot { slot } if firsts.contains(&slot)))
+                };
+                let openers = l.spreads.iter().filter(|s| opener(s)).count();
+                if pages == ChapterPages::TitleAndPhoto && first_page == FirstPage::Left {
+                    assert!(openers > 0, "{case}: a chapter opens with its photo");
+                } else if pages != ChapterPages::TitleAndPhoto {
+                    assert_eq!(openers, 0, "{case}: no first photo pulled full");
+                }
+                // On new spreads, no spread holds two chapters' slots, titles or none.
+                if chapter_start == ChapterStart::NewSpread {
+                    for s in &l.spreads {
+                        let mut of: Vec<usize> = s.slots.iter().map(|x| chapter_of[x]).collect();
+                        of.dedup();
+                        assert!(of.len() <= 1, "{case}: a spread holds one chapter's slots");
+                    }
+                }
+                assert_eq!(layout(&edition, &doc, pairs), l, "{case}: the same layout twice");
+            }
+            // No title pages: never more spreads than with them.
+            let titled = layout(&start, &doc, pairs).spreads.len();
+            assert!(layout(&with_pages(&start, ChapterPages::None), &doc, pairs).spreads.len() <= titled);
+        }
+    }
+}
+
+#[test]
+fn a_chapter_page_taken_out_and_put_back() {
+    let doc = story(&[("One", 6), ("Two", 5), ("Three", 2)]);
+    let two = doc.sequence.sections[1].id;
+    let first_of_two = doc.sequence.sections[1].slots[0].id;
+    for chapter_start in [ChapterStart::NewSpread, ChapterStart::Continuous] {
+        for first_page in [FirstPage::Left, FirstPage::Right] {
+            let pairs = Pairs { chapter_start, first_page };
+            let case = format!("{chapter_start:?} {first_page:?}");
+            let start = Edition::book(VersionId::new());
+            let before = layout(&start, &doc, pairs);
+            let mut memory = Memory::new(start.clone());
+            let remove = Action::RemoveChapterPage { section: two };
+            let ops = plan(&start, &doc, pairs, std::slice::from_ref(&remove)).unwrap();
+            assert_eq!(ops, [EditionOp::RemoveChapterPage { section: two }]);
+            let removed = memory.edit(ops, 1_000, remove.coalesce());
+            assert!(removed.as_book().unwrap().untitled.contains(&two));
+            let l = layout(&removed, &doc, pairs);
+            assert!(!shown_titles(&l).contains(&two), "{case}: Two's title page gone");
+            assert_eq!(shown_titles(&l).len(), 2, "{case}: the others stay");
+            assert!(l.spreads.len() <= before.spreads.len(), "{case}: no spread added");
+            if chapter_start == ChapterStart::NewSpread {
+                let at = l.spreads.iter().find(|s| s.slots.contains(&first_of_two)).unwrap();
+                assert_eq!(at.slots[0], first_of_two, "{case}: Two still opens a spread of its own");
+            }
+            whole(&l, &doc);
+            // Twice is refused; so is a chapter the version does not have.
+            assert!(plan(&removed, &doc, pairs, std::slice::from_ref(&remove)).is_err());
+            assert!(plan(&start, &doc, pairs, &[Action::RemoveChapterPage { section: SectionId::new() }]).is_err());
+            // Undone: as before. Put back: as before too.
+            let undone = history::undo(&memory, &memory.head).unwrap().unwrap();
+            assert_eq!(history::materialise(&memory, undone.rev).unwrap().doc, start);
+            let restore = Action::RestoreChapterPage { section: two };
+            let ops = plan(&removed, &doc, pairs, std::slice::from_ref(&restore)).unwrap();
+            let restored = memory.edit(ops, 5_000, restore.coalesce());
+            assert!(restored.as_book().unwrap().untitled.is_empty());
+            assert_eq!(layout(&restored, &doc, pairs), before, "{case}: put back as it was");
+            assert!(plan(&restored, &doc, pairs, &[restore]).is_err(), "{case}: nothing to put back");
+        }
+    }
+}
+
+#[test]
+fn a_chapter_page_on_a_pinned_spread_is_left_blank_while_out() {
+    use Template::*;
+    let doc = story(&[("One", 6), ("Two", 5)]);
+    let two = doc.sequence.sections[1].id;
+    let mut edition = Edition::book(VersionId::new());
+    let before = layout(&edition, &doc, LEFT);
+    let opener = before.spreads.iter().find(|s| opens(s) == Some(two)).unwrap().clone();
+    let f = photo_frames(&opener)[0].clone();
+    act(&mut edition, &doc, LEFT, Action::MoveFrame { spread: opener.id, frame: f.id, rect: f.rect });
+    let pinned = layout(&edition, &doc, LEFT);
+    act(&mut edition, &doc, LEFT, Action::RemoveChapterPage { section: two });
+    let out = layout(&edition, &doc, LEFT);
+    assert_eq!(out.spreads.len(), pinned.spreads.len(), "the pinned spread keeps its pages");
+    let kept = spread(&out, opener.id);
+    assert_eq!(kept.template, [Text, Full]);
+    assert!(opens(kept).is_none() && !shown_titles(&out).contains(&two), "its title left out");
+    whole(&out, &doc);
+    act(&mut edition, &doc, LEFT, Action::RestoreChapterPage { section: two });
+    assert_eq!(layout(&edition, &doc, LEFT), pinned, "the title back on it");
+    // Out again, and another template on the pinned spread's photo page: the frame left out
+    // is gone, but the chapter stays opened there; put back, its page comes before it.
+    act(&mut edition, &doc, LEFT, Action::RemoveChapterPage { section: two });
+    act(&mut edition, &doc, LEFT, Action::SetTemplate { spread: opener.id, side: Side::Right, template: Margin });
+    assert_eq!(edition.as_book().unwrap().spread(opener.id).unwrap().opens, Some(two));
+    act(&mut edition, &doc, LEFT, Action::RestoreChapterPage { section: two });
+    let back = layout(&edition, &doc, LEFT);
+    assert_eq!(shown_titles(&back).iter().filter(|s| **s == two).count(), 1);
+    titles_lead(&back, &doc);
+    whole(&back, &doc);
+}
+
+#[test]
+fn a_chapter_page_gone_with_another_template_is_put_back_before_its_spread() {
+    use Template::*;
+    let doc = story(&[("One", 6), ("Two", 5)]);
+    let two = doc.sequence.sections[1].id;
+    for chapter_start in [ChapterStart::NewSpread, ChapterStart::Continuous] {
+        for first_page in [FirstPage::Left, FirstPage::Right] {
+            let pairs = Pairs { chapter_start, first_page };
+            let case = format!("{chapter_start:?} {first_page:?}");
+            let mut edition = Edition::book(VersionId::new());
+            let before = layout(&edition, &doc, pairs);
+            let s = before.spreads.iter().find(|s| opens(s) == Some(two)).unwrap().clone();
+            let title = s.frames.iter().find(|f| f.content == Content::Section { section: two }).unwrap();
+            let side = if title.rect.side() == 0 { Side::Left } else { Side::Right };
+            act(&mut edition, &doc, pairs, Action::SetTemplate { spread: s.id, side, template: Blank });
+            assert!(!shown_titles(&layout(&edition, &doc, pairs)).contains(&two), "{case}");
+            // Put back: the spread stays as made, and the title page comes before it.
+            let ops = plan(&edition, &doc, pairs, &[Action::RestoreChapterPage { section: two }]).unwrap();
+            assert!(matches!(&ops[..], [EditionOp::SetSpread { spread }] if spread.opens.is_none()), "{case}");
+            apply(&mut edition, &ops).unwrap();
+            let back = layout(&edition, &doc, pairs);
+            assert!(spread(&back, s.id).pinned, "{case}: still pinned");
+            assert_eq!(shown_titles(&back).iter().filter(|x| **x == two).count(), 1, "{case}: the title once");
+            titles_lead(&back, &doc);
+            whole(&back, &doc);
+            assert!(plan(&edition, &doc, pairs, &[Action::RestoreChapterPage { section: two }]).is_err());
+            // Reset to template: as it was at first.
+            act(&mut edition, &doc, pairs, Action::ResetSpread { spread: s.id });
+            assert_eq!(layout(&edition, &doc, pairs), before, "{case}");
+        }
+    }
+}
+
+#[test]
+fn a_book_from_before_chapter_pages_opens_chapters_with_title_and_photo() {
+    let old: Edition = serde_json::from_str(r#"{"layout":{"type":"book","spreads":[]}}"#).unwrap();
+    let book = old.as_book().unwrap();
+    assert_eq!(book.chapter_pages, ChapterPages::TitleAndPhoto);
+    assert!(book.untitled.is_empty());
+    assert!(history::Document::unreadable(&old).is_none());
+    let mut e = Edition::book(VersionId::new());
+    apply(&mut e, &[EditionOp::SetChapterPages { pages: ChapterPages::None }]).unwrap();
+    apply(&mut e, &[EditionOp::RemoveChapterPage { section: SectionId::new() }]).unwrap();
+    let back: Edition = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+    assert_eq!(back, e);
+    // A way a newer build wrote: read-only, and not set by this one.
+    let newer: Edition = serde_json::from_str(r#"{"layout":{"type":"book","chapter_pages":"in_margin"}}"#).unwrap();
+    assert_eq!(newer.as_book().unwrap().chapter_pages, ChapterPages::Unknown);
+    assert!(history::Document::unreadable(&newer).is_some());
+    assert!(apply(&mut e, &[EditionOp::SetChapterPages { pages: ChapterPages::Unknown }]).is_err());
+    let doc = story(&[("One", 2)]);
+    assert!(plan(&e, &doc, LEFT, &[Action::SetChapterPages { mode: ChapterPages::Unknown }]).is_err());
 }

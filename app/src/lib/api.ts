@@ -1660,6 +1660,9 @@ export type FrameContent =
 /** A photo in its frame: zoom (1 covers the frame) and the photo point at the frame's
  *  centre. See lib/bookCrop.ts; the same numbers as `c1projects::crop`. */
 export type BookCrop = { zoom: number; cx: number; cy: number };
+/** How a book opens its chapters: the title on a page and the first photo full facing it,
+ *  the title page alone (the photos go on from the next page), or no title page. */
+export type ChapterPages = "title_and_photo" | "title_only" | "none" | "unknown";
 /** A spread the user changed, as the edition keeps it. */
 export type BookSpread = {
   id: SpreadId;
@@ -1668,6 +1671,8 @@ export type BookSpread = {
   after: SlotId | null;
   slots: SlotId[];
   frames: { id: FrameId; rect: BookRect; content: FrameContent }[];
+  /** The chapter it opened when pinned: its title page stays off once taken off. */
+  opens: SectionId | null;
 };
 export type Edition = {
   schema: number;
@@ -1679,7 +1684,15 @@ export type Edition = {
   /** A slot's crop, for the photo it was set for. */
   crops: Record<SlotId, { key: string; crop: BookCrop }>;
   layout:
-    | { type: "book"; format: BookFormat; rhythm: [BookTemplate, BookTemplate][]; spreads: BookSpread[] }
+    | {
+        type: "book";
+        format: BookFormat;
+        rhythm: [BookTemplate, BookTemplate][];
+        spreads: BookSpread[];
+        chapter_pages: ChapterPages;
+        /** Chapters whose title page is taken out of this book. */
+        untitled: SectionId[];
+      }
     | { type: "unknown" };
 };
 export type EditionMeta = { name: string };
@@ -1744,7 +1757,11 @@ export type BookAction =
   | { action: "reset_spread"; spread: SpreadId }
   | { action: "reviewed"; spread: SpreadId }
   | { action: "set_format"; format: BookFormat }
-  | { action: "set_version"; version: VersionId };
+  | { action: "set_version"; version: VersionId }
+  | { action: "set_chapter_pages"; mode: Exclude<ChapterPages, "unknown"> }
+  | { action: "remove_chapter_page"; section: SectionId }
+  /** Also one gone with another template on a pinned spread: it comes back before it. */
+  | { action: "restore_chapter_page"; section: SectionId };
 /** A photo as a book needs it: `shown` its size in pixels as shown (shape, and print
  *  sharpness), `caption` the catalog's, `subject` where a crop starts centred. */
 export type BookPhoto = {

@@ -1,0 +1,218 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { BookFormat, BookPhoto, BookSpread, Edition, LaidFrame, LaidSpread } from "../src/lib/api";
+import {
+  CHAPTER_PAGES, FORMAT_PRESETS, PAGE_TEMPLATES, aspectOf, captionSource, captionText, chapterName, chapterPageOn, chooseKey, cornerScale, cropOf,
+  cycledKey, formatProblem, formatText, frameAt, isPhoto, needsSharp, nudged, pagesText, removedChapterPages, sameCrop, sameFormat, sideOf, slotOf,
+  stripWindow, takesPhoto, templateFrames, templateName,
+} from "../src/lib/bookView";
+
+const F: BookFormat = { width: 240, height: 300, bleed: 3, margins: { outer: 15, inner: 20, top: 18, bottom: 26 } };
+const close = (a: number, b: number, what = "") => assert.ok(Math.abs(a - b) < 1e-9, `${what}: ${a} != ${b}`);
+
+const photo = (over: Partial<BookPhoto> = {}): BookPhoto => ({ key: "k", row: 1, state: "Ok", shown: [3000, 2000], caption: null, subject: null, ...over });
+const frame = (over: Partial<LaidFrame> = {}): LaidFrame => ({
+  id: "f",
+  rect: { x: 0.1, y: 0.1, w: 0.5, h: 0.5 },
+  content: { type: "slot", slot: "s1" },
+  key: "k",
+  crop: null,
+  number: 1,
+  ...over,
+});
+
+test("a page's templates sit within its margins, on its side", () => {
+  for (const side of [0, 1] as const) {
+    for (const t of PAGE_TEMPLATES) {
+      for (const { rect } of templateFrames(t.id, side, F)) {
+        assert.ok(rect.x >= side - 1e-9 && rect.x + rect.w <= side + 1 + 1e-9, `${t.id} on ${side}`);
+        assert.ok(rect.y >= 0 && rect.y + rect.h <= 1 + 1e-9, t.id);
+        assert.equal(sideOf(rect), side);
+      }
+    }
+  }
+  // The margin template is the page less its margins: the left page has the outer one on its left.
+  const [m] = templateFrames("margin", 0, F);
+  close(m.rect.x, 15 / 240, "x");
+  close(m.rect.w, 1 - 35 / 240, "w");
+  close(m.rect.y, 18 / 300, "y");
+  close(templateFrames("margin", 1, F)[0].rect.x, 1 + 20 / 240, "right x");
+});
+
+test("templates hold as many frames as the backend says, the gap 5 mm", () => {
+  const n = (t: Parameters<typeof templateFrames>[0]) => templateFrames(t, 0, F).length;
+  assert.deepEqual(["blank", "full", "margin", "window", "two_tall", "two_wide", "four", "text", "spread", "unknown"].map((t) => n(t as never)), [0, 1, 1, 1, 2, 2, 4, 1, 1, 0]);
+  const [a, b] = templateFrames("two_tall", 0, F);
+  close((b.rect.x - (a.rect.x + a.rect.w)) * F.width, 5, "gap");
+  assert.ok(templateFrames("text", 1, F)[0].text);
+  assert.deepEqual(templateFrames("spread", 1, F)[0].rect, { x: 0, y: 0, w: 2, h: 1 });
+  assert.equal(templateName("two_wide"), "2 wide");
+  assert.equal(templateName("spread"), "Spread");
+});
+
+test("a format is checked as the backend checks it", () => {
+  assert.equal(formatProblem(F), null);
+  for (const p of FORMAT_PRESETS) assert.equal(formatProblem({ ...F, width: p.width, height: p.height }), null, p.name);
+  assert.match(formatProblem({ ...F, width: 40 })!, /50 to 1000/);
+  assert.match(formatProblem({ ...F, bleed: 30 })!, /bleed/);
+  assert.match(formatProblem({ ...F, bleed: -1 })!, /below 0/);
+  assert.match(formatProblem({ ...F, bleed: Number.NaN })!, /below 0/);
+  assert.match(formatProblem({ ...F, margins: { ...F.margins, outer: 100, inner: 100 } })!, /margins/);
+  assert.ok(sameFormat(F, structuredClone(F)));
+  assert.ok(!sameFormat(F, { ...F, margins: { ...F.margins, top: 19 } }));
+  assert.equal(formatText(F), "24 × 30 cm");
+  assert.equal(formatText({ ...F, width: 210, height: 297 }), "21 × 29.7 cm");
+});
+
+test("pages in words", () => {
+  assert.equal(pagesText({ pages: [2, 3] }), "pp. 2–3");
+  assert.equal(pagesText({ pages: [null, 1] }), "p. 1");
+  assert.equal(pagesText({ pages: [null, null] }), "");
+});
+
+test("what a frame holds", () => {
+  assert.ok(isPhoto(frame()));
+  assert.ok(!isPhoto(frame({ key: null })));
+  assert.ok(takesPhoto(frame({ content: { type: "empty" }, key: null })));
+  assert.ok(!takesPhoto(frame({ content: { type: "caption", slot: "s1" } })));
+  assert.equal(slotOf(frame({ content: { type: "caption", slot: "s2" } })), "s2");
+  assert.equal(slotOf(frame({ content: { type: "text", text: "x" } })), null);
+});
+
+test("a crop is centred on the subject until set, and kept in bounds", () => {
+  assert.equal(aspectOf(undefined), 1.5);
+  assert.equal(aspectOf(photo({ shown: [2000, 3000] })), 2000 / 3000);
+  // A landscape photo in a square frame: the subject at the left edge is as far left as it goes.
+  const c = cropOf(frame(), photo({ subject: [0, 0.5] }), 1);
+  close(c.zoom, 1);
+  close(c.cx, 1 / 3, "cx");
+  close(c.cy, 0.5, "cy");
+  const set = cropOf(frame({ crop: { zoom: 2, cx: 0.5, cy: 0.5 } }), photo(), 1);
+  assert.ok(sameCrop(set, { zoom: 2, cx: 0.5, cy: 0.5 }));
+  assert.ok(!sameCrop(set, { zoom: 2.01, cx: 0.5, cy: 0.5 }));
+});
+
+test("the keyboard nudges a frame by millimetres, kept on the spread", () => {
+  const r = { x: 0.5, y: 0.5, w: 0.2, h: 0.2 };
+  const n = nudged(F, r, 1, -5);
+  close(n.x, 0.5 + 1 / 240);
+  close(n.y, 0.5 - 5 / 300);
+  assert.equal(n.w, 0.2);
+  assert.equal(nudged(F, { ...r, x: -0.02 }, -5, 0).x, -0.02);
+  close(nudged(F, { ...r, x: 1.8 }, 50, 0).x, 2.02 - 0.2);
+});
+
+test("alternates cycle round the stack; the version's own sends none", () => {
+  assert.equal(cycledKey(["a"], "a", 1), null);
+  assert.equal(cycledKey(["a", "b", "c"], "a", 1), "b");
+  assert.equal(cycledKey(["a", "b", "c"], "a", -1), "c");
+  assert.equal(cycledKey(["a", "b", "c"], "c", 1), "a");
+  assert.equal(chooseKey("a", "a"), null);
+  assert.equal(chooseKey("b", "a"), "b");
+});
+
+test("a caption's source: the book's own, the catalog's, or none", () => {
+  const e = { captions: { s1: "Mine" } };
+  assert.equal(captionSource(e, "s1", photo({ caption: "C1" })), "own");
+  assert.equal(captionText(e, "s1", photo({ caption: "C1" })), "Mine");
+  assert.equal(captionSource(e, "s2", photo({ caption: "C1" })), "c1");
+  assert.equal(captionText(e, "s2", photo({ caption: "C1" })), "C1");
+  assert.equal(captionSource(e, "s2", photo()), "none");
+  assert.equal(captionText(e, "s2", undefined), "");
+  // An empty caption of the book's own is its own still: it hides the catalog's.
+  assert.equal(captionSource({ captions: { s1: "" } }, "s1", photo({ caption: "C1" })), "own");
+});
+
+test("the strip draws what is on screen and a few more", () => {
+  assert.deepEqual(stripWindow(0, 600, 142, 500, 2), [0, 7]);
+  assert.deepEqual(stripWindow(1420, 600, 142, 500, 2), [8, 17]);
+  assert.deepEqual(stripWindow(1e6, 600, 142, 10, 2), [10, 10]);
+  assert.deepEqual(stripWindow(0, 0, 142, 3), [0, 3]);
+  assert.deepEqual(stripWindow(0, 600, 142, 0), [0, 0]);
+});
+
+test("the preview only for photos drawn big", () => {
+  assert.ok(!needsSharp(300, 1));
+  assert.ok(needsSharp(300, 2));
+  assert.ok(needsSharp(600, 1));
+});
+
+test("a corner scales by the ratio of its distances from the centre", () => {
+  close(cornerScale(0, 0, 10, 0, 20, 0), 2);
+  close(cornerScale(0, 0, 10, 0, 0, 5), 0.5);
+  assert.equal(cornerScale(0, 0, 0.2, 0, 50, 0), 1);
+});
+
+test("the frame under a point: the topmost one that counts", () => {
+  const frames = [
+    { id: "a", rect: { x: 0, y: 0, w: 1, h: 1 } },
+    { id: "b", rect: { x: 0.5, y: 0.5, w: 0.3, h: 0.3 } },
+  ];
+  assert.equal(frameAt(frames, 0.6, 0.6)?.id, "b");
+  assert.equal(frameAt(frames, 0.6, 0.6, (f) => f.id !== "b")?.id, "a");
+  assert.equal(frameAt(frames, 1.5, 0.5), null);
+});
+
+test("a chapter with no title is a part, numbered from 1", () => {
+  assert.equal(chapterName("Night", 0), "Night");
+  assert.equal(chapterName("", 0), "Part 1");
+  assert.equal(chapterName("  ", 2), "Part 3");
+  assert.deepEqual(
+    CHAPTER_PAGES.map((m) => m.name),
+    ["Title + photo", "Title only", "None"],
+  );
+});
+
+const title = (section: string, x: number): LaidFrame => frame({ id: `t-${section}`, rect: { x, y: 0.36, w: 0.8, h: 0.16 }, content: { type: "section", section }, key: null, number: null });
+const laid = (frames: LaidFrame[]): LaidSpread => ({
+  id: "s",
+  template: ["text", "full"],
+  pinned: false,
+  review: [],
+  cover: false,
+  pages: [1, 2],
+  after: null,
+  slots: [],
+  frames,
+});
+const kept = (over: Partial<BookSpread>): BookSpread => ({ id: "p", template: ["blank", "full"], review: false, after: null, slots: [], frames: [], opens: null, ...over });
+const edition = (over: { chapter_pages?: "title_and_photo" | "title_only" | "none"; untitled?: string[]; spreads?: BookSpread[] }): Pick<Edition, "layout"> => ({
+  layout: {
+    type: "book",
+    format: F,
+    rhythm: [],
+    spreads: over.spreads ?? [],
+    chapter_pages: over.chapter_pages ?? "title_and_photo",
+    untitled: over.untitled ?? [],
+  },
+});
+
+test("a chapter page is the page its title's frame is on", () => {
+  const s = laid([frame(), title("c2", 0.1)]);
+  assert.equal(chapterPageOn(s, 0), "c2");
+  assert.equal(chapterPageOn(s, 1), null);
+  assert.equal(chapterPageOn(laid([title("c3", 1.1)]), 1), "c3");
+});
+
+test("chapter pages out of a book: taken out, or gone with another template, in the sequence's order", () => {
+  const sections = [
+    { id: "c1", title: "One" },
+    { id: "c2", title: "Two" },
+    { id: "c3", title: "" },
+    { id: "c4", title: "Four" },
+  ];
+  // Taken out, in the sequence's order whatever the order kept.
+  assert.deepEqual(removedChapterPages(edition({ untitled: ["c4", "c2"] }), [], sections), ["c2", "c4"]);
+  // A pinned spread that opened "Four" and shows its title nowhere: out too.
+  const gone = edition({ spreads: [kept({ opens: "c4" })] });
+  assert.deepEqual(removedChapterPages(gone, [laid([title("c1", 0.1)])], sections), ["c4"]);
+  // Its title shown (on it, or before it once restored): not out.
+  assert.deepEqual(removedChapterPages(gone, [laid([title("c4", 0.1)])], sections), []);
+  // An untitled chapter has no page to lose with a template.
+  assert.deepEqual(removedChapterPages(edition({ spreads: [kept({ opens: "c3" })] }), [], sections), []);
+  // A chapter no longer in the version is not listed.
+  assert.deepEqual(removedChapterPages(edition({ untitled: ["gone"] }), [], sections), []);
+  // No chapter pages at all: nothing to restore one by one.
+  assert.deepEqual(removedChapterPages(edition({ chapter_pages: "none", untitled: ["c2"] }), [], sections), []);
+  assert.deepEqual(removedChapterPages({ layout: { type: "unknown" } }, [], sections), []);
+});

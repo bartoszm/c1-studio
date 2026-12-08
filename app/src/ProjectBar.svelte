@@ -9,7 +9,7 @@
   let {
     projects, project, version, view, pairs, size, max, fit, canUndo, canRedo, readOnly, versionsOn, comparing,
     onopen, oncreate, onrename, ondelete, onversion, onfork, onrenameversion, onstatus, onreceives,
-    onpromote, ondeleteversion, onexport, onversions, oncompare, onpairs, onchapterstart, onfirstpage, onsize, onundo, onredo,
+    onpromote, ondeleteversion, onexport, onversions, oncompare, onpairs, onchapterstart, onfirstpage, onsize, onundo, onredo, onview,
   }: {
     projects: Project[];
     project: Project | null;
@@ -52,6 +52,8 @@
     onsize: (px: number) => void;
     onundo: () => void;
     onredo: () => void;
+    /** Another view over the version: its sequence, or a book's spreads. */
+    onview: (view: View) => void;
   } = $props();
 
   let open = $state<{ which: "project" | "version"; x: number; y: number } | null>(null);
@@ -82,17 +84,17 @@
       class="toggle"
       class:on={comparing}
       aria-pressed={comparing}
-      disabled={project.versions.length < 2 && !comparing}
-      title={project.versions.length < 2 ? "Make a second version to compare: New version (copy of this one)" : "What another version has that this one has not, to bring over change by change"}
+      disabled={(project.versions.length < 2 || view === "spreads") && !comparing}
+      title={view === "spreads" ? "Versions are compared in the Sequence view" : project.versions.length < 2 ? "Make a second version to compare: New version (copy of this one)" : "What another version has that this one has not, to bring over change by change"}
       onclick={oncompare}
     >Compare</button>
     <nav class="tabs" aria-label="View of the project">
-      <button class:on={view === "sequence"} aria-pressed={view === "sequence"}>Sequence</button>
-      <button disabled title="Book spreads laid out from the sequence: in a later version">Spreads</button>
+      <button class:on={view === "sequence"} aria-pressed={view === "sequence"} onclick={() => onview("sequence")}>Sequence</button>
+      <button class:on={view === "spreads"} aria-pressed={view === "spreads"} title="Books: the sequence laid out as spreads" onclick={() => onview("spreads")}>Spreads</button>
       <button disabled title="Exhibition walls to scale: in a later version">Walls</button>
     </nav>
-    <button class="toggle" class:on={pairs} aria-pressed={pairs} title="Show the sequence as facing pages, the first on the right (P)" onclick={onpairs}>Pairs</button>
-    {#if pairs && project}
+    {#if view === "sequence"}<button class="toggle" class:on={pairs} aria-pressed={pairs} title="Show the sequence as facing pages, the first on the right (P)" onclick={onpairs}>Pairs</button>{/if}
+    {#if (pairs || view === "spreads") && project}
       {@const own = (project.meta.chapter_start ?? "new_spread") !== "continuous"}
       <button
         class="toggle"
@@ -109,7 +111,7 @@
       </span>
     {/if}
     <!-- Comparing, the strips have a size of their own, set in the comparison's head. -->
-    {#if !comparing}<TileSize {size} {min} {max} {fit} what="the whole sequence" {onsize} />{/if}
+    {#if !comparing && view === "sequence"}<TileSize {size} {min} {max} {fit} what="the whole sequence" {onsize} />{/if}
     <span class="undo">
       <button class="toggle" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!canUndo} onclick={onundo}>↶</button>
       <button class="toggle" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={!canRedo} onclick={onredo}>↷</button>
