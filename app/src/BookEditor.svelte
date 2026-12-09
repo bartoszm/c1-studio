@@ -73,9 +73,10 @@
     /** The story (the version's sequence) was changed from the book (Apply to story): the
      *  tab reads it again. */
     onstory?: () => void;
-    /** The book was changed (`undone`: by an undo or redo): the tab counts its changes again
-     *  and keeps the change for its own Ctrl+Z. */
-    onchanged?: (undone: boolean) => void;
+    /** The book was changed (`undone`: by an undo or redo; `withStory`: with the story, by
+     *  Apply to story): the tab counts its changes again and keeps the change for its own
+     *  Ctrl+Z. */
+    onchanged?: (undone: boolean, withStory?: boolean) => void;
     /** A frame showing a slot of the story was picked: the strip picks its tile. */
     onslot?: (slot: SlotId) => void;
   } = $props();
@@ -164,7 +165,12 @@
 
   /** Counts the reads of the layout: an older one answering late is dropped. */
   let reading = 0;
-  async function relayout() {
+  /** The layout being read now, if any. */
+  let laying: Promise<void> = Promise.resolve();
+  function relayout(): Promise<void> {
+    return (laying = readLayout());
+  }
+  async function readLayout() {
     const id = edition;
     if (!id) return;
     const n = ++reading;
@@ -234,13 +240,15 @@
 
   // Changes: one at a time, in order; the book is read again after each.
   let chain: Promise<unknown> = Promise.resolve();
-  function act(actions: BookAction[], label: string, done?: (before: LaidSpread | null) => string | void, on: string | null = edition): Promise<unknown> {
+  /** Makes `actions` in the book, after the changes still on their way; resolves to whether
+   *  the book took them (false: refused, or nothing to do). */
+  function act(actions: BookAction[], label: string, done?: (before: LaidSpread | null) => string | void, on: string | null = edition): Promise<boolean> {
     // A nudge still waiting goes first: changes reach the book in the order they were made.
     flushNudge();
     const id = on;
-    if (!id || id !== edition || readOnly || !actions.length) return Promise.resolve();
+    if (!id || id !== edition || readOnly || !actions.length) return Promise.resolve(false);
     const before = spread;
-    chain = chain.then(async () => {
+    const made = chain.then(async () => {
       try {
         const was = layout?.view.rev;
         const view = await api.projectEditionAct(id, actions, label);
@@ -249,46 +257,69 @@
         if (view.rev !== was) onchanged?.(false);
         const text = done?.(before);
         if (text) say(text);
+        return true;
       } catch (e) {
         fail(e);
         await relayout();
+        return false;
       }
     });
-    return chain;
+    chain = made;
+    return made;
   }
   // Undo and redo go after the changes still on their way (a drop, a nudge), and ask the
   // book itself: what the window last read may not know of them yet.
-  export function undo(): Promise<unknown> {
+  /** Resolve to whether a change was undone (redone): the tab's own Ctrl+Z moves its step
+   *  only then. */
+  export function undo(): Promise<boolean> {
     return step(api.projectEditionUndo, "Undone", "Nothing to undo in this book");
   }
-  export function redo(): Promise<unknown> {
+  export function redo(): Promise<boolean> {
     return step(api.projectEditionRedo, "Redone", "Nothing to redo in this book");
   }
-  function step(call: (id: string) => Promise<api.EditionView>, did: string, none: string): Promise<unknown> {
+  function step(call: (id: string) => Promise<api.EditionView>, did: string, none: string): Promise<boolean> {
     const id = edition;
-    if (!id || readOnly) return Promise.resolve();
+    if (!id || readOnly) return Promise.resolve(false);
     flushNudge();
     cancelDrag();
     cropping = null;
-    chain = chain.then(async () => {
-      if (edition !== id) return;
+    const made = chain.then(async () => {
+      if (edition !== id) return false;
       try {
         const was = layout?.view.rev;
         const view = await call(id);
         await relayout();
         say(view.rev === was ? none : did);
-        if (view.rev !== was) onchanged?.(true);
+        if (view.rev === was) return false;
+        onchanged?.(true);
+        return true;
       } catch (e) {
         fail(e);
+        return false;
       }
     });
+    chain = made;
+    return made;
+  }
+  /** Sends a nudge still waiting and keeps a crop being made; resolves once the book has
+   *  every change made so far (before it is copied, say). */
+  export function settle(): Promise<unknown> {
+    flushNudge();
+    if (cropping) done();
     return chain;
+  }
+  /** Resolves once the book is laid out for the story as it is now: the strip's order is
+   *  then the book's (a story change lays it out again, after a moment). */
+  export async function laidOut(): Promise<void> {
+    await tick();
+    await chain;
+    await laying;
   }
 
   // The tab's own ways into the book: the story strip's changes of this book only, and
   // what it shows when a tile of the strip is picked.
   /** Makes `actions` in this book, one revision called `label`; `text`, said once done. */
-  export function perform(actions: BookAction[], label: string, text?: string): Promise<unknown> {
+  export function perform(actions: BookAction[], label: string, text?: string): Promise<boolean> {
     return act(actions, label, () => text);
   }
   /** Shows the spread holding the slot `id` (its frame picked); false when the book does not
@@ -828,7 +859,8 @@
         ownDoc = null;
         onstory?.();
         await relayout();
-        onchanged?.(false);
+        // One step with the story's change it came with (the tab's Ctrl+Z undoes both).
+        onchanged?.(false, true);
         say(`${what}: in the story now, so in every book that follows it (Ctrl+Z in the Story tab undoes it there)`);
       } catch (e) {
         fail(e);

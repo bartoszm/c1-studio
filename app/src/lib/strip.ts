@@ -160,10 +160,9 @@ function localPlace(
 }
 
 /**
- * Where Ctrl+← (`dir` -1) or Ctrl+→ (1) takes `ids`: next to the slot before the first of
- * them, or after the last, in the book's `order`. Made in the story (Ctrl alone), it goes
- * beside that slot in the story (`storyPlace`); in the book (Ctrl+Shift), beside it in the
- * book. None at either end.
+ * Where Ctrl+Shift+← (`dir` -1) or Ctrl+Shift+→ (1) takes `ids` in this book: next to the
+ * slot before the first of them, or after the last, in the book's `order`. None at either
+ * end. (Ctrl+← → alone step in the story, by its own order: `stepPlace`.)
  */
 export function stripStep(order: readonly SlotId[], ids: readonly SlotId[], dir: -1 | 1): { anchor: SlotId; place: Side } | null {
   const at = ids.map((id) => order.indexOf(id)).filter((i) => i >= 0).sort((a, b) => a - b);
@@ -175,12 +174,6 @@ export function stripStep(order: readonly SlotId[], ids: readonly SlotId[], dir:
     for (let i = at[at.length - 1] + 1; i < order.length; i++) if (!moving.has(order[i])) return { anchor: order[i], place: "after" };
   }
   return null;
-}
-
-/** The story's place beside the slot `anchor` (before or after it). */
-export function storyPlace(doc: ProjectDoc, anchor: SlotId, side: Side): Place | null {
-  const p = flatten(doc).find((x) => x.slot.id === anchor);
-  return p ? placeBeside(p, side) : null;
 }
 
 /** A page or break of the book's own, in words, for its marker on the strip. */

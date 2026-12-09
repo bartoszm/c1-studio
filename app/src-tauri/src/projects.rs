@@ -430,10 +430,15 @@ pub(crate) async fn album_order(app: State<'_, App>, album: String) -> Result<Al
     .await
 }
 
-/// A project's editions (its books), oldest first.
+/// A project's editions (its books), oldest first; their changes against the story counted
+/// for those laying out `count` (every one for none).
 #[tauri::command]
-pub(crate) async fn project_editions(app: State<'_, App>, id: ProjectId) -> Result<Vec<EditionInfo>, String> {
-    blocking(app, move |s| s.library.projects().editions(id)).await
+pub(crate) async fn project_editions(
+    app: State<'_, App>,
+    id: ProjectId,
+    count: Option<VersionId>,
+) -> Result<Vec<EditionInfo>, String> {
+    blocking(app, move |s| s.library.projects().editions(id, count)).await
 }
 
 /// A new book of a project, laying out `version` (the current one for none).

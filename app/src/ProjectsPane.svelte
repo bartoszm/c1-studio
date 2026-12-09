@@ -33,7 +33,8 @@
     PLACEHOLDERS, cycled, fills, fitSize, flatten, isMissing, movedText, movesNothing, newId, nextUnused, otherUses, placeAt, placeholderSlot, positionOf,
     photoSlot, pos, slotName, stackOp, stepPlace, textSlot, maxTile, unstackOp, usageOf, type Dragged, type Place, type Target,
   } from "./lib/storyboard";
-  import { stripStep, storyPlace, type StripDrop } from "./lib/strip";
+  import { stripStep, type StripDrop } from "./lib/strip";
+  import { EMPTY, moved, record, replay, type Kind, type Trail } from "./lib/trail";
 
   let { dragRows, version: libVersion, changed, blocked, onerror, onhide, onqueued, onwrite }: {
     /** Grid photos being dragged, by row. */
@@ -90,8 +91,7 @@
     tab = next;
     layout = null;
     anchor = null;
-    trail = [];
-    redoTrail = [];
+    trail = EMPTY;
     if (project) keepChoice(`project-tab:${project.id}`, next);
     const b = next === "story" ? null : editions.find((e) => e.id === next);
     say(b ? `Book “${b.meta.name}”: a drag in the strip changes the story, Alt+drag this book only` : "The story: the version's sequence, which every book follows");
@@ -100,49 +100,59 @@
   let listing = 0;
   async function readEditions() {
     if (!project) return;
+    clearTimeout(countLater);
     const id = project.id;
     const n = ++listing;
     try {
-      const all = await api.projectEditions(id);
+      // Only the books of the version shown have their changes counted: theirs are the tabs.
+      const all = await api.projectEditions(id, view?.version);
       if (n === listing && project?.id === id) editions = all;
     } catch (e) {
       fail(e);
     }
   }
-  /** The book tab's own Ctrl+Z: the changes made from it, latest last, each the story's, the
-   *  book's, or both (a strip drop that moved slots in the story and dropped the book's own
-   *  moves of them). With none of its own, Ctrl+Z goes through the book's history. */
-  type Step = ("story" | "book")[];
-  let trail = $state.raw<Step[]>([]);
-  let redoTrail = $state.raw<Step[]>([]);
-  /** The next change of the book joins the last step (made by the same drop or command). */
+  /** After a change (a drop, a nudge, a key held down): the tabs' counts read once things
+   *  calm down, not after each. */
+  let countLater: ReturnType<typeof setTimeout> | undefined;
+  function recount() {
+    clearTimeout(countLater);
+    countLater = setTimeout(() => void readEditions(), 400);
+  }
+  // A book tab's own Ctrl+Z and Ctrl+Y (see lib/trail.ts): the changes made from the tab,
+  // the story's, the book's or both as one step. With none of its own, Ctrl+Z goes through
+  // the book's history.
+  let trail = $state.raw<Trail>(EMPTY);
+  /** The next change of the book joins the last step (made by the same drop or key). */
   let joining = false;
-  function did(kind: "story" | "book") {
+  function did(kind: Kind, join = false) {
     if (story) return;
-    redoTrail = [];
-    const last = trail.at(-1);
-    if (kind === "book" && joining && last) {
-      joining = false;
-      trail = [...trail.slice(0, -1), [...last, "book"]];
-      return;
+    trail = record(trail, kind, join);
+  }
+  /** An undo or redo on its way: another (a key held down) waits for none and does nothing. */
+  let travelling = false;
+  const undoHere = () => travel(true);
+  const redoHere = () => travel(false);
+  async function travel(back: boolean) {
+    if (travelling) return;
+    travelling = true;
+    try {
+      if (story || preview) {
+        await (back ? undo() : redo());
+        return;
+      }
+      const step = (back ? trail.done : trail.undone).at(-1);
+      if (!step) {
+        await (back ? book?.undo() : book?.redo());
+        return;
+      }
+      const run = (k: Kind) =>
+        k === "story" ? (back ? undo() : redo()) : book ? (back ? book.undo() : book.redo()) : Promise.resolve(false);
+      const n = await replay(step, back, run);
+      trail = moved(trail, step, n, back);
+      if (n < step.length) say(back ? "Not all of it could be undone now: Ctrl+Z again undoes the rest" : "Not all of it could be redone now");
+    } finally {
+      travelling = false;
     }
-    trail = [...trail, [kind] as Step].slice(-100);
-  }
-  async function undoHere() {
-    if (story || preview) return undo();
-    const last = trail.at(-1);
-    if (!last) return book?.undo();
-    trail = trail.slice(0, -1);
-    redoTrail = [...redoTrail, last];
-    for (const k of [...last].reverse()) await (k === "story" ? undo() : book?.undo());
-  }
-  async function redoHere() {
-    if (story || preview) return redo();
-    const last = redoTrail.at(-1);
-    if (!last) return book?.redo();
-    redoTrail = redoTrail.slice(0, -1);
-    trail = [...trail, last];
-    for (const k of last) await (k === "story" ? redo() : book?.redo());
   }
   /** The tile size (kept), within what the board can hold. */
   const zoom = tileZoom("project-tiles", { fallback: 120, max: () => maxSize, fit: () => fit });
@@ -319,8 +329,10 @@
     focus = null;
     anchor = null;
     clip = [];
-    trail = [];
-    redoTrail = [];
+    trail = EMPTY;
+    layout = null;
+    // A book tab of a book not of this version: the Story (its tab comes back with its version).
+    if (tab !== "story" && !editions.some((e) => e.id === tab && e.lays_out === v)) tab = "story";
     // What the other versions use: the one left may have changed since it was read. Edits
     // here need not read it again, as the pool reads this version's own use from its doc.
     readUsage();
@@ -361,7 +373,7 @@
     if (focus && !there.has(focus)) focus = null;
     readPhotos();
     // The books' changes against the story are counted again (their tabs say how many).
-    if (editions.length) void readEditions();
+    if (editions.length) recount();
     await refocus();
     return true;
   }
@@ -372,25 +384,39 @@
     const at = document.activeElement;
     if (focus && (!at || at === document.body || at.closest("[data-slot]"))) reveal(focus);
   }
+  // The strip drawn in a new order (the book laid out again after a story change): a tile
+  // that went to another chapter is drawn anew, and the keys stay on it.
+  $effect(() => {
+    if (!layout) return;
+    untrack(() => {
+      if (fromStrip && !story) void refocus();
+    });
+  });
   /** Brings the focused slot's tile into view: the Story's, or the book tab's strip's. */
   function reveal(id: SlotId) {
     if (story) storyboard?.reveal(id);
     else strip?.reveal(id);
   }
 
-  async function edit(ops: ProjectOp[], label: string, then?: (v: DocView) => void, coalesce?: string) {
-    if (!view || readOnly || busy || !ops.length) return;
+  /** Edits the version shown; resolves to whether it changed (false: refused, another edit
+   *  on its way, or the version no longer shown). */
+  async function edit(ops: ProjectOp[], label: string, then?: (v: DocView) => void, coalesce?: string): Promise<boolean> {
+    if (!view || readOnly || busy || !ops.length) return false;
     busy = true;
     try {
+      const was = view.rev;
       const next = await api.projectEdit(view.version, ops, label, coalesce);
-      if (!(await shown(next))) return;
+      if (!(await shown(next))) return false;
+      if (next.rev === was) return false;
       did("story");
       if (then) {
         then(next);
         await refocus();
       }
+      return true;
     } catch (e) {
       fail(e);
+      return false;
     } finally {
       busy = false;
     }
@@ -430,24 +456,35 @@
     }
   }
 
-  async function undo() {
-    if (!view?.can_undo || busy || preview) return;
+  /** Resolve to whether a change was undone (redone): the book tab's trail moves only then. */
+  async function undo(): Promise<boolean> {
+    if (!view?.can_undo || busy || preview) return false;
     busy = true;
     try {
-      if (await shown(await api.projectUndo(view.version))) say("Undone");
+      const was = view.rev;
+      const next = await api.projectUndo(view.version);
+      if (!(await shown(next)) || next.rev === was) return false;
+      say("Undone");
+      return true;
     } catch (e) {
       fail(e);
+      return false;
     } finally {
       busy = false;
     }
   }
-  async function redo() {
-    if (!view?.can_redo || busy || preview) return;
+  async function redo(): Promise<boolean> {
+    if (!view?.can_redo || busy || preview) return false;
     busy = true;
     try {
-      if (await shown(await api.projectRedo(view.version))) say("Redone");
+      const was = view.rev;
+      const next = await api.projectRedo(view.version);
+      if (!(await shown(next)) || next.rev === was) return false;
+      say("Redone");
+      return true;
     } catch (e) {
       fail(e);
+      return false;
     } finally {
       busy = false;
     }
@@ -704,8 +741,8 @@
     return last ? { section: last.id, after: last.slots.at(-1)?.id ?? null } : null;
   }
 
-  function move(moving: SlotId[], place: Place | null, label = "Move"): Promise<void> {
-    if (!doc || !place || !moving.length || movesNothing(doc, moving, place)) return Promise.resolve();
+  function move(moving: SlotId[], place: Place | null, label = "Move"): Promise<boolean> {
+    if (!doc || !place || !moving.length || movesNothing(doc, moving, place)) return Promise.resolve(false);
     const before = doc;
     return edit([{ op: "move_slots", ids: moving, section: place.section, after: place.after }], `${label} ${plural(moving.length, "slot")}`, (v) =>
       say(movedText(before, v.doc, moving)),
@@ -939,31 +976,52 @@
     strip?.reveal(stripIds[to]);
   }
   /** Slots moved in the story from a book's tab: the book's own moves of them dropped with
-   *  it (one step for the tab's Ctrl+Z), so the book shows them where the story has them. */
-  async function storyMove(moving: SlotId[], place: Place | null) {
-    if (!doc || !place || !moving.length) return;
+   *  it (one step for the tab's Ctrl+Z), so the book shows them where the story has them.
+   *  The book's moves are dropped only once the story has them (or had them there already):
+   *  a story move refused or failed leaves the book as it was. */
+  async function storyMove(moving: SlotId[], place: Place | null): Promise<boolean> {
+    if (!doc || !place || !moving.length || busy) return false;
     const own = moving.flatMap((id) => {
       const c = movedHere.get(id);
       return c ? [c] : [];
     });
     const nothing = movesNothing(doc, moving, place);
-    if (nothing && !own.length) return;
-    if (!nothing) await move(moving, place);
-    if (!own.length || !book) return;
+    if (nothing && !own.length) return false;
+    if (!nothing && !(await move(moving, place))) return false;
+    if (!own.length || !book) return true;
     joining = !nothing;
-    await book.perform(own.map((change) => ({ action: "follow_story" as const, change })), "Follow story", nothing ? "The book follows the story's order there again" : undefined);
-    joining = false;
+    try {
+      await book.perform(own.map((change) => ({ action: "follow_story" as const, change })), "Follow story", nothing ? "The book follows the story's order there again" : undefined);
+    } finally {
+      joining = false;
+    }
+    return true;
   }
+  /** A Ctrl+arrow on its way: the next (a key held down) waits for the book laid out again,
+   *  so it steps from the order the strip shows. */
+  let stripStepping = false;
+  /** Ctrl+← → one place in the story (by the story's order, as Alt+← → in the Story tab);
+   *  with Shift, one place in this book (by the book's order). */
   async function stripStepMove(dir: -1 | 1, local: boolean) {
     const moving = stripTargets();
-    if (!moving.length || !doc || readOnly) return;
-    const to = stripStep(stripIds, moving, dir);
-    if (!to) return say(dir < 0 ? "At the start of the book" : "At the end of the book");
-    if (local) {
-      await book?.perform([{ action: "move_local", slots: moving, anchor: to.anchor, place: to.place }], "Move in this book",
-        `${moving.length === 1 ? slotText(moving[0]) : plural(moving.length, "slot")} ${to.place} ${slotText(to.anchor)}, in this book only; the story stays`);
-    } else await storyMove(moving, storyPlace(doc, to.anchor, to.place));
-    if (focus) strip?.reveal(focus);
+    if (stripStepping || !moving.length || !doc || readOnly || !book) return;
+    stripStepping = true;
+    try {
+      if (local) {
+        const to = stripStep(stripIds, moving, dir);
+        if (!to) return say(dir < 0 ? "At the start of the book" : "At the end of the book");
+        await book.perform([{ action: "move_local", slots: moving, anchor: to.anchor, place: to.place }], "Move in this book",
+          `${moving.length === 1 ? slotText(moving[0]) : plural(moving.length, "slot")} ${to.place} ${slotText(to.anchor)}, in this book only; the story stays`);
+      } else {
+        const place = stepPlace(doc, moving, dir);
+        if (!place) return say(dir < 0 ? "At the start of the story" : "At the end of the story");
+        await storyMove(moving, place);
+      }
+      await book.laidOut();
+      if (focus) strip?.reveal(focus);
+    } finally {
+      stripStepping = false;
+    }
   }
   /** Delete in the strip: the tiles left out of this book (those all out already: back in). */
   function stripLeaveOut() {
@@ -984,10 +1042,18 @@
       e.preventDefault();
     }
   }
+  /** Alt held for a drop: its release, here, opens no menu of the window; released elsewhere
+   *  (the window left), it is forgotten soon. */
+  function heldAlt() {
+    altDropped = true;
+    clearTimeout(altForget);
+    altForget = setTimeout(() => (altDropped = false), 2000);
+  }
+  let altForget: ReturnType<typeof setTimeout> | undefined;
   function stripDropped(d: StripDrop) {
     fromStrip = true;
     if (readOnly) return;
-    if (d.local) altDropped = true;
+    if (d.local) heldAlt();
     switch (d.do) {
       case "story-move":
         return void storyMove(d.ids, d.place);
@@ -1009,7 +1075,7 @@
   function poolDropped(what: Dragged, alt: boolean) {
     if (!story && alt && what.type === "slots") {
       fromStrip = true;
-      altDropped = true;
+      heldAlt();
       return book?.leaveOut(what.ids);
     }
     droppedOnPool(what);
@@ -1022,8 +1088,6 @@
    *  book's change that comes with it. */
   async function storyChanged() {
     if (!view) return;
-    did("story");
-    joining = true;
     try {
       await shown(await api.projectDoc(view.version));
     } catch (e) {
@@ -1096,6 +1160,8 @@
   }
   async function duplicateBook(b: EditionInfo) {
     try {
+      // A nudge not sent yet, a crop being made: in the copy too.
+      if (b.id === bookInfo?.id) await book?.settle();
       const made = await api.projectEditionDuplicate(b.id, `${b.meta.name} (copy)`);
       await readEditions();
       if (here.some((e) => e.id === made.edition)) setTab(made.edition);
@@ -1328,8 +1394,8 @@
     {size}
     max={maxSize}
     {fit}
-    canUndo={story ? !!view?.can_undo && !readOnly : trail.length > 0 || bookUndo}
-    canRedo={story ? !!view?.can_redo && !preview : redoTrail.length > 0 || bookRedo}
+    canUndo={story ? !!view?.can_undo && !readOnly : trail.done.length > 0 || bookUndo}
+    canRedo={story ? !!view?.can_redo && !preview : trail.undone.length > 0 || bookRedo}
     {readOnly}
     onopen={(id) => open(id).catch(fail)}
     oncreate={createProject}
@@ -1412,9 +1478,13 @@
               {onerror}
               {onqueued}
               onstory={storyChanged}
-              onchanged={(undone) => {
-                if (!undone) did("book");
-                void readEditions();
+              onchanged={(undone, withStory) => {
+                if (!undone && withStory) {
+                  did("story");
+                  did("book", true);
+                } else if (!undone) did("book", joining);
+                joining = false;
+                recount();
                 // A change made from the strip (a drop, a key) keeps the keys on its tile.
                 if (fromStrip) void refocus();
               }}

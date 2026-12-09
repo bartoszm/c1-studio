@@ -542,6 +542,10 @@ export default {
       await d.waitFor(".projects .board [data-slot]", null, { timeout: 15000 });
       await when(`[...document.querySelectorAll(".projects .board img")].every((i) => i.complete) && window.__inflight === 0`, 15000);
       const UNTIL = `document.querySelectorAll(".book .stage .spread [data-frame]").length > 0 && document.querySelectorAll(".book .strip .mini").length > 3 && [...document.querySelectorAll(".book .stage .spread img")].every((i) => i.complete)`;
+      // The tabs come with the books' read (a 1000-slot story laid out to count its changes).
+      const t0 = Date.now();
+      await d.waitFor(".projects .edition-tabs .tab", "Big book", { timeout: 15000 });
+      const tabsMs = Date.now() - t0;
       await timer("__book", "click", UNTIL);
       await d.click(".projects .edition-tabs .tab", "Big book");
       const opened = await timed("__book");
@@ -553,7 +557,7 @@ export default {
       await timer("__step", "keydown", `document.querySelector(".book .strip .mini.on")?.dataset.spread === ${JSON.stringify(big.last)} && document.querySelectorAll(".book .stage .spread [data-frame]").length > 0`);
       await d.key("End");
       const stepped = await timed("__step");
-      console.log(JSON.stringify({ timings: { slots: big.slots.length, spreads: big.spreads, layoutCallMs: big.layoutMs, openSpreadsMs: opened.ms, endKeyMs: stepped.ms, stripDrawn: drawn, budgetMs: BUDGET_MS } }));
+      console.log(JSON.stringify({ timings: { slots: big.slots.length, spreads: big.spreads, layoutCallMs: big.layoutMs, tabsAfterBoardMs: tabsMs, openSpreadsMs: opened.ms, endKeyMs: stepped.ms, stripDrawn: drawn, budgetMs: BUDGET_MS } }));
       // A wall-clock time on whatever machine runs this: the number is reported against the
       // budget, and only a time-out or three times the budget fails.
       check(`1000 slots: the book's tab opens from the Story tab (budget ${BUDGET_MS} ms, fails past 3×)`, opened.ms !== null && opened.ms < 3 * BUDGET_MS, { ...opened, withinBudget: opened.ms !== null && opened.ms < BUDGET_MS });

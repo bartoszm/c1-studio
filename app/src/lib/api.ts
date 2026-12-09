@@ -1850,7 +1850,8 @@ export type BookPhoto = {
   subject: [number, number] | null;
 };
 
-export const projectEditions = (id: ProjectId) => invoke<EditionInfo[]>("project_editions", { id });
+/** A project's books; their changes against the story counted for those laying out `count` (every one for none). */
+export const projectEditions = (id: ProjectId, count?: VersionId) => invoke<EditionInfo[]>("project_editions", { id, count: count ?? null });
 /** A new book laying out `version` (the project's current one for none). */
 export const projectEditionCreate = (id: ProjectId, name: string, version?: VersionId) =>
   invoke<EditionView>("project_edition_create", { id, name, version: version ?? null });

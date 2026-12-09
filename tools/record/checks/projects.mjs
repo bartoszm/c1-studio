@@ -552,6 +552,28 @@ export default {
     await d.key("z", { modifiers: 2 });
     await d.sleep(800);
 
+    // Keys faster than the changes: each Ctrl+→ steps from the order shown (never back), and
+    // Ctrl+Z pressed twice at once still undoes just what was done, the trail in step with
+    // the story's and the book's histories.
+    a = await d.evaluate(SBOX(0));
+    await d.clickAt(a.x, a.y);
+    await d.key("ArrowRight", { modifiers: 2 });
+    await d.key("ArrowRight", { modifiers: 2 });
+    await d.sleep(1500);
+    const quick = await story();
+    check("Ctrl+→ twice at once: one or two places on in the story, never back", [1, 2].some((k) => quick.join() === moveTo(storyWas, 0, k).join()), { quick });
+    await d.key("ArrowRight", { modifiers: 2 | 8 });
+    await d.sleep(900);
+    await d.key("z", { modifiers: 2 });
+    await d.key("z", { modifiers: 2 });
+    await d.sleep(1500);
+    for (let i = 0; i < 4 && ((await story()).join() !== storyWas.join() || (await lay()).changes.some((c) => c.type === "moved")); i++) {
+      await d.key("z", { modifiers: 2 });
+      await d.sleep(900);
+    }
+    l = await lay();
+    check("Ctrl+Z pressed twice at once, then again: the story and the book back as they were", (await story()).join() === storyWas.join() && !l.changes.some((c) => c.type === "moved"), { story: await story(), changes: l.changes });
+
     // Delete leaves it out of this book; the book bar's chip restores it.
     a = await d.evaluate(SBOX(2));
     await d.clickAt(a.x, a.y);

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Edition, ProjectDoc, Section, SlotId, StoryChange } from "../src/lib/api";
-import { insertGlyph, marksOf, storyPlace, stripDrop, stripGroups, stripStep, type Ordered } from "../src/lib/strip";
+import { insertGlyph, marksOf, stripDrop, stripGroups, stripStep, type Ordered } from "../src/lib/strip";
 
 /** A story of chapters, each a list of photo keys; slot ids are the keys. `?x` is a missing
  *  photo. */
@@ -94,8 +94,6 @@ test("stripStep: next to the neighbour in the book's order, skipping those movin
   assert.deepEqual(stripStep(ids, ["b", "c"], 1), { anchor: "d", place: "after" });
   assert.equal(stripStep(ids, ["a"], -1), null);
   assert.equal(stripStep(ids, ["?e"], 1), null);
-  assert.deepEqual(storyPlace(d, "d", "before"), { section: "s1", after: null });
-  assert.deepEqual(storyPlace(d, "a", "after"), { section: "s0", after: "a" });
 });
 
 test("marksOf: left out, own order and the book's pages, from the changes", () => {

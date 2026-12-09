@@ -114,13 +114,19 @@ impl<T: ReadableTable<(u128, u64), &'static [u8]>> Revisions<Edition> for Editio
 }
 
 impl ProjectBook {
-    /// The editions of the project `id`, oldest first.
-    pub fn editions(&self, id: ProjectId) -> anyhow::Result<Vec<EditionInfo>> {
+    /// The editions of the project `id`, oldest first. Their changes against the story are
+    /// counted for those laying out `count` only (every one for none), each story read once:
+    /// the tabs ask after every change, and count the books of the version shown.
+    pub fn editions(&self, id: ProjectId, count: Option<VersionId>) -> anyhow::Result<Vec<EditionInfo>> {
         let tx = self.db.begin_read()?;
         let (eds, revs, snaps) =
             (tx.open_table(EDITIONS)?, tx.open_table(EDITION_REVS)?, tx.open_table(EDITION_SNAPS)?);
         let (projects, heads, vrevs, vsnaps) =
             (tx.open_table(PROJECTS)?, tx.open_table(HEADS)?, tx.open_table(REVS)?, tx.open_table(SNAPS)?);
+        // Which version each lays out needs only the project: a version deleted falls back to
+        // the current one, as `Laying` does.
+        let project = read_project(&projects, id).ok();
+        let mut stories: HashMap<VersionId, Option<Doc>> = HashMap::new();
         let mut out = Vec::new();
         for entry in eds.iter()? {
             let (key, bytes) = entry?;
@@ -141,13 +147,20 @@ impl ProjectBook {
                 };
             let id = EditionId(uuid::Uuid::from_u128(edition));
             let view = EditionView::new(&stored, id, opened.doc, opened.read_only);
+            let lays_out = match &project {
+                Some(p) if !p.versions.iter().any(|v| v.id == view.doc.version) => p.current,
+                _ => view.doc.version,
+            };
             // A story that does not read leaves the count out, not the edition.
-            let (lays_out, changes) = match Laying::read(&projects, &heads, &vrevs, &vsnaps, &view) {
-                Ok(laid) => (laid.version, overlay::changes(&view.doc, &laid.doc).len()),
-                Err(e) => {
-                    eprintln!("edition {id}: its story does not read: {e:#}");
-                    (view.doc.version, 0)
-                }
+            let changes = if count.is_none_or(|v| v == lays_out) {
+                let story = stories.entry(lays_out).or_insert_with(|| {
+                    story_of(&heads, &vrevs, &vsnaps, lays_out)
+                        .map_err(|e| eprintln!("version {lays_out}: its story does not read: {e:#}"))
+                        .ok()
+                });
+                story.as_ref().map_or(0, |doc| overlay::changes(&view.doc, doc).len())
+            } else {
+                0
             };
             out.push(EditionInfo {
                 id,
@@ -588,6 +601,17 @@ pub(super) fn layout_moved_in(
 
 /// What an edition is laid out from: the version's document at its head, and the project's
 /// settings.
+/// The story of `version` at its head.
+fn story_of<T: ReadableTable<(u128, u64), &'static [u8]>>(
+    heads: &impl ReadableTable<u128, &'static [u8]>,
+    revs: &T,
+    snaps: &T,
+    version: VersionId,
+) -> anyhow::Result<Doc> {
+    let head = read_head(heads, version)?.head.rev;
+    Ok(history::materialise(&Stored { version: version.0.as_u128(), revs, snaps }, head)?.doc)
+}
+
 struct Laying {
     version: VersionId,
     gone: bool,
@@ -606,9 +630,8 @@ impl Laying {
         let project = read_project(projects, view.project)?;
         let gone = !project.versions.iter().any(|v| v.id == view.doc.version);
         let version = if gone { project.current } else { view.doc.version };
-        let head = read_head(heads, version)?.head.rev;
         // A version read only in part is laid out as far as it reads.
-        let doc = history::materialise(&Stored { version: version.0.as_u128(), revs, snaps }, head)?.doc;
+        let doc = story_of(heads, revs, snaps, version)?;
         Ok(Laying { version, gone, doc, pairs: Pairs::of(&project.meta) })
     }
 }
