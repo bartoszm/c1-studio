@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { ChangeEntry, DocView, HistoryView, Project, ProjectDoc, Section } from "../src/lib/api";
-import { changeOf, changeSig, comparedAs, changeText, historyRows, keptPicks, latestOnly, marks, mergeHistory, otherVersion, pathMoved, promotable, promotePicks, stripFit, variantName, versionTree, whenText } from "../src/lib/versions";
+import type { ChangeEntry, DocView, Project, ProjectDoc, Section } from "../src/lib/api";
+import { changeOf, changeSig, comparedAs, changeText, keptPicks, latestOnly, marks, otherVersion, promotable, promotePicks, stripFit, variantName, versionTree } from "../src/lib/versions";
 
 const version = (id: string, name: string, from: [string, number] | null = null) => ({
   id,
@@ -36,28 +36,6 @@ test("variantName and otherVersion", () => {
   assert.equal(otherVersion(project(version("a", "Only")), "a"), null);
 });
 
-test("historyRows: newest first, each placed against the head", () => {
-  // 0 ─ 1 ─ 2 ─ 3, and 4 made on 1 after undoing 2 and 3; then undo to 1 (4 to redo).
-  const history: HistoryView = {
-    head: { rev: 1, last: 4, redo: [4] },
-    revisions: [0, 1, 2, 3, 4].map((rev) => ({ rev, parent: rev === 0 ? null : rev === 4 ? 1 : rev - 1, at: rev * 1000, label: `step ${rev}`, name: rev === 2 ? "kept" : null, ops: 1, on_path: rev <= 1 })),
-  };
-  const rows = historyRows(history);
-  assert.deepEqual(rows.map((r) => [r.rev, r.state]), [[4, "undone"], [3, "branch"], [2, "branch"], [1, "head"], [0, "before"]]);
-  assert.equal(rows.at(-1)!.label, "Made");
-  assert.deepEqual(historyRows(history, true).map((r) => r.rev), [2]);
-});
-
-test("whenText: today by the time, then the day", () => {
-  const now = new Date(2026, 11, 6, 15, 0).getTime();
-  assert.equal(whenText(new Date(2026, 11, 6, 9, 5).getTime(), now), "09:05");
-  assert.equal(whenText(new Date(2026, 11, 5, 23, 59).getTime(), now), "Yesterday 23:59");
-  assert.equal(whenText(new Date(2026, 10, 3, 8, 0).getTime(), now), "3 Nov 08:00");
-  assert.equal(whenText(new Date(2025, 0, 2, 8, 0).getTime(), now), "2 Jan 2025");
-});
-
-/** A document of chapters, each a list of slots: a key, or keys with `+` for a stack (the
- *  first shown); slot ids are the first keys. */
 function doc(...chapters: string[][]): ProjectDoc {
   const sections: Section[] = chapters.map((slots, s) => ({
     id: `s${s}`,
@@ -115,45 +93,6 @@ test("changeText: each change in words, with positions in A", () => {
 });
 
 /** Revisions `revs` of a line 0 ─ 1 ─ 2 …, each on the path up to `head`. */
-const line = (revs: number[], head: number, redo: number[] = []): HistoryView => ({
-  head: { rev: head, last: Math.max(...revs, head), redo },
-  revisions: revs.map((rev) => ({ rev, parent: rev === 0 ? null : rev - 1, at: rev, label: `step ${rev}`, name: null, ops: 1, on_path: rev <= head })),
-});
-
-test("mergeHistory: a page read since over the run held, the path walked again from the head", () => {
-  const held = line([7, 8, 9, 10], 10);
-  // An edit: 11 on 10, and 10 read again (the next change could have joined it).
-  const edited = mergeHistory(held, line([10, 11], 11), (r) => r > 9);
-  assert.deepEqual(edited.revisions.map((r) => r.rev), [7, 8, 9, 10, 11]);
-  assert.equal(edited.head.rev, 11);
-  // Two undos: the page has only the newest again, the head at 9; 10 and 11 are off the path now.
-  const undone = mergeHistory(edited, { ...line([11], 9, [10, 11]), revisions: [{ ...line([11], 9).revisions[0], on_path: false }] }, (r) => r > 10);
-  assert.deepEqual(undone.revisions.map((r) => [r.rev, r.on_path]), [[7, true], [8, true], [9, true], [10, false], [11, false]]);
-  assert.deepEqual(historyRows(undone).map((r) => r.state), ["undone", "undone", "head", "before", "before"]);
-  // A name given: that revision alone, read again.
-  const page = line([8], 9);
-  page.revisions[0] = { ...page.revisions[0], name: "kept" };
-  assert.equal(mergeHistory(undone, page, (r) => r === 8).revisions.find((r) => r.rev === 8)?.name, "kept");
-  assert.equal(mergeHistory(null, page, () => true), page);
-});
-
-test("mergeHistory: the run held keeps no gap; a revision further off is not added", () => {
-  const held = line([7, 8, 9, 10], 10);
-  // An older revision named (listed by *named only*): not added, so the oldest held stays 7.
-  const named = line([3], 10);
-  named.revisions[0] = { ...named.revisions[0], name: "old" };
-  const after = mergeHistory(held, named, (r) => r === 3);
-  assert.deepEqual(after.revisions.map((r) => r.rev), [7, 8, 9, 10]);
-  assert.deepEqual(after.revisions.map((r) => r.on_path), [true, true, true, true]);
-  // The one just below it joins; older ones read (Show older) join below it.
-  assert.deepEqual(mergeHistory(held, line([6], 10), (r) => r === 6).revisions.map((r) => r.rev), [6, 7, 8, 9, 10]);
-  assert.deepEqual(mergeHistory(held, line([4, 5, 6], 10), (r) => r < 7).revisions.map((r) => r.rev), [4, 5, 6, 7, 8, 9, 10]);
-  // A page newer than the run by a gap: its revisions past the gap are left out.
-  assert.deepEqual(mergeHistory(held, line([11, 13], 13), (r) => r > 10).revisions.map((r) => r.rev), [7, 8, 9, 10, 11]);
-  // Everything held covered: the page's own run, from its newest down.
-  assert.deepEqual(mergeHistory(line([5], 5), line([5, 6], 6), (r) => r >= 5).revisions.map((r) => r.rev), [5, 6]);
-});
-
 test("comparedAs: a pick only from the comparison of A and B as they are now", () => {
   const at = (version: string, rev: number) => ({ version, rev }) as DocView;
   const cmp = { a: at("a", 7), b: at("b", 7) };
@@ -162,16 +101,6 @@ test("comparedAs: a pick only from the comparison of A and B as they are now", (
   assert.equal(comparedAs(cmp, "b", 7, "a"), false, "swapped");
   assert.equal(comparedAs(cmp, "a", 8, "b"), false, "A edited since");
   assert.equal(comparedAs(null, "a", 7, "b"), false);
-});
-
-test("pathMoved: the head moved off its path, not onto a new revision on top", () => {
-  assert.equal(pathMoved(10, line([10, 11], 11)), false, "an edit on top");
-  assert.equal(pathMoved(10, line([10], 10)), false, "an edit joined to the head");
-  assert.equal(pathMoved(10, line([11], 9)), true, "an undo");
-  // Restored onto the newest revision, 12, on another branch (made on 8).
-  const across = line([12], 12);
-  across.revisions[0] = { ...across.revisions[0], parent: 8 };
-  assert.equal(pathMoved(10, across), true, "onto another branch");
 });
 
 test("changeSig and keptPicks: a tick stays only on the change as it was seen", () => {

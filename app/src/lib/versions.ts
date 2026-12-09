@@ -1,9 +1,9 @@
-// The Projects tab's versions: their tree (each made from another), a version's history as
-// the panel lists it, promoting alternates into a new version, and two versions compared
-// (the marks on their strips, each change in words). Pure: VersionsPanel and CompareView
-// turn these into calls. The diff itself is the backend's (`c1projects::diff`).
+// The Projects tab's versions: their tree (each made from another), promoting alternates
+// into a new version, and two versions compared (the marks on their strips, each change in
+// words). Pure: VersionsPopover, CompareView and the History (lib/timeline.ts) turn these
+// into calls. The diff itself is the backend's (`c1projects::diff`).
 
-import type { ChangeEntry, Comparison, HistoryView, ProjectDoc, Project, Section, SectionId, Slot, SlotId, VersionId, VersionStatus } from "./api";
+import type { ChangeEntry, Comparison, ProjectDoc, Project, Section, SectionId, Slot, SlotId, VersionId, VersionStatus } from "./api";
 import { flatten, pos, slotName, type Placed } from "./storyboard";
 
 /** A version as the tree shows it: indented under the one it was made from. */
@@ -78,92 +78,6 @@ export function otherVersion(project: Project, current: VersionId): VersionId | 
   if (from && others.some((v) => v.id === from)) return from;
   const children = others.filter((v) => v.meta.from?.[0] === current);
   return children.at(-1)?.id ?? others[0]?.id ?? null;
-}
-
-/** Where a revision is, for the head: the head itself, before it on its path (undo reaches
- *  it), after it (undone, redo reaches it), or on another branch. */
-export type RevState = "head" | "before" | "undone" | "branch";
-export type HistoryRow = { rev: number; label: string; name: string | null; at: number; state: RevState };
-
-/** A version's history as the panel lists it: the newest first, each with where it is (on
- *  the head's path as the store says; the revisions read are what is listed). */
-export function historyRows(history: HistoryView, onlyNamed = false): HistoryRow[] {
-  const redo = new Set(history.head.redo);
-  const out: HistoryRow[] = [];
-  for (let i = history.revisions.length - 1; i >= 0; i--) {
-    const r = history.revisions[i];
-    if (onlyNamed && !r.name) continue;
-    const state: RevState = r.rev === history.head.rev ? "head" : r.on_path ? "before" : redo.has(r.rev) ? "undone" : "branch";
-    out.push({ rev: r.rev, label: r.rev === 0 ? "Made" : r.label || "Change", name: r.name, at: r.at, state });
-  }
-  return out;
-}
-
-/** The revisions held (a run of them, newest to oldest with no gap) and a page read since,
- *  as one: the page's head, and its revisions in place of those it `covers` (the range it
- *  asked for: a name given, a revision the next change joined). A page revision outside the
- *  run joins it only next to it (older ones read, new ones made): one further off (an older
- *  revision named, an older head) would leave a gap, and is left out. Which are on the
- *  head's path is walked again over what is held, from the page's head: parents are older,
- *  and the run has no gap, so it is exact for every revision held. */
-export function mergeHistory(held: HistoryView | null, page: HistoryView, covers: (rev: number) => boolean): HistoryView {
-  if (!held) return page;
-  const byRev = new Map(held.revisions.filter((r) => !covers(r.rev)).map((r) => [r.rev, r]));
-  const revs = [...byRev.keys()];
-  let [low, high] = revs.length ? [Math.min(...revs), Math.max(...revs)] : [Infinity, -Infinity];
-  const sorted = [...page.revisions].sort((x, y) => x.rev - y.rev);
-  if (!revs.length) {
-    // Nothing kept to join: the page's own run, from its newest down.
-    for (const r of sorted.reverse()) {
-      if (byRev.size && r.rev !== low - 1) break;
-      byRev.set(r.rev, r);
-      low = r.rev;
-    }
-  } else {
-    for (const r of sorted) if (r.rev >= low && r.rev <= high) byRev.set(r.rev, r);
-    for (const r of sorted.filter((r) => r.rev < low).reverse()) {
-      if (r.rev !== low - 1) break;
-      byRev.set(r.rev, r);
-      low = r.rev;
-    }
-    for (const r of sorted.filter((r) => r.rev > high)) {
-      if (r.rev !== high + 1) break;
-      byRev.set(r.rev, r);
-      high = r.rev;
-    }
-  }
-  const parent = new Map([...byRev.values()].map((r) => [r.rev, r.parent]));
-  const path = new Set<number>();
-  for (let at: number | null | undefined = page.head.rev; at != null && !path.has(at); at = parent.get(at)) path.add(at);
-  const revisions = [...byRev.values()]
-    .sort((x, y) => x.rev - y.rev)
-    .map((r) => (r.on_path === path.has(r.rev) ? r : { ...r, on_path: path.has(r.rev) }));
-  return { head: page.head, revisions };
-}
-
-/** Whether which older revisions are on the head's path may have changed, from a head at
- *  `was` to the one `page` says: the head moved (undo, redo, a restore, onto another
- *  branch), unless only onto a new revision made on top of it, which keeps the path below. */
-export function pathMoved(was: number, page: HistoryView): boolean {
-  if (page.head.rev === was) return false;
-  return page.revisions.find((r) => r.rev === page.head.rev)?.parent !== was;
-}
-
-const pad = (n: number) => String(n).padStart(2, "0");
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-/** When a revision was made: "14:05" today, "Yesterday 14:05", "3 Dec 14:05", "3 Dec 2025" in
- *  another year. */
-export function whenText(at: number, now = Date.now()): string {
-  const d = new Date(at);
-  const today = new Date(now);
-  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  const day = (x: Date) => `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`;
-  if (day(d) === day(today)) return time;
-  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-  if (day(d) === day(yesterday)) return `Yesterday ${time}`;
-  const date = `${d.getDate()} ${MONTHS[d.getMonth()]}`;
-  return d.getFullYear() === today.getFullYear() ? `${date} ${time}` : `${date} ${d.getFullYear()}`;
 }
 
 /** The photo slots with alternates: what a promoted version can show otherwise. */

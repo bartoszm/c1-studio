@@ -1196,10 +1196,8 @@ version with a book this build cannot change keeps them in its sequence. Every c
 (or ↶ ↷ in the tab's bar) undo and redo it, version by version.
 
 **The bar.** *Project ▾* opens, makes, renames or deletes a project (deleting asks
-first). The version button (*Version 1 · Draft ▾*) switches versions, sets the status
-(*Draft*, *For review*, *Final*), renames or deletes the version, and makes **New version
-(copy of this one)**: a copy of the version as it is now, which then changes on its own.
-*Versions* and *Compare* beside it are below. The slider
+first). The version button (*Version 1 · Draft ▾*) shows every version as a card (see
+below). *History* and *Compare* beside it are below. The slider
 sets the tile size of the Story tab, and so do Ctrl+wheel over the sequence, Ctrl+plus and
 Ctrl+minus; at its left end, with *Fit* or with Ctrl+0, the whole sequence is on screen,
 and at its right end one tile is as big as the board. Big tiles show the preview, as the
@@ -1281,29 +1279,49 @@ the pool or changing a photo's note asks which versions it is for, and:
 - a note reaches a version only where its note on the photo is still what this version's
   was; where it differs, the app asks before replacing it.
 
-**The versions and their history.** *Versions* in the bar shows a panel at the left. At
-its top is every version of the project, each under the version it was made from, with
-where it came from (*from “Version 1”, revision 12*) and its status, to change there.
-Click a version to open it; its ⋯ renames, deletes (asked first; a project keeps one
-version at least) or compares it with the open one. *Duplicate this version* is *New
-version (copy of this one)*.
+**Versions.** The version button in the bar opens the project's versions as cards: each
+with its cover, name, status (*Draft*, *For review*, *Final*), how many photos it shows,
+when it was last edited and where it came from (*from Version 1 · 3 Dec*; *from Version 1
+(deleted)* once that one is gone), under the version it was made from. The open one is
+outlined. Click a card to open its version; its ⋯ opens it, compares it with the open
+one, duplicates it, renames it, sets its status or deletes it (asked first; a project
+keeps one version at least). Below the cards: **+ New version** (a copy of the open
+version as it is now, which then changes on its own), *New version with alternates…*,
+and the open version's own *Export to Capture One album…* and *Receives pool updates*.
+Esc closes the cards.
 
-Under it is the open version's history, the newest change first, with its label and
-time. The change shown now is outlined; those undone (Ctrl+Y brings them back) and those
-on another branch are dimmed. On each change:
+**History.** *History* in the bar shows the open version's history at the left, newest
+first under day headings, as **sessions** of work: the edits made with no pause longer
+than 20 minutes, on one day. A session says when it was (*14:05–14:40*), how many edits it
+had, what it changed in the end (*3 moved · 2 added · 1 alternate chosen*: a move and its
+move back count as nothing) and the first photos as it left them. *NOW* marks the state
+the version is in.
 
-- *Restore* makes the version as it was then the one shown. Nothing is deleted: going
-  back is as many undos, so Ctrl+Y walks forward again, and an edit from there starts a
-  branch, as after Ctrl+Z.
-- *Name…* names it (*before the printer*), to find it again with *named only*; Enter
-  keeps the name, an empty one takes it off. Setting a version to *For review* or *Final*
-  names the change it stands at so, unless it has a name already. Names and statuses are
-  not undone.
-- A click on the change shows the version as it was then, read-only, with *Restore it*
-  and *Back to now* (Esc) above the sequence. Read-only means the keys too: Ctrl+Z,
-  Ctrl+Y and the keys that edit do nothing there (the status line says so) until Esc.
-- *Branch from here…* makes a new version of the version as it was then; the version
-  itself stays as it is.
+- **Checkpoints.** *Save checkpoint…* at the top (by *Now*) names the state the version is
+  in (*before the printer*); the session ends there, and shows as a checkpoint: a
+  bookmark, its name and a bigger cover. *Rename…* there renames it; a blank name takes it
+  off. Setting a version to *For review* or *Final* names the state it is in so, unless it
+  has a name already. Names are not undone.
+- **Looking back.** Click a session (or ↑ ↓ to it) and the board shows the version as that
+  session left it, read-only, marked against now: − gone now, ↔ moved, ≈ another
+  alternate shown now, ✎ a note or text changed, and the photos added since in a row of
+  their own above. *Within this session* marks what the session itself changed instead:
+  + added, ↔ moved, and the photos it removed above. Read-only means the keys too: Ctrl+Z,
+  Ctrl+Y and the keys that edit do nothing there (the status line says so) until Esc or
+  *Back to now*.
+- **Restore this** (above the board, or *Restore to here* in a change's ⋯) makes the version
+  as it was then the version's state, as a new step at the top of the history (*Restored
+  to “before the printer”*): nothing is deleted, the steps between stay in the history,
+  and one Ctrl+Z goes back to the state before the restore.
+- **Save as new version…** makes a new version from the state looked at; the version
+  itself stays as it is. It works on a version this build cannot change, too.
+- **Each change.** ▸ (or →) opens a session to its changes, one per row, each with one ⋯:
+  *Preview*, *Restore to here*, *Name…*, *New version from here…*. *Show every change*
+  opens every session.
+- **Undone edits** stay in a row of their own by their session (*3 undone edits*), which
+  opens to them: each can be looked at, restored or made a version, as any other.
+- *Show older sessions* at the bottom reads 30 more; the oldest row, *Made*, is the version
+  as it was made (from which version, for a copy).
 
 **Alternates as a version.** *New version with alternates…* (in the panel or the version
 menu) lists the slots with alternates, each with its photos; click the one to show in
@@ -1570,6 +1588,12 @@ caption sent with *Save to C1*.
 | Ctrl+wheel, Ctrl+plus, Ctrl+minus, Ctrl+0 (projects) | Bigger, smaller tiles; Ctrl+0 makes them fit the board. Comparing versions, the strips' tiles, a size of their own |
 | Ctrl+J (projects) | Show or hide the photo strip under the sequence |
 | Ctrl+Alt+B (projects) | Fold the pool to a rail, or unfold it |
+| ↑ ↓ Home End (history) | Move between the sessions (and the changes shown); the board shows the one reached a moment later |
+| → Enter (history) | Show the session's changes, one by one (on a change: look at it) |
+| ← (history) | Hide the session's changes; on a change, back to its session |
+| Space (history) | Look at the focused row now, read-only (again: back to now) |
+| Esc (history) | Back to the version as it is now |
+| Shift+F10 (history) | The row's menu: *Preview*, *Restore to here*, *Name…*, *New version from here…* |
 | ←, →, Page Up, Page Down, Home, End (spreads) | Previous, next spread; the first, the last (with a frame picked, ← → move the frame) |
 | Click, drag (spreads) | Pick a frame; move it, or resize it by a corner, snapping to the margins, the middle and the other frames |
 | Tab, Shift+Tab (spreads) | Pick the spread's next, previous frame (past the last, on to the captions) |

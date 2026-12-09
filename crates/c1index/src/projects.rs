@@ -72,12 +72,32 @@ pub struct RevisionInfo {
     pub rev: Rev,
     pub parent: Option<Rev>,
     pub at: i64,
+    /// When its first batch was made (it is `at` for one batch).
+    pub begun: i64,
     pub label: String,
     pub name: Option<String>,
     /// How many ops it holds.
     pub ops: usize,
     /// On the head's path: the head itself or a revision undo reaches.
     pub on_path: bool,
+    /// The revision it restored, for a restore (`history::restored`).
+    pub restored: Option<Rev>,
+}
+
+impl RevisionInfo {
+    fn of(rev: Rev, r: Listed, on_path: bool) -> Self {
+        RevisionInfo {
+            rev,
+            parent: r.parent,
+            at: r.at,
+            begun: if r.begun > 0 { r.begun } else { r.at },
+            label: r.label,
+            name: r.name,
+            ops: r.ops.len(),
+            on_path,
+            restored: r.restored,
+        }
+    }
 }
 
 /// Which revisions [`ProjectBook::history_page`] reads: those after `after` and before
@@ -228,8 +248,13 @@ pub struct PhotoUsage {
 }
 
 mod editions;
+mod timeline;
 
 pub use editions::{EditionInfo, EditionLayout, EditionView};
+pub use timeline::{
+    At, GLANCES_MAX, Glance, Made, More, Origin, SESSION_GAP_MS, SESSION_REVISIONS_PAGE, SESSIONS_PER_PAGE, Session,
+    SessionRange, SessionRevisions, Summary, Timeline, TimelineQuery, VersionCard,
+};
 
 /// The name a project's first version gets.
 const FIRST_VERSION: &str = "Version 1";
@@ -275,9 +300,11 @@ impl<T: ReadableTable<(u128, u64), &'static [u8]>> Revisions for Stored<'_, T> {
 struct Listed {
     parent: Option<Rev>,
     at: i64,
+    begun: i64,
     label: String,
     name: Option<String>,
     ops: Vec<serde::de::IgnoredAny>,
+    restored: Option<Rev>,
 }
 
 impl ProjectBook {
@@ -697,15 +724,7 @@ impl ProjectBook {
                 if page.named && r.name.is_none() {
                     continue;
                 }
-                revisions.push(RevisionInfo {
-                    rev,
-                    parent: r.parent,
-                    at: r.at,
-                    label: r.label,
-                    name: r.name,
-                    ops: r.ops.len(),
-                    on_path: false,
-                });
+                revisions.push(RevisionInfo::of(rev, r, false));
             }
         }
         revisions.reverse();
@@ -794,6 +813,10 @@ impl ProjectBook {
                 bail!("a project keeps one version at least: delete the project instead");
             }
             let gone = project.versions.remove(i);
+            // Versions made from it say where they came from by its name from now on.
+            for child in project.versions.iter_mut().filter(|v| v.meta.from.is_some_and(|(f, _)| f == version)) {
+                child.meta.from_name.get_or_insert_with(|| gone.meta.name.clone());
+            }
             if project.current == version {
                 let parent = gone.meta.from.map(|(v, _)| v).filter(|v| project.versions.iter().any(|x| x.id == *v));
                 project.current = parent.unwrap_or(project.versions[i.saturating_sub(1)].id);

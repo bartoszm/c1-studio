@@ -58,6 +58,22 @@ export default {
       await d.sleep(600);
     };
     const made = [];
+    /** The versions' cards (the version button), a new version from them, or one opened. */
+    const versionCards = async () => {
+      await d.click(".projects .bar .pick.version");
+      await d.waitFor(".pop[role=dialog] .vmain", null);
+      await d.sleep(300);
+    };
+    const newVersion = async () => {
+      await versionCards();
+      await d.click(".pop .foot button", "+ New version");
+      await answer();
+    };
+    const openVersionCard = async (version) => {
+      await versionCards();
+      await d.evaluate(`[...document.querySelectorAll(".pop .vmain")].find((b) => b.querySelector(".vn b")?.innerText === ${JSON.stringify(version)})?.click()`);
+      await d.sleep(800);
+    };
     const name = `Check ${new Date().toISOString().slice(0, 19).replace("T", " ")}`;
 
     // A project, its storyboard as tiles in chapters (not pairs).
@@ -191,10 +207,8 @@ export default {
     check("Move to position… with an empty field moves nothing", after.join() === before.join() && /No position/.test(await d.evaluate(SAID)), await d.evaluate(SAID));
 
     // A copy of the version.
-    const original = await d.evaluate(`document.querySelectorAll(".projects .bar .pick")[1].innerText`);
-    await d.click(".projects .bar .pick", "Version 1");
-    await menuItem("New version (copy of this one)…");
-    await answer();
+    const original = await d.evaluate(`document.querySelector(".projects .bar .pick.version b")?.innerText`);
+    await newVersion();
     await d.waitFor(".projects .bar .pick", "(copy)");
     check("New version (copy) makes and opens the copy, the same sequence", (await tiles()).length === 6, { from: original, tiles: (await tiles()).length });
 
@@ -210,9 +224,7 @@ export default {
     await d.sleep(1200);
     const copyPool = await pool();
     const added = copyPool.find((k) => !poolBefore.includes(k));
-    await d.click(".projects .bar .pick", "(copy)");
-    await menuItem("Version 1");
-    await d.sleep(800);
+    await openVersionCard("Version 1");
     const firstPool = await pool();
     check("a photo added for every version is in both pools", scopeAll && !!added && firstPool.includes(added), { scopeAll, added, copy: copyPool.length, first: firstPool.length });
 
@@ -605,14 +617,11 @@ export default {
     await d.clickAt(a.x, a.y);
     await d.key("ArrowRight", { modifiers: 2 | 8 });
     await d.sleep(900);
-    const firstVersion = await d.evaluate(`document.querySelectorAll(".projects .bar .pick")[1].innerText.split("·")[0].trim()`);
+    const firstVersion = await d.evaluate(`document.querySelector(".projects .bar .pick.version b")?.innerText`);
     await d.click(".projects .edition-tabs .tab", "Story");
-    await d.click(".projects .bar .pick", firstVersion);
-    await menuItem("New version (copy of this one)…");
-    await answer();
+    await newVersion();
     await d.waitFor(".projects .bar .pick", "(copy)");
-    await d.click(".projects .bar .pick", "(copy)");
-    await menuItem(firstVersion);
+    await openVersionCard(firstVersion);
     await d.waitFor(".projects .edition-tabs .tab", "Zine", { timeout: 10000 }).catch(() => {});
     await d.sleep(300);
     const counted = await d.evaluate(`[...document.querySelectorAll(".projects .edition-tabs .tab")].find((t) => t.innerText.includes("Zine"))?.querySelector(".count")?.innerText ?? ""`);

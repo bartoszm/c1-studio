@@ -4,7 +4,7 @@
 // here too, and in the guide's Keyboard
 // section (a test checks the two agree).
 
-export type Place = "Photos" | "Viewer" | "Compare" | "Cull" | "Projects" | "Spreads" | "Strip" | "Anywhere";
+export type Place = "Photos" | "Viewer" | "Compare" | "Cull" | "Projects" | "History" | "Spreads" | "Strip" | "Anywhere";
 
 export type Shortcut = {
   /** As shown: `Ctrl+K`, `0–5`. Several ways to do it are split by " · ". */
@@ -70,6 +70,12 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: "Ctrl+J", what: "Show or hide the photo strip under the sequence", where: "Projects" },
   { keys: "Ctrl+Alt+B", what: "Fold the pool to a rail, or unfold it", where: "Projects" },
   { keys: "Esc", what: "Out of focus; back to the focused slot alone; close a menu", where: "Projects" },
+  { keys: "↑ · ↓ · Home · End", what: "Move between the sessions (and changes shown); the board shows the one reached a moment later", where: "History" },
+  { keys: "→ · Enter", what: "Show the session's changes, one by one (on a change: look at it)", where: "History" },
+  { keys: "←", what: "Hide the session's changes; on a change, back to its session", where: "History" },
+  { keys: "Space", what: "Look at the focused row now, read-only (again: back to now)", where: "History" },
+  { keys: "Esc", what: "Back to the version as it is now", where: "History" },
+  { keys: "Shift+F10", what: "The row's menu: Preview, Restore to here, Name…, New version from here…", where: "History" },
   { keys: "← · → · Page Up · Page Down · Home · End", what: "Previous, next spread; the first, the last (with a frame picked, ← → move the frame)", where: "Spreads" },
   { keys: "Click · drag", what: "Pick a frame; move it, or resize it by a corner, snapping to the margins, the middle and the other frames", where: "Spreads" },
   { keys: "Tab · Shift+Tab", what: "Pick the spread's next, previous frame (past the last, on to the captions)", where: "Spreads" },
@@ -95,7 +101,7 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: "Ctrl+A", what: "Pick every tile", where: "Strip" },
 ];
 
-export const PLACES: Place[] = ["Photos", "Anywhere", "Viewer", "Compare", "Cull", "Projects", "Spreads", "Strip"];
+export const PLACES: Place[] = ["Photos", "Anywhere", "Viewer", "Compare", "Cull", "Projects", "History", "Spreads", "Strip"];
 
 /** What the photo menu's items do, as the table above says it (its start): their key hints
  *  are found by these, and a test checks each still finds one. */

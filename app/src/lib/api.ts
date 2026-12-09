@@ -1410,6 +1410,8 @@ export type VersionMeta = {
   note: string;
   /** The version and revision it was forked from. */
   from: [VersionId, number] | null;
+  /** The name of the version it was forked from, kept once that one was deleted. */
+  from_name?: string | null;
   /** Whether changes made to another version's pool "for every version" reach this one. */
   receives_pool_updates: boolean;
   /** The album it was last exported to, one per source (catalog). */
@@ -1514,11 +1516,15 @@ export type RevisionInfo = {
   rev: number;
   parent: number | null;
   at: number;
+  /** When its first batch was made (`at` for one batch). */
+  begun: number;
   label: string;
   name: string | null;
   ops: number;
   /** On the head's path: the head, or a revision undo reaches. */
   on_path: boolean;
+  /** The revision it restored, for a restore. */
+  restored: number | null;
 };
 /** Which revisions `projectHistory` reads: after `after`, before `before`, the newest
  *  `newest` of them, the named ones only. Every one when left out. */
@@ -1564,9 +1570,101 @@ export const projectPromote = (version: VersionId, name: string, picks: { slot: 
 export const projectDeleteVersion = (version: VersionId) => invoke<Project>("project_delete_version", { version });
 /** The revisions `page` asks for (every one for none), read from the newest end. */
 export const projectHistory = (version: VersionId, page?: HistoryPage) => invoke<HistoryView>("project_history", { version, page: page ?? null });
-/** Moves the head to `rev`: back along its path as that many undos (redo walks forward again),
- *  forward as that many redos. Nothing is deleted. */
-export const projectRestore = (version: VersionId, rev: number) => invoke<DocView>("project_restore", { version, rev });
+/** Makes the version as it was at `rev` the one shown, as a new revision called `label` on
+ *  its head: nothing is deleted, and one undo goes back. Nothing is made (the revision stays)
+ *  when it is like that already. */
+export const projectRestore = (version: VersionId, rev: number, label: string) => invoke<DocView>("project_restore", { version, rev, label });
+
+/** What changed between two states of a sequence, counted; the pool's photos last. */
+export type TimelineSummary = {
+  moved: number;
+  added: number;
+  removed: number;
+  chosen: number;
+  alternates: number;
+  notes: number;
+  texts: number;
+  chapters_added: number;
+  chapters_removed: number;
+  chapters_moved: number;
+  chapters_renamed: number;
+  chapter_notes: number;
+  pool_added: number;
+  pool_removed: number;
+};
+/** A session of work: revisions `first`..`last`, the times of those on the head's path
+ *  (`edits` of them), the state it found (`start`) and left (`end`), the name of `end` (a
+ *  checkpoint), what it changed net, and its `undone` revisions off the path. */
+export type TimelineSession = {
+  first: number;
+  last: number;
+  begun: number;
+  ended: number;
+  edits: number;
+  start: number | null;
+  end: number | null;
+  name: string | null;
+  /** None: no edit of it on the path, or it cannot be read here (`unreadable`). */
+  summary: TimelineSummary | null;
+  /** Why what it changed cannot be said here (a change only a newer build knows). */
+  unreadable: string | null;
+  undone: number;
+  /** The label of its last restore on the head's path. */
+  restored: string | null;
+};
+/** Which edits of a session `projectSessionRevisions` reads: `first`..`last`, on the head's
+ *  path from `end` down, the newest below `before`. */
+export type SessionRange = { first: number; last: number; end: number | null; before?: number | null };
+/** Edits of a session, oldest first; `more`: older ones are left, below that revision. */
+export type SessionRevisions = { first: number; revisions: RevisionInfo[]; more: number | null };
+/** The version another was forked from: `name` kept once it was deleted. */
+export type TimelineOrigin = { version: VersionId; rev: number; name: string; deleted: boolean; at: number | null };
+/** Where the next page of sessions starts. */
+export type TimelineMore = { before: number; path: number | null };
+/** A page of a version's History: sessions newest first, revision 0 once reached. */
+export type TimelinePage = {
+  head: Head;
+  /** The head revision itself. */
+  now: RevisionInfo | null;
+  sessions: TimelineSession[];
+  made: { at: number; label: string; name: string | null; from: TimelineOrigin | null } | null;
+  more: TimelineMore | null;
+};
+/** Which sessions `projectTimeline` reads: older than `before` (with `path` from `more`), how
+ *  many, and the pause that ends a session (ms). */
+export type TimelineQuery = { before?: number | null; path?: number | null; sessions?: number; gap_ms?: number };
+/** The sequence at a revision at a glance: its first photos (`keys`, as the library has them
+ *  in `shown`), how many slots and photo slots. */
+export type Glanced = { rev: number; slots: number; photos: number; keys: string[]; unreadable: string | null; shown: ProjectPhoto[] };
+/** A version as a card. */
+export type VersionCard = {
+  id: VersionId;
+  name: string;
+  status: VersionStatus;
+  receives_pool_updates: boolean;
+  from: TimelineOrigin | null;
+  made: number;
+  edited: number;
+  head: number;
+  revisions: number;
+  read_only: string | null;
+  glance: { rev: number; slots: number; photos: number; keys: string[]; unreadable: string | null };
+  shown: ProjectPhoto[];
+};
+/** A revision of a version for `projectCompareAt`: its head for none. */
+export type At = { version: VersionId; rev?: number | null };
+
+/** A page of a version's sessions of work. */
+export const projectTimeline = (version: VersionId, query?: TimelineQuery) => invoke<TimelinePage>("project_timeline", { version, query: query ?? null });
+/** The sequence at up to 8 revisions, at a glance (its first `tiles` photos). */
+export const projectGlances = (version: VersionId, revs: number[], tiles: number) => invoke<Glanced[]>("project_glances", { version, revs, tiles });
+/** The edits of sessions, at most `limit` of each (200 for none). */
+export const projectSessionRevisions = (version: VersionId, ranges: SessionRange[], limit?: number) =>
+  invoke<SessionRevisions[]>("project_session_revisions", { version, ranges, limit: limit ?? null });
+/** Two states (a version at a revision, or at its head) and what `b` has that `a` has not. */
+export const projectCompareAt = (a: At, b: At) => invoke<Comparison>("project_compare_at", { a, b });
+/** Every version of a project as a card, with its first `tiles` photos. */
+export const projectVersionCards = (id: ProjectId, tiles: number) => invoke<VersionCard[]>("project_version_cards", { id, tiles });
 /** A version as it was at `rev`, to look at; its head stays. */
 export const projectDocAt = (version: VersionId, rev: number) => invoke<DocView>("project_doc_at", { version, rev });
 /** Names a revision (null or blank takes the name off); not undone. Answers with that

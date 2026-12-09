@@ -9,14 +9,16 @@
   import { onMount, tick, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import * as api from "./lib/api";
-  import type { DocView, EditionId, EditionInfo, EditionLayout, InsertId, PhotoUsage, PoolEdited, PoolScope, Project, ProjectOp, ProjectPhoto, Scope, Section, SlotId, VersionId } from "./lib/api";
+  import type { Comparison, DocView, EditionId, EditionInfo, EditionLayout, InsertId, PhotoUsage, PoolEdited, PoolScope, Project, ProjectOp, ProjectPhoto, Scope, Section, SlotId, VersionId } from "./lib/api";
   import Ask from "./Ask.svelte";
   import ExportAlbum from "./ExportAlbum.svelte";
   import Menu from "./Menu.svelte";
   import ProjectBar from "./ProjectBar.svelte";
   import Storyboard from "./Storyboard.svelte";
   import PoolPanel from "./PoolPanel.svelte";
-  import VersionsPanel from "./VersionsPanel.svelte";
+  import HistoryTimeline from "./HistoryTimeline.svelte";
+  import VersionsPopover from "./VersionsPopover.svelte";
+  import SlotThumb from "./SlotThumb.svelte";
   import CompareView from "./CompareView.svelte";
   import PromotePanel from "./PromotePanel.svelte";
   import BookEditor from "./BookEditor.svelte";
@@ -26,7 +28,8 @@
   import { latestOnly, variantName } from "./lib/versions";
   import { leftToControl, typingIn } from "./lib/keys";
   import { inOrder, pickAt, type PickHow } from "./lib/selection";
-  import { keepChoice, keepFlag, readChoice, readFlag } from "./lib/stored";
+  import { keepChoice, keepFlag, readChoice, readFlag, readKept } from "./lib/stored";
+  import { MARK_SIGN, dateTime, legend, lookMarks, restoreLabel, whenLong, type LookMode, type Target as Looked, type TimelineSource } from "./lib/timeline";
   import { tileZoom } from "./lib/tiles.svelte";
   import { conflicted, copyName, outcomeText, reachedCount, scopeText, statusLabel, versionNames } from "./lib/projects";
   import {
@@ -85,7 +88,7 @@
     if (next !== "story") {
       comparing = false;
       promoting = false;
-      preview = null;
+      look = null;
       looking.drop();
     }
     tab = next;
@@ -162,16 +165,50 @@
   let stripOff = $state(readFlag("project-strip-off"));
   let poolOff = $state(readFlag("project-pool-off"));
   let focused = $state(false);
-  /** The versions and history panel at the left (kept); two versions compared in place of
-   *  the sequence (`compareWith`: B at first); alternates being promoted into a new version;
-   *  a past revision looked at, read-only. */
-  let versionsOn = $state(readFlag("project-versions"));
+  /** The History panel at the left (kept, under the key the versions panel before it had);
+   *  the versions popover; two versions compared in place of the sequence (`compareWith`: B
+   *  at first); alternates being promoted into a new version; a past state looked at,
+   *  read-only (`look`: the row, how it is marked, and the comparison it is shown from). */
+  let historyOn = $state(readFlag("project-versions"));
+  let versionsAt = $state<{ x: number; y: number } | null>(null);
   let comparing = $state(false);
   let compareWith = $state<VersionId | null>(null);
   /** A photo of the comparison is open in the viewer: the keys are the viewer's. */
   let compareViewing = $state(false);
   let promoting = $state(false);
-  let preview = $state.raw<DocView | null>(null);
+  let look = $state.raw<{ target: Looked; mode: LookMode; cmp: Comparison } | null>(null);
+  /** The state looked at: "since then" compares it (A) with now, "within" its start with it (B). */
+  let preview = $derived<DocView | null>(look ? (look.mode === "since" ? look.cmp.a : look.cmp.b) : null);
+  let lookMarked = $derived(look ? lookMarks(look.cmp.changes, look.mode, look.target.unit) : null);
+  /** The slots the state looked at does not show, for the legend: added since (now's), or
+   *  removed within (its start's). */
+  let lookExtra = $derived.by(() => {
+    if (!look || !lookMarked?.extra.length) return [];
+    const other = look.mode === "since" ? look.cmp.b.doc : look.cmp.a.doc;
+    const want = new Set(lookMarked.extra);
+    return flatten(other).filter((p) => want.has(p.slot.id)).slice(0, 12);
+  });
+  /** Bumped with each change of the version shown (an edit joined to the last keeps its
+   *  revision): the History reads again. */
+  let edits = $state(0);
+  /** Bumped when a revision may be named anew (a checkpoint, a status): the History reads
+   *  all it shows again, not only its newest sessions. */
+  let renamed = $state(0);
+  /** A pause this long ends a session (a check sets a short one, in localStorage). */
+  const gapMs = Number(readKept("history-gap-ms")) || undefined;
+  let timeline = $derived.by<TimelineSource | null>(() => {
+    if (!view) return null;
+    const v = view.version;
+    return {
+      doc: v,
+      stamp: `${view.rev}:${edits}`,
+      deep: String(renamed),
+      head: view.rev,
+      read: (q) => api.projectTimeline(v, { ...q, gap_ms: q.gap_ms ?? gapMs }),
+      glances: (revs, tiles) => api.projectGlances(v, revs, tiles),
+      edits: (ranges) => api.projectSessionRevisions(v, ranges),
+    };
+  });
   $effect(() => onhide({ side: focused, strip: focused || stripOff, rail: stripOff && !focused }));
   /** Shows or hides the photo strip (kept); the window's splitter and the bar left in its
    *  place call this too. Showing it ends focus. */
@@ -323,7 +360,7 @@
     const next = await api.projectDoc(v);
     if (opened !== opening) return;
     view = next;
-    preview = null;
+    look = null;
     looking.drop();
     promoting = false;
     picked.clear();
@@ -354,7 +391,8 @@
   /** Reads the state of the pool's photos: those not read yet, or all. */
   async function readPhotos(all = false) {
     if (!doc) return;
-    const keys = doc.pool.map((e) => e.photo.key).filter((k) => all || !photos.has(k));
+    const pool = look ? [...look.cmp.a.doc.pool, ...look.cmp.b.doc.pool] : doc.pool;
+    const keys = [...new Set(pool.map((e) => e.photo.key))].filter((k) => all || !photos.has(k));
     if (!keys.length) return;
     try {
       const read = await api.projectPhotos(keys);
@@ -371,8 +409,9 @@
   async function shown(next: DocView): Promise<boolean> {
     if (view?.version !== next.version) return false;
     view = next;
-    preview = null;
+    look = null;
     looking.drop();
+    edits++;
     const there = new Set(flatten(next.doc).map((p) => p.slot.id));
     for (const id of [...picked]) if (!there.has(id)) picked.delete(id);
     if (focus && !there.has(focus)) focus = null;
@@ -557,10 +596,10 @@
     await update({ current: id });
     await openVersion(id).catch(fail);
   }
-  function forkVersion() {
-    const v = project?.versions.find((x) => x.id === view?.version);
+  function forkVersion(id = view?.version) {
+    const v = project?.versions.find((x) => x.id === id);
     if (!project || !v || !view) return;
-    const from = view.version;
+    const from = v.id;
     ask({
       text: "New version, a copy of this one as it is now",
       note: "It starts with this version's pool and sequence, and changes on its own from there.",
@@ -606,6 +645,7 @@
     const v = project?.versions.find((x) => x.id === id);
     if (!v || v.meta.status === status) return;
     await update({ version: { id, status } });
+    renamed++;
     const named = status === "review" || status === "final";
     say(`“${v.meta.name}” is ${statusLabel(status).toLowerCase()}${named ? `: its history names the revision it stands at “${statusLabel(status)}”, if it had no name` : ""}`);
   }
@@ -634,7 +674,7 @@
   function startPromote() {
     if (readOnly && !preview) return;
     setTab("story");
-    preview = null;
+    look = null;
     comparing = false;
     promoting = true;
   }
@@ -648,59 +688,93 @@
       fail(e);
     }
   }
-  async function restore(rev: number, label: string) {
-    if (!view || busy) return;
+  /** Makes the state looked at the version's, as a new revision on its head (one Ctrl+Z
+   *  goes back): nothing is deleted. */
+  async function restore(t: Looked) {
+    if (!view || busy || view.read_only) return;
     busy = true;
     try {
-      if (await shown(await api.projectRestore(view.version, rev))) say(`Back to “${label}” (revision ${rev}): nothing was deleted, and Ctrl+Z, Ctrl+Y go on from there`);
+      const label = restoreLabel(t.name, t.at);
+      const was = view.rev;
+      const next = await api.projectRestore(view.version, t.rev, label);
+      if (await shown(next)) say(next.rev === was ? "The version is like that already" : `${label}: a new step, Ctrl+Z goes back`);
     } catch (e) {
       fail(e);
     } finally {
       busy = false;
     }
   }
-  function branchFrom(rev: number) {
+  function branchFrom(rev: number, at: number) {
     const v = project?.versions.find((x) => x.id === view?.version);
     if (!project || !v || !view) return;
     const from = view.version;
-    const value = variantName(project, v.meta.name, `revision ${rev}`);
+    const when = whenLong(at);
+    // Kept as its name: a date, not "Today".
+    const value = variantName(project, v.meta.name, dateTime(at));
     ask({
-      text: `New version from “${v.meta.name}” as it was at revision ${rev}`,
+      text: `New version from “${v.meta.name}” as it was ${when}`,
       note: "It starts with the pool and sequence of then, and changes on its own from there. This version stays as it is.",
       value,
       verb: "Make the version",
       ok: async (name) => {
         try {
           const called = name.trim() || value;
-          await made(await api.projectFork(from, called, rev), `Made “${called}”, from “${v.meta.name}” at revision ${rev}`);
+          await made(await api.projectFork(from, called, rev), `Made “${called}”, from “${v.meta.name}” as it was ${when}`);
         } catch (e) {
           fail(e);
         }
       },
     });
   }
-  /** Reads of a past revision: only the last asked counts; Esc, an edit, another version
-   *  drop one still on its way. */
-  const looking = latestOnly(api.projectDocAt);
-  /** Shows a past revision, read-only; null: the version as it is now again. */
-  async function lookAt(rev: number | null) {
+  /** Names a revision (a checkpoint), or renames it; a blank name takes it off. */
+  function nameRevision(rev: number, name: string | null) {
+    if (!view || view.read_only) return;
+    const v = view.version;
+    ask({
+      text: name ? `Rename the checkpoint “${name}”` : "Name this state, as a checkpoint",
+      note: "A checkpoint ends its session in the History, to find it again. A blank name takes the name off.",
+      value: name ?? "",
+      verb: name ? "Rename" : "Save checkpoint",
+      ok: async (text) => {
+        try {
+          const called = text.trim() || null;
+          await api.projectNameRevision(v, rev, called);
+          renamed++;
+          say(called ? `Saved the checkpoint “${called}”` : "The checkpoint has no name now");
+        } catch (e) {
+          fail(e);
+        }
+      },
+    });
+  }
+  /** Reads of a past state: only the last asked counts; Esc, an edit, another version drop
+   *  one still on its way. */
+  const looking = latestOnly(api.projectCompareAt);
+  /** Shows a past state, read-only, marked against now ("since") or against where its
+   *  session began ("within"); null: the version as it is now again. */
+  async function lookAt(t: Looked | null, mode: LookMode = look?.mode ?? "since") {
     if (!view) return;
-    if (rev === null || rev === view.rev) {
+    if (t === null) {
       looking.drop();
-      if (preview) say("Back to the version as it is now");
-      preview = null;
+      if (look) say("Back to the version as it is now");
+      look = null;
       void keepKeys();
       return;
     }
+    if (t.base === null) mode = "since";
     setTab("story");
+    const v = view.version;
     try {
-      const then = await looking.run(view.version, rev);
-      if (!then || then.version !== view?.version) return;
-      preview = then;
+      const cmp = await looking.run(
+        mode === "since" ? { version: v, rev: t.rev } : { version: v, rev: t.base },
+        mode === "since" ? { version: v } : { version: v, rev: t.rev },
+      );
+      if (!cmp || v !== view?.version) return;
+      look = { target: t, mode, cmp };
       promoting = false;
       comparing = false;
       readPhotos();
-      say(`Looking at revision ${rev}, read-only: Restore makes it the version shown, Esc goes back`);
+      say(`Looking at ${t.what}, read-only: Restore makes it the version's, Esc goes back`);
       // The tile that had the focus may be gone: the keys (Esc, Ctrl+Z) stay the tab's.
       await tick();
       const at = document.activeElement;
@@ -709,8 +783,9 @@
       fail(e);
     }
   }
-  function toggleVersions() {
-    keepFlag("project-versions", (versionsOn = !versionsOn));
+  function toggleHistory() {
+    keepFlag("project-versions", (historyOn = !historyOn));
+    if (!historyOn && look) lookAt(null);
   }
   function toggleCompare(with_: VersionId | null = null) {
     if (comparing && !with_) {
@@ -719,7 +794,7 @@
       return;
     }
     setTab("story");
-    preview = null;
+    look = null;
     promoting = false;
     compareWith = with_;
     comparing = true;
@@ -1234,7 +1309,10 @@
   }
 
   function key(e: KeyboardEvent) {
-    if (!view || viewing || (comparing && compareViewing) || asking || exporting) return;
+    if (!view || viewing || (comparing && compareViewing) || asking || exporting || versionsAt) return;
+    // The History's tree and its menu have their own keys (Esc in the menu closes it and no
+    // more); only Ctrl+Z, Ctrl+Y reach the version from the tree.
+    if (e.target instanceof Element && e.target.closest(".history, .history-menu") && !((e.ctrlKey || e.metaKey) && "zy".includes(e.key.toLowerCase()))) return;
     if (menu) {
       if (e.key === "Escape") {
         menu = null;
@@ -1406,23 +1484,17 @@
     {fit}
     canUndo={story ? !!view?.can_undo && !readOnly : trail.done.length > 0 || bookUndo}
     canRedo={story ? !!view?.can_redo && !preview : trail.undone.length > 0 || bookRedo}
-    {readOnly}
+    readOnly={view?.read_only ?? null}
     onopen={(id) => open(id).catch(fail)}
     oncreate={createProject}
     onrename={renameProject}
     ondelete={deleteProject}
-    {versionsOn}
+    {historyOn}
+    versionsOpen={!!versionsAt}
     {comparing}
-    onversion={switchVersion}
-    onfork={forkVersion}
-    onrenameversion={() => renameVersion()}
-    onpromote={startPromote}
-    ondeleteversion={() => deleteVersion()}
-    onexport={exportVersion}
-    onversions={toggleVersions}
+    onversions={(at) => (versionsAt = versionsAt ? null : at)}
+    onhistory={toggleHistory}
     oncompare={() => toggleCompare()}
-    onstatus={(status) => view && setStatus(view.version, status)}
-    onreceives={(on) => view && update({ version: { id: view.version, receives_pool_updates: on } })}
     onsize={zoom.set}
     onundo={() => void undoHere()}
     onredo={() => void redoHere()}
@@ -1449,25 +1521,20 @@
     {/if}
   {:else}
     <div class="body">
-      {#if versionsOn && !focused && view}
-        <VersionsPanel
-          {project}
-          {view}
-          previewing={preview?.rev ?? null}
-          readOnly={!!view.read_only}
-          onopen={(id) => switchVersion(id)}
-          onstatus={(id, status) => setStatus(id, status)}
-          onrename={(id) => renameVersion(id)}
-          ondelete={(id) => deleteVersion(id)}
-          onduplicate={forkVersion}
-          onpromote={startPromote}
-          oncompare={(id) => toggleCompare(id)}
-          onrestore={(rev, row) => restore(rev, row.name ?? row.label)}
+      {#if historyOn && !focused && view && timeline && story}
+        <HistoryTimeline
+          source={timeline}
+          title={names.get(view.version) ?? ""}
+          photos={flatten(view.doc).filter((p) => p.slot.kind.type === "photo").length}
+          looking={look?.target.key ?? null}
+          readOnly={view.read_only}
+          onlook={(t) => lookAt(t)}
+          onrestore={(t) => restore(t)}
+          onname={(rev, name) => nameRevision(rev, name)}
           onbranch={branchFrom}
-          onpreview={lookAt}
-          onnamed={(rev, name) => say(name ? `Revision ${rev} is named “${name}”` : `Revision ${rev} has no name now`)}
-          onfold={toggleVersions}
-          onerror={onerror}
+          onsave={(name) => view && nameRevision(view.rev, name)}
+          onclose={toggleHistory}
+          {onerror}
         />
       {/if}
       {#if bookInfo && view}
@@ -1546,13 +1613,40 @@
         {/key}
       {:else}
       <div class="main">
-      {#if preview && view}
-        {@const label = preview.rev === 0 ? "as it was made" : `at revision ${preview.rev}`}
-        <p class="past" role="status">
-          Looking at “{names.get(view.version)}” {label}, read-only.
-          <button class="toggle on" disabled={!!view.read_only} onclick={() => preview && restore(preview.rev, `revision ${preview.rev}`)}>Restore it</button>
-          <button class="toggle back" onclick={() => lookAt(null)}>Back to now (Esc)</button>
-        </p>
+      {#if look && view && lookMarked}
+        {@const t = look.target}
+        {@const head = t.rev === view.rev}
+        {@const leg = legend(lookMarked.counts, look.mode, t.unit)}
+        <div class="past" role="region" aria-label="Looking at a past state">
+          <p class="past-what" role="status">
+            <b>Looking at {t.what}</b> <span class="muted">· {whenLong(t.at)}{t.undone ? " · undone" : ""} · read-only</span>
+          </p>
+          <div class="past-row">
+            <span class="seg" role="radiogroup" aria-label="Marked against">
+              <button role="radio" aria-checked={look.mode === "since"} class:on={look.mode === "since"} title="What is different now: gone, moved, another alternate, a note changed" onclick={() => look && lookAt(look.target, "since")}>Since then → now</button>
+              <button role="radio" aria-checked={look.mode === "within"} class:on={look.mode === "within"} disabled={t.base === null} title={t.base === null ? "Nothing came before it" : `What this ${t.unit} changed`} onclick={() => look && lookAt(look.target, "within")}>Within this {t.unit}</button>
+            </span>
+            <span class="legend">
+              {#each leg as l (l.kind)}<span class="lg"><i class="mk {l.kind}" aria-hidden="true">{MARK_SIGN[l.kind]}</i>{l.n} {l.text}</span>{:else}<span class="muted">{look.mode === "since" ? "No difference from now" : "No net change"}</span>{/each}
+              {#each [...lookMarked.chapters] as [, text], i (i)}{#if i === 0}<span class="lg muted">chapters: {text}{lookMarked.chapters.size > 1 ? ` (+${lookMarked.chapters.size - 1})` : ""}</span>{/if}{/each}
+            </span>
+          </div>
+          {#if lookExtra.length}
+            <div class="past-extra" aria-label={look.mode === "since" ? "Added since" : `Removed in this ${t.unit}`}>
+              <span class="muted">{look.mode === "since" ? "Added since:" : "Removed in it:"}</span>
+              {#each lookExtra as p (p.slot.id)}
+                <span class="xt" title={slotName(p.slot, nameOf)}><SlotThumb slot={p.slot} {photo} {nameOf} /></span>
+              {/each}
+              {#if lookMarked.extra.length > lookExtra.length}<span class="muted">+{lookMarked.extra.length - lookExtra.length}</span>{/if}
+            </div>
+          {/if}
+          <div class="past-row">
+            <button class="toggle on" disabled={!!view.read_only || head} title={view.read_only ? `Read-only: it ${view.read_only}` : head ? "This is the state now" : "Make it the version's state, as a new step: Ctrl+Z goes back"} onclick={() => look && restore(look.target)}>Restore this</button>
+            <button class="toggle" title="A new version starting from this state; this one stays as it is" onclick={() => look && branchFrom(look.target.rev, look.target.at)}>Save as new version…</button>
+            <button class="toggle" disabled={!!view.read_only} title={view.read_only ? `Read-only: it ${view.read_only}` : "Name this state, to find it again"} onclick={() => look && nameRevision(look.target.rev, look.target.name)}>{t.name ? "Rename…" : "Name…"}</button>
+            <button class="toggle back" onclick={() => lookAt(null)}>Back to now (Esc)</button>
+          </div>
+        </div>
       {/if}
       {#if promoting && view && !preview}
         {@const from = names.get(view.version) ?? ""}
@@ -1577,6 +1671,8 @@
           {focus}
           {size}
           {readOnly}
+          marks={lookMarked?.tiles}
+          chapterMarks={lookMarked?.chapters}
           cut={clip}
           {dragged}
           ondrag={(what) => (drag = what)}
@@ -1649,6 +1745,31 @@
     </span>
   </footer>
 </section>
+
+{#if versionsAt && project && view}
+  <VersionsPopover
+    {project}
+    current={view.version}
+    x={versionsAt.x}
+    y={versionsAt.y}
+    readOnly={view.read_only}
+    onopen={(id) => switchVersion(id)}
+    oncompare={(id) => toggleCompare(id)}
+    onduplicate={(id) => forkVersion(id)}
+    onrename={(id) => renameVersion(id)}
+    onstatus={(id, status) => setStatus(id, status)}
+    ondelete={(id) => deleteVersion(id)}
+    onnew={() => forkVersion()}
+    onpromote={startPromote}
+    onexport={exportVersion}
+    onreceives={(on) => view && update({ version: { id: view.version, receives_pool_updates: on } })}
+    onclose={(back) => {
+      versionsAt = null;
+      if (back) tick().then(() => document.querySelector<HTMLElement>(".projects .bar .pick.version")?.focus());
+    }}
+    {onerror}
+  />
+{/if}
 
 {#if menu?.kind === "slot" && doc}
   {@const m = menu}
@@ -1897,8 +2018,23 @@
      and the story strip never overlap. */
   .main.book-tab { overflow-y: auto; }
   .seq { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
-  .past { margin: 0; padding: 4px 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: #1d2533; border-bottom: 1px solid var(--queued); font-size: 12px; }
+  .past { margin: 0; padding: 5px 12px; display: flex; flex-direction: column; gap: 5px; background: #1d2533; border-bottom: 1px solid var(--queued); font-size: 12px; }
   .past .toggle { padding: 1px 8px; font-size: 11px; }
+  .past-what { margin: 0; }
+  .past-row, .past-extra { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
+  .seg button { padding: 1px 9px; font-size: 11px; }
+  .seg button.on { background: var(--queued); color: #0b1220; font-weight: 600; }
+  .seg button:disabled { opacity: 0.45; }
+  .legend { display: flex; gap: 10px; flex-wrap: wrap; }
+  .lg { display: inline-flex; align-items: center; gap: 4px; }
+  .mk { font-style: normal; min-width: 16px; height: 16px; padding: 0 3px; border-radius: 8px; font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; color: #111; }
+  .mk.rm { background: #ff7b7b; }
+  .mk.mv { background: #ffc46b; }
+  .mk.ad { background: #5fcf8e; }
+  .mk.ch { background: #9fc2ff; }
+  .mk.nt { background: #d7b8ff; }
+  .xt { width: 44px; height: 30px; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 3px; background: #2a2d33; }
   .read-only { margin: 0; padding: 4px 12px; color: #f0c674; background: #2a2618; font-size: 12px; }
   .intro { padding: 24px; max-width: 560px; }
   .intro p { margin: 0 0 10px; }

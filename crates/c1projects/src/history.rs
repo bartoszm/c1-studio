@@ -14,6 +14,10 @@
 //! window slides, so typing stays one revision while its keys keep coming, up to
 //! [`COALESCE_MAX_MS`] after the revision's first batch: a new one starts then.
 //!
+//! A restore ([`restored`]) is a revision too: one with no ops and a snapshot of the
+//! document restored, made on the head, so the history only grows and undo takes it back.
+//! Any build reads it, as every build reads a revision from its snapshot first.
+//!
 //! Where revisions are kept is the caller's: it reads them through [`Revisions`] and
 //! writes what [`edit`] returns.
 //!
@@ -21,6 +25,7 @@
 //! or an edition's layout (`edition::Edition`, changed by `edition::EditionOp`s). Both
 //! keep their revisions the same way.
 
+use std::collections::HashMap;
 use std::fmt::Debug;
 
 use serde::{Deserialize, Serialize};
@@ -96,6 +101,10 @@ pub struct Revision<O = Op> {
     /// How many revisions there are between it and the nearest snapshot on its path: 0
     /// when it has one itself.
     pub depth: u32,
+    /// The revision it restored, for one made by [`restored`]: it has no ops, and its
+    /// snapshot is that revision's document.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restored: Option<Rev>,
 }
 
 impl<O> Default for Revision<O> {
@@ -109,6 +118,7 @@ impl<O> Default for Revision<O> {
             name: None,
             coalesce: None,
             depth: 0,
+            restored: None,
         }
     }
 }
@@ -221,6 +231,73 @@ pub fn materialise<D: Document, R: Revisions<D>>(revisions: &R, rev: Rev) -> Res
     Ok(Opened { doc, read_only: None })
 }
 
+/// The documents at each of `revs` (in their order), each as [`materialise`] reads it, in
+/// one pass: the walk back from a revision stops at a snapshot or at a revision of `revs`
+/// read already, whichever it meets first, so revisions along one path (where the sessions
+/// of a history start and end) replay each batch once.
+pub fn materialise_many<D: Document, R: Revisions<D>>(revisions: &R, revs: &[Rev]) -> Result<Vec<Opened<D>>, R::Error> {
+    let mut order = revs.to_vec();
+    order.sort_unstable();
+    order.dedup();
+    let mut done: HashMap<Rev, Opened<D>> = HashMap::with_capacity(order.len());
+    for &rev in &order {
+        let mut path = Vec::new();
+        let mut at = rev;
+        let base = loop {
+            if let Some(read) = done.get(&at) {
+                break read.clone();
+            }
+            if let Some(doc) = revisions.snapshot(at)? {
+                let read_only = doc.unreadable();
+                break Opened { doc, read_only };
+            }
+            let revision = revisions.revision(at)?;
+            match revision.parent {
+                Some(parent) if parent < at => {
+                    path.push(revision);
+                    at = parent;
+                }
+                _ => return Err(Error::Broken(format!("revision {at} has no snapshot and no earlier parent")).into()),
+            }
+        };
+        let read = if base.read_only.is_some() || path.is_empty() {
+            base
+        } else {
+            let mut doc = base.doc;
+            let mut failed = false;
+            for revision in path.iter().rev() {
+                if doc.apply_ops(&revision.ops).is_err() {
+                    failed = true;
+                    break;
+                }
+            }
+            // A batch that no longer applies: read as `materialise` reads it, from the
+            // snapshot up to the batch before.
+            if failed { materialise(revisions, rev)? } else { Opened { doc, read_only: None } }
+        };
+        done.insert(rev, read);
+    }
+    Ok(revs.iter().map(|r| done[r].clone()).collect())
+}
+
+/// A revision that makes `doc` (the document at the revision `rev`, being restored) the one
+/// shown: made on the head, with no ops and a snapshot of `doc`, so the history only grows
+/// and an undo goes back to where the head was. A build that does not know such a revision
+/// still reads it right, from its snapshot. Nothing is kept: the caller writes the
+/// [`Write`] and the new head.
+pub fn restored<D: Document>(head: &Head, doc: D, rev: Rev, at: i64, label: impl Into<String>) -> (Write<D>, Head) {
+    let new = head.last + 1;
+    let revision = Revision {
+        parent: Some(head.rev),
+        at,
+        begun: at,
+        label: label.into(),
+        restored: Some(rev),
+        ..Revision::default()
+    };
+    (Write { rev: new, revision, snapshot: Some(doc) }, Head { rev: new, last: new, redo: Vec::new() })
+}
+
 /// A revision to keep: new, or the head's again with a batch joined to it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Write<D: Document = Doc> {
@@ -289,6 +366,7 @@ fn edit_every<D: Document, R: Revisions<D>>(
         name: None,
         coalesce,
         depth,
+        restored: None,
     };
     let snapshot = (depth == 0).then(|| doc.clone());
     Ok(Edited { doc, head: Head { rev, last: rev, redo: Vec::new() }, write: Some(Write { rev, revision, snapshot }) })
@@ -434,6 +512,15 @@ mod tests {
 
         fn doc(&self) -> Doc {
             materialise(self, self.head.rev).unwrap().doc
+        }
+
+        /// A revision `rev` on `parent` renaming no section: kept as is, for a history
+        /// this build cannot edit.
+        fn edit_unchecked(&mut self, rev: Rev, parent: Rev, label: &str) {
+            let depth = self.revisions[&parent].depth + 1;
+            let revision = Revision { parent: Some(parent), label: label.into(), depth, ..Revision::default() };
+            self.revisions.insert(rev, revision);
+            self.head = Head { rev, last: rev, redo: Vec::new() };
         }
 
         fn undo(&mut self) -> bool {
@@ -670,6 +757,90 @@ mod tests {
     }
 
     #[test]
+    fn many_revisions_read_at_once_read_as_each_alone() {
+        for (seed, every) in [(1u64, SNAPSHOT_EVERY), (2, 5), (3, 2)] {
+            let mut rng = SmallRng::seed_from_u64(seed);
+            let mut memory = Memory::new(doc_with(&mut rng, 16, 3), every);
+            for n in 0..260 {
+                // Undo now and then, so the revisions branch.
+                if rng.random_bool(0.15) {
+                    memory.undo();
+                    continue;
+                }
+                let ops = random_ops(&mut rng, &memory.doc());
+                memory.edit(ops, n * 10_000, None).unwrap();
+            }
+            let last = memory.head.last;
+            // Every revision; a sample across branches, unordered, with repeats; one alone.
+            let all: Vec<Rev> = (0..=last).collect();
+            let some: Vec<Rev> = (0..40).map(|_| rng.random_range(0..=last)).collect();
+            for revs in [all, some, vec![last], Vec::new()] {
+                let many = materialise_many(&memory, &revs).unwrap();
+                assert_eq!(many.len(), revs.len());
+                for (rev, read) in revs.iter().zip(&many) {
+                    assert_eq!(read, &materialise(&memory, *rev).unwrap(), "seed {seed}, revision {rev}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn many_revisions_read_at_once_stop_where_a_newer_build_starts() {
+        let mut memory = Memory::new(Doc::new(SectionId::new()), 3);
+        let section = memory.doc().sequence.sections[0].id;
+        for n in 0..5 {
+            memory.edit(vec![Op::RenameSection { id: section, title: format!("t{n}") }], n * 10_000, None).unwrap();
+        }
+        let newer: Vec<Op> = serde_json::from_str(r#"[{"op":"pin_spread","spread":"s"}]"#).unwrap();
+        let depth = memory.revisions[&5].depth + 1;
+        memory.revisions.insert(6, Revision { parent: Some(5), ops: newer, depth, ..Revision::default() });
+        memory.head = Head { rev: 6, last: 6, redo: Vec::new() };
+        memory.edit_unchecked(7, 6, "after");
+        let revs = [2, 5, 6, 7];
+        let many = materialise_many(&memory, &revs).unwrap();
+        for (rev, read) in revs.iter().zip(&many) {
+            assert_eq!(read, &materialise(&memory, *rev).unwrap(), "revision {rev}");
+        }
+        assert!(many[2].read_only.is_some() && many[3].read_only.is_some());
+        assert_eq!(many[3].doc.sequence.sections[0].title, "t4");
+    }
+
+    #[test]
+    fn a_restore_is_a_new_revision_that_reads_as_the_one_restored_and_is_undone() {
+        let mut rng = SmallRng::seed_from_u64(17);
+        let mut memory = Memory::new(doc_with(&mut rng, 20, 2), 4);
+        for n in 0..9 {
+            let ops = random_ops(&mut rng, &memory.doc());
+            memory.edit(ops, n * 10_000, None).unwrap();
+        }
+        let before = memory.head.clone();
+        let (was, target) = (memory.doc(), materialise(&memory, 3).unwrap().doc);
+        let (write, head) = restored(&memory.head, target.clone(), 3, 1_000_000, "Restored to 3");
+        assert_eq!((write.revision.parent, write.revision.depth, write.revision.ops.len()), (Some(before.rev), 0, 0));
+        memory.keep(write);
+        memory.head = head;
+        assert_eq!((memory.head.rev, memory.head.last), (before.last + 1, before.last + 1));
+        assert_eq!(memory.doc(), target);
+        // Edits go on from it, and read back through its snapshot.
+        let ops = random_ops(&mut rng, &memory.doc());
+        let edited = memory.edit(ops, 2_000_000, None).unwrap();
+        assert_eq!(memory.revisions[&memory.head.rev].depth, 1);
+        assert_eq!(memory.doc(), edited);
+        assert!(memory.undo() && memory.undo());
+        assert_eq!(memory.doc(), was, "two undos: back to before the restore");
+        assert!(memory.redo());
+        assert_eq!(memory.doc(), target);
+        // A build that knows no `restored` reads the revision from its snapshot all the same.
+        let json = serde_json::to_value(&memory.revisions[&(before.last + 1)]).unwrap();
+        assert_eq!(json["restored"], 3);
+        let mut old = json.clone();
+        old.as_object_mut().unwrap().remove("restored");
+        let read: Revision = serde_json::from_value(old).unwrap();
+        assert_eq!((read.restored, read.ops.len(), read.depth), (None, 0, 0));
+        assert!(memory.snapshots.contains_key(&(before.last + 1)));
+    }
+
+    #[test]
     fn a_revision_reads_back_as_it_was_written() {
         let revision = Revision {
             parent: Some(3),
@@ -680,6 +851,7 @@ mod tests {
             name: Some("for the publisher".into()),
             coalesce: Some("drag".into()),
             depth: 4,
+            restored: Some(2),
         };
         let json = serde_json::to_string(&revision).unwrap();
         assert_eq!(serde_json::from_str::<Revision>(&json).unwrap(), revision);

@@ -12,6 +12,7 @@
   import { dropMarker, ghost } from "./lib/drag";
   import type { PickHow } from "./lib/selection";
   import { stateText } from "./lib/projects";
+  import { MARK_SIGN, type TileMark } from "./lib/timeline";
   import SlotThumb from "./SlotThumb.svelte";
   import {
     edgeSpeed, endOf, fills, newId, placeBeside, pos, slotName, stackable,
@@ -19,7 +20,7 @@
   } from "./lib/storyboard";
 
   let {
-    doc, flat, photo, nameOf, picked, focus, size, readOnly, cut, dragged,
+    doc, flat, photo, nameOf, picked, focus, size, readOnly, cut, dragged, marks, chapterMarks,
     ondrag, onpick, onmenu, ondrop, onchoose, onunalternate, onunstack, onsection, onsectionmenu, onopen,
   }: {
     doc: ProjectDoc;
@@ -37,6 +38,10 @@
     cut: SlotId[];
     /** What is being dragged now, here or from the grid. */
     dragged: () => Dragged | null;
+    /** A past state looked at (History): what changed on each tile, against now or within
+     *  its session; and on each chapter. */
+    marks?: Map<SlotId, TileMark[]>;
+    chapterMarks?: Map<string, string>;
     ondrag: (what: Dragged | null) => void;
     onpick: (n: number, how?: PickHow) => void;
     onmenu: (id: SlotId, e: MouseEvent) => void;
@@ -247,19 +252,21 @@
   {@const shown = k.type === "photo" ? photo(k.chosen) : undefined}
   {@const name = slotName(slot, nameOf)}
   {@const st = k.type === "photo" ? stateText(shown?.state) : null}
+  {@const mk = marks?.get(slot.id)}
   <div
     class="tile {k.type} {stateClass(shown?.state)}"
     class:picked={picked.has(slot.id)}
     class:focus={focus === slot.id}
     class:cut={cutSet.has(slot.id)}
     class:open={openAlt === slot.id}
+    class:gone-now={mk?.some((m) => m.kind === "rm")}
     data-slot={slot.id}
     role="option"
     aria-selected={picked.has(slot.id)}
-    aria-label="{pos(p.n)}. {name}{st ? ` (${st})` : ''}"
+    aria-label="{pos(p.n)}. {name}{st ? ` (${st})` : ''}{mk ? `: ${mk.map((m) => m.title).join(', ')}` : ''}"
     tabindex={focus === slot.id || (focus === null && p.n === 0) ? 0 : -1}
     draggable={!readOnly}
-    title={st ? `${name}: ${st}` : name}
+    title={(st ? `${name}: ${st}` : name) + (mk ? ` (${mk.map((m) => m.title).join(", ")})` : "")}
   >
     <div class="box">
       <SlotThumb {slot} {photo} {nameOf} sharp={sharp.has(slot.id)} />
@@ -275,6 +282,7 @@
           >{k.stack.indexOf(k.chosen) + 1}/{k.stack.length}</button>
         {/if}
       {/if}
+      {#if mk}<span class="marks" aria-hidden="true">{#each mk as m, i (i)}<i class="mk {m.kind}">{MARK_SIGN[m.kind]}</i>{/each}</span>{/if}
     </div>
     {#if !tiny}<div class="cap"><em>{pos(p.n)}</em>{name}</div>{/if}
     {#if openAlt === slot.id && k.type === "photo"}
@@ -329,6 +337,7 @@
           onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}
         />
         <span class="count-of">{section.slots.length} slot{section.slots.length === 1 ? "" : "s"}</span>
+        {#if chapterMarks?.get(section.id)}<span class="ch-mark">{chapterMarks.get(section.id)}</span>{/if}
         <input
           class="note"
           value={section.note}
@@ -372,6 +381,17 @@
   .tile:focus-visible { box-shadow: 0 0 0 2px var(--queued); }
   .tile.picked { background: #2b3a4d; }
   .tile.cut { opacity: 0.45; border-style: dashed; border-color: var(--muted); }
+  /* A past state's marks (History): gone now, moved, added, another alternate, a note. */
+  .marks { position: absolute; top: 3px; right: 3px; display: flex; gap: 2px; z-index: 2; pointer-events: none; }
+  .mk { font-style: normal; min-width: 18px; height: 18px; padding: 0 3px; border-radius: 9px; font-size: 12px; font-weight: 700; line-height: 18px; text-align: center; color: #111; box-shadow: 0 1px 3px #000a; }
+  .mk.rm { background: #ff7b7b; }
+  .mk.mv { background: #ffc46b; }
+  .mk.ad { background: #5fcf8e; }
+  .mk.ch { background: #9fc2ff; }
+  .mk.nt { background: #d7b8ff; }
+  .tile.gone-now { border-color: #ff7b7b88; }
+  .tile.gone-now .box :global(img) { opacity: 0.55; }
+  .ch-mark { font-size: 11px; color: #ffc46b; border: 1px solid #ffc46b55; border-radius: 3px; padding: 0 5px; white-space: nowrap; }
   /* The thumbnail (SlotThumb) scaled to the tile, the preview over it. */
   .box { position: relative; height: calc(var(--ts) - 8px); display: flex; align-items: center; justify-content: center; overflow: hidden; }
   .tiny .tile { padding: 1px; }

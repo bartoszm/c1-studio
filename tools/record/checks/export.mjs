@@ -118,9 +118,11 @@ export default {
       await d.click("nav.tabs button", "Projects");
       await d.waitFor(".projects .bar .pick b", name);
       await d.sleep(500);
-      // The version's button: "Version 1 · Draft ▾".
-      await d.click(".projects .bar .pick", "Draft");
-      await menuItem("Export to Capture One album…");
+      // The version's button opens the versions' cards; the open version's export is below them.
+      await d.click(".projects .bar .pick.version");
+      await d.waitFor(".pop[role=dialog] .thisv button", "Export to Capture One album");
+      await d.sleep(300);
+      await d.click(".pop[role=dialog] .thisv button", "Export to Capture One album");
       await d.waitFor(DIALOG, null);
     };
     const dialogText = () => d.evaluate(`document.querySelector(${JSON.stringify(DIALOG)})?.innerText ?? ""`);

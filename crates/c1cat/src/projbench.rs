@@ -14,14 +14,17 @@
 //! (`c1projects::book::layout`, and `ProjectBook::book_layout` as the window reads it), and
 //! changed as the book window changes it (`ProjectBook::act`: frames moved, templates set,
 //! layouts of pages, one or several at once, the default layout, crops), every slot laid
-//! out once after.
+//! out once after. Last, the History: a version of 5000 revisions made as people work (sessions
+//! of 14 to 37 edits, one to three a day, some undone, some closed by a checkpoint) opened
+//! (`ProjectBook::timeline`, the newest sessions and what each changed), an older page,
+//! the thumbnails of 8 states (`glances`), and the cards of 10 versions (`version_cards`).
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, ensure};
 use c1index::OpenControl;
-use c1index::projects::{DocView, EditionLayout, HistoryPage, ProjectBook};
+use c1index::projects::{DocView, EditionLayout, GLANCES_MAX, HistoryPage, ProjectBook, TimelineQuery};
 use c1projects::book::{self, Action, BookLayout, Near, Pairs, Side};
 use c1projects::crop::Crop;
 use c1projects::edition::{Content, EditionId, InsertKind, PageDefault, Place, Rect, Template};
@@ -51,6 +54,16 @@ const PAGE_MAX: f64 = 20.0;
 const ACT_P95_MAX: f64 = 20.0;
 /// The book read as the window opens it: the edition and the version at their heads, laid out.
 const LAYOUT_MAX: f64 = 50.0;
+/// The History opened on a version of [`HISTORY_REVS`] revisions: its newest sessions.
+const TIMELINE_MAX: f64 = 150.0;
+/// The thumbnails of [`GLANCES_MAX`] states of it.
+const GLANCES_TIME_MAX: f64 = 80.0;
+/// The versions popover: the cards of [`CARDS`] versions.
+const CARDS_MAX: f64 = 100.0;
+const HISTORY_REVS: usize = 5000;
+const CARDS: usize = 10;
+/// The photos a card or a glance shows.
+const TILES: usize = 8;
 /// Changes made in the book window, timed.
 const ACTS: usize = 300;
 /// The revisions the panel reads at first.
@@ -286,7 +299,72 @@ pub fn run(c: &Config) -> anyhow::Result<()> {
         book_edits.push(started.elapsed());
     }
 
+    // The History of a version worked on as people do: sessions of 14 to 37 edits a minute
+    // or so apart, one to three a day; one edit in 12 undone (the next one branches); one
+    // session in 4 closed by a checkpoint.
+    let (_, worked) = book.fork(version, None, "bench history", 0)?;
+    let mut wdoc = book.doc(worked)?.doc;
+    let (mut made, mut sessions, mut day) = (0, 0, 0i64);
+    const DAY: i64 = 86_400_000;
+    const HOUR: i64 = 3_600_000;
+    let day0 = 1_767_600_000_000; // early January 2026
+    while made < HISTORY_REVS {
+        for s in 0..rng.random_range(1..=3i64) {
+            let start = day0 + day * DAY + (8 + 4 * s) * HOUR;
+            for e in 0..rng.random_range(14..=37i64) {
+                let ops = random_edit(&mut rng, &wdoc);
+                wdoc = book.edit(worked, batch(ops, start + e * 70_000))?.doc;
+                if rng.random_range(0..12) == 0 {
+                    wdoc = book.undo(worked)?.doc;
+                }
+            }
+            sessions += 1;
+            if rng.random_range(0..4) == 0 {
+                let rev = book.doc(worked)?.rev;
+                book.name_revision(worked, rev, Some(format!("checkpoint {sessions}")))?;
+            }
+        }
+        day += 1;
+        // Counted by the head: an edit that changes nothing makes no revision.
+        made = book.doc(worked)?.rev as usize;
+    }
+    let query = TimelineQuery::default();
+    let (mut timelines, mut olders, mut glances, mut cards) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut page = book.timeline(worked, &query)?;
+    for _ in 0..TIMES {
+        let started = Instant::now();
+        page = book.timeline(worked, &query)?;
+        timelines.push(started.elapsed());
+    }
+    ensure!(page.sessions.len() == query.sessions, "a page of the newest sessions");
+    let more = page.more.ok_or_else(|| anyhow::anyhow!("older sessions"))?;
+    let older = TimelineQuery { before: Some(more.before), path: more.path, ..TimelineQuery::default() };
+    for _ in 0..TIMES {
+        let started = Instant::now();
+        book.timeline(worked, &older)?;
+        olders.push(started.elapsed());
+    }
+    let ends: Vec<u64> = page.sessions.iter().filter_map(|s| s.end).take(GLANCES_MAX).collect();
+    ensure!(ends.len() == GLANCES_MAX, "a state at the end of each session");
+    for _ in 0..TIMES {
+        let started = Instant::now();
+        book.glances(worked, &ends, TILES)?;
+        glances.push(started.elapsed());
+    }
+    while book.project(project.id)?.versions.len() < CARDS {
+        book.fork(version, None, "bench card", 0)?;
+    }
+    let versions = book.project(project.id)?.versions.len();
+    for _ in 0..TIMES {
+        let started = Instant::now();
+        let read = book.version_cards(project.id, TILES)?;
+        cards.push(started.elapsed());
+        ensure!(read.len() == versions, "a card for each version");
+    }
+    let worked_head = book.doc(worked)?.rev;
+
     println!("history   {} revisions, {:.1} MB on disk", reopened.rev, size as f64 / 1e6);
+    println!("timeline  {worked_head} revisions in {sessions} sessions over {day} days; {versions} version cards",);
     println!(
         "book      {spreads} spreads laid out of {} slots; after {ACTS} changes {pinned} pinned; then all {all_pinned} pinned",
         doc.sequence.slots().count(),
@@ -311,6 +389,9 @@ pub fn run(c: &Config) -> anyhow::Result<()> {
     let page_ok = percentile(&pages, 100.0) < PAGE_MAX && percentile(&since, 100.0) < PAGE_MAX;
     let act_ok = percentile(&acts.taken, 95.0) < ACT_P95_MAX && percentile(&pinned_acts.taken, 95.0) < ACT_P95_MAX;
     let layout_ok = percentile(&reads, 100.0) < LAYOUT_MAX && percentile(&pinned_reads, 100.0) < LAYOUT_MAX;
+    let timeline_ok = percentile(&timelines, 100.0) < TIMELINE_MAX && percentile(&olders, 100.0) < TIMELINE_MAX;
+    let glances_ok = percentile(&glances, 100.0) < GLANCES_TIME_MAX;
+    let cards_ok = percentile(&cards, 100.0) < CARDS_MAX;
     row("edit", &edits, &format!("p95 < {EDIT_P95_MAX:.0} ms {}", verdict(edit_ok)));
     row("edit, books", &book_edits, "(three books lay it out, one with pages' own layouts)");
     row("open", &opens, &format!("max < {OPEN_MAX:.0} ms {}", verdict(open_ok)));
@@ -330,6 +411,10 @@ pub fn run(c: &Config) -> anyhow::Result<()> {
     row("book read *", &pinned_reads, "(* every spread pinned)");
     row("book act", &acts.taken, &format!("p95 < {ACT_P95_MAX:.0} ms {}", verdict(act_ok)));
     row("book act *", &pinned_acts.taken, "(* every spread pinned)");
+    row("timeline", &timelines, &format!("max < {TIMELINE_MAX:.0} ms {}", verdict(timeline_ok)));
+    row("tl older", &olders, "(Show older sessions)");
+    row("glances", &glances, &format!("max < {GLANCES_TIME_MAX:.0} ms {}", verdict(glances_ok)));
+    row("cards", &cards, &format!("max < {CARDS_MAX:.0} ms {}", verdict(cards_ok)));
     println!(
         "\n{} random moves in {:.1} s ({:.2} ms each): {} slots after opening again, {}",
         c.moves,
@@ -340,7 +425,18 @@ pub fn run(c: &Config) -> anyhow::Result<()> {
     );
     println!("{ACTS} book changes: every slot laid out once {}", if whole { "PASS" } else { "FAIL" });
     println!("times in ms");
-    if !edit_ok || !open_ok || !diff_ok || !page_ok || !kept || !act_ok || !layout_ok || !whole {
+    if !edit_ok
+        || !open_ok
+        || !diff_ok
+        || !page_ok
+        || !kept
+        || !act_ok
+        || !layout_ok
+        || !whole
+        || !timeline_ok
+        || !glances_ok
+        || !cards_ok
+    {
         bail!("the projects gate failed");
     }
     Ok(())
