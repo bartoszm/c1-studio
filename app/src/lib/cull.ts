@@ -205,6 +205,51 @@ export const placeAfter = (ids: string[], id: string | undefined, at: number): n
 export const lookedAt = (before: Pick<RankState, "done"> | null, now: Pick<RankState, "done" | "group">, shown: string | undefined): boolean =>
   shown !== undefined && now.group === shown && now.done !== before?.done;
 
+/** Where the strip of a group's frames scrolls to (its `scrollLeft`), from `scroll`, for
+ *  the frame at `left` (`size` wide, in the strip's own coordinates) to be in its `width`:
+ *  as little as it takes, not at all when it is in view. */
+export function stripScroll(scroll: number, width: number, left: number, size: number): number {
+  if (left < scroll) return Math.max(0, left);
+  if (left + size > scroll + width) return left + size - width;
+  return scroll;
+}
+
+/** The longest reason of a model's shown, in characters with its `…`: as `c1ai::pick` keeps them. */
+export const REASON_MAX = 140;
+/** The longest note of a model's shown: as `c1ai::pick` keeps it. */
+export const NOTE_MAX = 240;
+
+/** One of the answer's own keys (`"frame":`, also escaped): where the answer's JSON is. */
+const ANSWER_KEY = /\\?"(?:frame|reason|note|order)\\?"\s*:/;
+/** An object boundary: `"},{`. */
+const BOUNDARY = /\\?"\s*\}\s*,\s*\{/;
+
+/** A model's words as shown (a frame's reason with `REASON_MAX`, its note with
+ *  `NOTE_MAX`): on one line, cut where the answer's JSON starts (as `c1ai::pick::mend`
+ *  cuts it: at one of its keys, or an object boundary; quotes, colons and commas in words
+ *  stay), at most `max` characters with the `…`, cut at a word. The answers are mended
+ *  when read; this is so that none is ever shown raw, however it came. */
+export function modelWords(text: string, max = REASON_MAX): string {
+  let s = text.replace(/\s+/g, " ").trim();
+  const key = s.search(ANSWER_KEY);
+  const boundary = s.search(BOUNDARY);
+  if (key >= 0 && (boundary < 0 || key < boundary)) {
+    // Back over what opens the key, and the quote that closed the words before it.
+    let at = key;
+    while (at > 0 && /[\s{}[\],\\]/.test(s[at - 1])) at--;
+    if (at > 0 && s[at - 1] === '"') at -= at > 1 && s[at - 2] === "\\" ? 2 : 1;
+    s = s.slice(0, at).trimEnd();
+  } else if (boundary >= 0) {
+    s = s.slice(0, boundary).trimEnd();
+  }
+  const chars = [...s];
+  if (chars.length <= max) return s;
+  const cut = chars.slice(0, max - 1).join("");
+  const space = cut.lastIndexOf(" ");
+  const words = space >= 0 && [...cut.slice(0, space)].length > max / 2 ? cut.slice(0, space) : cut;
+  return `${words.replace(/[\s!-/:-@[-`{-~]+$/, "")}…`;
+}
+
 /** What the bar says of the `unseen` photos, of a group of `photos`, the local model has
  *  no view of: nothing while it has not looked at the group at all (`looked`: it was just
  *  asked to), since that is every group before its first look. */
@@ -265,7 +310,9 @@ export type CullAction =
   /** Have the local model look: at this group, or at all of them. */
   | { kind: "rank"; all: boolean }
   /** Ask a model (Claude or Gemini) to compare the frames: of this group, or of all. */
-  | { kind: "ask"; all: boolean };
+  | { kind: "ask"; all: boolean }
+  /** The whole line of what the suggestion rests on, or one line again. */
+  | { kind: "words" };
 
 /** What a key does while culling, or nothing (the comparison under it has its own keys):
  *  typed into a field, handled already, or a dialog or menu is open (`blocked`). A held
@@ -287,6 +334,7 @@ export function cullKey(
   if (key === "g") return { kind: "best" };
   if (key === "r") return { kind: "rank", all: !!e.shiftKey };
   if (key === "a") return { kind: "ask", all: !!e.shiftKey };
+  if (key === "i") return { kind: "words" };
   return null;
 }
 

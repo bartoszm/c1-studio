@@ -6,6 +6,8 @@
 // Expected: every step ok, and "ALL OK" at the end.
 //
 // usage: node tools/record/drive.mjs tools/record/checks/cull.mjs --port 9237
+import { compareSteps, layoutSteps } from "./cull-layout.mjs";
+
 const BAR = `document.querySelector(".cull .where strong")?.innerText ?? null`;
 const ACTIVE = `Number(document.querySelector(".cull .strip .frame.active")?.dataset.row ?? -1)`;
 const FRAMES = `[...document.querySelectorAll(".cull .strip .frame")].map((e) => Number(e.dataset.row))`;
@@ -92,6 +94,9 @@ export default {
       console.log(JSON.stringify({ step: "the local model is not downloaded: r is not checked", ok: true }));
     }
 
+    // Whatever a model said, the photos stay in view (cull-layout.mjs).
+    await layoutSteps(d, check);
+
     // Asking AI about every group says what it takes first. Answered with Esc: no call is made.
     const ASK = `document.querySelector(".cull .ask")?.innerText ?? null`;
     await d.key("A", { modifiers: 8 });
@@ -105,6 +110,9 @@ export default {
     await key("Escape");
     check("Esc closes it", !(await d.evaluate(OPEN)), await d.evaluate(OPEN));
     void second;
+
+    // The comparison on its own, in a narrow window (cull-layout.mjs).
+    await compareSteps(d, check);
 
     const failed = results.filter((r) => !r.ok);
     console.log(failed.length ? `FAILED ${failed.length} of ${results.length}` : `ALL OK (${results.length})`);

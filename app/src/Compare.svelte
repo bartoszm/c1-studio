@@ -457,10 +457,12 @@
     inset: 0;
     z-index: 10;
     display: grid;
-    grid-template-rows: auto 1fr;
+    /* The window's width, whatever the bar or a caption says: the photos fit the panes. */
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
     background: #111;
   }
-  .compare.embedded { position: relative; inset: auto; z-index: auto; min-height: 0; }
+  .compare.embedded { position: relative; inset: auto; z-index: auto; min-width: 0; min-height: 0; }
   .compare:focus { outline: none; }
   .bar {
     display: flex;
@@ -476,7 +478,7 @@
   .slider { display: flex; align-items: center; gap: 6px; color: var(--muted); }
   .slider input { width: 140px; accent-color: var(--accent); }
   .hint { margin-left: auto; color: var(--muted); font-size: 12px; }
-  .status { margin-left: auto; font-size: 12px; color: var(--text); }
+  .status { margin-left: auto; min-width: 0; font-size: 12px; color: var(--text); }
   .status.failed { color: var(--error); }
   .close { padding: 0 6px; font-size: 20px; line-height: 1; color: var(--muted); }
   .close:hover { color: var(--text); }
@@ -492,7 +494,9 @@
   }
   .slot {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
+    min-width: 0;
     min-height: 0;
     outline: 1px solid transparent;
   }
@@ -559,19 +563,23 @@
   .wait { top: auto; bottom: 8px; }
   .wait.failed { color: var(--error); }
 
-  .captions { display: grid; grid-template-columns: 1fr 1fr; }
-  .captions.one { grid-template-columns: 1fr; }
+  .captions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .captions.one { grid-template-columns: minmax(0, 1fr); }
   .caption {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 2px 12px;
+    min-width: 0;
     padding: 6px 10px;
     background: var(--panel);
     border-top: 2px solid transparent;
     cursor: pointer;
   }
   .caption.active { border-top-color: var(--queued); }
+  /* In Best of…, a model's words and the footer's word wrap anywhere rather than run past
+     the pane; the comparison on its own keeps words whole. */
+  .embedded .caption, .embedded .status { overflow-wrap: anywhere; }
   .caption .tag { font-weight: 700; color: var(--muted); }
   .caption.active .tag { color: var(--queued); }
   .caption strong { overflow-wrap: anywhere; }
