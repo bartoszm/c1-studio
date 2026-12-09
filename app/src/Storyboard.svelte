@@ -365,6 +365,9 @@
   .board { flex: 1 1 auto; min-width: 0; overflow: auto; padding: 8px 12px 24px; outline: none; }
   /* Off screen, a chapter is laid out only roughly: a long sequence opens fast. */
   .chapter { margin-bottom: 14px; content-visibility: auto; contain-intrinsic-size: auto 400px; }
+  /* content-visibility clips paint to the chapter: the alternates strip under a tile of its
+     last row would be cut off, so the chapter holding an open strip is painted whole. */
+  .chapter:has(.tile.open) { content-visibility: visible; }
   .chapter-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
   .chapter-head input { font: inherit; color: inherit; background: none; border: 1px solid transparent; border-radius: 3px; padding: 2px 6px; }
   .chapter-head input:hover:not(:disabled), .chapter-head input:focus { border-color: var(--line); background: var(--panel); outline: none; }
