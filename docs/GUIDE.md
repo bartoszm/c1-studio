@@ -857,6 +857,9 @@ and *Duplicates* goes back to them. Up to 200 photos at once.
   1024 px on the long side; Gemini one sheet with the frames numbered. At most 16 frames
   are sent: of a bigger group the 16 best so far, and the others follow in the order.
   The button reads *Ask again* where the group has an answer: that is another call.
+  The bar's line is cut to one line with …: a click on it, or `i`, shows the whole of it.
+  A Gemini answer cut off before its end keeps its order and the reasons it gave in full,
+  and says so; one cut off before its order was complete is no answer.
 - **Ask about all…** (Shift+A) counts the groups not asked about yet and says how many
   calls and photos that is, that the photos leave this computer and for whom, and what it
   costs with an API key (nothing more on a plan or with Gemini, which count against their
@@ -1574,6 +1577,7 @@ caption sent with *Save to C1*.
 | `g` (cull) | Go to the suggested photo |
 | `r`, Shift+R (cull) | Have the local model look at this group; at every group, in the background |
 | `a`, Shift+A (cull) | Ask AI (Claude or Gemini) which frame of this group to keep; of every group, after saying what it takes |
+| `i` (cull) | Show the whole line of what the suggestion rests on (the AI's answer and its note), or one line again |
 | Arrows, Home, End (projects) | Move the focus between slots; with Shift, pick a range. Comparing versions: between tiles, ↑ ↓ to the other strip |
 | Alt+← Alt+→ (projects) | Move the picked slots one place back or on |
 | `[` `]` (projects) | Show the focused slot's previous, next alternate |

@@ -53,6 +53,7 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: "g", what: "Go back to the suggested photo, with the others suggested marked to keep", where: "Cull" },
   { keys: "r · Shift+R", what: "Have the local model look at this group; at every group, in the background", where: "Cull" },
   { keys: "a · Shift+A", what: "Ask AI (Claude or Gemini) which frame of this group to keep; of every group, after saying what it takes", where: "Cull" },
+  { keys: "i", what: "Show the whole line of what the suggestion rests on (the AI's answer and its note), or one line again", where: "Cull" },
   { keys: "Click · Ctrl+click · Shift+click", what: "Focus a slot; add or remove one; add a range", where: "Projects" },
   { keys: "Arrows · Home · End", what: "Move the focus between slots; with Shift, pick a range. Comparing versions: between tiles, ↑ ↓ to the other strip", where: "Projects" },
   { keys: "Alt+← · Alt+→", what: "Move the picked slots one place back or on", where: "Projects" },

@@ -17,6 +17,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::claude::Options;
+use crate::pick::Salvaged;
 use crate::{
     AiError, Brief, Failed, PhotoRequest, Progress, RawAnswer, Reply, RunRecord, SheetReply, SheetRequest, Step,
     VisionProvider, Vocabulary, tell, validate, with_said,
@@ -181,6 +182,17 @@ impl Agy {
         self.asked(&envelope, stdout, millis)
     }
 
+    /// [`Agy::ask_image`] for the question about frames ([`crate::pick`]): an answer cut off
+    /// before its end is read as far as it went when its order is whole
+    /// ([`crate::pick::salvage`]), and fails as cut off when it is not.
+    pub fn ask_frames(&self, text: &str, jpeg: &[u8]) -> Result<(Value, RunRecord), Failed> {
+        let prompt = |image: &Path| {
+            format!("{}\n\nRead the image at {}.\n{text}\n\n{}", self.system, image.display(), self.shape())
+        };
+        let (envelope, stdout, millis) = self.call_again(&prompt, jpeg, &None)?;
+        self.asked_frames(&envelope, stdout, millis)
+    }
+
     /// The answer in a question's envelope (`stdout` is all agy printed), and the call's record.
     fn asked(&self, envelope: &Envelope, stdout: String, millis: u64) -> Result<(Value, RunRecord), Failed> {
         match extract_json(&envelope.response) {
@@ -189,6 +201,19 @@ impl Agy {
                 error: no_json(&envelope.response),
                 record: Some(Box::new(self.record(&envelope.usage, millis, stdout))),
             }),
+        }
+    }
+
+    /// [`Agy::asked`] for the question about frames.
+    fn asked_frames(&self, envelope: &Envelope, stdout: String, millis: u64) -> Result<(Value, RunRecord), Failed> {
+        let error = match self.asked(envelope, stdout, millis) {
+            Err(failed) => failed,
+            answered => return answered,
+        };
+        match crate::pick::salvage(&envelope.response) {
+            Salvaged::Read(answer) => Ok((answer, self.record(&envelope.usage, millis, envelope.response.clone()))),
+            Salvaged::CutOff => Err(Failed { error: AiError::Truncated, ..error }),
+            Salvaged::NoJson => Err(error),
         }
     }
 
@@ -398,12 +423,32 @@ pub(crate) fn extract_json(text: &str) -> Option<Value> {
         let body = block.trim_start().strip_prefix("json").unwrap_or(block);
         serde_json::from_str::<Value>(body.trim()).ok().filter(Value::is_object)
     });
-    // Else the first balanced `{…}` that reads, prose braces before it skipped.
-    fenced.or_else(|| text.match_indices('{').find_map(|(start, _)| balanced(&text[start..])))
+    // Else the first balanced `{…}` that reads, prose braces before it skipped. An object
+    // begun (`{"`) that never closes is an answer cut off: nothing after it is the answer
+    // (an object inside it is a part of it), and it is no answer.
+    fenced.or_else(|| {
+        for (start, _) in text.match_indices('{') {
+            match balanced(&text[start..]) {
+                Balanced::Read(value) => return Some(value),
+                Balanced::Open if text[start + 1..].trim_start().starts_with('"') => return None,
+                Balanced::Open | Balanced::Unread => {}
+            }
+        }
+        None
+    })
 }
 
-/// The object `text` starts with, if it closes and reads.
-fn balanced(text: &str) -> Option<Value> {
+/// What `text`, starting with `{`, starts with.
+enum Balanced {
+    /// An object that closes and reads.
+    Read(Value),
+    /// Braces that close but do not read.
+    Unread,
+    /// Braces that never close.
+    Open,
+}
+
+fn balanced(text: &str) -> Balanced {
     let mut depth = 0i32;
     let mut quoted = false;
     let mut escaped = false;
@@ -416,13 +461,16 @@ fn balanced(text: &str) -> Option<Value> {
             '}' if !quoted => {
                 depth -= 1;
                 if depth == 0 {
-                    return serde_json::from_str::<Value>(&text[..=i]).ok().filter(Value::is_object);
+                    return match serde_json::from_str::<Value>(&text[..=i]) {
+                        Ok(value @ Value::Object(_)) => Balanced::Read(value),
+                        _ => Balanced::Unread,
+                    };
                 }
             }
             _ => {}
         }
     }
-    None
+    Balanced::Open
 }
 
 /// The answer for each numbered photo of a sheet: `photos[i]` for photo `i + 1`, `None`
@@ -529,6 +577,37 @@ mod tests {
     }
 
     #[test]
+    fn only_the_question_about_frames_reads_an_answer_cut_off() {
+        let agy = Agy::asking("agy".into(), Options::default(), "Compare.", &serde_json::json!({}));
+        let reply = |text: &str| Envelope {
+            status: "SUCCESS".into(),
+            response: text.into(),
+            error: None,
+            usage: Usage { input_tokens: 3000, output_tokens: 80, cache_read_tokens: 0 },
+        };
+        let cut = reply(
+            "```json\n{\"order\": [2, 1], \"frames\": [{\"frame\": 2, \"reason\": \"sharp\"}, {\"frame\": 1, \"rea",
+        );
+        // A description, a sheet or any other question cut off: no answer, as before.
+        assert!(extract_json(&cut.response).is_none());
+        assert!(matches!(agy.asked(&cut, String::new(), 1).unwrap_err().error, AiError::BadReply(_)));
+        // The frames: as far as it went, its order whole, and said to be cut off.
+        let (answer, record) = agy.asked_frames(&cut, String::new(), 1).unwrap();
+        assert_eq!(answer["order"], serde_json::json!([2, 1]));
+        assert_eq!(answer["note"], crate::pick::CUT_OFF);
+        assert!(record.raw.starts_with("```json"));
+        // Cut in its order: no order to show; no JSON at all: as before.
+        let failed = agy.asked_frames(&reply("{\"order\": [2, 1"), "printed".into(), 1).unwrap_err();
+        assert!(matches!(failed.error, AiError::Truncated) && failed.record.is_some());
+        assert!(matches!(
+            agy.asked_frames(&reply("The second."), String::new(), 1).unwrap_err().error,
+            AiError::BadReply(_)
+        ));
+        let whole = reply("{\"order\": [1, 2], \"note\": \"x\"}");
+        assert_eq!(agy.asked_frames(&whole, String::new(), 1).unwrap().0["note"], "x");
+    }
+
+    #[test]
     fn json_is_found_however_it_is_wrapped() {
         assert_eq!(extract_json(r#"{"a": 1}"#).unwrap()["a"], 1);
         let fenced = "Here it is:\n```json\n{\"a\": 2, \"b\": \"}\"}\n```\nDone.";
@@ -537,6 +616,10 @@ mod tests {
         assert_eq!(extract_json(bare).unwrap()["c"], 3);
         assert!(extract_json("no json here").is_none());
         assert_eq!(extract_json(r#"Use {curly} braces. {"d": 4}"#).unwrap()["d"], 4);
+        assert_eq!(extract_json(r#"Use { with care. {"d": 5}"#).unwrap()["d"], 5);
+        // A description or a sheet cut off: no answer (asked again), never a part of it.
+        assert!(extract_json(r#"{"headline": "Tram", "keywords": [{"name": "tram"}, {"na"#).is_none());
+        assert!(extract_json(r#"```json\n{"photos": [{"label": 1, "headline": "A"}, {"label": 2, "head"#).is_none());
     }
 
     #[test]
