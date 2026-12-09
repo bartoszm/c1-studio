@@ -1669,6 +1669,9 @@ export type ChapterPages = "title_and_photo" | "title_only" | "none" | "unknown"
  *  comes, or a title spread (a new spread, the title on its left page, the first photo full
  *  facing it; an automatic blank before when needed). Untitled chapters never get a title page. */
 export type ChapterOpening = "continue" | "title_page" | "title_spread" | "unknown";
+/** How a book lays its photos on spreads (its Pairs): facing pages (what a book from before
+ *  the setting lays out), or one photo to a spread, on its right page. */
+export type Pairing = "facing" | "one_per_spread" | "unknown";
 export type InsertId = string;
 /** Before or after the slot something is anchored to. */
 export type Place = "before" | "after";
@@ -1729,12 +1732,15 @@ export type Edition = {
         /** null: a book from before the setting (see `BookLayout.chapter_start` for what it shows). */
         chapter_start?: ChapterOpening | null;
         first_page?: FirstPage | null;
+        /** null: a book from before the setting (facing pages). */
+        pairing?: Pairing | null;
       }
     | { type: "unknown" };
 };
 export type EditionMeta = { name: string };
-/** An edition as a project lists it. */
-export type EditionInfo = { id: EditionId; project: ProjectId; meta: EditionMeta; created: number; version: VersionId };
+/** An edition as a project lists it. `version`: the one its head names; `lays_out`: the one it lays out now (the project's current
+ *  one when that is gone); `changes`: how many ways it differs from that story. */
+export type EditionInfo = { id: EditionId; project: ProjectId; meta: EditionMeta; created: number; version: VersionId; lays_out: VersionId; changes: number };
 /** An edition at its head. `read_only`: why this build cannot change it. */
 export type EditionView = {
   project: ProjectId;
@@ -1795,8 +1801,11 @@ export type EditionLayout = {
   view: EditionView;
   version: VersionId;
   version_gone: boolean;
-  book: { format: BookFormat; spreads: LaidSpread[]; first_page: FirstPage; chapter_start: ChapterOpening };
+  book: { format: BookFormat; spreads: LaidSpread[]; first_page: FirstPage; chapter_start: ChapterOpening; pairing: Pairing };
   changes: StoryChange[];
+  /** The story's slots in the book's order (those it leaves out too), each with the index of
+   *  the chapter it is in there. */
+  order: [SlotId, number][];
 };
 /** A change made in the book window. One to a spread laid out from the sequence pins it
  *  (a crop pins nothing). `set_template` with "spread" goes across both pages. */
@@ -1827,6 +1836,7 @@ export type BookAction =
   | { action: "set_page_text"; insert: InsertId; text: string }
   | { action: "set_chapter_start"; start: Exclude<ChapterOpening, "unknown"> }
   | { action: "set_first_page"; page: FirstPage }
+  | { action: "set_pairing"; pairing: Exclude<Pairing, "unknown"> }
   /** The change dropped: the book follows the story there again. */
   | { action: "follow_story"; change: StoryChange };
 /** A photo as a book needs it: `shown` its size in pixels as shown (shape, and print
@@ -1840,10 +1850,14 @@ export type BookPhoto = {
   subject: [number, number] | null;
 };
 
-export const projectEditions = (id: ProjectId) => invoke<EditionInfo[]>("project_editions", { id });
+/** A project's books; their changes against the story counted for those laying out `count` (every one for none). */
+export const projectEditions = (id: ProjectId, count?: VersionId) => invoke<EditionInfo[]>("project_editions", { id, count: count ?? null });
 /** A new book laying out `version` (the project's current one for none). */
 export const projectEditionCreate = (id: ProjectId, name: string, version?: VersionId) =>
   invoke<EditionView>("project_edition_create", { id, name, version: version ?? null });
+/** A copy of a book as it is now, with a history of its own from there. */
+export const projectEditionDuplicate = (edition: EditionId, name: string) =>
+  invoke<EditionView>("project_edition_duplicate", { edition, name });
 export const projectEditionRename = (edition: EditionId, name: string) =>
   invoke<EditionView>("project_edition_rename", { edition, name });
 export const projectEditionDelete = (edition: EditionId) => invoke<void>("project_edition_delete", { edition });

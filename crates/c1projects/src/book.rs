@@ -26,7 +26,7 @@ use uuid::Uuid;
 use crate::crop::Crop;
 use crate::edition::{
     Book, ChapterOpening, ChapterPages, Content, Edition, EditionOp, Format, Frame, FrameId, Insert, InsertId,
-    InsertKind, Place, Rect, Spread, SpreadId, Template, default_rhythm,
+    InsertKind, Pairing, Place, Rect, Spread, SpreadId, Template, default_rhythm,
 };
 use crate::flow::{self, Step, Unit, Why};
 use crate::overlay::{self, Change, Placed};
@@ -187,6 +187,8 @@ pub struct BookLayout {
     pub first_page: FirstPage,
     /// How its chapters open, its own setting or what it showed before it had one.
     pub chapter_start: ChapterOpening,
+    /// How it lays its photos on spreads (*Pairs*), its own setting or facing pages.
+    pub pairing: Pairing,
 }
 
 /// What a slot is to the layout.
@@ -617,6 +619,7 @@ pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
             spreads: Vec::new(),
             first_page: pairs.first_page,
             chapter_start: ChapterOpening::from_legacy(pairs.chapter_start, ChapterPages::default()),
+            pairing: Pairing::default(),
         };
     };
     let first_page = book.first_page.unwrap_or(pairs.first_page);
@@ -695,7 +698,11 @@ pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
                     run.push(order[*next].0.id);
                     i += 1;
                 }
-                lay_photos(&mut b, run, &rhythm, &mut beat);
+                if book.pairs() == Pairing::OnePerSpread {
+                    lay_singles(&mut b, run);
+                } else {
+                    lay_photos(&mut b, run, &rhythm, &mut beat);
+                }
             }
             Class::Text => b.page(Page::text(Content::Slot { slot: slot.id }, vec![slot.id])),
             Class::Blank => b.page(Page { slots: vec![slot.id], ..Page::blank() }),
@@ -718,7 +725,7 @@ pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
             FirstPage::Left => [Some(2 * n + 1), Some(2 * n + 2)],
         };
     }
-    BookLayout { format: book.format, spreads, first_page, chapter_start: opening }
+    BookLayout { format: book.format, spreads, first_page, chapter_start: opening, pairing: book.pairs() }
 }
 
 /// What to lay out, in turn: the flow's steps (`order`'s slots, around the pinned
@@ -931,6 +938,17 @@ fn lay_photos(b: &mut Builder<'_>, run: Vec<SlotId>, rhythm: &[[Template; 2]], b
     }
 }
 
+/// Lays a run of photo slots out one to a spread (*One photo per spread*): each on a right
+/// page, the left page facing it left blank.
+fn lay_singles(b: &mut Builder<'_>, run: Vec<SlotId>) {
+    for slot in run {
+        if b.at_left() {
+            b.page(Page::filler());
+        }
+        b.page(Page::photos(Template::Margin, vec![slot], b.format));
+    }
+}
+
 /// A page of a spread: left or right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1061,6 +1079,10 @@ pub enum Action {
     /// Which page of its first spread the book starts on.
     SetFirstPage {
         page: FirstPage,
+    },
+    /// How the book lays its photos on spreads (*Pairs*).
+    SetPairing {
+        pairing: Pairing,
     },
     /// A change dropped: the book follows the story there again.
     FollowStory {
@@ -1271,6 +1293,12 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
             vec![EditionOp::SetChapterStart { start: *start }]
         }
         Action::SetFirstPage { page } => vec![EditionOp::SetFirstPage { page: *page }],
+        Action::SetPairing { pairing } => {
+            if *pairing == Pairing::Unknown {
+                return Err(Error::Unknown);
+            }
+            vec![EditionOp::SetPairing { pairing: *pairing }]
+        }
         Action::FollowStory { change } => match change {
             Change::Moved { slot, .. } => {
                 if !edition.moves.iter().any(|m| m.slot == *slot) {

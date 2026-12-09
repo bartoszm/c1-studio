@@ -48,6 +48,10 @@ pub struct EditionInfo {
     pub created: i64,
     /// The version it lays out, as its head says.
     pub version: VersionId,
+    /// The version it lays out now: its own, or the project's current one when that is gone.
+    pub lays_out: VersionId,
+    /// How many ways it differs from that version's story (see [`overlay::changes`]).
+    pub changes: usize,
 }
 
 /// An edition at its head, as the app shows it.
@@ -76,6 +80,9 @@ pub struct EditionLayout {
     pub book: BookLayout,
     /// How the edition differs from the story it lays out, change by change.
     pub changes: Vec<Change>,
+    /// The story's slots in the edition's order (those it leaves out too), each with the
+    /// index of the section it is in there: what the book tab's strip shows.
+    pub order: Vec<overlay::Placed>,
 }
 
 /// An edition's revisions and snapshots, as one transaction sees them.
@@ -107,11 +114,19 @@ impl<T: ReadableTable<(u128, u64), &'static [u8]>> Revisions<Edition> for Editio
 }
 
 impl ProjectBook {
-    /// The editions of the project `id`, oldest first.
-    pub fn editions(&self, id: ProjectId) -> anyhow::Result<Vec<EditionInfo>> {
+    /// The editions of the project `id`, oldest first. Their changes against the story are
+    /// counted for those laying out `count` only (every one for none), each story read once:
+    /// the tabs ask after every change, and count the books of the version shown.
+    pub fn editions(&self, id: ProjectId, count: Option<VersionId>) -> anyhow::Result<Vec<EditionInfo>> {
         let tx = self.db.begin_read()?;
         let (eds, revs, snaps) =
             (tx.open_table(EDITIONS)?, tx.open_table(EDITION_REVS)?, tx.open_table(EDITION_SNAPS)?);
+        let (projects, heads, vrevs, vsnaps) =
+            (tx.open_table(PROJECTS)?, tx.open_table(HEADS)?, tx.open_table(REVS)?, tx.open_table(SNAPS)?);
+        // Which version each lays out needs only the project: a version deleted falls back to
+        // the current one, as `Laying` does.
+        let project = read_project(&projects, id).ok();
+        let mut stories: HashMap<VersionId, Option<Doc>> = HashMap::new();
         let mut out = Vec::new();
         for entry in eds.iter()? {
             let (key, bytes) = entry?;
@@ -130,12 +145,31 @@ impl ProjectBook {
                         continue;
                     }
                 };
+            let id = EditionId(uuid::Uuid::from_u128(edition));
+            let view = EditionView::new(&stored, id, opened.doc, opened.read_only);
+            let lays_out = match &project {
+                Some(p) if !p.versions.iter().any(|v| v.id == view.doc.version) => p.current,
+                _ => view.doc.version,
+            };
+            // A story that does not read leaves the count out, not the edition.
+            let changes = if count.is_none_or(|v| v == lays_out) {
+                let story = stories.entry(lays_out).or_insert_with(|| {
+                    story_of(&heads, &vrevs, &vsnaps, lays_out)
+                        .map_err(|e| eprintln!("version {lays_out}: its story does not read: {e:#}"))
+                        .ok()
+                });
+                story.as_ref().map_or(0, |doc| overlay::changes(&view.doc, doc).len())
+            } else {
+                0
+            };
             out.push(EditionInfo {
-                id: EditionId(uuid::Uuid::from_u128(edition)),
+                id,
                 project: stored.project,
                 meta: stored.meta,
                 created: stored.created,
-                version: opened.doc.version,
+                version: view.doc.version,
+                lays_out,
+                changes,
             });
         }
         out.sort_by_key(|e| (e.created, e.id));
@@ -169,6 +203,32 @@ impl ProjectBook {
         }
         tx.commit()?;
         self.edition(id)
+    }
+
+    /// A copy of the edition `id` as it is at its head, called `name`, with a history of its
+    /// own that starts there: it lays out the same version, with the same changes.
+    pub fn duplicate_edition(&self, id: EditionId, name: &str, at: i64) -> anyhow::Result<EditionView> {
+        let tx = self.begin_write()?;
+        let copy = EditionId::new();
+        {
+            let from = edition_in(&tx, id)?;
+            if let Some(why) = &from.read_only {
+                bail!("this edition cannot be copied here: {why}");
+            }
+            let label = format!("Copy of “{}”", from.meta.name);
+            let (write, head) = history::start(from.doc, at, &label);
+            let e = copy.0.as_u128();
+            keep(&mut tx.open_table(EDITION_REVS)?, &mut tx.open_table(EDITION_SNAPS)?, e, &write)?;
+            let meta = EditionMeta { name: name.trim().to_owned() };
+            write_edition(
+                &mut tx.open_table(EDITIONS)?,
+                copy,
+                &EditionHead { project: from.project, meta, created: at, head },
+            )?;
+            touch(&mut tx.open_table(PROJECTS)?, from.project, at)?;
+        }
+        tx.commit()?;
+        self.edition(copy)
     }
 
     /// Renames an edition. Not part of its history.
@@ -230,7 +290,8 @@ impl ProjectBook {
         )?;
         let book = book::layout(&view.doc, &laid.doc, laid.pairs);
         let changes = overlay::changes(&view.doc, &laid.doc);
-        Ok(EditionLayout { version: laid.version, version_gone: laid.gone, book, view, changes })
+        let order = overlay::effective(&view.doc, &laid.doc);
+        Ok(EditionLayout { version: laid.version, version_gone: laid.gone, book, view, changes, order })
     }
 
     /// Makes the edition's `change` (an order, or a slot left out) in the story of the
@@ -540,6 +601,17 @@ pub(super) fn layout_moved_in(
 
 /// What an edition is laid out from: the version's document at its head, and the project's
 /// settings.
+/// The story of `version` at its head.
+fn story_of<T: ReadableTable<(u128, u64), &'static [u8]>>(
+    heads: &impl ReadableTable<u128, &'static [u8]>,
+    revs: &T,
+    snaps: &T,
+    version: VersionId,
+) -> anyhow::Result<Doc> {
+    let head = read_head(heads, version)?.head.rev;
+    Ok(history::materialise(&Stored { version: version.0.as_u128(), revs, snaps }, head)?.doc)
+}
+
 struct Laying {
     version: VersionId,
     gone: bool,
@@ -558,9 +630,8 @@ impl Laying {
         let project = read_project(projects, view.project)?;
         let gone = !project.versions.iter().any(|v| v.id == view.doc.version);
         let version = if gone { project.current } else { view.doc.version };
-        let head = read_head(heads, version)?.head.rev;
         // A version read only in part is laid out as far as it reads.
-        let doc = history::materialise(&Stored { version: version.0.as_u128(), revs, snaps }, head)?.doc;
+        let doc = story_of(heads, revs, snaps, version)?;
         Ok(Laying { version, gone, doc, pairs: Pairs::of(&project.meta) })
     }
 }

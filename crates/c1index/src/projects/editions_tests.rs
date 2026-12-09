@@ -48,10 +48,10 @@ fn editions_are_made_renamed_listed_and_deleted_with_their_project() {
     let other = book.create_edition(id, "Proof", Some(version), 11).unwrap();
     assert!(book.create_edition(id, "Nowhere", Some(VersionId::new()), 12).is_err());
     book.rename_edition(other.edition, "Proof copy").unwrap();
-    let listed = book.editions(id).unwrap();
+    let listed = book.editions(id, None).unwrap();
     assert_eq!(listed.iter().map(|e| e.meta.name.as_str()).collect::<Vec<_>>(), ["Print", "Proof copy"]);
     book.delete_edition(other.edition, 13).unwrap();
-    assert_eq!(book.editions(id).unwrap().len(), 1);
+    assert_eq!(book.editions(id, None).unwrap().len(), 1);
     assert!(book.edition(other.edition).is_err());
     // Read again from disk: as it was.
     drop(book);
@@ -63,6 +63,52 @@ fn editions_are_made_renamed_listed_and_deleted_with_their_project() {
     assert_eq!(tx.open_table(EDITION_REVS).unwrap().iter().unwrap().count(), 0);
     assert_eq!(tx.open_table(EDITION_SNAPS).unwrap().iter().unwrap().count(), 0);
     assert_eq!(tx.open_table(EDITIONS).unwrap().iter().unwrap().count(), 0);
+}
+
+#[test]
+fn a_duplicated_edition_starts_where_the_other_is_and_goes_its_own_way() {
+    let dir = tempfile::tempdir().unwrap();
+    let book = open(&dir);
+    let (id, version) = project(&book, 6);
+    let ed = book.create_edition(id, "Zine", None, 10).unwrap().edition;
+    let slot = book.doc(version).unwrap().doc.sequence.sections[0].slots[1].id;
+    book.act(ed, &[Action::LeaveOut { slots: vec![slot] }], "Leave out".into(), 11).unwrap();
+    let copy = book.duplicate_edition(ed, " Hardcover ", 12).unwrap();
+    assert_eq!(copy.meta.name, "Hardcover");
+    assert_eq!((copy.rev, copy.can_undo), (0, false), "a history of its own, from here");
+    assert_eq!(copy.doc, book.edition(ed).unwrap().doc);
+    assert_eq!(book.book_layout(copy.edition).unwrap().changes, book.book_layout(ed).unwrap().changes);
+    let listed = book.editions(id, None).unwrap();
+    assert_eq!(listed.iter().map(|e| e.meta.name.as_str()).collect::<Vec<_>>(), ["Zine", "Hardcover"]);
+    // Each changes on its own.
+    book.act(copy.edition, &[Action::BringBack { slots: vec![slot] }], "Bring back".into(), 13).unwrap();
+    assert!(book.book_layout(copy.edition).unwrap().changes.is_empty());
+    assert_eq!(book.book_layout(ed).unwrap().changes.len(), 1);
+    assert!(book.duplicate_edition(EditionId::new(), "None", 14).is_err());
+}
+
+#[test]
+fn the_changes_are_counted_for_the_version_asked_and_every_book_says_what_it_lays_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let book = open(&dir);
+    let (id, version) = project(&book, 4);
+    let (_, fork) = book.fork(version, None, "Other", 9).unwrap();
+    let here = book.create_edition(id, "Here", Some(version), 10).unwrap().edition;
+    let there = book.create_edition(id, "There", Some(fork), 11).unwrap().edition;
+    let slot = book.doc(fork).unwrap().doc.sequence.sections[0].slots[0].id;
+    book.act(there, &[Action::LeaveOut { slots: vec![slot] }], "Leave out".into(), 12).unwrap();
+    let counts = |count| -> Vec<(VersionId, usize)> {
+        book.editions(id, count).unwrap().iter().map(|e| (e.lays_out, e.changes)).collect()
+    };
+    assert_eq!(counts(None), [(version, 0), (fork, 1)], "every book counted");
+    assert_eq!(counts(Some(fork)), [(version, 0), (fork, 1)]);
+    assert_eq!(counts(Some(version)), [(version, 0), (fork, 0)], "only the version asked is counted");
+    // The version a book laid out deleted: it lays out the current one, and is counted there.
+    book.delete_version(fork, 13).unwrap();
+    let listed = book.editions(id, Some(version)).unwrap();
+    assert_eq!(listed.iter().map(|e| e.lays_out).collect::<Vec<_>>(), [version, version]);
+    assert_eq!(listed.iter().find(|e| e.id == there).unwrap().changes, 1, "left out of the current story too");
+    assert_eq!(listed.iter().find(|e| e.id == here).unwrap().changes, 0);
 }
 
 #[test]
@@ -206,7 +252,7 @@ fn an_edition_that_does_not_read_is_left_out_of_the_list() {
         tx.commit().unwrap();
     }
     assert!(book.edition(bad).is_err());
-    let listed = book.editions(id).unwrap();
+    let listed = book.editions(id, None).unwrap();
     assert_eq!(listed.iter().map(|e| e.id).collect::<Vec<_>>(), [good]);
 }
 

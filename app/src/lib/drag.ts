@@ -42,3 +42,27 @@ export function dropMarker() {
     get: () => at,
   };
 }
+
+/** The words a drag shows beside the pointer for what a drop there would do: one label for
+ *  the window, moved with plain DOM calls from `dragover` (the drag image is fixed when the
+ *  drag starts). `local`: a change of this book only, drawn apart from the story's. */
+export function dropHint() {
+  let el: HTMLElement | null = null;
+  return {
+    show(text: string, x: number, y: number, local: boolean) {
+      if (!el) {
+        el = document.createElement("div");
+        el.className = "drop-hint";
+        el.setAttribute("aria-hidden", "true");
+        document.body.append(el);
+      }
+      if (el.textContent !== text) el.textContent = text;
+      el.classList.toggle("local", local);
+      el.style.transform = `translate(${Math.min(x + 16, innerWidth - 360)}px, ${y > innerHeight - 60 ? y - 40 : y + 18}px)`;
+    },
+    hide() {
+      el?.remove();
+      el = null;
+    },
+  };
+}

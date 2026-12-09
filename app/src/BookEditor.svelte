@@ -1,6 +1,12 @@
+<script lang="ts" module>
+  /** The spread each book showed last, by book: its tab opens on it again. */
+  const lastSpread = new Map<string, string>();
+</script>
+
 <script lang="ts">
-  // The Projects tab's Spreads view: a project's books (editions), each laying out one of its
-  // versions as spreads, and the spread editor. Spreads follow the sequence until changed:
+  // A book tab of the Projects tab: one book (edition) laying out the version's story as
+  // spreads, and the spread editor; the tab docks the story strip under it (StoryStrip) and
+  // reaches the book through the functions this exports. Spreads follow the sequence until changed:
   // a template, a frame moved or resized, two photos swapped, a caption moved pin the spread
   // (the strip shows a pin), and "Reset to template" lets it follow again. A crop, a caption's
   // words and an alternate chosen pin nothing. Every change is one revision of the book
@@ -8,15 +14,15 @@
   // A book follows its story (the version's sequence) live, with changes of its own: slots
   // left out or put elsewhere, pages of its own (blank, text) and breaks, chapter pages taken
   // out (a page's menu, right-click). The book bar's "changes vs story" chip lists them, each
-  // to Apply to story (a move, a slot left out) or Follow story (drop it). How chapters
-  // open (Chapter start) and the first page are the book's.
-  import { onDestroy, tick, untrack } from "svelte";
+  // to Apply to story (a move, a slot left out) or Follow story (drop it); the "left out"
+  // chip brings slots left out back. How chapters open (Chapter start), the first page and
+  // how photos pair on spreads (Pairs) are the book's, in Book settings.
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import * as api from "./lib/api";
   import type {
     BookAction, BookCrop, BookFormat, BookPhoto, BookRect, BookTemplate, ChapterOpening, EditionInfo, EditionLayout, FrameId, LaidFrame, LaidSpread,
-    FirstPage, InsertId, PageInfo, Place, Project, ProjectDoc, SectionId, Slot, SlotId, StoryChange, VersionId,
+    FirstPage, InsertId, PageInfo, Pairing, Place, Project, ProjectDoc, SectionId, Slot, SlotId, StoryChange, VersionId,
   } from "./lib/api";
-  import Ask from "./Ask.svelte";
   import Menu from "./Menu.svelte";
   import { MIN_FRAME_MM, SOFT_PPI, frameShape, moved, pageMargins, resized, type Guide, type Handle } from "./lib/book";
   import { centred, clamped, fitZoom, panned, placement, ppi, scaled } from "./lib/bookCrop";
@@ -25,30 +31,38 @@
     cornerScale, cropOf, cycledKey, formatProblem, formatText, frameAt, isPhoto, isText, needsSharp, nudged, pagesText, removedChapterPages,
     reviewTitle, sameCrop, sameFormat, sideOf, slotOf, stripWindow, takesPhoto, templateFrames, templateName,
   } from "./lib/bookView";
-  import { keepChoice, keepFlag, readChoice, readFlag } from "./lib/stored";
+  import { keepFlag, readFlag } from "./lib/stored";
   import { typingIn } from "./lib/keys";
   import { slotName } from "./lib/storyboard";
 
   let {
     project,
+    info,
     doc,
     docVersion,
     names,
     libVersion,
+    layout = $bindable(null),
     canUndo = $bindable(false),
     canRedo = $bindable(false),
     say,
     onerror,
     onqueued,
     onstory,
+    onchanged,
+    onslot,
   }: {
     project: Project;
+    /** The book shown (the tab's). */
+    info: EditionInfo;
     /** The version open in the tab (its pool is docked beside the book). */
     doc: ProjectDoc | null;
     docVersion: VersionId | null;
     names: Map<VersionId, string>;
     /** Bumped after edits in the library: captions and photos are read again. */
     libVersion: number;
+    /** The book as laid out last: the tab's story strip draws its order and changes. */
+    layout?: EditionLayout | null;
     /** Whether the book shown can be undone, redone now: the tab's ↶ ↷ read them. */
     canUndo?: boolean;
     canRedo?: boolean;
@@ -59,14 +73,17 @@
     /** The story (the version's sequence) was changed from the book (Apply to story): the
      *  tab reads it again. */
     onstory?: () => void;
+    /** The book was changed (`undone`: by an undo or redo; `withStory`: with the story, by
+     *  Apply to story): the tab counts its changes again and keeps the change for its own
+     *  Ctrl+Z. */
+    onchanged?: (undone: boolean, withStory?: boolean) => void;
+    /** A frame showing a slot of the story was picked: the strip picks its tile. */
+    onslot?: (slot: SlotId) => void;
   } = $props();
 
   const fail = (e: unknown) => onerror(String(e));
 
-  let editions = $state.raw<EditionInfo[]>([]);
-  let edition = $state<string | null>(null);
-  let layout = $state.raw<EditionLayout | null>(null);
-  let listed = $state(false);
+  let edition = $derived<string>(info.id);
   /** The doc of the version the book lays out, when it is not the one open in the tab. */
   let ownDoc = $state.raw<{ version: VersionId; doc: ProjectDoc } | null>(null);
   let photos = $state.raw(new Map<string, BookPhoto>());
@@ -78,13 +95,11 @@
   let side = $state<0 | 1>(1);
   let guidesOn = $state(!readFlag("book-guides-off"));
   let formatOpen = $state(false);
-  /** A menu open: the books' (Book ▾), the changes against the story ("changes"), or a
-   *  page's (right-click on it: `page` is its side). */
-  let menu = $state.raw<{ x: number; y: number; changes?: boolean; page?: 0 | 1 } | null>(null);
-  type Asking = { text: string; note?: string; value?: string; verb: string; danger?: boolean; versions?: boolean; ok: (value: string) => unknown };
-  let asking = $state.raw<Asking | null>(null);
-  let askValue = $state<string | undefined>(undefined);
-  let askVersion = $state<VersionId>("");
+  /** Book settings (First page, Chapter start, Pairs) open. */
+  let settingsOpen = $state(false);
+  /** A menu open: the changes against the story ("changes"), the slots left out ("out"), or
+   *  a page's (right-click on it: `page` is its side). */
+  let menu = $state.raw<{ x: number; y: number; changes?: boolean; out?: boolean; page?: 0 | 1 } | null>(null);
 
   let book = $derived(layout?.book ?? null);
   let format = $derived(book?.format ?? null);
@@ -101,6 +116,9 @@
   /** How the book opens its chapters, and the chapter pages taken out of it. */
   let chapterStart = $derived<ChapterOpening | null>(layout?.book.chapter_start ?? null);
   let firstPage = $derived<FirstPage | null>(layout?.book.first_page ?? null);
+  let pairing = $derived<Pairing | null>(layout?.book.pairing ?? null);
+  /** The story's slots this book leaves out, in its order. */
+  let leftOut = $derived((layout?.changes ?? []).flatMap((c) => (c.type === "left_out" ? [c.slot] : [])));
   let removed = $derived(layout && edoc ? removedChapterPages(layout.view.doc, layout.book.spreads, edoc.sequence.sections, layout.book.chapter_start) : []);
   /** How the book differs from its story: the chapter pages out of it are `removed`. */
   let changes = $derived((layout?.changes ?? []).filter((c) => c.type !== "chapter_page"));
@@ -123,7 +141,6 @@
     if (selFrame) return selFrame.content.type === "section" ? selFrame.content.section : null;
     return chapterPageOn(spread, spread.cover ? 1 : side);
   });
-  let info = $derived(editions.find((e) => e.id === edition) ?? null);
   $effect(() => {
     canUndo = !!layout?.view.can_undo && !readOnly;
     canRedo = !!layout?.view.can_redo && !readOnly;
@@ -132,50 +149,28 @@
   const nameOf = (key: string) => keptNames.get(key) ?? key;
   const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-  // Editions: listed when the project is opened, the one kept opened.
-  let listing = 0;
+  // The book: laid out when its tab opens (the tab makes one editor a book), on the spread it
+  // showed last; read again when the story changes (the doc, below) or the book lays out
+  // another version.
+  curId = untrack(() => lastSpread.get(info.id) ?? null);
+  layout = null;
+  let seenLaysOut = untrack(() => info.lays_out);
+  onMount(() => void relayout());
   $effect(() => {
-    const id = project.id;
-    untrack(() => list(id));
+    const v = info.lays_out;
+    if (v === seenLaysOut) return;
+    seenLaysOut = v;
+    untrack(() => relayout());
   });
-  async function list(id: string, open?: string) {
-    const n = ++listing;
-    try {
-      const all = await api.projectEditions(id);
-      if (n !== listing) return;
-      editions = all;
-      listed = true;
-      const want = open ?? readChoice(`book:${id}`, all.map((e) => e.id), all[0]?.id ?? "");
-      // The same book (renamed, or laying out another version): read again, in place.
-      if (want && want === edition && layout) await relayout();
-      else if (want) await openEdition(want);
-      else {
-        edition = null;
-        layout = null;
-      }
-    } catch (e) {
-      fail(e);
-    }
-  }
-  async function openEdition(id: string) {
-    // A nudge not sent yet, a crop being made: kept, in the book they were made in.
-    flushNudge();
-    if (cropping) done();
-    held = null;
-    live = null;
-    edition = id;
-    keepChoice(`book:${project.id}`, id);
-    sel = null;
-    cropping = null;
-    curId = null;
-    curAt = 0;
-    layout = null;
-    await relayout();
-  }
 
   /** Counts the reads of the layout: an older one answering late is dropped. */
   let reading = 0;
-  async function relayout() {
+  /** The layout being read now, if any. */
+  let laying: Promise<void> = Promise.resolve();
+  function relayout(): Promise<void> {
+    return (laying = readLayout());
+  }
+  async function readLayout() {
     const id = edition;
     if (!id) return;
     const n = ++reading;
@@ -245,57 +240,116 @@
 
   // Changes: one at a time, in order; the book is read again after each.
   let chain: Promise<unknown> = Promise.resolve();
-  function act(actions: BookAction[], label: string, done?: (before: LaidSpread | null) => string | void, on: string | null = edition): Promise<unknown> {
+  /** Makes `actions` in the book, after the changes still on their way; resolves to whether
+   *  the book took them (false: refused, or nothing to do). */
+  function act(actions: BookAction[], label: string, done?: (before: LaidSpread | null) => string | void, on: string | null = edition): Promise<boolean> {
     // A nudge still waiting goes first: changes reach the book in the order they were made.
     flushNudge();
     const id = on;
-    if (!id || id !== edition || readOnly || !actions.length) return Promise.resolve();
+    if (!id || id !== edition || readOnly || !actions.length) return Promise.resolve(false);
     const before = spread;
-    chain = chain.then(async () => {
+    const made = chain.then(async () => {
       try {
-        await api.projectEditionAct(id, actions, label);
+        const was = layout?.view.rev;
+        const view = await api.projectEditionAct(id, actions, label);
         await relayout();
+        // A change joined to the last one (or one that changed nothing) is no step of its own.
+        if (view.rev !== was) onchanged?.(false);
         const text = done?.(before);
         if (text) say(text);
+        return true;
       } catch (e) {
         fail(e);
         await relayout();
+        return false;
       }
     });
-    return chain;
+    chain = made;
+    return made;
   }
   // Undo and redo go after the changes still on their way (a drop, a nudge), and ask the
   // book itself: what the window last read may not know of them yet.
-  export function undo() {
-    step(api.projectEditionUndo, "Undone", "Nothing to undo in this book");
+  /** Resolve to whether a change was undone (redone): the tab's own Ctrl+Z moves its step
+   *  only then. */
+  export function undo(): Promise<boolean> {
+    return step(api.projectEditionUndo, "Undone", "Nothing to undo in this book");
   }
-  export function redo() {
-    step(api.projectEditionRedo, "Redone", "Nothing to redo in this book");
+  export function redo(): Promise<boolean> {
+    return step(api.projectEditionRedo, "Redone", "Nothing to redo in this book");
   }
-  function step(call: (id: string) => Promise<api.EditionView>, did: string, none: string) {
+  function step(call: (id: string) => Promise<api.EditionView>, did: string, none: string): Promise<boolean> {
     const id = edition;
-    if (!id || readOnly) return;
+    if (!id || readOnly) return Promise.resolve(false);
     flushNudge();
     cancelDrag();
     cropping = null;
-    chain = chain.then(async () => {
-      if (edition !== id) return;
+    const made = chain.then(async () => {
+      if (edition !== id) return false;
       try {
         const was = layout?.view.rev;
         const view = await call(id);
         await relayout();
         say(view.rev === was ? none : did);
+        if (view.rev === was) return false;
+        onchanged?.(true);
+        return true;
       } catch (e) {
         fail(e);
+        return false;
       }
     });
+    chain = made;
+    return made;
+  }
+  /** Sends a nudge still waiting and keeps a crop being made; resolves once the book has
+   *  every change made so far (before it is copied, say). */
+  export function settle(): Promise<unknown> {
+    flushNudge();
+    if (cropping) done();
+    return chain;
+  }
+  /** Resolves once the book is laid out for the story as it is now: the strip's order is
+   *  then the book's (a story change lays it out again, after a moment). */
+  export async function laidOut(): Promise<void> {
+    await tick();
+    await chain;
+    await laying;
   }
 
-  // Leaving the Spreads view: a nudge not sent yet and a crop being made are kept.
+  // The tab's own ways into the book: the story strip's changes of this book only, and
+  // what it shows when a tile of the strip is picked.
+  /** Makes `actions` in this book, one revision called `label`; `text`, said once done. */
+  export function perform(actions: BookAction[], label: string, text?: string): Promise<boolean> {
+    return act(actions, label, () => text);
+  }
+  /** Shows the spread holding the slot `id` (its frame picked); false when the book does not
+   *  show it (left out). */
+  export function show(id: SlotId): boolean {
+    const at = spreads.findIndex((s) => s.slots.includes(id));
+    if (at < 0) return false;
+    if (at !== cur) go(at);
+    const f = spreads[at].frames.find((x) => x.content.type === "slot" && x.content.slot === id);
+    sel = f?.id ?? null;
+    if (f) side = spreads[at].cover ? 1 : sideOf(f.rect);
+    return true;
+  }
+  /** Shows the spread holding the book's own page or break `id`. */
+  export function showInsert(id: InsertId): boolean {
+    const at = spreads.findIndex((s) => s.inserts.includes(id) || s.sides.some((p) => p.insert === id || p.breaks.includes(id)));
+    if (at < 0) return false;
+    go(at);
+    const f = spreads[at].frames.find((x) => x.content.type === "insert" && x.content.insert === id);
+    sel = f?.id ?? null;
+    return true;
+  }
+
+  // Leaving the book's tab: a nudge not sent yet and a crop being made are kept, and the
+  // spread shown is where the tab opens again.
   onDestroy(() => {
     flushNudge();
     cancelDrag();
     if (cropping) done();
+    if (curId) lastSpread.set(info.id, curId);
   });
 
   // Spreads.
@@ -389,6 +443,7 @@
     }
     sel = f.id;
     side = spread.cover ? 1 : sideOf(f.rect);
+    if (f.content.type === "slot") onslot?.(f.content.slot);
     if (readOnly) return;
     if (e.altKey && isPhoto(f)) {
       drag = { kind: "swap", id: f.id, x0: e.clientX, y0: e.clientY, r, on: false };
@@ -567,7 +622,7 @@
     if (!f) return;
     if (isPhoto(f)) startCrop(f);
     else if (isText(f) || ownText(f)) editText(f);
-    else if (f.content.type === "section") say("A chapter's title is the sequence's: rename the chapter in the Sequence view. Remove chapter page (or Delete) takes the page out of this book");
+    else if (f.content.type === "section") say("A chapter's title is the sequence's: rename the chapter in the Story tab. Remove chapter page (or Delete) takes the page out of this book");
   }
 
   // Words: the book's own text frames and the photos' captions, typed in place.
@@ -720,6 +775,19 @@
       page === "left" ? "The book starts on a left page: its first spread is two pages" : "The book starts on a right page, a blank page facing it, as a book opens",
     );
   }
+  function setPairing(to: Exclude<Pairing, "unknown">) {
+    if (readOnly || pairing === to) return;
+    void act([{ action: "set_pairing", pairing: to }], "Pairs", () =>
+      to === "facing" ? "Pairs: facing pages, as the template rhythm lays them" : "Pairs: one photo per spread, on its right page, the left one blank",
+    );
+  }
+  /** Slots left out of this book brought back, where the book has them. */
+  export function bringBack(ids: SlotId[]) {
+    if (readOnly || !ids.length) return;
+    void act([{ action: "bring_back", slots: ids }], "Restore in this book", () =>
+      `${ids.length === 1 ? slotLabel(ids[0]) : plural(ids.length, "slot")} back in this book`,
+    );
+  }
 
   // The book's own changes, from a page's menu: in this book only, the story as it is.
   /** What page `s` of the spread shown is (one across both pages: the left). */
@@ -746,18 +814,18 @@
     if (!near || readOnly) return;
     void act([{ action: "break_after", near }], "Break", () => "Break: the next page starts a new spread, in this book only");
   }
-  function removeBreaks(ids: InsertId[]) {
+  export function removeBreaks(ids: InsertId[]) {
     if (!ids.length || readOnly) return;
     void act(ids.map((insert) => ({ action: "remove_break" as const, insert })), "Remove a break", () => "Break removed: the pages run on");
   }
-  function leaveOut(ids: SlotId[]) {
+  export function leaveOut(ids: SlotId[]) {
     if (!ids.length || readOnly) return;
     sel = null;
     void act([{ action: "leave_out", slots: ids }], "Leave out of this book", () =>
-      `${ids.length === 1 ? slotLabel(ids[0]) : plural(ids.length, "slot")} left out of this book; the story keeps ${ids.length === 1 ? "it" : "them"} (“changes vs story” brings ${ids.length === 1 ? "it" : "them"} back)`,
+      `${ids.length === 1 ? slotLabel(ids[0]) : plural(ids.length, "slot")} left out of this book; the story keeps ${ids.length === 1 ? "it" : "them"} (the “left out” chip brings ${ids.length === 1 ? "it" : "them"} back)`,
     );
   }
-  function deletePage(insert: InsertId) {
+  export function deletePage(insert: InsertId) {
     if (readOnly) return;
     sel = null;
     const kind = inserts.get(insert)?.kind ?? "unknown";
@@ -769,7 +837,7 @@
   }
 
   // The changes against the story: each to the story, or dropped.
-  function followStory(cs: StoryChange[], chapters: SectionId[] = []) {
+  export function followStory(cs: StoryChange[], chapters: SectionId[] = []) {
     if (readOnly || (!cs.length && !chapters.length)) return;
     const n = cs.length + chapters.length;
     const actions: BookAction[] = [
@@ -778,7 +846,7 @@
     ];
     void act(actions, "Follow story", () => (n === 1 ? "The book follows the story there again" : `${plural(n, "change")} dropped: the book follows the story`));
   }
-  function applyToStory(c: StoryChange) {
+  export function applyToStory(c: StoryChange) {
     const id = edition;
     if (!id || readOnly || !appliesToStory(c)) return;
     flushNudge();
@@ -791,7 +859,9 @@
         ownDoc = null;
         onstory?.();
         await relayout();
-        say(`${what}: in the story now, so in every book that follows it (Ctrl+Z in the Sequence view undoes it there)`);
+        // One step with the story's change it came with (the tab's Ctrl+Z undoes both).
+        onchanged?.(false, true);
+        say(`${what}: in the story now, so in every book that follows it (Ctrl+Z in the Story tab undoes it there)`);
       } catch (e) {
         fail(e);
         await relayout();
@@ -847,6 +917,7 @@
   function pick(f: LaidFrame) {
     sel = f.id;
     capSel = null;
+    if (f.content.type === "slot") onslot?.(f.content.slot);
     if (spread) side = spread.cover ? 1 : sideOf(f.rect);
     const what =
       isPhoto(f) ? `Photo ${f.number ?? ""}: ${nameOf(f.key!)}`
@@ -867,13 +938,13 @@
 
   /** The book's keys; true when one was handled (the tab then does nothing more with it). */
   export function key(e: KeyboardEvent): boolean {
-    if (asking) return false;
     if (menu) {
       if (e.key === "Escape") menu = null;
       return e.key === "Escape";
     }
-    if (formatOpen && e.key === "Escape") {
+    if ((formatOpen || settingsOpen) && e.key === "Escape") {
       formatOpen = false;
+      settingsOpen = false;
       return true;
     }
     if (drag && e.key === "Escape") {
@@ -1028,75 +1099,6 @@
     });
   }
 
-  // Books: made, renamed, deleted; each lays out a version.
-  function newBook() {
-    askValue = "";
-    askVersion = docVersion ?? project.current;
-    asking = {
-      text: "Name of the new book",
-      note: "It lays out a version's sequence as spreads. Changes to the spreads are the book's own: the sequence stays as it is.",
-      value: "",
-      verb: "Create",
-      versions: true,
-      ok: async (name) => {
-        try {
-          const made = await api.projectEditionCreate(project.id, name.trim() || "Book", askVersion || undefined);
-          await list(project.id, made.edition);
-          say(`Made the book “${made.meta.name}”, laying out “${names.get(askVersion) ?? ""}”`);
-        } catch (e) {
-          fail(e);
-        }
-      },
-    };
-  }
-  function renameBook() {
-    const b = info;
-    if (!b) return;
-    askValue = b.meta.name;
-    asking = {
-      text: "New name of the book",
-      value: b.meta.name,
-      verb: "Rename",
-      ok: async (name) => {
-        if (!name.trim()) return;
-        try {
-          await api.projectEditionRename(b.id, name.trim());
-          await list(project.id, b.id);
-        } catch (e) {
-          fail(e);
-        }
-      },
-    };
-  }
-  function deleteBook() {
-    const b = info;
-    if (!b) return;
-    askValue = undefined;
-    asking = {
-      text: `Delete the book “${b.meta.name}” and all its history?`,
-      note: "This cannot be undone. The sequence and its photos stay as they are.",
-      verb: "Delete",
-      danger: true,
-      ok: async () => {
-        try {
-          await api.projectEditionDelete(b.id);
-          await list(project.id, "");
-          const rest = editions[0];
-          if (rest) await openEdition(rest.id);
-          say(`Deleted the book “${b.meta.name}”`);
-        } catch (e) {
-          fail(e);
-        }
-      },
-    };
-  }
-  function layOut(v: VersionId) {
-    if (!layout || layout.version === v) return;
-    void act([{ action: "set_version", version: v }], "Lay out another version", () => `The book lays out “${names.get(v) ?? ""}” now`).then(() =>
-      list(project.id, edition ?? undefined),
-    );
-  }
-
   // What a frame shows.
   const PIN = "M9 3h6l-1 6 4 4H6l4-4z M12 13v8";
   const pct = (v: number) => `${v * 100}%`;
@@ -1132,55 +1134,66 @@
 </script>
 
 <div class="book">
-  {#if !listed}
-    <!-- Reading the project's books. -->
-  {:else if !editions.length}
-    <div class="intro">
-      <p><b>Books</b> lay out a version's sequence as spreads, by a rhythm of templates. Change a spread and it stays as you left it; the rest follows the sequence.</p>
-      <p class="muted">Crops, captions and alternates chosen are the book's own: the sequence and the catalog stay as they are until you save a caption to Capture One.</p>
-      <button class="toggle on" onclick={newBook}>New book…</button>
-    </div>
-  {:else}
+  {#if layout}
     <div class="top" role="toolbar" aria-label="Book">
-      <button class="pick" aria-haspopup="menu" title="Open, make, rename or delete a book; the version it lays out" onclick={(e) => {
-        const r = e.currentTarget.getBoundingClientRect();
-        menu = { x: r.left, y: r.bottom + 2 };
-      }}>
-        <span class="muted">Book</span> <b>{info?.meta.name ?? "…"}</b> ▾
-      </button>
-      {#if layout}
-        <span class="chip" title="The version whose sequence this book lays out">lays out “{names.get(layout.version) ?? "?"}”</span>
-        {#if format}<span class="chip">{formatText(format)}</span>{/if}
-        {#if changeCount}
-          <button class="chip removed" aria-haspopup="menu" title="How this book differs from its story (the version's sequence): apply a change to the story, or follow the story again" onclick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect();
-            menu = { x: r.left, y: r.bottom + 2, changes: true };
-          }}>{plural(changeCount, "change")} vs story ▾</button>
-        {/if}
+      <b class="name" title="Book “{info.meta.name}”: its tab's menu (right-click) duplicates, renames or deletes it">Book: {info.meta.name || "Untitled"}</b>
+      {#if format}<span class="muted">{formatText(format)}</span>{/if}
+      <span class="sep" aria-hidden="true"></span>
+      {#if changeCount}
+        <button class="chip removed" aria-haspopup="menu" title="How this book differs from its story (the version's sequence): apply a change to the story, or follow the story again" onclick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          menu = { x: r.left, y: r.bottom + 2, changes: true };
+        }}>{plural(changeCount, "change")} vs story ▾</button>
+      {:else}
+        <span class="chip ok" title="No changes of its own: the book lays the story out as it is">✓ follows the story</span>
+      {/if}
+      {#if leftOut.length}
+        <button class="chip out" aria-haspopup="menu" title="Slots of the story this book leaves out: restore them here" onclick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          menu = { x: r.left, y: r.bottom + 2, out: true };
+        }}>{leftOut.length} left out ▾</button>
       {/if}
       <span class="tools">
-        {#if chapterStart && chapterStart !== "unknown"}
-          <span class="seg" role="group" aria-label="Chapter start">
-            <span class="muted">Chapter start</span>
-            {#each CHAPTER_START as m (m.id)}
-              <button class="toggle" class:on={chapterStart === m.id} aria-pressed={chapterStart === m.id} title={m.title} disabled={readOnly} onclick={() => setChapterStart(m.id)}>{m.name}</button>
-            {/each}
-          </span>
-        {/if}
-        {#if firstPage}
-          <span class="seg" role="group" aria-label="First page" title="Which page the book starts on: right, as a book opens (a blank page facing it), or left">
-            <span class="muted">First page</span>
-            <button class="toggle" class:on={firstPage === "left"} aria-pressed={firstPage === "left"} disabled={readOnly} onclick={() => setFirstPage("left")}>Left</button>
-            <button class="toggle" class:on={firstPage === "right"} aria-pressed={firstPage === "right"} disabled={readOnly} onclick={() => setFirstPage("right")}>Right</button>
-          </span>
-        {/if}
+        <button class="toggle" class:on={settingsOpen} aria-expanded={settingsOpen} aria-haspopup="dialog" title="First page, Chapter start and Pairs: this book's own" onclick={() => { formatOpen = false; settingsOpen = !settingsOpen; }}>Book settings ▾</button>
         <button class="toggle" class:on={guidesOn} aria-pressed={guidesOn} title="Show the bleed (red) and the margins (blue)" onclick={() => keepFlag("book-guides-off", !(guidesOn = !guidesOn))}>Bleed and margins</button>
-        <button class="toggle" class:on={formatOpen} aria-expanded={formatOpen} disabled={!format || readOnly} onclick={openFormat}>Format…</button>
+        <button class="toggle" class:on={formatOpen} aria-expanded={formatOpen} disabled={!format || readOnly} onclick={() => { settingsOpen = false; openFormat(); }}>Format…</button>
       </span>
     </div>
-    {#if layout?.version_gone}<p class="note">The version this book laid out was deleted: it lays out “{names.get(layout.version) ?? "?"}” now.</p>{/if}
-    {#if layout?.view.read_only}<p class="note">This book cannot be changed here: it {layout.view.read_only}.</p>{/if}
+    {#if layout.version_gone}<p class="note">The version this book laid out was deleted: it lays out “{names.get(layout.version) ?? "?"}” now.</p>{/if}
+    {#if layout.view.read_only}<p class="note">This book cannot be changed here: it {layout.view.read_only}.</p>{/if}
 
+    {#if settingsOpen}
+      <div class="format settings" role="dialog" aria-label="Book settings">
+        <b>Book settings <span class="muted">· {info.meta.name}</span></b>
+        <div class="set">
+          {#if firstPage}
+            <span class="muted">First page</span>
+            <span class="seg" role="group" aria-label="First page">
+              <button class="toggle" class:on={firstPage === "right"} aria-pressed={firstPage === "right"} disabled={readOnly} onclick={() => setFirstPage("right")}>Right (inside cover left)</button>
+              <button class="toggle" class:on={firstPage === "left"} aria-pressed={firstPage === "left"} disabled={readOnly} onclick={() => setFirstPage("left")}>Left</button>
+            </span>
+          {/if}
+          {#if chapterStart && chapterStart !== "unknown"}
+            <span class="muted">Chapter start</span>
+            <span class="seg" role="group" aria-label="Chapter start">
+              {#each CHAPTER_START as m (m.id)}
+                <button class="toggle" class:on={chapterStart === m.id} aria-pressed={chapterStart === m.id} title={m.title} disabled={readOnly} onclick={() => setChapterStart(m.id)}>{m.name}</button>
+              {/each}
+            </span>
+          {/if}
+          {#if pairing && pairing !== "unknown"}
+            <span class="muted">Pairs</span>
+            <span class="seg" role="group" aria-label="Pairs">
+              <button class="toggle" class:on={pairing === "facing"} aria-pressed={pairing === "facing"} title="Photos on both pages of a spread, as the template rhythm lays them" disabled={readOnly} onclick={() => setPairing("facing")}>Facing pages</button>
+              <button class="toggle" class:on={pairing === "one_per_spread"} aria-pressed={pairing === "one_per_spread"} title="Each photo on a spread of its own, on the right page, the left one blank" disabled={readOnly} onclick={() => setPairing("one_per_spread")}>One photo per spread</button>
+            </span>
+          {/if}
+        </div>
+        <p class="muted"><b>Continue</b>: no title page, the photos run on. <b>Title page</b>: the chapter's title on a page of its own. <b>Title spread</b>: the title on a left page, the chapter's first photo facing it, on a new spread (a blank page before it when needed). Untitled chapters never get a title page.</p>
+        <p class="muted">These are this book's own: the story and the other books keep theirs.</p>
+        <div class="buttons"><button class="toggle" onclick={() => (settingsOpen = false)}>Close</button></div>
+      </div>
+    {/if}
     {#if formatOpen && fmt}
       <div class="format" role="dialog" aria-label="Book format">
         <b>Book format</b>
@@ -1198,7 +1211,7 @@
           <label>Top margin <span><input type="number" min="0" bind:value={fmt.margins.top} /> mm</span></label>
           <label>Bottom margin <span><input type="number" min="0" bind:value={fmt.margins.bottom} /> mm</span></label>
         </div>
-        <p class="muted">The first page and how chapters start are the book's own, in the bar above. After a change, spreads that follow the sequence are laid out again; pinned ones keep their frames in proportion and are marked to review.</p>
+        <p class="muted">The first page and how chapters start are the book's own, in Book settings. After a change, spreads that follow the sequence are laid out again; pinned ones keep their frames in proportion and are marked to review.</p>
         {#if fmtProblem}<p class="problem" role="alert">{fmtProblem}</p>{/if}
         <div class="buttons">
           <button class="toggle on" disabled={!!fmtProblem} onclick={applyFormat}>Apply</button>
@@ -1242,7 +1255,7 @@
           {#if !readOnly}
             <button class="toggle" title="Take this chapter's title page out of this book (Delete); “chapter pages removed” in the book bar puts it back" onclick={() => removeChapterPage(page)}>Remove chapter page</button>
           {/if}
-          <span class="muted">The title is the chapter's: rename it in the Sequence view</span>
+          <span class="muted">The title is the chapter's: rename it in the Story tab</span>
         {:else if selFrame?.content.type === "insert"}
           {@const own = selFrame.content.insert}
           <span class="sep" aria-hidden="true"></span>
@@ -1535,53 +1548,25 @@
       {/if}
     {/if}
   </Menu>
-{:else if menu}
-  <Menu x={menu.x} y={menu.y} title="Books of “{project.meta.name}”" onclose={() => (menu = null)}>
-    {#each editions as b (b.id)}
-      <button role="menuitemradio" aria-checked={b.id === edition} onclick={() => { menu = null; void openEdition(b.id); }}>
-        {b.id === edition ? "✓ " : ""}{b.meta.name}<span class="key">{names.get(b.version) ?? ""}</span>
-      </button>
+{:else if menu?.out}
+  <Menu x={menu.x} y={menu.y} title="“{info.meta.name}”: {leftOut.length} left out" onclose={() => (menu = null)}>
+    {#each leftOut as id (id)}
+      <button role="menuitem" disabled={readOnly} title="Back in this book, where it has it" onclick={() => { menu = null; bringBack([id]); }}>{slotLabel(id)}<span class="key">Restore</span></button>
     {/each}
-    <div class="menu-sep" role="separator"></div>
-    <button role="menuitem" onclick={() => { menu = null; newBook(); }}>New book…</button>
-    {#if info}
-      <button role="menuitem" onclick={() => { menu = null; renameBook(); }}>Rename “{info.meta.name}”…</button>
-      <button role="menuitem" class="danger" onclick={() => { menu = null; deleteBook(); }}>Delete “{info.meta.name}”…</button>
-      {#if !readOnly && layout}
-        <div class="menu-note">Lays out</div>
-        {#each project.versions as v (v.id)}
-          <button role="menuitemradio" aria-checked={layout.version === v.id} onclick={() => { menu = null; layOut(v.id); }}>
-            {layout.version === v.id ? "● " : "○ "}{v.meta.name}
-          </button>
-        {/each}
-      {/if}
+    {#if leftOut.length > 1}
+      <div class="menu-sep" role="separator"></div>
+      <button role="menuitem" disabled={readOnly} onclick={() => { menu = null; bringBack(leftOut); }}>Restore all ({leftOut.length})</button>
     {/if}
+    <div class="menu-note">Left out of this book only: the story and the other books keep them.</div>
   </Menu>
 {/if}
 
-{#if asking}
-  {@const a = asking}
-  <Ask text={a.text} note={a.note} bind:value={askValue} verb={a.verb} danger={a.danger} onok={a.ok} onclose={() => (asking = null)}>
-    {#if a.versions}
-      <label class="ask-version">Lays out
-        <select bind:value={askVersion} aria-label="The version the book lays out">
-          {#each project.versions as v (v.id)}<option value={v.id}>{v.meta.name}</option>{/each}
-        </select>
-      </label>
-    {/if}
-  </Ask>
-{/if}
-
 <style>
-  .book { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
-  .intro { padding: 24px; max-width: 560px; }
-  .intro p { margin: 0 0 10px; }
+  .book { flex: 1 1 auto; min-width: 0; min-height: min-content; display: flex; flex-direction: column; position: relative; }
   .muted { color: var(--muted); }
   .top, .ebar, .templates { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 5px 12px; border-bottom: 1px solid var(--line); }
   .ebar { min-height: 37px; font-size: 12px; }
   .top .tools { margin-left: auto; display: flex; gap: 6px; }
-  .pick { padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pick:hover { background: var(--hover); }
   .chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 99px; font-size: 11px; color: var(--muted); white-space: nowrap; }
   .chip svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2; }
   .chip.pin { color: var(--queued); border-color: var(--queued); }
@@ -1590,16 +1575,20 @@
   .chip.c1 { color: #5fcf8e; }
   .chip.removed { color: #ffc46b; border-color: #ffc46b; cursor: pointer; }
   .chip.removed:hover { background: var(--hover); }
-  .top .seg .muted { font-size: 12px; margin-right: 4px; align-self: center; }
+  .chip.out { color: #ff9b9b; border-color: #ff9b9b88; cursor: pointer; }
+  .chip.out:hover { background: var(--hover); }
+  .chip.out:focus-visible { outline: 2px solid var(--queued); outline-offset: 1px; }
+  .chip.ok { color: #5fcf8e; border-color: #5fcf8e66; }
+  .name { font-size: 13px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sep { width: 1px; height: 18px; background: var(--line); }
   .alts { display: inline-flex; align-items: center; gap: 4px; }
   .alts .toggle { padding: 0 7px; }
   .note { margin: 0; padding: 4px 12px; color: #f0c674; background: #2a2618; font-size: 12px; }
   .toggle { padding: 2px 9px; font-size: 12px; }
   .toggle:disabled { opacity: 0.45; cursor: default; }
-  .toggle:focus-visible, .pick:focus-visible, .chip.removed:focus-visible, .tp:focus-visible, .mini:focus-visible, .grip:focus-visible { outline: 2px solid var(--queued); outline-offset: 1px; }
+  .toggle:focus-visible, .chip.removed:focus-visible, .tp:focus-visible, .mini:focus-visible, .grip:focus-visible { outline: 2px solid var(--queued); outline-offset: 1px; }
 
-  .stage { flex: 1 1 auto; min-height: 220px; display: grid; place-items: center; overflow: hidden; background: #141414; position: relative; }
+  .stage { flex: 1 1 auto; min-height: 160px; display: grid; place-items: center; overflow: hidden; background: #141414; position: relative; }
   .spread { position: relative; container-type: inline-size; background: #efebe4; box-shadow: 0 10px 30px #000a; user-select: none; touch-action: none; outline: none; }
   .spread:focus-visible { box-shadow: 0 0 0 2px var(--queued), 0 10px 30px #000a; }
   .spread::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 6px; margin-left: -3px; background: linear-gradient(90deg, #0000, #0000001f, #0000); z-index: 3; pointer-events: none; }
@@ -1677,6 +1666,6 @@
   .format p { font-size: 12px; margin: 0 0 8px; }
   .problem { color: var(--error); }
   .buttons { display: flex; gap: 6px; }
-  .ask-version { display: flex; gap: 8px; align-items: center; margin: 0 0 8px; font-size: 12px; }
-  .ask-version select { flex: 1; }
+  .settings { width: min(560px, calc(100% - 20px)); }
+  .set { display: grid; grid-template-columns: max-content 1fr; gap: 8px 12px; align-items: center; margin: 10px 0; font-size: 12px; }
 </style>

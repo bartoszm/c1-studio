@@ -1,6 +1,7 @@
 <script lang="ts">
-  // The Projects tab: a project's version as views over one set of data (only the
-  // sequence for now), with its pool docked beside it. A project here is the app's own (a
+  // The Projects tab: a project's version as tabs over one set of data: the Story (its
+  // sequence) and each book laying it out (spreads over a strip of the story in the book's
+  // order), with its pool docked beside it. A project here is the app's own (a
   // book, an exhibition, a story), not one of Capture One's projects, and nothing here
   // changes the catalog. Every change is one edit of the version (one step for Ctrl+Z);
   // the pool's changes can reach the other versions too (see `projectPoolEdit`). Only an
@@ -8,7 +9,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import * as api from "./lib/api";
-  import type { DocView, PhotoUsage, PoolEdited, PoolScope, Project, ProjectOp, ProjectPhoto, Scope, Section, SlotId, VersionId } from "./lib/api";
+  import type { DocView, EditionId, EditionInfo, EditionLayout, InsertId, PhotoUsage, PoolEdited, PoolScope, Project, ProjectOp, ProjectPhoto, Scope, Section, SlotId, VersionId } from "./lib/api";
   import Ask from "./Ask.svelte";
   import ExportAlbum from "./ExportAlbum.svelte";
   import Menu from "./Menu.svelte";
@@ -19,17 +20,21 @@
   import CompareView from "./CompareView.svelte";
   import PromotePanel from "./PromotePanel.svelte";
   import BookEditor from "./BookEditor.svelte";
+  import EditionTabs from "./EditionTabs.svelte";
+  import StoryStrip from "./StoryStrip.svelte";
   import Viewer from "./Viewer.svelte";
   import { latestOnly, variantName } from "./lib/versions";
   import { leftToControl, typingIn } from "./lib/keys";
   import { inOrder, pickAt, type PickHow } from "./lib/selection";
   import { keepChoice, keepFlag, readChoice, readFlag } from "./lib/stored";
   import { tileZoom } from "./lib/tiles.svelte";
-  import { conflicted, copyName, outcomeText, reachedCount, scopeText, statusLabel, versionNames, type View } from "./lib/projects";
+  import { conflicted, copyName, outcomeText, reachedCount, scopeText, statusLabel, versionNames } from "./lib/projects";
   import {
     PLACEHOLDERS, cycled, fills, fitSize, flatten, isMissing, movedText, movesNothing, newId, nextUnused, otherUses, placeAt, placeholderSlot, positionOf,
     photoSlot, pos, slotName, stackOp, stepPlace, textSlot, maxTile, unstackOp, usageOf, type Dragged, type Place, type Target,
   } from "./lib/storyboard";
+  import { stripStep, type StripDrop } from "./lib/strip";
+  import { EMPTY, moved, record, replay, type Kind, type Trail } from "./lib/trail";
 
   let { dragRows, version: libVersion, changed, blocked, onerror, onhide, onqueued, onwrite }: {
     /** Grid photos being dragged, by row. */
@@ -60,24 +65,96 @@
   const picked = new SvelteSet<SlotId>();
   let anchor: number | null = null;
   let focus = $state<SlotId | null>(null);
-  /** The view over the version (kept): its sequence, or a book's spreads. */
-  let mode = $state<View>(readChoice("project-view", ["sequence", "spreads"], "sequence"));
+  /** The workspace's tab (kept per project): the Story, or a book laying out the version. */
+  let tab = $state<"story" | EditionId>("story");
+  /** Every book of the project, with how many changes of its own each has. */
+  let editions = $state.raw<EditionInfo[]>([]);
+  /** The books laying out the version shown: a tab each. */
+  let here = $derived(view ? editions.filter((e) => e.lays_out === view!.version) : []);
+  let bookInfo = $derived(tab === "story" ? null : (here.find((e) => e.id === tab) ?? null));
+  /** The Story tab is shown (a book's tab whose book is gone shows the story). */
+  let story = $derived(!bookInfo);
   let book = $state<BookEditor>();
+  let strip = $state<StoryStrip>();
+  /** The book open, as laid out last: the strip draws its order and changes. */
+  let layout = $state.raw<EditionLayout | null>(null);
   let bookUndo = $state(false);
   let bookRedo = $state(false);
-  function setMode(next: View) {
-    if (next === mode) return;
-    if (next === "spreads") {
+  function setTab(next: "story" | EditionId) {
+    if (next === tab) return;
+    if (next !== "story") {
       comparing = false;
       promoting = false;
       preview = null;
       looking.drop();
     }
-    mode = next;
-    keepChoice("project-view", next);
-    say(next === "spreads" ? "Spreads: the sequence laid out as a book" : "The sequence");
+    tab = next;
+    layout = null;
+    anchor = null;
+    trail = EMPTY;
+    if (project) keepChoice(`project-tab:${project.id}`, next);
+    const b = next === "story" ? null : editions.find((e) => e.id === next);
+    say(b ? `Book “${b.meta.name}”: a drag in the strip changes the story, Alt+drag this book only` : "The story: the version's sequence, which every book follows");
   }
-  let pairs = $state(readFlag("project-pairs"));
+  /** Counts the reads of the books: an older one answering late is dropped. */
+  let listing = 0;
+  async function readEditions() {
+    if (!project) return;
+    clearTimeout(countLater);
+    const id = project.id;
+    const n = ++listing;
+    try {
+      // Only the books of the version shown have their changes counted: theirs are the tabs.
+      const all = await api.projectEditions(id, view?.version);
+      if (n === listing && project?.id === id) editions = all;
+    } catch (e) {
+      fail(e);
+    }
+  }
+  /** After a change (a drop, a nudge, a key held down): the tabs' counts read once things
+   *  calm down, not after each. */
+  let countLater: ReturnType<typeof setTimeout> | undefined;
+  function recount() {
+    clearTimeout(countLater);
+    countLater = setTimeout(() => void readEditions(), 400);
+  }
+  // A book tab's own Ctrl+Z and Ctrl+Y (see lib/trail.ts): the changes made from the tab,
+  // the story's, the book's or both as one step. With none of its own, Ctrl+Z goes through
+  // the book's history.
+  let trail = $state.raw<Trail>(EMPTY);
+  /** The next change of the book joins the last step (made by the same drop or key). */
+  let joining = false;
+  function did(kind: Kind, join = false) {
+    if (story) return;
+    trail = record(trail, kind, join);
+  }
+  /** An undo or redo on its way: another (a key held down) waits for none and does nothing. */
+  let travelling = false;
+  const undoHere = () => travel(true);
+  const redoHere = () => travel(false);
+  async function travel(back: boolean) {
+    // The story busy with another change: this undo waits for none, and says nothing.
+    if (travelling || busy) return;
+    travelling = true;
+    try {
+      if (story || preview) {
+        await (back ? undo() : redo());
+        return;
+      }
+      const step = (back ? trail.done : trail.undone).at(-1);
+      if (!step) {
+        await (back ? book?.undo() : book?.redo());
+        return;
+      }
+      const run = (k: Kind) =>
+        k === "story" ? (back ? undo() : redo()) : book ? (back ? book.undo() : book.redo()) : Promise.resolve(false);
+      const n = await replay(step, back, run);
+      trail = moved(trail, step, n, back);
+      if (n < step.length) say(back ? "Not all of it could be undone now: Ctrl+Z again undoes the rest" : "Not all of it could be redone now");
+    } finally {
+      travelling = false;
+    }
+  }
   /** The tile size (kept), within what the board can hold. */
   const zoom = tileZoom("project-tiles", { fallback: 120, max: () => maxSize, fit: () => fit });
   /** Room for the sequence: the photo strip below and the pool folded away (kept), or
@@ -122,7 +199,7 @@
   async function keepKeys() {
     await tick();
     const at = document.activeElement;
-    if (focus && (!at || at === document.body)) storyboard?.reveal(focus);
+    if (focus && (!at || at === document.body)) reveal(focus);
   }
   let seqEl = $state<HTMLElement>();
   // Ctrl+wheel over the sequence scales its tiles.
@@ -132,7 +209,7 @@
     say(
       !focused ? "The sidebar, the photo strip and the pool are back"
       : comparing ? "Focus: only the comparison (F brings the rest back)"
-      : mode === "spreads" ? "Focus: only the spreads (F or Esc brings the rest back)"
+      : !story ? "Focus: only the book and its strip (F or Esc brings the rest back)"
       : "Focus: only the sequence (F or Esc brings the rest back)",
     );
     void keepKeys();
@@ -154,7 +231,11 @@
   type SlotMenu = { kind: "slot"; x: number; y: number; id: SlotId; page: "main" | "chapters" | "insert" };
   type PoolMenu = { kind: "pool"; x: number; y: number; keys: string[] };
   type ChapterMenu = { kind: "chapter"; x: number; y: number; section: Section };
-  let menu = $state.raw<SlotMenu | PoolMenu | ChapterMenu | null>(null);
+  type StripMenu = { kind: "strip"; x: number; y: number; id: SlotId };
+  type InsertMenu = { kind: "insert"; x: number; y: number; id: InsertId };
+  type TabMenu = { kind: "tab"; x: number; y: number; id: EditionId; page?: "versions" };
+  type OthersMenu = { kind: "others"; x: number; y: number };
+  let menu = $state.raw<SlotMenu | PoolMenu | ChapterMenu | StripMenu | InsertMenu | TabMenu | OthersMenu | null>(null);
   type Asking = { text: string; note?: string; value?: string; verb: string; danger?: boolean; scope?: boolean; ok: (value: string) => unknown };
   let asking = $state.raw<Asking | null>(null);
   /** The version being exported as an album, with the name the album starts from. */
@@ -171,8 +252,8 @@
   let others = $derived(view ? otherUses(usage, view.version, names) : new Map<string, string[]>());
   let readOnly = $derived(!!view?.read_only || !!preview);
   let stored = $derived(new Map(doc?.pool.map((e) => [e.photo.key, e.photo.name]) ?? []));
-  /** The biggest tile: one (in pairs, one spread) as big as the board. */
-  let maxSize = $derived(maxTile(boardW, boardH, pairs));
+  /** The biggest tile: one as big as the board. */
+  let maxSize = $derived(maxTile(boardW, boardH));
   let size = $derived(zoom.size);
   let fit = $derived(doc ? fitSize(doc.sequence.sections.map((s) => s.slots.length), boardW - 40, boardH - 40, { max: maxSize }) : 120);
   let poolScope = $derived<PoolScope>(project?.meta.pool_scope ?? "all");
@@ -229,7 +310,11 @@
     if (opened !== opening) return;
     project = p;
     keepChoice("project", id);
+    editions = [];
+    tab = "story";
     await openVersion(p.current);
+    await readEditions();
+    tab = readChoice(`project-tab:${id}`, ["story", ...here.map((e) => e.id)], "story");
   }
   /** Counts the projects and versions opened: one opened later wins over one still read. */
   let opening = 0;
@@ -245,6 +330,14 @@
     focus = null;
     anchor = null;
     clip = [];
+    trail = EMPTY;
+    layout = null;
+    // A book tab of a book not of this version: the Story (its tab comes back with its version).
+    if (tab !== "story" && !editions.some((e) => e.id === tab && e.lays_out === v)) tab = "story";
+    // The books' tabs of this version: their changes counted against this story (those
+    // read before were counted for the version left, and these said none).
+    if (editions.length) await readEditions();
+    if (opened !== opening) return;
     // What the other versions use: the one left may have changed since it was read. Edits
     // here need not read it again, as the pool reads this version's own use from its doc.
     readUsage();
@@ -284,6 +377,8 @@
     for (const id of [...picked]) if (!there.has(id)) picked.delete(id);
     if (focus && !there.has(focus)) focus = null;
     readPhotos();
+    // The books' changes against the story are counted again (their tabs say how many).
+    if (editions.length) recount();
     await refocus();
     return true;
   }
@@ -292,21 +387,41 @@
   async function refocus() {
     await tick();
     const at = document.activeElement;
-    if (focus && (!at || at === document.body || at.closest("[data-slot]"))) storyboard?.reveal(focus);
+    if (focus && (!at || at === document.body || at.closest("[data-slot]"))) reveal(focus);
+  }
+  // The strip drawn in a new order (the book laid out again after a story change): a tile
+  // that went to another chapter is drawn anew, and the keys stay on it.
+  $effect(() => {
+    if (!layout) return;
+    untrack(() => {
+      if (fromStrip && !story) void refocus();
+    });
+  });
+  /** Brings the focused slot's tile into view: the Story's, or the book tab's strip's. */
+  function reveal(id: SlotId) {
+    if (story) storyboard?.reveal(id);
+    else strip?.reveal(id);
   }
 
-  async function edit(ops: ProjectOp[], label: string, then?: (v: DocView) => void, coalesce?: string) {
-    if (!view || readOnly || busy || !ops.length) return;
+  /** Edits the version shown; resolves to whether it changed (false: refused, another edit
+   *  on its way, or the version no longer shown). */
+  async function edit(ops: ProjectOp[], label: string, then?: (v: DocView) => void, coalesce?: string): Promise<boolean> {
+    if (!view || readOnly || busy || !ops.length) return false;
     busy = true;
     try {
+      const was = view.rev;
       const next = await api.projectEdit(view.version, ops, label, coalesce);
-      if (!(await shown(next))) return;
+      if (!(await shown(next))) return false;
+      if (next.rev === was) return false;
+      did("story");
       if (then) {
         then(next);
         await refocus();
       }
+      return true;
     } catch (e) {
       fail(e);
+      return false;
     } finally {
       busy = false;
     }
@@ -318,7 +433,9 @@
     try {
       const done = await api.projectPoolEdit(view.version, scope, ops, label, overwrite);
       // Pools are not sequences: what the other versions use is as it was.
-      return (await shown(done.view)) ? done : null;
+      if (!(await shown(done.view))) return null;
+      did("story");
+      return done;
     } catch (e) {
       fail(e);
       return null;
@@ -334,6 +451,7 @@
     try {
       const done = await api.projectAddRows(view.version, rows, to);
       if (!(await shown(done.view))) return;
+      did("story");
       const also = reachedCount(done.versions);
       say(`Added ${plural(rows.length, "photo")}${to ? "" : " to the pool"}${also ? `, and to the pools of ${plural(also, "other version")}` : ""}`);
     } catch (e) {
@@ -343,24 +461,35 @@
     }
   }
 
-  async function undo() {
-    if (!view?.can_undo || busy || preview) return;
+  /** Resolve to whether a change was undone (redone): the book tab's trail moves only then. */
+  async function undo(): Promise<boolean> {
+    if (!view?.can_undo || busy || preview) return false;
     busy = true;
     try {
-      if (await shown(await api.projectUndo(view.version))) say("Undone");
+      const was = view.rev;
+      const next = await api.projectUndo(view.version);
+      if (!(await shown(next)) || next.rev === was) return false;
+      say("Undone");
+      return true;
     } catch (e) {
       fail(e);
+      return false;
     } finally {
       busy = false;
     }
   }
-  async function redo() {
-    if (!view?.can_redo || busy || preview) return;
+  async function redo(): Promise<boolean> {
+    if (!view?.can_redo || busy || preview) return false;
     busy = true;
     try {
-      if (await shown(await api.projectRedo(view.version))) say("Redone");
+      const was = view.rev;
+      const next = await api.projectRedo(view.version);
+      if (!(await shown(next)) || next.rev === was) return false;
+      say("Redone");
+      return true;
     } catch (e) {
       fail(e);
+      return false;
     } finally {
       busy = false;
     }
@@ -504,7 +633,7 @@
   }
   function startPromote() {
     if (readOnly && !preview) return;
-    setMode("sequence");
+    setTab("story");
     preview = null;
     comparing = false;
     promoting = true;
@@ -563,7 +692,7 @@
       void keepKeys();
       return;
     }
-    setMode("sequence");
+    setTab("story");
     try {
       const then = await looking.run(view.version, rev);
       if (!then || then.version !== view?.version) return;
@@ -589,7 +718,7 @@
       void keepKeys();
       return;
     }
-    setMode("sequence");
+    setTab("story");
     preview = null;
     promoting = false;
     compareWith = with_;
@@ -607,7 +736,7 @@
     if (range && anchor !== null) pickAt(picked, anchor, to, (k) => ids[k], { add: false, range: true });
     else pick(to);
     focus = ids[to];
-    storyboard?.reveal(ids[to]);
+    reveal(ids[to]);
   }
   /** The place right after the focused slot; the end of the sequence when none is. */
   function afterFocus(): Place | null {
@@ -617,10 +746,10 @@
     return last ? { section: last.id, after: last.slots.at(-1)?.id ?? null } : null;
   }
 
-  function move(moving: SlotId[], place: Place | null, label = "Move") {
-    if (!doc || !place || !moving.length || movesNothing(doc, moving, place)) return;
+  function move(moving: SlotId[], place: Place | null, label = "Move"): Promise<boolean> {
+    if (!doc || !place || !moving.length || movesNothing(doc, moving, place)) return Promise.resolve(false);
     const before = doc;
-    edit([{ op: "move_slots", ids: moving, section: place.section, after: place.after }], `${label} ${plural(moving.length, "slot")}`, (v) =>
+    return edit([{ op: "move_slots", ids: moving, section: place.section, after: place.after }], `${label} ${plural(moving.length, "slot")}`, (v) =>
       say(movedText(before, v.doc, moving)),
     );
   }
@@ -635,7 +764,7 @@
       picked.clear();
       picked.add(slots[0].id);
       focus = slots[0].id;
-      storyboard?.reveal(slots[0].id);
+      reveal(slots[0].id);
       say(`${label}: now ${pos(byId.get(slots[0].id)?.n ?? 0)}`);
     });
   }
@@ -818,6 +947,292 @@
     insert(keys.map(photoSlot), `Add ${plural(keys.length, "photo")} to the sequence`, place);
   }
 
+  // A book's tab: the strip of the story in the book's order under its spreads. A drop or a
+  // key there changes the story (every book follows), or with Alt (Shift with the keys) this
+  // book only.
+  let stripIds = $derived(layout ? layout.order.map(([id]) => id) : []);
+  let stripAt = $derived(new Map(stripIds.map((id, i) => [id, i] as const)));
+  /** What the book does of its own to a slot: left out, moved (the change, to follow or apply). */
+  let leftOut = $derived(new Set((layout?.changes ?? []).flatMap((c) => (c.type === "left_out" ? [c.slot] : []))));
+  let movedHere = $derived(new Map((layout?.changes ?? []).flatMap((c) => (c.type === "moved" ? [[c.slot, c] as const] : []))));
+  /** A slot named for what is said: its place in the story and its name. */
+  const slotText = (id: SlotId) => {
+    const p = byId.get(id);
+    return p ? `${pos(p.n)} “${slotName(p.slot, nameOf)}”` : "a slot";
+  };
+  /** The tiles an action of the strip takes: those picked, in the book's order, else the
+   *  focused one. */
+  const stripTargets = (): SlotId[] => (picked.size ? stripIds.filter((id) => picked.has(id)) : focus ? [focus] : []);
+  /** A tile of the strip picked: the spreads show its page. */
+  function stripPick(id: SlotId, how?: PickHow, show = true) {
+    const n = stripAt.get(id);
+    if (n === undefined) return;
+    anchor = pickAt(picked, anchor, n, (k) => stripIds[k], how, focus ?? undefined);
+    focus = id;
+    if (show) book?.show(id);
+  }
+  function stripFocusAt(n: number, range = false) {
+    if (!stripIds.length) return;
+    const to = Math.max(0, Math.min(stripIds.length - 1, n));
+    if (range && anchor !== null) pickAt(picked, anchor, to, (k) => stripIds[k], { add: false, range: true });
+    else stripPick(stripIds[to], undefined, false);
+    focus = stripIds[to];
+    book?.show(stripIds[to]);
+    strip?.reveal(stripIds[to]);
+  }
+  /** Slots moved in the story from a book's tab: the book's own moves of them dropped with
+   *  it (one step for the tab's Ctrl+Z), so the book shows them where the story has them.
+   *  The book's moves are dropped only once the story has them (or had them there already):
+   *  a story move refused or failed leaves the book as it was. */
+  async function storyMove(chosen: SlotId[], place: Place | null): Promise<boolean> {
+    // In the story's order, as a move in the Story tab: the book's own order of them is its own.
+    const moving = inOrder(ids, new Set(chosen));
+    if (!doc || !place || !moving.length || busy) return false;
+    const own = moving.flatMap((id) => {
+      const c = movedHere.get(id);
+      return c ? [c] : [];
+    });
+    const nothing = movesNothing(doc, moving, place);
+    if (nothing && !own.length) return false;
+    if (!nothing && !(await move(moving, place))) return false;
+    if (!own.length || !book) return true;
+    joining = !nothing;
+    try {
+      await book.perform(own.map((change) => ({ action: "follow_story" as const, change })), "Follow story", nothing ? "The book follows the story's order there again" : undefined);
+    } finally {
+      joining = false;
+    }
+    return true;
+  }
+  /** A Ctrl+arrow on its way: the next (a key held down) waits for the book laid out again,
+   *  so it steps from the order the strip shows. */
+  let stripStepping = false;
+  /** Ctrl+← → one place in the story (by the story's order, as Alt+← → in the Story tab);
+   *  with Shift, one place in this book (by the book's order). */
+  async function stripStepMove(dir: -1 | 1, local: boolean) {
+    const moving = stripTargets();
+    if (stripStepping || !moving.length || !doc || readOnly || !book) return;
+    stripStepping = true;
+    try {
+      if (local) {
+        const to = stripStep(stripIds, moving, dir);
+        if (!to) return say(dir < 0 ? "At the start of the book" : "At the end of the book");
+        await book.perform([{ action: "move_local", slots: moving, anchor: to.anchor, place: to.place }], "Move in this book",
+          `${moving.length === 1 ? slotText(moving[0]) : plural(moving.length, "slot")} ${to.place} ${slotText(to.anchor)}, in this book only; the story stays`);
+      } else {
+        const place = stepPlace(doc, moving, dir);
+        if (!place) return say(dir < 0 ? "At the start of the story" : "At the end of the story");
+        await storyMove(moving, place);
+      }
+      await book.laidOut();
+      if (focus) strip?.reveal(focus);
+    } finally {
+      stripStepping = false;
+    }
+  }
+  /** Delete in the strip: the tiles left out of this book (those all out already: back in). */
+  function stripLeaveOut() {
+    const ids = stripTargets();
+    if (!ids.length || !book) return;
+    const keep = ids.filter((id) => !leftOut.has(id));
+    if (keep.length) book.leaveOut(keep);
+    else book.bringBack(ids);
+  }
+  /** Alt was held for a drop: its release opens no menu of the window. */
+  let altDropped = false;
+  /** The last change of the book was asked from the strip (not the spreads): the keys go
+   *  back to its tile once it is made. */
+  let fromStrip = false;
+  function altUp(e: KeyboardEvent) {
+    if (e.key === "Alt" && altDropped) {
+      altDropped = false;
+      e.preventDefault();
+    }
+  }
+  /** Alt held for a drop: its release, here, opens no menu of the window; released elsewhere
+   *  (the window left), it is forgotten soon. */
+  function heldAlt() {
+    altDropped = true;
+    clearTimeout(altForget);
+    altForget = setTimeout(() => (altDropped = false), 2000);
+  }
+  let altForget: ReturnType<typeof setTimeout> | undefined;
+  function stripDropped(d: StripDrop) {
+    fromStrip = true;
+    if (readOnly) return;
+    if (d.local) heldAlt();
+    switch (d.do) {
+      case "story-move":
+        return void storyMove(d.ids, d.place);
+      case "local-move":
+        return void book?.perform([{ action: "move_local", slots: d.ids, anchor: d.anchor, place: d.place }], "Move in this book",
+          `${d.ids.length === 1 ? slotText(d.ids[0]) : plural(d.ids.length, "slot")} ${d.place} ${slotText(d.anchor)}, in this book only; the story stays`);
+      case "story-add":
+        if (d.what.type === "photos") return insert(d.what.keys.map(photoSlot), `Add ${plural(d.what.keys.length, "photo")} to the story`, d.place);
+        return void addRows(d.what.rows, d.place);
+      case "fill":
+        return fill(d.id, d.keys);
+      case "remove":
+        return takeOut(d.ids);
+      case "leave-out":
+        return book?.leaveOut(d.ids);
+    }
+  }
+  /** A drop on the pool: Alt held in a book's tab leaves the tiles out of this book only. */
+  function poolDropped(what: Dragged, alt: boolean) {
+    if (!story && alt && what.type === "slots") {
+      fromStrip = true;
+      heldAlt();
+      return book?.leaveOut(what.ids);
+    }
+    droppedOnPool(what);
+  }
+  const poolHint = (what: Dragged, alt: boolean) =>
+    what.type !== "slots" ? null
+    : alt ? { text: "Leave out — this book only; the story stays", local: true }
+    : { text: "Take out of the story — every book; the photos stay in the pool", local: false };
+  /** The story was changed from the book (Apply to story): read again, one step with the
+   *  book's change that comes with it. */
+  async function storyChanged() {
+    if (!view) return;
+    try {
+      await shown(await api.projectDoc(view.version));
+    } catch (e) {
+      fail(e);
+    }
+  }
+  /** A frame of the spreads picked: its tile in the strip too. */
+  function framePicked(id: SlotId) {
+    fromStrip = false;
+    picked.clear();
+    picked.add(id);
+    focus = id;
+    anchor = stripAt.get(id) ?? null;
+    strip?.reveal(id, false);
+  }
+  function stripKey(e: KeyboardEvent): boolean {
+    fromStrip = true;
+    if (leftToControl(e)) return false;
+    const ctrl = e.ctrlKey || e.metaKey;
+    const at = focus ? (stripAt.get(focus) ?? -1) : -1;
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      const dir = e.key === "ArrowLeft" ? -1 : 1;
+      if (e.altKey) return false;
+      if (ctrl) {
+        if (!readOnly) void stripStepMove(dir, e.shiftKey);
+      } else stripFocusAt(at < 0 ? 0 : at + dir, e.shiftKey);
+      return true;
+    }
+    if (e.altKey) return false;
+    if (ctrl) {
+      if (e.key.toLowerCase() !== "a") return false;
+      picked.clear();
+      for (const id of stripIds) picked.add(id);
+      return true;
+    }
+    if (e.key === "Home") stripFocusAt(0, e.shiftKey);
+    else if (e.key === "End") stripFocusAt(stripIds.length - 1, e.shiftKey);
+    else if (e.key === "[" || e.key === "]") {
+      if (!readOnly) cycle(e.key === "]" ? 1 : -1);
+    } else if (e.key === "Delete" || e.key === "Backspace") {
+      if (!readOnly) stripLeaveOut();
+    } else if (e.key === "Enter") openViewer(focus);
+    else if (e.key === "Escape" && !focused) {
+      picked.clear();
+      if (focus) picked.add(focus);
+    } else return false;
+    return true;
+  }
+
+  // Books: a tab each; made, duplicated, renamed, deleted from the tabs.
+  function newBook() {
+    const v = view?.version;
+    if (!project || !v) return;
+    ask({
+      text: "Name of the new book",
+      note: `It lays out “${names.get(v) ?? ""}” as spreads, following its story: what you change in the book alone stays the book's.`,
+      value: "",
+      verb: "Create",
+      ok: async (name) => {
+        try {
+          const made = await api.projectEditionCreate(project!.id, name.trim() || "Book", v);
+          await readEditions();
+          setTab(made.edition);
+          say(`Made the book “${made.meta.name}”, laying out “${names.get(v) ?? ""}”`);
+        } catch (e) {
+          fail(e);
+        }
+      },
+    });
+  }
+  async function duplicateBook(b: EditionInfo) {
+    try {
+      // A nudge not sent yet, a crop being made: in the copy too.
+      if (b.id === bookInfo?.id) await book?.settle();
+      const made = await api.projectEditionDuplicate(b.id, `${b.meta.name} (copy)`);
+      await readEditions();
+      if (here.some((e) => e.id === made.edition)) setTab(made.edition);
+      say(`Made “${made.meta.name}”, a copy of “${b.meta.name}” with its changes; it goes its own way from here`);
+    } catch (e) {
+      fail(e);
+    }
+  }
+  function renameBook(b: EditionInfo) {
+    ask({
+      text: "New name of the book",
+      value: b.meta.name,
+      verb: "Rename",
+      ok: async (name) => {
+        if (!name.trim()) return;
+        try {
+          await api.projectEditionRename(b.id, name.trim());
+          await readEditions();
+        } catch (e) {
+          fail(e);
+        }
+      },
+    });
+  }
+  function deleteBook(b: EditionInfo) {
+    ask({
+      text: `Delete the book “${b.meta.name}” and all its history?`,
+      note: "This cannot be undone. The story and its photos stay as they are.",
+      verb: "Delete",
+      danger: true,
+      ok: async () => {
+        try {
+          await api.projectEditionDelete(b.id);
+          if (tab === b.id) setTab("story");
+          await readEditions();
+          say(`Deleted the book “${b.meta.name}”`);
+        } catch (e) {
+          fail(e);
+        }
+      },
+    });
+  }
+  /** The book lays out another version: its tab moves there, and the tab goes with it. */
+  async function layOut(b: EditionInfo, v: VersionId) {
+    if (b.lays_out === v) return;
+    try {
+      await api.projectEditionAct(b.id, [{ action: "set_version", version: v }], "Lay out another version");
+      // Its tab goes with it at once; the books are read (and counted) for the version it
+      // lays out now by the switch, or here.
+      editions = editions.map((e) => (e.id === b.id ? { ...e, lays_out: v } : e));
+      if (v !== view?.version) await switchVersion(v);
+      else await readEditions();
+      setTab(b.id);
+      say(`“${b.meta.name}” lays out “${names.get(v) ?? ""}” now`);
+    } catch (e) {
+      fail(e);
+    }
+  }
+  /** A book of another version opened: that version, and the book's tab. */
+  async function openBook(b: EditionInfo) {
+    if (b.lays_out !== view?.version) await switchVersion(b.lays_out);
+    setTab(b.id);
+  }
+
   function key(e: KeyboardEvent) {
     if (!view || viewing || (comparing && compareViewing) || asking || exporting) return;
     if (menu) {
@@ -830,9 +1245,17 @@
     const inPool = !!(e.target as Element | null)?.closest?.(".pool");
     const ctrl = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
-    // The Spreads view: the book's keys, and `f` for focus; the pool's keys stay the pool's.
-    if (mode === "spreads" && !inPool) {
-      if (book?.key(e)) {
+    // A book's tab: Ctrl+Z, Ctrl+Y the tab's own; the strip's keys on its tiles, the book's
+    // elsewhere, and `f` for focus; the pool's keys stay the pool's.
+    if (!story && !inPool) {
+      const inStrip = !!(e.target as Element | null)?.closest?.(".story-strip");
+      if (ctrl && !e.altKey && (k === "z" || k === "y") && !typingIn(e)) {
+        if (k === "y" || e.shiftKey) void redoHere();
+        else void undoHere();
+        e.preventDefault();
+        return;
+      }
+      if (inStrip ? !typingIn(e) && stripKey(e) : book?.key(e)) {
         e.preventDefault();
         return;
       }
@@ -856,7 +1279,7 @@
     }
     // A past revision looked at is read-only: undo, redo and every key that edits do
     // nothing (the head is not moved under another picture), as the bar's ↶ ↷ do; the keys
-    // that look (arrows, zoom, pairs, the viewer) still work.
+    // that look (arrows, zoom, the viewer) still work.
     if (preview) {
       const edits = ctrl
         ? !e.altKey && ["z", "y", "x", "v"].includes(k)
@@ -884,8 +1307,8 @@
       return;
     }
     if (ctrl && !e.altKey) {
-      if (k === "z" && !e.shiftKey) undo();
-      else if (k === "y" || (k === "z" && e.shiftKey)) redo();
+      if (k === "z" && !e.shiftKey) void undoHere();
+      else if (k === "y" || (k === "z" && e.shiftKey)) void redoHere();
       else if (zoom.byKey(e)) {
         // Ctrl+plus, Ctrl+minus, Ctrl+0: zoomed.
       } else if (inPool) return;
@@ -919,7 +1342,6 @@
     else if (e.key === "End") focusAt(ids.length - 1, e.shiftKey);
     else if (e.key === "[" || e.key === "]") cycle(e.key === "]" ? 1 : -1);
     else if (k === "s" && !e.repeat) stack();
-    else if (k === "p" && !e.repeat) togglePairs();
     else if (k === "n") insertNext();
     else if (e.key === "Delete" || e.key === "Backspace") takeOut();
     else if (e.key === "Enter") openViewer(focus);
@@ -928,10 +1350,6 @@
       if (focus) picked.add(focus);
     } else return;
     e.preventDefault();
-  }
-  function togglePairs() {
-    pairs = !pairs;
-    keepFlag("project-pairs", pairs);
   }
   const atMenu = (e: MouseEvent) => ({ x: e.clientX, y: e.clientY });
   // The menu's item runs before the menu closes: what the menu shows is read from `menu`,
@@ -974,7 +1392,7 @@
   }
 </script>
 
-<svelte:window onkeydown={roomKey} />
+<svelte:window onkeydown={roomKey} onkeyup={altUp} />
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (the keys of the focused tile or field inside) -->
 <section class="projects" aria-label="Projects" onkeydown={key}>
@@ -982,14 +1400,12 @@
     {projects}
     {project}
     version={view?.version ?? null}
-    view={mode}
-    onview={setMode}
-    {pairs}
+    {story}
     {size}
     max={maxSize}
     {fit}
-    canUndo={mode === "spreads" ? bookUndo : !!view?.can_undo && !readOnly}
-    canRedo={mode === "spreads" ? bookRedo : !!view?.can_redo && !preview}
+    canUndo={story ? !!view?.can_undo && !readOnly : trail.done.length > 0 || bookUndo}
+    canRedo={story ? !!view?.can_redo && !preview : trail.undone.length > 0 || bookRedo}
     {readOnly}
     onopen={(id) => open(id).catch(fail)}
     oncreate={createProject}
@@ -1007,11 +1423,21 @@
     oncompare={() => toggleCompare()}
     onstatus={(status) => view && setStatus(view.version, status)}
     onreceives={(on) => view && update({ version: { id: view.version, receives_pool_updates: on } })}
-    onpairs={togglePairs}
     onsize={zoom.set}
-    onundo={() => (mode === "spreads" ? book?.undo() : undo())}
-    onredo={() => (mode === "spreads" ? book?.redo() : redo())}
+    onundo={() => void undoHere()}
+    onredo={() => void redoHere()}
   />
+  {#if project && doc && view}
+    <EditionTabs
+      editions={here}
+      tab={bookInfo ? bookInfo.id : "story"}
+      others={editions.length - here.length}
+      onselect={setTab}
+      onmenu={(id, at) => (menu = { kind: "tab", ...at, id })}
+      onnew={newBook}
+      onothers={(at) => (menu = { kind: "others", ...at })}
+    />
+  {/if}
   {#if view?.read_only}<p class="read-only">This version cannot be changed here: it {view.read_only}.</p>{/if}
   {#if !project || !doc}
     {#if loaded}
@@ -1044,22 +1470,62 @@
           onerror={onerror}
         />
       {/if}
-      {#if mode === "spreads"}
-        <div class="main">
-          <BookEditor
-            bind:this={book}
-            bind:canUndo={bookUndo}
-            bind:canRedo={bookRedo}
-            {project}
-            doc={view?.doc ?? null}
-            docVersion={view?.version ?? null}
-            {names}
-            {libVersion}
-            {say}
-            {onerror}
-            {onqueued}
-            onstory={() => view && openVersion(view.version)}
-          />
+      {#if bookInfo && view}
+        <div class="main book-tab">
+          {#key bookInfo.id}
+            <BookEditor
+              bind:this={book}
+              bind:canUndo={bookUndo}
+              bind:canRedo={bookRedo}
+              bind:layout
+              {project}
+              info={bookInfo}
+              doc={view.doc}
+              docVersion={view.version}
+              {names}
+              {libVersion}
+              {say}
+              {onerror}
+              {onqueued}
+              onstory={storyChanged}
+              onchanged={(undone, withStory) => {
+                if (!undone && withStory) {
+                  did("story");
+                  did("book", true);
+                } else if (!undone) did("book", joining);
+                joining = false;
+                recount();
+                // A change made from the strip (a drop, a key) keeps the keys on its tile.
+                if (fromStrip) void refocus();
+              }}
+              onslot={framePicked}
+            />
+          {/key}
+          {#if layout && layout.version === view.version}
+            <StoryStrip
+              bind:this={strip}
+              doc={view.doc}
+              {layout}
+              {photo}
+              {nameOf}
+              {picked}
+              {focus}
+              readOnly={readOnly || !!layout.view.read_only}
+              {dragged}
+              ondrag={(what) => (drag = what)}
+              onpick={(id, how) => stripPick(id, how)}
+              ondrop={stripDropped}
+              onmenu={(id, e) => {
+                if (!picked.has(id)) stripPick(id, undefined, false);
+                focus = id;
+                fromStrip = true;
+                menu = { kind: "strip", ...atMenu(e), id };
+              }}
+              oninsert={(id) => book?.showInsert(id)}
+              oninsertmenu={(id, e) => (menu = { kind: "insert", ...atMenu(e), id })}
+              onopen={openViewer}
+            />
+          {/if}
         </div>
       {:else if comparing && view}
         {#key compareWith}
@@ -1110,9 +1576,6 @@
           {picked}
           {focus}
           {size}
-          {pairs}
-          newSpreads={(project?.meta.chapter_start ?? "new_spread") !== "continuous"}
-          firstLeft={project?.meta.first_page === "left"}
           {readOnly}
           cut={clip}
           {dragged}
@@ -1151,7 +1614,8 @@
         scope={poolScope}
         {dragged}
         ondrag={(what) => (drag = what)}
-        ondrop={droppedOnPool}
+        hint={story ? undefined : poolHint}
+        ondrop={poolDropped}
         onmenu={(keys, e) => (menu = { kind: "pool", ...atMenu(e), keys })}
         oninsert={(keys) => insertFromPool(keys)}
         onalternate={alternateFromPool}
@@ -1163,18 +1627,17 @@
     </div>
   {/if}
   <footer class="hints">
-    {#if mode === "spreads"}
+    {#if !story}
     <span><kbd>←</kbd><kbd>→</kbd> spreads</span>
-    <span>arrows move a frame 1 mm (<kbd>Shift</kbd> 5 mm)</span>
-    <span><kbd>Alt</kbd>+drag swap</span>
     <span>double-click crop</span>
-    <span><kbd>[</kbd><kbd>]</kbd> alternate</span>
+    <span>strip: drag the story, <kbd>Alt</kbd>+drag this book</span>
+    <span><kbd>Ctrl</kbd>+<kbd>←</kbd><kbd>→</kbd> story, +<kbd>Shift</kbd> this book</span>
+    <span><kbd>Del</kbd> leave out</span>
     <span><kbd>F</kbd> focus</span>
     {:else}
     <span><kbd>Alt</kbd>+<kbd>←</kbd><kbd>→</kbd> move</span>
     <span><kbd>[</kbd><kbd>]</kbd> alternate</span>
     <span><kbd>S</kbd> stack</span>
-    <span><kbd>P</kbd> pairs</span>
     <span><kbd>N</kbd> next unused</span>
     <span><kbd>F</kbd> focus</span>
     <span><kbd>Del</kbd> out of the sequence</span>
@@ -1182,7 +1645,7 @@
     <span class="said" role="status" aria-live="polite">{said}</span>
     <span class="room">
       <button class="toggle" class:on={!stripOff && !focused} aria-pressed={!stripOff && !focused} title="Show or hide the photo strip below (Ctrl+J)" onclick={toggleStrip}>Photo strip</button>
-      <button class="toggle" class:on={focused} aria-pressed={focused} title="Only the sequence: no sidebar, photo strip or pool (F; Esc brings them back)" onclick={toggleFocus}>Focus</button>
+      <button class="toggle" class:on={focused} aria-pressed={focused} title="Only the story or the book: no sidebar, photo strip or pool (F; Esc brings them back)" onclick={toggleFocus}>Focus</button>
     </span>
   </footer>
 </section>
@@ -1285,6 +1748,97 @@
       >Delete chapter…</button>
     {/if}
   </Menu>
+{:else if menu?.kind === "strip" && doc && layout}
+  {@const m = menu}
+  {@const p = byId.get(m.id)}
+  {@const k = p?.slot.kind}
+  {@const many = stripTargets()}
+  {@const outs = many.filter((id) => leftOut.has(id))}
+  {@const ins = many.filter((id) => !leftOut.has(id))}
+  {@const moves = many.flatMap((id) => { const c = movedHere.get(id); return c ? [c] : []; })}
+  {@const near = { type: "slot" as const, slot: m.id }}
+  {@const bookRO = readOnly || !!layout.view.read_only}
+  {#if p && k}
+    <Menu x={m.x} y={m.y} title={many.length > 1 ? `${many.length} slots` : `${pos(p.n)}. ${slotName(p.slot, nameOf)}`} onclose={() => (menu = null)}>
+      {#if k.type === "photo"}
+        <button role="menuitem" onclick={closeAnd(() => openViewer(p.slot.id))}>Open in the viewer<span class="key">Enter</span></button>
+      {/if}
+      {#if bookRO}
+        <div class="menu-note">This book cannot be changed here.</div>
+      {:else}
+        <div class="menu-sep" role="separator"></div>
+        {#if ins.length}
+          <button role="menuitem" title="Out of this book only: the story and the other books keep {ins.length === 1 ? 'it' : 'them'}" onclick={closeAnd(() => book?.leaveOut(ins))}>Leave out of this book{ins.length > 1 ? ` (${ins.length})` : ""}<span class="scope own">this book</span></button>
+        {/if}
+        {#if outs.length}
+          <button role="menuitem" onclick={closeAnd(() => book?.bringBack(outs))}>Restore in this book{outs.length > 1 ? ` (${outs.length})` : ""}<span class="scope own">this book</span></button>
+        {/if}
+        {#if moves.length}
+          <button role="menuitem" title="Drop this book's own order here: it shows the story's" onclick={closeAnd(() => book?.followStory(moves))}>Follow story order<span class="scope own">this book</span></button>
+          {#if moves.length === 1 && !readOnly}
+            <button role="menuitem" title="Make the book's order the story's: every book that follows the story gets it" onclick={closeAnd(() => book?.applyToStory(moves[0]))}>Apply order to story<span class="scope">story</span></button>
+          {/if}
+        {/if}
+        {#if !leftOut.has(m.id)}
+          <button role="menuitem" onclick={closeAnd(() => book?.perform([{ action: "insert_page", near, place: "after", kind: "blank" }], "Insert a blank page", "Blank page after it, in this book only"))}>Insert blank page after<span class="scope own">this book</span></button>
+          <button role="menuitem" onclick={closeAnd(() => book?.perform([{ action: "insert_page", near, place: "after", kind: "text" }], "Insert a text page", "Text page after it, in this book only: double-click it on its spread to type"))}>Insert text page after<span class="scope own">this book</span></button>
+          <button role="menuitem" title="The next page starts a new spread, in this book only" onclick={closeAnd(() => book?.perform([{ action: "break_after", near }], "Break", "Break: the next page starts a new spread, in this book only"))}>Break after<span class="scope own">this book</span></button>
+        {/if}
+      {/if}
+      {#if !readOnly}
+        <div class="menu-sep" role="separator"></div>
+        {#if isMissing(p.slot)}
+          <button role="menuitem" onclick={closeAnd(() => fillFromPool(p.slot.id))}>Fill from pool…<span class="scope">story</span></button>
+        {/if}
+        {#if k.type === "photo" && k.stack.length > 1}
+          <button role="menuitem" onclick={closeAnd(() => cycle(1))}>Next alternate<span class="key">]</span><span class="scope">story</span></button>
+        {/if}
+        <button role="menuitem" class="danger" title="Out of the story, so out of every book; the photos stay in the pool" onclick={closeAnd(() => takeOut(many))}>Remove from story<span class="scope">story</span></button>
+      {/if}
+    </Menu>
+  {/if}
+{:else if menu?.kind === "insert" && layout}
+  {@const m = menu}
+  {@const own = layout.view.doc.layout.type === "book" ? (layout.view.doc.layout.inserts ?? []).find((i) => i.id === m.id) : undefined}
+  {#if own}
+    <Menu x={m.x} y={m.y} title={own.kind === "break" ? "Break" : own.kind === "text" ? "Text page" : "Blank page"} onclose={() => (menu = null)}>
+      <button role="menuitem" onclick={closeAnd(() => book?.showInsert(own.id))}>Show it in the spreads</button>
+      {#if !layout.view.read_only}
+        {#if own.kind === "break"}
+          <button role="menuitem" class="danger" onclick={closeAnd(() => book?.removeBreaks([own.id]))}>Remove break<span class="scope own">this book</span></button>
+        {:else}
+          <button role="menuitem" class="danger" onclick={closeAnd(() => book?.deletePage(own.id))}>Delete page<span class="scope own">this book</span></button>
+        {/if}
+      {/if}
+    </Menu>
+  {/if}
+{:else if menu?.kind === "tab" && project}
+  {@const m = menu}
+  {@const b = editions.find((e) => e.id === m.id)}
+  {#if b}
+    <Menu x={m.x} y={m.y} title="Book “{b.meta.name}”" onclose={() => (menu = null)}>
+      {#if m.page === "versions"}
+        {#each project.versions as v (v.id)}
+          <button role="menuitemradio" aria-checked={b.lays_out === v.id} onclick={closeAnd(() => layOut(b, v.id))}>
+            {b.lays_out === v.id ? "● " : "○ "}{v.meta.name}
+          </button>
+        {/each}
+      {:else}
+        <button role="menuitem" title="A copy of the book with its changes, going its own way from here" onclick={closeAnd(() => duplicateBook(b))}>Duplicate</button>
+        <button role="menuitem" onclick={closeAnd(() => renameBook(b))}>Rename…</button>
+        <button role="menuitem" title="The version whose story the book lays out" onclick={() => (menu = { ...m, page: "versions" })}>Lays out “{names.get(b.lays_out) ?? "?"}” ▸</button>
+        <div class="menu-sep" role="separator"></div>
+        <button role="menuitem" class="danger" onclick={closeAnd(() => deleteBook(b))}>Delete…</button>
+      {/if}
+    </Menu>
+  {/if}
+{:else if menu?.kind === "others" && view}
+  {@const m = menu}
+  <Menu x={m.x} y={m.y} title="Books of the other versions" onclose={() => (menu = null)}>
+    {#each editions.filter((e) => e.lays_out !== view!.version) as b (b.id)}
+      <button role="menuitem" onclick={closeAnd(() => openBook(b))}>{b.meta.name}<span class="key">{names.get(b.lays_out) ?? ""}</span></button>
+    {/each}
+  </Menu>
 {/if}
 
 {#if exporting}
@@ -1320,7 +1874,7 @@
       onclose={() => {
         const id = viewing;
         viewing = null;
-        if (id) tick().then(() => storyboard?.reveal(id));
+        if (id) tick().then(() => reveal(id));
       }}
       onstep={(d) => {
         const p = photoSlots[at + d];
@@ -1339,6 +1893,9 @@
   .projects { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
   .body { flex: 1 1 auto; display: flex; min-height: 0; }
   .main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  /* A book tab short of room (the photo strip open, a small window) scrolls: its spreads
+     and the story strip never overlap. */
+  .main.book-tab { overflow-y: auto; }
   .seq { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
   .past { margin: 0; padding: 4px 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: #1d2533; border-bottom: 1px solid var(--queued); font-size: 12px; }
   .past .toggle { padding: 1px 8px; font-size: 11px; }

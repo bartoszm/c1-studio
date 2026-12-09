@@ -1,21 +1,22 @@
 <script lang="ts">
   // The Projects tab's toolbar: which project and version is open (each with its menu),
-  // the view over it, the tile size, pairs, and undo and redo.
+  // the tile size (in the Story tab), and undo and redo. The Story and the books are tabs
+  // under it (EditionTabs).
   import Menu from "./Menu.svelte";
   import TileSize from "./TileSize.svelte";
   import type { Project, VersionId, VersionStatus } from "./lib/api";
-  import { STATUSES, statusLabel, type View } from "./lib/projects";
+  import { STATUSES, statusLabel } from "./lib/projects";
 
   let {
-    projects, project, version, view, pairs, size, max, fit, canUndo, canRedo, readOnly, versionsOn, comparing,
+    projects, project, version, story, size, max, fit, canUndo, canRedo, readOnly, versionsOn, comparing,
     onopen, oncreate, onrename, ondelete, onversion, onfork, onrenameversion, onstatus, onreceives,
-    onpromote, ondeleteversion, onexport, onversions, oncompare, onpairs, onsize, onundo, onredo, onview,
+    onpromote, ondeleteversion, onexport, onversions, oncompare, onsize, onundo, onredo,
   }: {
     projects: Project[];
     project: Project | null;
     version: VersionId | null;
-    view: View;
-    pairs: boolean;
+    /** The Story tab is open (not a book's). */
+    story: boolean;
     size: number;
     /** The biggest tile: one as big as the board. */
     max: number;
@@ -44,12 +45,9 @@
     oncompare: () => void;
     onstatus: (status: VersionStatus) => void;
     onreceives: (on: boolean) => void;
-    onpairs: () => void;
     onsize: (px: number) => void;
     onundo: () => void;
     onredo: () => void;
-    /** Another view over the version: its sequence, or a book's spreads. */
-    onview: (view: View) => void;
   } = $props();
 
   let open = $state<{ which: "project" | "version"; x: number; y: number } | null>(null);
@@ -80,18 +78,12 @@
       class="toggle"
       class:on={comparing}
       aria-pressed={comparing}
-      disabled={(project.versions.length < 2 || view === "spreads") && !comparing}
-      title={view === "spreads" ? "Versions are compared in the Sequence view" : project.versions.length < 2 ? "Make a second version to compare: New version (copy of this one)" : "What another version has that this one has not, to bring over change by change"}
+      disabled={(project.versions.length < 2 || !story) && !comparing}
+      title={!story ? "Versions are compared in the Story tab" : project.versions.length < 2 ? "Make a second version to compare: New version (copy of this one)" : "What another version has that this one has not, to bring over change by change"}
       onclick={oncompare}
     >Compare</button>
-    <nav class="tabs" aria-label="View of the project">
-      <button class:on={view === "sequence"} aria-pressed={view === "sequence"} onclick={() => onview("sequence")}>Sequence</button>
-      <button class:on={view === "spreads"} aria-pressed={view === "spreads"} title="Books: the sequence laid out as spreads" onclick={() => onview("spreads")}>Spreads</button>
-      <button disabled title="Exhibition walls to scale: in a later version">Walls</button>
-    </nav>
-    {#if view === "sequence"}<button class="toggle" class:on={pairs} aria-pressed={pairs} title="Show the sequence as facing pages, the first on the right (P)" onclick={onpairs}>Pairs</button>{/if}
     <!-- Comparing, the strips have a size of their own, set in the comparison's head. -->
-    {#if !comparing && view === "sequence"}<TileSize {size} {min} {max} {fit} what="the whole sequence" {onsize} />{/if}
+    {#if !comparing && story}<TileSize {size} {min} {max} {fit} what="the whole sequence" {onsize} />{/if}
     <span class="undo">
       <button class="toggle" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!canUndo} onclick={onundo}>↶</button>
       <button class="toggle" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={!canRedo} onclick={onredo}>↷</button>
@@ -156,7 +148,7 @@
   .pick { padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pick:hover { background: var(--hover); }
   .what { color: var(--muted); }
-  .tabs button:disabled, .toggle:disabled { color: #666; cursor: default; }
+  .toggle:disabled { color: #666; cursor: default; }
   .undo { display: inline-flex; gap: 4px; margin-left: auto; }
   .undo button { font-size: 15px; line-height: 1; padding: 3px 9px; }
   .undo button:disabled { opacity: 0.4; cursor: default; }

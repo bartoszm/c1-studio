@@ -5,9 +5,6 @@
 
 import type { PhotoState, PoolOutcome, Project, Scope, VersionId, VersionStatus } from "./api";
 
-/** The views over one version: its sequence, as book spreads, as exhibition walls. */
-export type View = "sequence" | "spreads" | "walls";
-
 export const STATUSES: { value: Exclude<VersionStatus, "unknown">; label: string }[] = [
   { value: "draft", label: "Draft" },
   { value: "review", label: "For review" },

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The Projects tab's sequence: chapters as blocks of tiles, or facing pairs (`P`). A
+  // The Projects tab's Story: chapters as blocks of tiles (how pages pair is each book's). A
   // drop puts what is dragged beside the tile nearest the pointer; held still on a photo's
   // middle (or with Alt) it stacks onto it as alternates. While dragging only classes move
   // (no state, no call) and a timer waits for the hold: one edit is made on the drop.
@@ -14,12 +14,12 @@
   import { stateText } from "./lib/projects";
   import SlotThumb from "./SlotThumb.svelte";
   import {
-    BLANK, edgeSpeed, endOf, fills, newId, pagesOf, placeBeside, pos, slotName, spreads, stackable,
-    type Dragged, type Page, type Placed, type Target,
+    edgeSpeed, endOf, fills, newId, placeBeside, pos, slotName, stackable,
+    type Dragged, type Placed, type Target,
   } from "./lib/storyboard";
 
   let {
-    doc, flat, photo, nameOf, picked, focus, size, pairs, newSpreads, firstLeft, readOnly, cut, dragged,
+    doc, flat, photo, nameOf, picked, focus, size, readOnly, cut, dragged,
     ondrag, onpick, onmenu, ondrop, onchoose, onunalternate, onunstack, onsection, onsectionmenu, onopen,
   }: {
     doc: ProjectDoc;
@@ -32,11 +32,6 @@
     focus: SlotId | null;
     /** The tiles' width, px. */
     size: number;
-    pairs: boolean;
-    /** In pairs, each chapter starts on a spread of its own. */
-    newSpreads: boolean;
-    /** In pairs, the first page is a left-hand one (else right, a blank before it). */
-    firstLeft: boolean;
     readOnly: boolean;
     /** Slots cut, waiting to be pasted: shown faded. */
     cut: SlotId[];
@@ -58,9 +53,6 @@
   let board: HTMLElement;
   let byId = $derived(new Map(flat.map((p) => [p.slot.id, p])));
   let cutSet = $derived(new Set(cut));
-  let chapterStarts = $derived(new Set(doc.sequence.sections.map((s) => s.slots[0]?.id).filter(Boolean)));
-  /** In pairs, a drop past the last page goes to the end of the last chapter. */
-  let last = $derived(doc.sequence.sections.at(-1));
   /** The photo slot whose alternates show in a strip under it. */
   let openAlt = $state<SlotId | null>(null);
   /** Tiles this small show no caption: the whole sequence fits on screen. */
@@ -68,7 +60,7 @@
 
   // Big tiles take the preview: those on or near the screen, once scrolling or resizing (the
   // strip, the pool, the window) stops.
-  const sharp = sharpTiles({ board: () => board, size: () => size, deps: () => [flat, pairs] });
+  const sharp = sharpTiles({ board: () => board, size: () => size, deps: () => [flat] });
 
   const mark = dropMarker();
 
@@ -126,7 +118,7 @@
   // purpose: held still in the tile's narrow middle for a moment, or with Alt held.
   const ONTO_ZONE = 0.22;
   const DWELL_MS = 500;
-  /** The tiles of a list (a chapter's, or the pairs'), less those dragged, with their boxes
+  /** The tiles of a list (a chapter's), less those dragged, with their boxes
    *  relative to the list: read once per drag, so tiles moved aside to show the gap do not
    *  move what the pointer is matched against. */
   let laid = new Map<Element, { tiles: HTMLElement[]; boxes: Box[] }>();
@@ -173,7 +165,7 @@
     const r = board.getBoundingClientRect();
     const v = edgeSpeed(e.clientY, r.top, r.bottom);
     if (v) board.scrollTop += v;
-    const list = (e.target as Element).closest?.(".tiles, .spreads");
+    const list = (e.target as Element).closest?.(".tiles");
     if (!list) {
       stopDwell();
       return mark.set(null);
@@ -184,15 +176,6 @@
     const near = nearestGap(boxes, x, y);
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = what.type === "slots" ? "move" : "copy";
-    // A blank page in pairs stands for the page it faces: the one before the first page is
-    // the start of the sequence (before that page), one left so that a chapter starts on a
-    // new spread is the end of the chapter before (after the page it faces).
-    const blank = (e.target as Element).closest?.<HTMLElement>(".filler");
-    const facing = blank?.closest(".spread")?.querySelector<HTMLElement>("[data-slot]");
-    if (blank && facing) {
-      stopDwell();
-      return mark.set(tiles.includes(facing) ? facing : null, blank.dataset.lead ? "drop-before" : "drop-after");
-    }
     if (!near) {
       // An empty chapter, or one whose every tile is being dragged.
       stopDwell();
@@ -312,24 +295,6 @@
     {/if}
   </div>
 {/snippet}
-{#snippet pageOf(page: Page<Placed>, lead: boolean)}
-  <div class="page">
-    {#if page === BLANK}
-      <!-- Left blank: before a first page on the right, or so that the next chapter starts on
-           a spread of its own. -->
-      {#if lead}
-        <span class="filler" data-lead="1" title="Blank: the first page is on the right, as a book opens">blank</span>
-      {:else}
-        <span class="filler" title="Blank page: the next chapter starts on a new spread">blank</span>
-      {/if}
-    {:else if page}
-      {#if chapterStarts.has(page.slot.id)}<span class="chap">{page.section.title || `Part ${page.s + 1}`}</span>{/if}
-      {@render tile(page)}
-    {:else}
-      <span class="blank">—</span>
-    {/if}
-  </div>
-{/snippet}
 <!-- The keys are the tab's (ProjectsPane), on the focused tile. -->
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -351,55 +316,40 @@
   ondrop={drop}
   ondragend={() => { settle(); ondrag(null); }}
 >
-  {#if pairs}
-    <div class="spreads">
-      {#each spreads(flat, { chapterOf: newSpreads ? (p) => p.s : undefined, firstLeft }) as [left, right], k}
-        <div class="spread" role="group" aria-label={pagesOf(k, right !== null, firstLeft)}>
-          <div class="pages">
-            {@render pageOf(left, k === 0 && !firstLeft)}
-            {@render pageOf(right, false)}
-          </div>
-          <div class="folio">{pagesOf(k, right !== null, firstLeft)}</div>
-        </div>
-      {/each}
-      {#if last}<div class="end" data-end={last.id}>{flat.length ? "" : "Drop photos here"}</div>{/if}
-    </div>
-  {:else}
-    {#each doc.sequence.sections as section, s (section.id)}
-      <section class="chapter" aria-label={section.title || `Part ${s + 1}`}>
-        <div class="chapter-head">
-          <input
-            class="title"
-            value={section.title}
-            placeholder="Part {s + 1}"
-            aria-label="Title of chapter {s + 1}"
-            disabled={readOnly}
-            onchange={(e) => rename(section, e.currentTarget.value)}
-            onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-          />
-          <span class="count-of">{section.slots.length} slot{section.slots.length === 1 ? "" : "s"}</span>
-          <input
-            class="note"
-            value={section.note}
-            placeholder="Note"
-            aria-label="Note on chapter {s + 1}"
-            disabled={readOnly}
-            onchange={(e) => note(section, e.currentTarget.value)}
-            onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-          />
-          <button class="more" aria-label="Chapter menu" title="Move, split or delete the chapter" onclick={(e) => onsectionmenu(section, e)}>⋯</button>
-        </div>
-        <div class="tiles">
-          {#each section.slots as slot (slot.id)}
-            {@const p = byId.get(slot.id)}
-            {#if p}{@render tile(p)}{/if}
-          {/each}
-          <div class="end" data-end={section.id}>{section.slots.length ? "" : "Drop photos here"}</div>
-        </div>
-      </section>
-    {/each}
-    {#if !readOnly}<button class="add-chapter" onclick={addChapter}>+ New chapter</button>{/if}
-  {/if}
+  {#each doc.sequence.sections as section, s (section.id)}
+    <section class="chapter" aria-label={section.title || `Part ${s + 1}`}>
+      <div class="chapter-head">
+        <input
+          class="title"
+          value={section.title}
+          placeholder="Part {s + 1}"
+          aria-label="Title of chapter {s + 1}"
+          disabled={readOnly}
+          onchange={(e) => rename(section, e.currentTarget.value)}
+          onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+        />
+        <span class="count-of">{section.slots.length} slot{section.slots.length === 1 ? "" : "s"}</span>
+        <input
+          class="note"
+          value={section.note}
+          placeholder="Note"
+          aria-label="Note on chapter {s + 1}"
+          disabled={readOnly}
+          onchange={(e) => note(section, e.currentTarget.value)}
+          onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+        />
+        <button class="more" aria-label="Chapter menu" title="Move, split or delete the chapter" onclick={(e) => onsectionmenu(section, e)}>⋯</button>
+      </div>
+      <div class="tiles">
+        {#each section.slots as slot (slot.id)}
+          {@const p = byId.get(slot.id)}
+          {#if p}{@render tile(p)}{/if}
+        {/each}
+        <div class="end" data-end={section.id}>{section.slots.length ? "" : "Drop photos here"}</div>
+      </div>
+    </section>
+  {/each}
+  {#if !readOnly}<button class="add-chapter" onclick={addChapter}>+ New chapter</button>{/if}
 </div>
 
 <style>
@@ -469,13 +419,4 @@
   .unstack:hover { background: var(--hover); }
   .add-chapter { padding: 4px 10px; border: 1px dashed var(--line); border-radius: 4px; color: var(--muted); }
   .add-chapter:hover { color: var(--text); background: var(--hover); }
-  .spreads { display: grid; grid-template-columns: repeat(auto-fill, calc(var(--ts) * 2 + 40px)); gap: 14px; }
-  .spread { background: #222; border: 1px solid var(--line); border-radius: 4px; padding: 8px; }
-  .pages { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .pages::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; border-left: 1px dashed #4a4a4a; }
-  .page { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; min-height: 48px; }
-  .chap { align-self: stretch; font-size: 10px; font-weight: 600; color: var(--queued); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .blank { color: #555; margin: auto; }
-  .filler { width: var(--ts); height: var(--ts); box-sizing: border-box; display: grid; place-items: center; border: 1px dashed #3d3d3d; border-radius: 4px; color: #4a4a4a; font-size: 10px; }
-  .folio { margin-top: 4px; font-size: 11px; text-align: center; color: var(--muted); }
 </style>

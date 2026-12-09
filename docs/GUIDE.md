@@ -1199,18 +1199,23 @@ version with a book this build cannot change keeps them in its sequence. Every c
 first). The version button (*Version 1 · Draft ▾*) switches versions, sets the status
 (*Draft*, *For review*, *Final*), renames or deletes the version, and makes **New version
 (copy of this one)**: a copy of the version as it is now, which then changes on its own.
-*Versions* and *Compare* beside it are below. *Sequence
-· Spreads · Walls* are views of the same version; this release has the sequence only.
-*Pairs* (`p`) shows the sequence as facing pages. The first page is on the right, as a
-book opens, with a blank page facing it, and each chapter starts on a spread of its own:
-where one would start on a right-hand page, the page before it is left blank. Blank pages
-are drawn faint and dashed; a drop on one goes beside the page it faces (on the first
-one, to the start of the sequence). How a book starts and opens its chapters is the
-book's own (*First page* and *Chapter start* in the Spreads view). The slider
-sets the tile size, and so do Ctrl+wheel over the sequence, Ctrl+plus and Ctrl+minus; at
-its left end, with *Fit* or with Ctrl+0, the whole sequence is on screen, and at its right
-end one tile (in pairs, one spread) is as big as the board. Big tiles show the preview, as
-the grid does, a moment after scrolling stops.
+*Versions* and *Compare* beside it are below. The slider
+sets the tile size of the Story tab, and so do Ctrl+wheel over the sequence, Ctrl+plus and
+Ctrl+minus; at its left end, with *Fit* or with Ctrl+0, the whole sequence is on screen,
+and at its right end one tile is as big as the board. Big tiles show the preview, as the
+grid does, a moment after scrolling stops.
+
+**Tabs: the story and its books.** Under the bar is a tab for the **Story** (the version's
+sequence, which every book follows) and one for each book laying the version out (*Book:
+Zine*, *Book: Hardcover*), each with an amber count of the changes it has of its own
+against the story. *+ Book* makes a book of the version (it asks for its name). Right-click
+a book's tab (or Shift+F10 on it) to *Duplicate* it (a copy with its changes, which then
+goes its own way), *Rename…* it, point it at another version (*Lays out ▸*: its tab moves
+to that version, and the app goes with it) or *Delete…* it (asked first). The books of the
+project's other versions are under *N in other versions ▾* at the right: one picked opens
+its version and its tab. The ← → keys move between the tabs, as in any tab list, and the
+tab open is kept per project. How pages pair on spreads is each book's (*Book settings*),
+so the Story tab is the sequence as tiles alone.
 
 **Room to work.** Ctrl+B (or *Sidebar* in the top bar) hides the sidebar, in every tab.
 Here Ctrl+J (or *Photo strip* at the bottom, or the ⌄ on the bar above the grid) hides
@@ -1368,19 +1373,50 @@ by date (undated photos last, oldest or newest first as the album is sorted) or 
 name, ties by file name; that Capture One shows an album sorted by date or name in just
 that order was not checked.
 
-**A book: the spreads.** *Spreads* in the bar (beside *Sequence*) lays a version out as a
-book; the pool stays docked at the right, and *Sequence* goes back. A project can have
-several books, each laying out one version: *Book ▾* makes one (*New book…*, which asks
-for its name and the version), renames, deletes or switches between them, and *Lays
-out* points it at another version. A book keeps only what you changed in it; every other
-spread is laid out from the sequence each time, so a slot moved in the sequence moves in
-the book at once. *First page: Left | Right* in the book bar says which page the book
-starts on (right, as a book opens, a blank page facing it). The
-strip under the spread shows every spread (a pin on the ones you changed, a mark on the
-ones to look at again); a click, ← →, Page Up, Page Down, Home and End go from one to
-another.
+**A book: the spreads.** A book's tab lays the version out as a book: the spreads above,
+the **story strip** under them and the pool docked at the right. A book keeps only what
+you changed in it; every other spread is laid out from the story each time, so a slot
+moved in the story moves in the book at once. The strip of small spreads under the spread
+shows every spread (a pin on the ones you changed, a mark on the ones to look at again); a
+click, ← →, Page Up, Page Down, Home and End go from one to another.
 
-**Chapter start.** *Chapter start* in the book bar says how this book opens its
+*Book settings ▾* in the book bar holds what is this book's alone: *First page* (right, as
+a book opens, the inside cover facing it, or left), *Chapter start* (below) and *Pairs*:
+*Facing pages* (photos on both pages, as the template rhythm lays them) or *One photo per
+spread* (each photo on a right page of its own, the left one blank). A book from before
+0.14 lays out facing pages, as it did. The bar also says whether the book follows the
+story (*✓ follows the story*) or how it differs (*N changes vs story ▾*, below), and *N
+left out ▾* lists the slots this book leaves out: *Restore* one, or *Restore all*.
+
+**The story strip.** Under the spreads, the strip shows the story in this book's order,
+chapter by chapter, each under its title. What the book does of its own is marked on it: ↔
+on a slot it puts elsewhere, a slot it leaves out struck through and dimmed, its own blank
+and text pages (□, T) and breaks (⤓) as small dashed markers between the tiles (a click
+shows the page), and a *Missing photo* dashed. Click a tile and the spreads show its page;
+click a photo on a spread and its tile is picked.
+
+- A **drag** in the strip changes the **story**, so every book follows; with **Alt** held
+  it changes **this book only** (the story stays). The words beside the pointer say which,
+  blue for the story, amber for this book. A drop on a chapter's title goes to its start.
+- Ctrl+← Ctrl+→ move the picked tiles in the story; Ctrl+Shift+← Ctrl+Shift+→ in this
+  book only.
+- A tile dropped on the pool leaves the story (its photo stays in the pool); with Alt it is
+  left out of this book only. Delete leaves the picked tiles out of this book (when they
+  all are already, it brings them back).
+- A pool photo dropped between tiles joins the story there; dropped on a *Missing photo* it
+  fills it (in the story, so every book shows it).
+- Right-click a tile: *Leave out of this book* or *Restore in this book*; *Follow story
+  order* and *Apply order to story* on a slot the book moved; *Insert blank page after*,
+  *Insert text page after*, *Break after*; *Fill from pool…*; *Next alternate*; *Remove
+  from story*. Each says what it changes: *story* or *this book*.
+
+A slot moved in the story from the strip goes where the story puts it in this book too:
+the book's own move of it, if any, is dropped in the same step. Ctrl+Z in a book's tab
+undoes the last change made from the tab, the story's or the book's (a strip drop that did
+both is one step); with none left, it goes back through the book's own history. Changes
+made in the Story tab are undone there.
+
+**Chapter start.** *Chapter start* in *Book settings* says how this book opens its
 chapters: *Continue* (no title pages: the chapter runs on from the one before), *Title
 page* (the title on a page where the chapter comes) or *Title spread* (a new spread, the
 title on its left page and the chapter's first photo full facing it; the page before is
@@ -1404,7 +1440,7 @@ page's slots; the story and the other books keep them) and, on a page of the boo
 the sequence changes; when a slot it was next to leaves the sequence (an edit, a change
 brought from Compare, an undo), it moves next to the nearest slot left in the book (one step in the book, *Pages kept in place*). *N changes vs story ▾* in
 the book bar lists them: *Apply to story* makes a slot moved or left out the story's (the
-sequence changes, and every book with it; Ctrl+Z in the Sequence view undoes it there;
+sequence changes, and every book with it; it is one step of the book tab's Ctrl+Z;
 the book's order stays as it was, and a move that only holds with another move of the
 book is refused until that one goes to the story first), *Follow story* drops a change from this book, and *Follow story everywhere* drops them
 all.
@@ -1491,14 +1527,13 @@ caption sent with *Save to C1*.
 | Alt+← Alt+→ (projects) | Move the picked slots one place back or on |
 | `[` `]` (projects) | Show the focused slot's previous, next alternate |
 | `s` (projects) | Stack the picked photo slots into one, as alternates |
-| `p` (projects) | Pairs: the sequence as facing pages |
 | `n` (projects) | Insert the pool's next unused photo after the focused slot |
 | Shift+Enter (projects) | In the pool: add the picked photos as alternates of the focused slot |
 | Delete, Backspace (projects) | Take the picked slots out of the sequence; their photos stay in the pool |
 | Enter (projects) | Open the focused slot's photo in the viewer (comparing versions, the focused tile's); Esc comes back to it |
 | Ctrl+X, Ctrl+V (projects) | Cut the picked slots; put them after the focused slot |
 | Ctrl+A, Ctrl+Z, Ctrl+Y (projects) | Pick every slot; undo, redo in the version shown |
-| `f` (projects) | Focus: only the sequence (or two versions compared), without the sidebar, the photo strip and the pool; `f` again or Esc brings them back |
+| `f` (projects) | Focus: only the story, a book (or two versions compared), without the sidebar, the photo strip and the pool; `f` again or Esc brings them back |
 | Ctrl+wheel, Ctrl+plus, Ctrl+minus, Ctrl+0 (projects) | Bigger, smaller tiles; Ctrl+0 makes them fit the board. Comparing versions, the strips' tiles, a size of their own |
 | Ctrl+J (projects) | Show or hide the photo strip under the sequence |
 | Ctrl+Alt+B (projects) | Fold the pool to a rail, or unfold it |
@@ -1513,7 +1548,16 @@ caption sent with *Save to C1*.
 | Wheel, `+` `-` (spreads) | Cropping: zoom the photo in its frame |
 | Delete, Backspace (spreads) | On a chapter's title page: take the chapter page out of this book; on a page of the book's own: delete it |
 | Esc (spreads) | Cancel a drag; cropping, leave the crop as it was; else let go of the picked frame, close a menu |
-| Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z (spreads) | Undo; redo, in the book shown |
+| Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z (spreads) | Undo; redo the last change made in the book's tab (the story's or the book's, the strip's included); with none, in the book's history |
+| Click, Ctrl+click, Shift+click (strip) | Pick a tile, and the spreads show its page; add or remove one; add a range |
+| ←, →, Home, End (strip) | Move the focus between tiles, in the book's order; with Shift, pick a range |
+| Ctrl+← Ctrl+→ (strip) | Move the picked slots one place back or on in the story: every book follows |
+| Ctrl+Shift+← Ctrl+Shift+→ (strip) | Move the picked slots one place back or on in this book only; the story stays |
+| drag, Alt+drag (strip) | Move tiles in the story (every book); with Alt, in this book only. On the pool: out of the story; with Alt, left out of this book |
+| Delete, Backspace (strip) | Leave the picked slots out of this book (all left out already: bring them back) |
+| `[` `]` (strip) | Show the focused slot's previous, next alternate, in the story |
+| Enter, double-click (strip) | Open the focused slot's photo in the viewer |
+| Ctrl+A (strip) | Pick every tile |
 
 Keys do not act while you type in a field. `?` shows this list in the app.
 

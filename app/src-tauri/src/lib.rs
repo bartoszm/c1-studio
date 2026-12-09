@@ -3034,6 +3034,7 @@ pub fn run() {
             projects::project_album_queue,
             projects::project_editions,
             projects::project_edition_create,
+            projects::project_edition_duplicate,
             projects::project_edition_rename,
             projects::project_edition_delete,
             projects::project_edition_layout,

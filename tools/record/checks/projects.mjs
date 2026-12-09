@@ -8,10 +8,11 @@
 // (inserts) and holds still on it or holds Alt (stacks), hides the sidebar (Ctrl+B), the photo
 // strip, the pool and all three (f, Esc), sizes the tiles by keys and Ctrl+wheel, hides and
 // brings back the strip (Ctrl+J, its ⌄, its bar by a click and a drag) and the pool
-// (Ctrl+Alt+B), lays out two chapters as pairs on new spreads and run on, with the first page
-// on the right and on the left (kept on reopening), drops on the blank pages
-// (the first one, the start; a chapter's, its end) and across the spine, and times
-// the storyboard of a 500-slot version. Real mouse
+// (Ctrl+Alt+B), sees no Pairs in the Story tab, makes a book with + Book and works its
+// story strip (a tile shows its spread; a drag moves in the story, Alt+drag in this book;
+// Ctrl+Z undoes them in turn; Ctrl+→ and Ctrl+Shift+→; Delete leaves out, the bar's chip
+// restores), sets Pairs to one photo per spread in Book settings, duplicates the book from
+// its tab, and times the storyboard and a book tab's strip of a 500-slot version. Real mouse
 // and key input on the page; the 500 slots are made through the app's own calls. Only the
 // test instance's library is written; the projects made are deleted at the end.
 // Expected: every step ok, the timings, and "ALL OK" at the end.
@@ -445,12 +446,12 @@ export default {
     await d.sleep(300);
     check("Ctrl+Alt+B folds the pool to its rail and back", !poolOff.pool && poolOff.rail && (await shownEl(".projects .pool")), { poolOff });
 
-    // Pairs with two chapters, 2 and 3 slots: on new spreads the first chapter's last page
-    // is blank (4 spreads); run on, 3. Drops land with the blank in place, across the spine too.
+    // Two chapters, 2 and 3 slots. The Story tab is tiles in chapters alone: pages pair in a
+    // book (its Book settings), so there is no Pairs toggle and `p` lays out no spreads.
     const twoCh = await d.evaluate(`(async () => {
       const inv = window.__TAURI_INTERNALS__.invoke;
       const rows = (await inv("query", { filter: {}, options: { limit: 5 } })).rows;
-      const p = await inv("project_create", { name: "Check spreads" });
+      const p = await inv("project_create", { name: "Check tabs" });
       const doc = (await inv("project_doc", { version: p.current })).doc;
       const first = doc.sequence.sections[0].id;
       await inv("project_add_rows", { version: p.current, rows: rows.slice(0, 2), to: { section: first, after: null }, scope: "this" });
@@ -459,7 +460,6 @@ export default {
       await inv("project_add_rows", { version: p.current, rows: rows.slice(2), to: { section: second, after: null }, scope: "this" });
       localStorage.setItem("project", p.id);
       localStorage.setItem("project-tiles", "64");
-      localStorage.setItem("project-pairs", "1");
       return { id: p.id, version: p.current };
     })()`);
     made.push(twoCh.id);
@@ -467,42 +467,193 @@ export default {
     await d.sleep(400);
     await d.click("nav.tabs button", "Projects");
     await d.waitFor(null, null, { fn: `${TILES}.length === 5`, timeout: 10000 }).catch(() => {});
-    /** The spreads, the blank pages left before chapters, the blank before the first page,
-     *  and which page of its spread slot 1 is on. */
-    const layout = () => d.evaluate(`(() => { const t = document.querySelector(".projects .board [data-slot]"); const page = t?.closest(".page"); return { spreads: document.querySelectorAll(".projects .spread").length, blanks: document.querySelectorAll(".projects .filler:not([data-lead])").length, lead: document.querySelectorAll(".projects .filler[data-lead]").length, first: page ? (page === page.parentElement.firstElementChild ? "left" : "right") : null }; })()`);
-    const sizes = () => d.evaluate(`window.__TAURI_INTERNALS__.invoke("project_doc", { version: ${JSON.stringify(twoCh.version)} }).then((v) => v.doc.sequence.sections.map((s) => s.slots.length))`);
-    const onNew = await layout();
-    // How a book starts and opens its chapters is each book's now (Spreads): the pairs show
-    // the first page on the right and each chapter on a spread of its own.
-    check("pairs: the first page on the right (a blank before it), each chapter on a new spread (a blank page before it)", onNew.first === "right" && onNew.lead === 1 && onNew.spreads === 4 && onNew.blanks === 1, { onNew });
+    const story = () => d.evaluate(`window.__TAURI_INTERNALS__.invoke("project_doc", { version: ${JSON.stringify(twoCh.version)} }).then((v) => v.doc.sequence.sections.flatMap((s) => s.slots.map((x) => x.id)))`);
+    a = await d.evaluate(TILE(0));
+    await d.clickAt(a.x, a.y);
+    await d.key("p");
+    await d.sleep(300);
     check(
-      "pairs: no first-page or chapter settings in the project bar (they are each book's)",
-      await d.evaluate(`!document.querySelector(".projects .bar .seg") && ![...document.querySelectorAll(".projects .bar button")].some((b) => b.innerText.includes("Chapters on new spreads"))`),
+      "the Story tab: no Pairs toggle, and p lays out no spreads",
+      await d.evaluate(`!document.querySelector(".projects .spread") && ![...document.querySelectorAll(".projects .bar button")].some((b) => b.innerText.trim() === "Pairs")`),
     );
+    check("tabs: Story open, + Book beside it", await d.evaluate(`(document.querySelector(".projects .edition-tabs .tab.on")?.innerText ?? "") === "Story" && !!document.querySelector(".projects .edition-tabs .add")`));
 
-    before = await tiles();
-    a = await d.evaluate(TILE(4));
-    const blank = await d.evaluate(BOX(".projects .filler:not([data-lead])"));
-    await d.dragDrop(a.x, a.y, blank.x, blank.y);
+    // + Book: a book of this version, its tab open, the story strip under its spreads.
+    await d.click(".projects .edition-tabs .add");
+    await answer("Zine");
+    const STRIP = `[...document.querySelectorAll(".projects .story-strip [data-slot]")].map((t) => t.dataset.slot)`;
+    await d.waitFor(null, null, { fn: `${STRIP}.length === 5`, timeout: 10000 }).catch(() => {});
+    const edition = await d.evaluate(`window.__TAURI_INTERNALS__.invoke("project_editions", { id: ${JSON.stringify(twoCh.id)} }).then((e) => e[0]?.id ?? null)`);
+    const lay = () => d.evaluate(`window.__TAURI_INTERNALS__.invoke("project_edition_layout", { edition: ${JSON.stringify(edition)} })`);
+    const stripped = () => d.evaluate(STRIP);
+    const SBOX = (k) => BOX(".projects .story-strip [data-slot]", k);
+    check(
+      "+ Book makes a book tab with the story strip: 5 tiles under 2 chapter labels",
+      !!edition && (await stripped()).length === 5 && (await d.evaluate(`document.querySelectorAll(".projects .story-strip .label").length`)) === 2 &&
+        (await d.evaluate(`(document.querySelector(".projects .edition-tabs .tab.on")?.innerText ?? "").includes("Zine")`)),
+    );
+    check("no Sequence / Spreads switch and no Book picker", await d.evaluate(`!document.querySelector(".projects .bar .tabs") && !document.querySelector(".book .top .pick")`));
+
+    // A tile clicked: the spreads show its page.
+    before = await stripped();
+    a = await d.evaluate(SBOX(4));
+    await d.clickAt(a.x, a.y);
+    await d.sleep(400);
+    const cur = await d.evaluate(`document.querySelector(".book .strip .mini.on")?.dataset.spread ?? null`);
+    const holding = (await lay()).book.spreads.find((s) => s.id === cur);
+    check("a strip tile picked shows its spread", !!holding && holding.slots.includes(before[4]), { cur });
+
+    // A plain drag moves it in the story (every book follows): 5 → 1.
+    const storyWas = await story();
+    a = await d.evaluate(SBOX(4));
+    b = await d.evaluate(SBOX(0));
+    await d.dragDrop(a.x, a.y, b.left + 3, b.y);
+    await d.sleep(900);
+    check("a plain drag in the strip moves the slot in the story", (await story()).join() === moveTo(storyWas, 4, 0).join() && (await stripped()).join() === moveTo(before, 4, 0).join(), { story: await story(), strip: await stripped() });
+
+    // Alt+drag: this book only. The story stays, the book counts a change, its tab says 1.
+    const storyMoved = await story();
+    before = await stripped();
+    a = await d.evaluate(SBOX(0));
+    b = await d.evaluate(SBOX(1));
+    await d.dragDrop(a.x, a.y, b.right - 3, b.y, { modifiers: 1 });
+    await d.sleep(900);
+    let l = await lay();
+    check(
+      "Alt+drag in the strip moves it in this book only (the tab counts the change)",
+      (await story()).join() === storyMoved.join() && l.changes.some((c) => c.type === "moved" && c.slot === before[0]) &&
+        (await d.evaluate(`document.querySelector(".projects .edition-tabs .tab.on .count")?.innerText ?? ""`)) === "1",
+      { changes: l.changes, strip: await stripped() },
+    );
+    check("the strip marks the book's own move ↔", await d.evaluate(`!!document.querySelector(".projects .story-strip .tile.mv .mk")`));
+
+    // Ctrl+Z in the tab: the book's move, then the story's.
+    await d.key("z", { modifiers: 2 });
     await d.sleep(800);
-    after = await tiles();
-    check("pairs: a drop on the blank page goes to the end of the chapter before it", after.join() === moveTo(before, 4, 2).join() && (await sizes()).join() === "3,2" && (await layout()).blanks === 0, { sizes: await sizes(), layout: await layout() });
-    before = after;
-    a = await d.evaluate(TILE(4));
-    b = await d.evaluate(TILE(1));
-    c = await d.evaluate(TILE(2));
-    await d.dragDrop(a.x, a.y, (b.right + c.left) / 2, c.y);
+    l = await lay();
+    check("Ctrl+Z undoes the book's move first", !l.changes.some((c) => c.type === "moved") && (await story()).join() === storyMoved.join(), { changes: l.changes });
+    await d.key("z", { modifiers: 2 });
     await d.sleep(800);
-    after = await tiles();
-    check("pairs: 5 → 3 dropped across the spine", Math.abs(b.y - c.y) < 2 && after.join() === moveTo(before, 4, 2).join() && (await sizes()).join() === "4,1", { before, after, sizes: await sizes() });
-    before = after;
-    a = await d.evaluate(TILE(4));
-    const lead = await d.evaluate(BOX(".projects .filler[data-lead]"));
-    await d.dragDrop(a.x, a.y, lead.x, lead.y);
+    check("Ctrl+Z again undoes the story's move", (await story()).join() === storyWas.join(), { story: await story() });
+
+    // Keys: Ctrl+Shift+→ in this book, Ctrl+→ in the story.
+    before = await stripped();
+    a = await d.evaluate(SBOX(0));
+    await d.clickAt(a.x, a.y);
+    await d.key("ArrowRight", { modifiers: 2 | 8 });
     await d.sleep(800);
-    after = await tiles();
-    check("pairs: a drop on the blank before the first page lands at position 1", after.join() === moveTo(before, 4, 0).join() && (await sizes()).join() === "5,0", { before, after, sizes: await sizes() });
-    await d.evaluate(`localStorage.removeItem("project-pairs")`);
+    l = await lay();
+    check("Ctrl+Shift+→ moves it one place on in this book only", (await story()).join() === storyWas.join() && (await stripped()).join() === moveTo(before, 0, 1).join() && l.changes.some((c) => c.type === "moved"), { strip: await stripped() });
+    await d.key("z", { modifiers: 2 });
+    await d.sleep(800);
+    await d.key("ArrowRight", { modifiers: 2 });
+    await d.sleep(800);
+    check("Ctrl+→ moves it one place on in the story", (await story()).join() === moveTo(storyWas, 0, 1).join(), { story: await story() });
+    await d.key("z", { modifiers: 2 });
+    await d.sleep(800);
+
+    // Keys faster than the changes: each Ctrl+→ steps from the order shown (never back), and
+    // Ctrl+Z pressed twice at once still undoes just what was done, the trail in step with
+    // the story's and the book's histories.
+    a = await d.evaluate(SBOX(0));
+    await d.clickAt(a.x, a.y);
+    await d.key("ArrowRight", { modifiers: 2 });
+    await d.key("ArrowRight", { modifiers: 2 });
+    await d.sleep(1500);
+    const quick = await story();
+    check("Ctrl+→ twice at once: one or two places on in the story, never back", [1, 2].some((k) => quick.join() === moveTo(storyWas, 0, k).join()), { quick });
+    await d.key("ArrowRight", { modifiers: 2 | 8 });
+    await d.sleep(900);
+    await d.key("z", { modifiers: 2 });
+    await d.key("z", { modifiers: 2 });
+    await d.sleep(1500);
+    for (let i = 0; i < 4 && ((await story()).join() !== storyWas.join() || (await lay()).changes.some((c) => c.type === "moved")); i++) {
+      await d.key("z", { modifiers: 2 });
+      await d.sleep(900);
+    }
+    l = await lay();
+    check("Ctrl+Z pressed twice at once, then again: the story and the book back as they were", (await story()).join() === storyWas.join() && !l.changes.some((c) => c.type === "moved"), { story: await story(), changes: l.changes });
+
+    // Two tiles in the book's own order (swapped here only), moved in the story together:
+    // they keep the story's order there (the 3rd and 4th, both of the second chapter).
+    a = await d.evaluate(SBOX(2));
+    await d.clickAt(a.x, a.y);
+    await d.key("ArrowRight", { modifiers: 2 | 8 });
+    await d.sleep(900);
+    const swapped = await stripped();
+    a = await d.evaluate(SBOX(2));
+    b = await d.evaluate(SBOX(3));
+    await d.clickAt(a.x, a.y);
+    await d.clickAt(b.x, b.y, { modifiers: 2 });
+    await d.key("ArrowRight", { modifiers: 2 });
+    await d.sleep(1200);
+    const together = await story();
+    check(
+      "two tiles in this book's order moved in the story: the story's order of them kept",
+      swapped[2] === storyWas[3] && together.indexOf(storyWas[2]) + 1 === together.indexOf(storyWas[3]) && together.join() !== storyWas.join(),
+      { swapped, together },
+    );
+    for (let i = 0; i < 4 && ((await story()).join() !== storyWas.join() || (await lay()).changes.some((c) => c.type === "moved")); i++) {
+      await d.key("z", { modifiers: 2 });
+      await d.sleep(900);
+    }
+    check("and Ctrl+Z takes the story and the book back", (await story()).join() === storyWas.join() && !(await lay()).changes.some((c) => c.type === "moved"));
+
+    // The tabs' counts are the shown version's: a book of another version is counted once
+    // its version is opened (not left at none until the next change).
+    a = await d.evaluate(SBOX(0));
+    await d.clickAt(a.x, a.y);
+    await d.key("ArrowRight", { modifiers: 2 | 8 });
+    await d.sleep(900);
+    const firstVersion = await d.evaluate(`document.querySelectorAll(".projects .bar .pick")[1].innerText.split("·")[0].trim()`);
+    await d.click(".projects .edition-tabs .tab", "Story");
+    await d.click(".projects .bar .pick", firstVersion);
+    await menuItem("New version (copy of this one)…");
+    await answer();
+    await d.waitFor(".projects .bar .pick", "(copy)");
+    await d.click(".projects .bar .pick", "(copy)");
+    await menuItem(firstVersion);
+    await d.waitFor(".projects .edition-tabs .tab", "Zine", { timeout: 10000 }).catch(() => {});
+    await d.sleep(300);
+    const counted = await d.evaluate(`[...document.querySelectorAll(".projects .edition-tabs .tab")].find((t) => t.innerText.includes("Zine"))?.querySelector(".count")?.innerText ?? ""`);
+    check("back on the book's version from another: its tab counts its change at once", counted === "1", { counted, firstVersion });
+    await d.click(".projects .edition-tabs .tab", "Zine");
+    await d.waitFor(null, null, { fn: `${STRIP}.length === 5`, timeout: 10000 }).catch(() => {});
+    await d.key("z", { modifiers: 2 });
+    await d.sleep(900);
+    check("and Ctrl+Z there takes the change back", !(await lay()).changes.some((c) => c.type === "moved"));
+
+    // Delete leaves it out of this book; the book bar's chip restores it.
+    a = await d.evaluate(SBOX(2));
+    await d.clickAt(a.x, a.y);
+    await d.key("Delete");
+    await d.sleep(800);
+    check(
+      "Delete in the strip leaves the slot out of this book (struck through; the bar says 1 left out)",
+      (await d.evaluate(`document.querySelectorAll(".projects .story-strip .tile.out").length`)) === 1 &&
+        (await d.evaluate(`document.querySelector(".book .top .chip.out")?.innerText ?? ""`)).includes("1 left out") && (await story()).length === 5,
+    );
+    await d.click(".book .top .chip.out");
+    await menuItem("Restore");
+    await d.sleep(400);
+    check("the left-out chip restores it", (await d.evaluate(`document.querySelectorAll(".projects .story-strip .tile.out").length`)) === 0 && !(await d.evaluate(`!!document.querySelector(".book .top .chip.out")`)));
+
+    // Pairs is a book setting: one photo per spread.
+    await d.click(".book .top button", "Book settings");
+    await d.waitFor(".book .settings .seg button", "One photo per spread");
+    await d.click(".book .settings .seg button", "One photo per spread");
+    await d.sleep(800);
+    l = await lay();
+    check("Book settings › Pairs: one photo per spread", l.book.pairing === "one_per_spread" && l.book.spreads.every((s) => s.slots.length <= 1), { pairing: l.book.pairing, perSpread: l.book.spreads.map((s) => s.slots.length) });
+    await d.key("Escape");
+
+    // The tab's menu: Duplicate makes a second book tab.
+    await d.rightClick(".projects .edition-tabs .tab", "Zine");
+    await menuItem("Duplicate");
+    await d.sleep(600);
+    check("Duplicate makes a second book, its tab open", (await d.evaluate(`document.querySelectorAll(".projects .edition-tabs .tab").length`)) === 3 && (await d.evaluate(`(document.querySelector(".projects .edition-tabs .tab.on")?.innerText ?? "").includes("copy")`)));
+    await d.click(".projects .edition-tabs .tab", "Story");
+    await d.sleep(300);
     // The 500 slots are timed at the tile size kept before the check.
     await d.evaluate(keptTiles === null ? `localStorage.removeItem("project-tiles")` : `localStorage.setItem("project-tiles", ${JSON.stringify(keptTiles)})`);
 
@@ -516,8 +667,11 @@ export default {
       const slots = doc.pool.map((e) => ({ id: crypto.randomUUID(), kind: { type: "photo", stack: [e.photo.key], chosen: e.photo.key }, note: "" }));
       const t0 = performance.now();
       const v = await inv("project_edit", { version: p.current, ops: [{ op: "insert_slots", section: doc.sequence.sections[0].id, after: null, slots }], label: "500", coalesce: null });
+      const edit = Math.round(performance.now() - t0);
+      await inv("project_edition_create", { id: p.id, name: "Big", version: null });
       localStorage.setItem("project", p.id);
-      return { id: p.id, slots: v.doc.sequence.sections[0].slots.length, edit: Math.round(performance.now() - t0) };
+      localStorage.setItem("project-tab:" + p.id, "story");
+      return { id: p.id, slots: v.doc.sequence.sections[0].slots.length, edit };
     })()`);
     made.push(big.id);
     /** Times from the next `type` event (the click or key itself, not the pointer gliding
@@ -543,17 +697,15 @@ export default {
     await timer("__shown", "click", `document.querySelectorAll(".projects .board [data-slot]").length >= 500`);
     await d.click("nav.tabs button", "Projects");
     const opened = await timed("__shown");
-    // The storyboard alone: pairs on, every tile laid out again with no call made.
-    const tile = await d.evaluate(TILE(0));
-    await d.clickAt(tile.x, tile.y);
+    // The book's tab (once the tabs are read): its spreads laid out and the strip of 500 tiles.
+    await d.waitFor(".projects .edition-tabs .tab", "Big", { timeout: 10000 }).catch(() => {});
     await d.sleep(300);
-    await timer("__paired", "keydown", `document.querySelectorAll(".projects .spread").length >= 250`);
-    await d.key("p");
-    const paired = await timed("__paired");
-    await d.key("p");
-    console.log(JSON.stringify({ timings: { slots: big.slots, editMs: big.edit, openTabMs: opened, pairsRenderMs: paired } }));
+    await timer("__book", "click", `document.querySelectorAll(".projects .story-strip [data-slot]").length >= 500 && document.querySelectorAll(".book .stage .spread [data-frame]").length > 0`);
+    await d.click(".projects .edition-tabs .tab", "Big");
+    const bookTab = await timed("__book");
+    console.log(JSON.stringify({ timings: { slots: big.slots, editMs: big.edit, openTabMs: opened, bookTabMs: bookTab } }));
     check("500 slots: the tab opens on them in under 300 ms", big.slots === 500 && opened >= 0 && opened < 300, { opened });
-    check("500 slots: laid out again as pairs in under 300 ms", paired >= 0 && paired < 300, { paired });
+    check("500 slots: a book's tab opens with its strip in under 1000 ms", bookTab >= 0 && bookTab < 1000, { bookTab });
 
     for (const id of made) await d.evaluate(`${invoke("project_delete", { id })}.catch(() => {})`);
     await d.evaluate(`localStorage.removeItem("project"); ${ROOM}`);

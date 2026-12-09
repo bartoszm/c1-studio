@@ -430,10 +430,15 @@ pub(crate) async fn album_order(app: State<'_, App>, album: String) -> Result<Al
     .await
 }
 
-/// A project's editions (its books), oldest first.
+/// A project's editions (its books), oldest first; their changes against the story counted
+/// for those laying out `count` (every one for none).
 #[tauri::command]
-pub(crate) async fn project_editions(app: State<'_, App>, id: ProjectId) -> Result<Vec<EditionInfo>, String> {
-    blocking(app, move |s| s.library.projects().editions(id)).await
+pub(crate) async fn project_editions(
+    app: State<'_, App>,
+    id: ProjectId,
+    count: Option<VersionId>,
+) -> Result<Vec<EditionInfo>, String> {
+    blocking(app, move |s| s.library.projects().editions(id, count)).await
 }
 
 /// A new book of a project, laying out `version` (the current one for none).
@@ -445,6 +450,16 @@ pub(crate) async fn project_edition_create(
     version: Option<VersionId>,
 ) -> Result<EditionView, String> {
     blocking(app, move |s| s.library.projects().create_edition(id, &name, version, now_ms())).await
+}
+
+/// A copy of an edition as it is now, called `name`, with a history of its own from there.
+#[tauri::command]
+pub(crate) async fn project_edition_duplicate(
+    app: State<'_, App>,
+    edition: EditionId,
+    name: String,
+) -> Result<EditionView, String> {
+    blocking(app, move |s| s.library.projects().duplicate_edition(edition, &name, now_ms())).await
 }
 
 /// Renames an edition: not part of its history.
@@ -609,6 +624,9 @@ mod tests {
         assert_eq!(strict_actions(vec![page, out]).unwrap().len(), 2);
         let typo = json!({"action": "move_local", "slots": [SLOT], "anchor": SLOT, "place": "after", "side": "x"});
         assert!(error(vec![typo]).contains("no field side"));
+        let pairs = json!({"action": "set_pairing", "pairing": "one_per_spread"});
+        assert!(matches!(strict_actions(vec![pairs]).unwrap()[..], [Action::SetPairing { .. }]));
+        assert!(error(vec![json!({"action": "set_pairing", "pairs": "facing"})]).contains("does not read"));
     }
 
     #[test]

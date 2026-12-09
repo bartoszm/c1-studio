@@ -1,10 +1,10 @@
 // Every key the app answers to, in one table: the `?` list and the hints in menus are read
 // from here. The keys themselves are handled in App.svelte's `onkey` (the Projects tab's in
-// ProjectsPane.svelte's `key`, its spreads' in BookEditor.svelte's): a key added there goes
+// ProjectsPane.svelte's `key`, a book's spreads' in BookEditor.svelte's): a key added there goes
 // here too, and in the guide's Keyboard
 // section (a test checks the two agree).
 
-export type Place = "Photos" | "Viewer" | "Compare" | "Cull" | "Projects" | "Spreads" | "Anywhere";
+export type Place = "Photos" | "Viewer" | "Compare" | "Cull" | "Projects" | "Spreads" | "Strip" | "Anywhere";
 
 export type Shortcut = {
   /** As shown: `Ctrl+K`, `0–5`. Several ways to do it are split by " · ". */
@@ -58,7 +58,6 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: "Alt+← · Alt+→", what: "Move the picked slots one place back or on", where: "Projects" },
   { keys: "[ · ]", what: "Show the focused slot's previous, next alternate", where: "Projects" },
   { keys: "s", what: "Stack the picked photo slots into one, as alternates", where: "Projects" },
-  { keys: "p", what: "Pairs: the sequence as facing pages", where: "Projects" },
   { keys: "n", what: "Insert the pool's next unused photo after the focused slot", where: "Projects" },
   { keys: "Shift+Enter", what: "In the pool: add the picked photos as alternates of the focused slot", where: "Projects" },
   { keys: "Delete · Backspace", what: "Take the picked slots out of the sequence (their photos stay in the pool)", where: "Projects" },
@@ -66,7 +65,7 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: "Ctrl+X · Ctrl+V", what: "Cut the picked slots; put them after the focused slot", where: "Projects" },
   { keys: "Ctrl+A", what: "Pick every slot", where: "Projects" },
   { keys: "Ctrl+Z · Ctrl+Y · Ctrl+Shift+Z", what: "Undo; redo, in the version shown", where: "Projects" },
-  { keys: "f", what: "Focus: only the sequence (or two versions compared), without the sidebar, the photo strip and the pool; again to bring them back", where: "Projects" },
+  { keys: "f", what: "Focus: only the story, a book (or two versions compared), without the sidebar, the photo strip and the pool; again to bring them back", where: "Projects" },
   { keys: "Ctrl+wheel · Ctrl+plus · Ctrl+minus · Ctrl+0", what: "Bigger, smaller tiles; tiles that fit the board. Comparing versions, the strips' tiles, a size of their own", where: "Projects" },
   { keys: "Ctrl+J", what: "Show or hide the photo strip under the sequence", where: "Projects" },
   { keys: "Ctrl+Alt+B", what: "Fold the pool to a rail, or unfold it", where: "Projects" },
@@ -82,10 +81,19 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: "Wheel · + · -", what: "Cropping: zoom the photo in its frame", where: "Spreads" },
   { keys: "Delete · Backspace", what: "On a chapter's title page: take the chapter page out of this book; on a page of the book's own: delete it", where: "Spreads" },
   { keys: "Esc", what: "Cancel a drag; cropping, leave the crop as it was; else let go of the picked frame, close a menu", where: "Spreads" },
-  { keys: "Ctrl+Z · Ctrl+Y · Ctrl+Shift+Z", what: "Undo; redo, in the book shown", where: "Spreads" },
+  { keys: "Ctrl+Z · Ctrl+Y · Ctrl+Shift+Z", what: "Undo; redo the last change made in the book's tab (the story's or the book's, the strip's included); with none, in the book's history", where: "Spreads" },
+  { keys: "Click · Ctrl+click · Shift+click", what: "Pick a tile, and the spreads show its page; add or remove one; add a range", where: "Strip" },
+  { keys: "← · → · Home · End", what: "Move the focus between tiles, in the book's order; with Shift, pick a range", where: "Strip" },
+  { keys: "Ctrl+← · Ctrl+→", what: "Move the picked slots one place back or on in the story: every book follows", where: "Strip" },
+  { keys: "Ctrl+Shift+← · Ctrl+Shift+→", what: "Move the picked slots one place back or on in this book only; the story stays", where: "Strip" },
+  { keys: "drag · Alt+drag", what: "Move tiles in the story (every book); with Alt, in this book only. On the pool: out of the story; with Alt, left out of this book", where: "Strip" },
+  { keys: "Delete · Backspace", what: "Leave the picked slots out of this book (all left out already: bring them back)", where: "Strip" },
+  { keys: "[ · ]", what: "Show the focused slot's previous, next alternate, in the story", where: "Strip" },
+  { keys: "Enter · double-click", what: "Open the focused slot's photo in the viewer", where: "Strip" },
+  { keys: "Ctrl+A", what: "Pick every tile", where: "Strip" },
 ];
 
-export const PLACES: Place[] = ["Photos", "Anywhere", "Viewer", "Compare", "Cull", "Projects", "Spreads"];
+export const PLACES: Place[] = ["Photos", "Anywhere", "Viewer", "Compare", "Cull", "Projects", "Spreads", "Strip"];
 
 /** What the photo menu's items do, as the table above says it (its start): their key hints
  *  are found by these, and a test checks each still finds one. */

@@ -1,5 +1,5 @@
 // P4b of Projects: the book's spreads editor. Makes a project of 40 photos in two chapters
-// (one slot a stack of two), opens the Spreads view and makes a book there, steps through
+// (one slot a stack of two), makes a book with + Book (its tab opens), steps through
 // the spreads by keys and by the strip, applies a template (the spread pins), moves a frame
 // by a drag and by the arrows (pinned, the said line tells), resizes one by a corner, cancels
 // drags (Esc, pointercancel) and sees a refused change put back, swaps two photos by Alt+drag
@@ -9,8 +9,9 @@
 // C1 right after typing act on the words typed), moves a caption by its grip, changes the
 // format by a preset (pinned spreads to review, one marked reviewed), undoes and redoes,
 // resets a spread to its template, takes a chapter's title page out and puts it back (by
-// the bar, the book bar's "changes vs story" chip, Delete and Ctrl+Z, and Chapter start: Continue), renames the book (the spread shown stays), and times
-// opening a book of a 1000-slot version. Real mouse and key input on the page; the projects
+// the bar, the book bar's "changes vs story" chip, Delete and Ctrl+Z, and Chapter start: Continue
+// in Book settings), renames the book from its tab's menu (the spread shown stays), and times
+// opening the tab of a book of a 1000-slot version. Real mouse and key input on the page; the projects
 // are made through the app's own calls. Only the test instance's library is written; the
 // projects made, and the caption queued, are taken away at the end.
 // Expected: every step ok, the timings, and "ALL OK" at the end.
@@ -108,10 +109,8 @@ export default {
       await d.click("nav.tabs button", "Photos");
       await when(`!document.querySelector(".projects")`);
       await d.click("nav.tabs button", "Projects");
-      await d.waitFor(".projects .bar .tabs button", "Spreads");
-      await d.click(".projects .bar .tabs button", "Spreads");
-      await d.waitFor(".book .intro button", "New book");
-      await d.click(".book .intro button", "New book");
+      await d.waitFor(".projects .edition-tabs .add", "Book");
+      await d.click(".projects .edition-tabs .add", "Book");
       await d.waitFor(".confirm", null);
       await d.key("a", { modifiers: 2 });
       await d.type("Check book", 10);
@@ -119,7 +118,7 @@ export default {
       await d.waitFor(null, null, { fn: `document.querySelectorAll(".book .stage .spread [data-frame]").length > 0 && document.querySelectorAll(".book .strip .mini").length > 3` });
       const editions = await inv("project_editions", { id: setup.id });
       const edition = editions[0]?.id;
-      check("a book is made in the Spreads view, laying out the version open", editions.length === 1 && editions[0].version === setup.version, editions);
+      check("a book is made with + Book, laying out the version open", editions.length === 1 && editions[0].version === setup.version, editions);
       const lay = () => inv("project_edition_layout", { edition });
       const spreadOf = async (id) => (await lay()).book.spreads.find((s) => s.id === id);
       const frameOf = async (sid, fid) => (await spreadOf(sid))?.frames.find((f) => f.id === fid);
@@ -471,16 +470,19 @@ export default {
       check("Delete on it takes it out too", await poll(async () => !(await titled())), { said: await said() });
       await d.key("z", { modifiers: 2 });
       check("Ctrl+Z puts it back", await poll(titled));
-      await d.click(".book .top .seg button", "Continue");
+      await d.click(".book .top button", "Book settings");
+      await d.waitFor(".book .settings .seg button", "Continue");
+      await d.click(".book .settings .seg button", "Continue");
       check("Chapter start: Continue leaves no title page", await poll(async () => (await lay()).book.spreads.every((x) => !x.frames.some((f) => f.content.type === "section"))));
-      await d.click(".book .top .seg button", "Title spread");
+      await d.click(".book .settings .seg button", "Title spread");
       check("Title spread brings them back", await poll(titled));
+      await d.click(".book .settings .buttons button", "Close");
 
       // Renaming the book keeps the spread shown (it is not opened again from the start).
       book = await lay();
       await show(Math.min(5, book.book.spreads.length - 1));
       const shown = await d.evaluate(CUR);
-      await d.click(".book .top .pick");
+      await d.rightClick(".projects .edition-tabs .tab", "Check book");
       await d.waitFor(".menu button", "Rename");
       await d.click(".menu button", "Rename");
       await d.waitFor(".confirm", null);
@@ -496,7 +498,7 @@ export default {
       check("every button of the book has a name", unnamed === 0, { unnamed });
       check("the said line is a live region", await d.evaluate(`document.querySelector(".projects .said")?.getAttribute("aria-live") === "polite"`));
 
-      // 1000 slots: a book of them opened from the sequence view.
+      // 1000 slots: a book of them opened from the Story tab.
       const big = await d.evaluate(`(async () => {
         const inv = window.__TAURI_INTERNALS__.invoke;
         const rows = (await inv("query", { filter: {}, options: { limit: 1000 } })).rows;
@@ -510,8 +512,7 @@ export default {
         const l = await inv("project_edition_layout", { edition: e.edition });
         const layoutMs = performance.now() - t0;
         localStorage.setItem("project", p.id);
-        localStorage.setItem("book:" + p.id, e.edition);
-        localStorage.setItem("project-view", "sequence");
+        localStorage.setItem("project-tab:" + p.id, "story");
         return { id: p.id, slots, spreads: l.book.spreads.length, last: l.book.spreads.at(-1).id, layoutMs: Math.round(layoutMs) };
       })()`);
       made.push(big.id);
@@ -541,8 +542,12 @@ export default {
       await d.waitFor(".projects .board [data-slot]", null, { timeout: 15000 });
       await when(`[...document.querySelectorAll(".projects .board img")].every((i) => i.complete) && window.__inflight === 0`, 15000);
       const UNTIL = `document.querySelectorAll(".book .stage .spread [data-frame]").length > 0 && document.querySelectorAll(".book .strip .mini").length > 3 && [...document.querySelectorAll(".book .stage .spread img")].every((i) => i.complete)`;
+      // The tabs come with the books' read (a 1000-slot story laid out to count its changes).
+      const t0 = Date.now();
+      await d.waitFor(".projects .edition-tabs .tab", "Big book", { timeout: 15000 });
+      const tabsMs = Date.now() - t0;
       await timer("__book", "click", UNTIL);
-      await d.click(".projects .bar .tabs button", "Spreads");
+      await d.click(".projects .edition-tabs .tab", "Big book");
       const opened = await timed("__book");
       // The strip of ~550 spreads scrolled to its end: still only a few drawn.
       await d.evaluate(`(() => { const s = document.querySelector(".book .strip"); s.scrollLeft = s.scrollWidth; s.dispatchEvent(new Event("scroll")); })()`);
@@ -552,10 +557,10 @@ export default {
       await timer("__step", "keydown", `document.querySelector(".book .strip .mini.on")?.dataset.spread === ${JSON.stringify(big.last)} && document.querySelectorAll(".book .stage .spread [data-frame]").length > 0`);
       await d.key("End");
       const stepped = await timed("__step");
-      console.log(JSON.stringify({ timings: { slots: big.slots.length, spreads: big.spreads, layoutCallMs: big.layoutMs, openSpreadsMs: opened.ms, endKeyMs: stepped.ms, stripDrawn: drawn, budgetMs: BUDGET_MS } }));
+      console.log(JSON.stringify({ timings: { slots: big.slots.length, spreads: big.spreads, layoutCallMs: big.layoutMs, tabsAfterBoardMs: tabsMs, openSpreadsMs: opened.ms, endKeyMs: stepped.ms, stripDrawn: drawn, budgetMs: BUDGET_MS } }));
       // A wall-clock time on whatever machine runs this: the number is reported against the
       // budget, and only a time-out or three times the budget fails.
-      check(`1000 slots: the book opens from the sequence (budget ${BUDGET_MS} ms, fails past 3×)`, opened.ms !== null && opened.ms < 3 * BUDGET_MS, { ...opened, withinBudget: opened.ms !== null && opened.ms < BUDGET_MS });
+      check(`1000 slots: the book's tab opens from the Story tab (budget ${BUDGET_MS} ms, fails past 3×)`, opened.ms !== null && opened.ms < 3 * BUDGET_MS, { ...opened, withinBudget: opened.ms !== null && opened.ms < BUDGET_MS });
       check("1000 slots: End reaches the last spread", stepped.ms !== null, stepped);
       check("1000 slots: the strip draws only the spreads near the screen", drawn > 0 && drawn < 40, { drawn });
     } finally {
