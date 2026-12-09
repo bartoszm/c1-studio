@@ -1530,7 +1530,7 @@
 {/if}
 
 <style>
-  .book { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
+  .book { flex: 1 1 auto; min-width: 0; min-height: min-content; display: flex; flex-direction: column; position: relative; }
   .muted { color: var(--muted); }
   .top, .ebar, .templates { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 5px 12px; border-bottom: 1px solid var(--line); }
   .ebar { min-height: 37px; font-size: 12px; }
@@ -1556,7 +1556,7 @@
   .toggle:disabled { opacity: 0.45; cursor: default; }
   .toggle:focus-visible, .chip.removed:focus-visible, .tp:focus-visible, .mini:focus-visible, .grip:focus-visible { outline: 2px solid var(--queued); outline-offset: 1px; }
 
-  .stage { flex: 1 1 auto; min-height: 220px; display: grid; place-items: center; overflow: hidden; background: #141414; position: relative; }
+  .stage { flex: 1 1 auto; min-height: 160px; display: grid; place-items: center; overflow: hidden; background: #141414; position: relative; }
   .spread { position: relative; container-type: inline-size; background: #efebe4; box-shadow: 0 10px 30px #000a; user-select: none; touch-action: none; outline: none; }
   .spread:focus-visible { box-shadow: 0 0 0 2px var(--queued), 0 10px 30px #000a; }
   .spread::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 6px; margin-left: -3px; background: linear-gradient(90deg, #0000, #0000001f, #0000); z-index: 3; pointer-events: none; }

@@ -109,8 +109,8 @@ export default {
       await d.click("nav.tabs button", "Photos");
       await when(`!document.querySelector(".projects")`);
       await d.click("nav.tabs button", "Projects");
-      await d.waitFor(".projects .tabs .add", "Book");
-      await d.click(".projects .tabs .add", "Book");
+      await d.waitFor(".projects .edition-tabs .add", "Book");
+      await d.click(".projects .edition-tabs .add", "Book");
       await d.waitFor(".confirm", null);
       await d.key("a", { modifiers: 2 });
       await d.type("Check book", 10);
@@ -482,7 +482,7 @@ export default {
       book = await lay();
       await show(Math.min(5, book.book.spreads.length - 1));
       const shown = await d.evaluate(CUR);
-      await d.rightClick(".projects .tabs .tab", "Check book");
+      await d.rightClick(".projects .edition-tabs .tab", "Check book");
       await d.waitFor(".menu button", "Rename");
       await d.click(".menu button", "Rename");
       await d.waitFor(".confirm", null);
@@ -543,7 +543,7 @@ export default {
       await when(`[...document.querySelectorAll(".projects .board img")].every((i) => i.complete) && window.__inflight === 0`, 15000);
       const UNTIL = `document.querySelectorAll(".book .stage .spread [data-frame]").length > 0 && document.querySelectorAll(".book .strip .mini").length > 3 && [...document.querySelectorAll(".book .stage .spread img")].every((i) => i.complete)`;
       await timer("__book", "click", UNTIL);
-      await d.click(".projects .tabs .tab", "Big book");
+      await d.click(".projects .edition-tabs .tab", "Big book");
       const opened = await timed("__book");
       // The strip of ~550 spreads scrolled to its end: still only a few drawn.
       await d.evaluate(`(() => { const s = document.querySelector(".book .strip"); s.scrollLeft = s.scrollWidth; s.dispatchEvent(new Event("scroll")); })()`);

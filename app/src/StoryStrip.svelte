@@ -57,8 +57,13 @@
   /** Brings the tile of `id` into view and gives it the keyboard focus. */
   export function reveal(id: SlotId, focusIt = true) {
     const el = row?.querySelector<HTMLElement>(`[data-slot="${id}"]`);
-    if (!el) return;
-    el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (!el || !row) return;
+    // Across the strip only: the tab around it is not scrolled (a click on a spread, which
+    // picks the tile, must not move the spread under the pointer).
+    const r = row.getBoundingClientRect();
+    const t = el.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 12;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 12;
     if (focusIt) el.focus({ preventScroll: true });
   }
 
@@ -85,6 +90,8 @@
     const tile = tileOf(e);
     if (!tile || readOnly || !e.dataTransfer) return e.preventDefault();
     const id = tile.dataset.slot!;
+    // A tile dragged that was not picked is picked alone: the keys after the drop act on it.
+    if (!picked.has(id)) onpick(id, { add: false, range: false });
     const order = layout.order.map(([x]) => x);
     const ids = picked.has(id) ? order.filter((x) => picked.has(x)) : [id];
     ondrag({ type: "slots", ids });
@@ -280,7 +287,7 @@
 
 <style>
   .story-strip { flex: none; border-top: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-width: 0; }
-  .head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 3px 12px; font-size: 11px; }
+  .head { display: flex; align-items: center; flex-wrap: nowrap; gap: 12px; padding: 2px 12px; font-size: 11px; white-space: nowrap; overflow: hidden; }
   .muted { color: var(--muted); }
   .how { margin-right: auto; }
   kbd { font: inherit; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; color: var(--text); }
@@ -290,7 +297,7 @@
   .lg.out { background: linear-gradient(to top right, #0000 45%, #ff7b7b 45% 55%, #0000 55%), #3a3a3a; }
   .lg.own { border: 1px dashed #ffc46b; }
   .lg.miss { border: 1px dashed var(--muted); }
-  .row { display: flex; align-items: stretch; gap: 10px; overflow-x: auto; overflow-y: hidden; padding: 4px 12px 8px; outline: none; }
+  .row { display: flex; align-items: stretch; gap: 10px; overflow-x: auto; overflow-y: hidden; padding: 2px 12px 6px; outline: none; }
   .group { flex: none; display: flex; flex-direction: column; gap: 3px; }
   .label { font-size: 11px; font-weight: 600; color: var(--queued); white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; padding: 1px 4px; border: 1px dashed transparent; border-radius: 3px; cursor: default; }
   .label.untitled { color: var(--muted); font-weight: 400; font-style: italic; }

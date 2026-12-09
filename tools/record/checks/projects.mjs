@@ -476,10 +476,10 @@ export default {
       "the Story tab: no Pairs toggle, and p lays out no spreads",
       await d.evaluate(`!document.querySelector(".projects .spread") && ![...document.querySelectorAll(".projects .bar button")].some((b) => b.innerText.trim() === "Pairs")`),
     );
-    check("tabs: Story open, + Book beside it", await d.evaluate(`(document.querySelector(".projects .tabs .tab.on")?.innerText ?? "") === "Story" && !!document.querySelector(".projects .tabs .add")`));
+    check("tabs: Story open, + Book beside it", await d.evaluate(`(document.querySelector(".projects .edition-tabs .tab.on")?.innerText ?? "") === "Story" && !!document.querySelector(".projects .edition-tabs .add")`));
 
     // + Book: a book of this version, its tab open, the story strip under its spreads.
-    await d.click(".projects .tabs .add");
+    await d.click(".projects .edition-tabs .add");
     await answer("Zine");
     const STRIP = `[...document.querySelectorAll(".projects .story-strip [data-slot]")].map((t) => t.dataset.slot)`;
     await d.waitFor(null, null, { fn: `${STRIP}.length === 5`, timeout: 10000 }).catch(() => {});
@@ -490,7 +490,7 @@ export default {
     check(
       "+ Book makes a book tab with the story strip: 5 tiles under 2 chapter labels",
       !!edition && (await stripped()).length === 5 && (await d.evaluate(`document.querySelectorAll(".projects .story-strip .label").length`)) === 2 &&
-        (await d.evaluate(`(document.querySelector(".projects .tabs .tab.on")?.innerText ?? "").includes("Zine")`)),
+        (await d.evaluate(`(document.querySelector(".projects .edition-tabs .tab.on")?.innerText ?? "").includes("Zine")`)),
     );
     check("no Sequence / Spreads switch and no Book picker", await d.evaluate(`!document.querySelector(".projects .bar .tabs") && !document.querySelector(".book .top .pick")`));
 
@@ -522,7 +522,7 @@ export default {
     check(
       "Alt+drag in the strip moves it in this book only (the tab counts the change)",
       (await story()).join() === storyMoved.join() && l.changes.some((c) => c.type === "moved" && c.slot === before[0]) &&
-        (await d.evaluate(`document.querySelector(".projects .tabs .tab.on .count")?.innerText ?? ""`)) === "1",
+        (await d.evaluate(`document.querySelector(".projects .edition-tabs .tab.on .count")?.innerText ?? ""`)) === "1",
       { changes: l.changes, strip: await stripped() },
     );
     check("the strip marks the book's own move ↔", await d.evaluate(`!!document.querySelector(".projects .story-strip .tile.mv .mk")`));
@@ -577,11 +577,11 @@ export default {
     await d.key("Escape");
 
     // The tab's menu: Duplicate makes a second book tab.
-    await d.rightClick(".projects .tabs .tab", "Zine");
+    await d.rightClick(".projects .edition-tabs .tab", "Zine");
     await menuItem("Duplicate");
     await d.sleep(600);
-    check("Duplicate makes a second book, its tab open", (await d.evaluate(`document.querySelectorAll(".projects .tabs .tab").length`)) === 3 && (await d.evaluate(`(document.querySelector(".projects .tabs .tab.on")?.innerText ?? "").includes("copy")`)));
-    await d.click(".projects .tabs .tab", "Story");
+    check("Duplicate makes a second book, its tab open", (await d.evaluate(`document.querySelectorAll(".projects .edition-tabs .tab").length`)) === 3 && (await d.evaluate(`(document.querySelector(".projects .edition-tabs .tab.on")?.innerText ?? "").includes("copy")`)));
+    await d.click(".projects .edition-tabs .tab", "Story");
     await d.sleep(300);
     // The 500 slots are timed at the tile size kept before the check.
     await d.evaluate(keptTiles === null ? `localStorage.removeItem("project-tiles")` : `localStorage.setItem("project-tiles", ${JSON.stringify(keptTiles)})`);
@@ -626,9 +626,11 @@ export default {
     await timer("__shown", "click", `document.querySelectorAll(".projects .board [data-slot]").length >= 500`);
     await d.click("nav.tabs button", "Projects");
     const opened = await timed("__shown");
-    // The book's tab: its spreads laid out and the strip of 500 tiles under them.
+    // The book's tab (once the tabs are read): its spreads laid out and the strip of 500 tiles.
+    await d.waitFor(".projects .edition-tabs .tab", "Big", { timeout: 10000 }).catch(() => {});
+    await d.sleep(300);
     await timer("__book", "click", `document.querySelectorAll(".projects .story-strip [data-slot]").length >= 500 && document.querySelectorAll(".book .stage .spread [data-frame]").length > 0`);
-    await d.click(".projects .tabs .tab", "Big");
+    await d.click(".projects .edition-tabs .tab", "Big");
     const bookTab = await timed("__book");
     console.log(JSON.stringify({ timings: { slots: big.slots, editMs: big.edit, openTabMs: opened, bookTabMs: bookTab } }));
     check("500 slots: the tab opens on them in under 300 ms", big.slots === 500 && opened >= 0 && opened < 300, { opened });

@@ -975,6 +975,9 @@
   }
   /** Alt was held for a drop: its release opens no menu of the window. */
   let altDropped = false;
+  /** The last change of the book was asked from the strip (not the spreads): the keys go
+   *  back to its tile once it is made. */
+  let fromStrip = false;
   function altUp(e: KeyboardEvent) {
     if (e.key === "Alt" && altDropped) {
       altDropped = false;
@@ -982,6 +985,7 @@
     }
   }
   function stripDropped(d: StripDrop) {
+    fromStrip = true;
     if (readOnly) return;
     if (d.local) altDropped = true;
     switch (d.do) {
@@ -1004,6 +1008,7 @@
   /** A drop on the pool: Alt held in a book's tab leaves the tiles out of this book only. */
   function poolDropped(what: Dragged, alt: boolean) {
     if (!story && alt && what.type === "slots") {
+      fromStrip = true;
       altDropped = true;
       return book?.leaveOut(what.ids);
     }
@@ -1027,6 +1032,7 @@
   }
   /** A frame of the spreads picked: its tile in the strip too. */
   function framePicked(id: SlotId) {
+    fromStrip = false;
     picked.clear();
     picked.add(id);
     focus = id;
@@ -1034,6 +1040,7 @@
     strip?.reveal(id, false);
   }
   function stripKey(e: KeyboardEvent): boolean {
+    fromStrip = true;
     if (leftToControl(e)) return false;
     const ctrl = e.ctrlKey || e.metaKey;
     const at = focus ? (stripAt.get(focus) ?? -1) : -1;
@@ -1388,7 +1395,7 @@
         />
       {/if}
       {#if bookInfo && view}
-        <div class="main">
+        <div class="main book-tab">
           {#key bookInfo.id}
             <BookEditor
               bind:this={book}
@@ -1408,6 +1415,8 @@
               onchanged={(undone) => {
                 if (!undone) did("book");
                 void readEditions();
+                // A change made from the strip (a drop, a key) keeps the keys on its tile.
+                if (fromStrip) void refocus();
               }}
               onslot={framePicked}
             />
@@ -1429,6 +1438,7 @@
               onmenu={(id, e) => {
                 if (!picked.has(id)) stripPick(id, undefined, false);
                 focus = id;
+                fromStrip = true;
                 menu = { kind: "strip", ...atMenu(e), id };
               }}
               oninsert={(id) => book?.showInsert(id)}
@@ -1803,6 +1813,9 @@
   .projects { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
   .body { flex: 1 1 auto; display: flex; min-height: 0; }
   .main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  /* A book tab short of room (the photo strip open, a small window) scrolls: its spreads
+     and the story strip never overlap. */
+  .main.book-tab { overflow-y: auto; }
   .seq { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
   .past { margin: 0; padding: 4px 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: #1d2533; border-bottom: 1px solid var(--queued); font-size: 12px; }
   .past .toggle { padding: 1px 8px; font-size: 11px; }

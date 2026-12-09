@@ -46,7 +46,7 @@
   };
 </script>
 
-<div class="tabs">
+<div class="edition-tabs">
   <!-- svelte-ignore a11y_interactive_supports_focus (each tab takes the focus, as a tab list's do) -->
   <div class="list" role="tablist" aria-label="Story and books" tabindex="-1" bind:this={list} onkeydown={key}>
     <button class="tab" class:on={tab === "story"} role="tab" aria-selected={tab === "story"} tabindex={tab === "story" ? 0 : -1} data-tab="story" title="The story: the version's sequence, which every book follows" onclick={() => onselect("story")}>Story</button>
@@ -71,7 +71,7 @@
 </div>
 
 <style>
-  .tabs { display: flex; align-items: flex-end; gap: 4px; padding: 4px 12px 0; border-bottom: 1px solid var(--line); background: #1d1d1d; min-width: 0; }
+  .edition-tabs { flex: none; display: flex; align-items: flex-end; gap: 4px; padding: 4px 12px 0; border-bottom: 1px solid var(--line); background: #1d1d1d; min-width: 0; }
   .list { display: flex; align-items: flex-end; gap: 2px; min-width: 0; overflow-x: auto; outline: none; }
   .tab { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 4px 12px 5px; border: 1px solid transparent; border-bottom: 0; border-radius: 5px 5px 0 0; color: var(--muted); font-size: 12px; max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tab:hover { color: var(--text); background: var(--hover); }
