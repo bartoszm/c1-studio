@@ -18,15 +18,11 @@
 
 ### Fixed
 
-<!-- fixes to land before the release go here -->
+- **Best of…: the photos pushed off the right edge after Ask AI, with the model's answer shown as raw JSON.** Now and then the model wrote the other frames' reasons inside the first one's (`…clean scene."},{"frame":1,"reason":"…`): valid JSON, so it was kept, and the bar showed it whole on one line, which widened the screen until the photos sat off to the right. Each reason now goes back to its frame (answers kept before are mended when shown), the answer's JSON is never shown (quotes, colons and commas in the model's words stay), and reasons and the note are kept short. The bar's line ends in … and can no longer widen the screen; a click on it, or `i`, shows the whole of it. The photos stay fitted in the window whatever is said in the bars. An answer wrapped in words or a code fence is read too. A Gemini answer cut off before its end keeps its order and the reasons it gave in full, and says it was cut off; one cut off before its order was complete is no answer (a part of an order would read as the whole of it), and a description cut off is asked again as before (#158).
 
 ### Install
 
 Run `C1.Studio_0.13.0_x64-setup.exe`. It installs over 0.12.x for the current user and keeps your settings and your library: the search index is not rebuilt and the catalog is not read again. Projects are kept in a new file beside the index, `library\projects.redb`, which a rebuilt library keeps. Projects made with a development build before this release are brought up to date once, the first time this build opens them: blank pages and pauses move from the sequence into the version's books at the same places (one undoable step, *Layout moved to editions*), a book keeps the chapter pages it showed (*Title + photo* or *Title only* on new spreads became *Title spread*, running on *Title page*, *None* became *Continue*), and a book made before page layouts keeps *Classic rhythm* as its default layout and looks as it did. On Linux, install the `.deb` or run the `.AppImage`.
-
-### Fixed
-
-- **Best of…: the photos pushed off the right edge after Ask AI, with the model's answer shown as raw JSON.** Now and then the model wrote the other frames' reasons inside the first one's (`…clean scene."},{"frame":1,"reason":"…`): valid JSON, so it was kept, and the bar showed it whole on one line, which widened the screen until the photos sat off to the right. Each reason now goes back to its frame (answers kept before are mended when shown), the answer's JSON is never shown (quotes, colons and commas in the model's words stay), and reasons and the note are kept short. The bar's line ends in … and can no longer widen the screen; a click on it, or `i`, shows the whole of it. The photos stay fitted in the window whatever is said in the bars. An answer wrapped in words or a code fence is read too. A Gemini answer cut off before its end keeps its order and the reasons it gave in full, and says it was cut off; one cut off before its order was complete is no answer (a part of an order would read as the whole of it), and a description cut off is asked again as before.
 
 ## 0.12.0 — 2026-11-28
 
