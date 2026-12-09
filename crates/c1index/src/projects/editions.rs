@@ -37,6 +37,16 @@ struct EditionHead {
     /// When it was made, epoch ms.
     created: i64,
     head: Head,
+    /// Whether the edition at its head has pages' own layouts (none: not known, a head
+    /// kept before they were noted): a story edit that loses no slot passes over a book
+    /// with none, unread.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    own_layouts: Option<bool>,
+}
+
+/// Whether `doc` has pages' own layouts.
+fn own_layouts(doc: &Edition) -> Option<bool> {
+    Some(doc.as_book().is_some_and(|b| !b.pages.is_empty()))
 }
 
 /// An edition, as a project lists it.
@@ -198,7 +208,8 @@ impl ProjectBook {
             let e = id.0.as_u128();
             keep(&mut tx.open_table(EDITION_REVS)?, &mut tx.open_table(EDITION_SNAPS)?, e, &write)?;
             let meta = EditionMeta { name: name.trim().to_owned() };
-            write_edition(&mut tx.open_table(EDITIONS)?, id, &EditionHead { project, meta, created: at, head })?;
+            let head = EditionHead { project, meta, created: at, head, own_layouts: Some(false) };
+            write_edition(&mut tx.open_table(EDITIONS)?, id, &head)?;
             touch(&mut projects, project, at)?;
         }
         tx.commit()?;
@@ -216,6 +227,7 @@ impl ProjectBook {
                 bail!("this edition cannot be copied here: {why}");
             }
             let label = format!("Copy of “{}”", from.meta.name);
+            let own = own_layouts(&from.doc);
             let (write, head) = history::start(from.doc, at, &label);
             let e = copy.0.as_u128();
             keep(&mut tx.open_table(EDITION_REVS)?, &mut tx.open_table(EDITION_SNAPS)?, e, &write)?;
@@ -223,7 +235,7 @@ impl ProjectBook {
             write_edition(
                 &mut tx.open_table(EDITIONS)?,
                 copy,
-                &EditionHead { project: from.project, meta, created: at, head },
+                &EditionHead { project: from.project, meta, created: at, head, own_layouts: own },
             )?;
             touch(&mut tx.open_table(PROJECTS)?, from.project, at)?;
         }
@@ -327,7 +339,17 @@ impl ProjectBook {
             if let Some(why) = &after.read_only {
                 bail!("the story cannot be changed here: {why}");
             }
-            reanchor_in(&tx, view.project, laid.version, &laid.doc, &after.doc, &label, at, Some((id, own)))?;
+            reanchor_in(
+                &tx,
+                view.project,
+                laid.version,
+                Some(&laid.doc),
+                &after.doc,
+                &label,
+                at,
+                Some((id, own)),
+                true,
+            )?;
             edition_in(&tx, id)?
         };
         tx.commit()?;
@@ -465,11 +487,16 @@ impl ProjectBook {
             let (revs, snaps) = (tx.open_table(EDITION_REVS)?, tx.open_table(EDITION_SNAPS)?);
             let mut stored = read_edition(&eds, id)?;
             let revisions = EditionStored { edition: id.0.as_u128(), revs: &revs, snaps: &snaps };
-            if let Some(head) = to(&revisions, &stored.head)? {
-                stored.head = head;
-                write_edition(&mut eds, id, &stored)?;
+            let moved = to(&revisions, &stored.head)?;
+            if let Some(head) = &moved {
+                stored.head = head.clone();
             }
             let opened = history::materialise(&revisions, stored.head.rev)?;
+            let own = own_layouts(&opened.doc);
+            if moved.is_some() || stored.own_layouts != own {
+                stored.own_layouts = own;
+                write_edition(&mut eds, id, &stored)?;
+            }
             EditionView::new(&stored, id, opened.doc, opened.read_only)
         };
         tx.commit()?;
@@ -494,11 +521,12 @@ fn laying(
     tx: &redb::WriteTransaction,
     project: ProjectId,
     version: VersionId,
+    wanted: impl Fn(&EditionHead) -> bool,
 ) -> anyhow::Result<(Vec<EditionView>, bool)> {
     let mut ids = Vec::new();
     for entry in tx.open_table(EDITIONS)?.iter()? {
         let (key, bytes) = entry?;
-        if serde_json::from_slice::<EditionHead>(bytes.value()).is_ok_and(|s| s.project == project) {
+        if serde_json::from_slice::<EditionHead>(bytes.value()).is_ok_and(|s| s.project == project && wanted(&s)) {
             ids.push(EditionId(uuid::Uuid::from_u128(key.value())));
         }
     }
@@ -530,35 +558,58 @@ fn laying(
     Ok((out, blocked))
 }
 
-/// Anchors the pages and breaks of every edition of `version` whose slots the story lost
-/// (from `before` to `after`) to their neighbours, one revision in each that changes, and
-/// makes `then`'s ops in its edition too (in the same revision). Within `tx`.
+/// Follows a change of the story of `version` (from `before`, when it may have lost slots,
+/// to `after`) in every edition of it, one revision in each that changes: the pages and
+/// breaks anchored to slots the story lost go to their neighbours, and (`moved`: the change
+/// may have moved pages) the pages' own layouts whose numbers no longer hold a photo page
+/// go. Makes `then`'s ops in its edition too (in the same revision). Within `tx`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reanchor_in(
     tx: &redb::WriteTransaction,
     project: ProjectId,
     version: VersionId,
-    before: &Doc,
+    before: Option<&Doc>,
     after: &Doc,
     label: &str,
     at: i64,
     then: Option<(EditionId, Vec<EditionOp>)>,
+    moved: bool,
 ) -> anyhow::Result<()> {
     let mut then = then;
-    // No slot lost: nothing to anchor elsewhere.
     let now: std::collections::HashSet<SlotId> = after.sequence.slots().map(|s| s.id).collect();
-    let views =
-        if before.sequence.slots().all(|s| now.contains(&s.id)) { Vec::new() } else { laying(tx, project, version)?.0 };
+    let lost = before.filter(|b| b.sequence.slots().any(|s| !now.contains(&s.id)));
+    // No slot lost and no page moved: nothing to follow. No slot lost: only the books with
+    // pages' own layouts (or not known to have none) have something to drop.
+    let views = match (lost.is_some(), moved) {
+        (true, _) => laying(tx, project, version, |_| true)?.0,
+        (false, true) => laying(tx, project, version, |head| head.own_layouts != Some(false))?.0,
+        (false, false) => Vec::new(),
+    };
+    let pairs = if moved { Some(Pairs::of(&read_project(&tx.open_table(PROJECTS)?, project)?.meta)) } else { None };
     for view in views {
-        let mut ops = overlay::reanchor(&view.doc, before, after);
+        let mut ops = lost.map(|before| overlay::reanchor(&view.doc, before, after)).unwrap_or_default();
+        let kept = !ops.is_empty();
         let own = then.as_ref().is_some_and(|(id, _)| *id == view.edition);
         if own && let Some((_, more)) = then.take() {
             ops.extend(more);
         }
+        if let Some(pairs) = pairs
+            && view.doc.as_book().is_some_and(|b| !b.pages.is_empty())
+        {
+            let mut next = view.doc.clone();
+            c1projects::edition::apply(&mut next, &ops)?;
+            ops.extend(book::drop_stale(&next, after, pairs));
+        }
         if ops.is_empty() {
             continue;
         }
-        let label = if own { label.to_owned() } else { format!("Pages kept in place ({label})") };
+        let label = if own {
+            label.to_owned()
+        } else if kept {
+            format!("Pages kept in place ({label})")
+        } else {
+            format!("Page layouts dropped ({label})")
+        };
         edit_in(tx, view.edition, Batch { ops, label, coalesce: None, at })?;
     }
     if let Some((id, ops)) = then
@@ -582,7 +633,7 @@ pub(super) fn layout_moved_in(
     label: &str,
     at: i64,
 ) -> anyhow::Result<bool> {
-    let (views, blocked) = laying(tx, project, version)?;
+    let (views, blocked) = laying(tx, project, version, |_| true)?;
     if blocked || views.iter().any(|v| v.doc.as_book().is_some_and(|b| b.layout_taken)) {
         return Ok(false);
     }
@@ -665,6 +716,7 @@ fn edit_in(tx: &redb::WriteTransaction, id: EditionId, batch: Batch<EditionOp>) 
     };
     keep(&mut revs, &mut snaps, e, &write)?;
     stored.head = edited.head;
+    stored.own_layouts = own_layouts(&edited.doc);
     write_edition(&mut eds, id, &stored)?;
     touch(&mut tx.open_table(PROJECTS)?, stored.project, at)?;
     Ok((EditionView::new(&stored, id, edited.doc, None), true))

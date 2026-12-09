@@ -13,7 +13,8 @@
 //! and forward again. Then a book of the version (an edition): laid out from the sequence
 //! (`c1projects::book::layout`, and `ProjectBook::book_layout` as the window reads it), and
 //! changed as the book window changes it (`ProjectBook::act`: frames moved, templates set,
-//! crops), every slot laid out once after.
+//! layouts of pages, one or several at once, the default layout, crops), every slot laid
+//! out once after.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -23,7 +24,7 @@ use c1index::OpenControl;
 use c1index::projects::{DocView, EditionLayout, HistoryPage, ProjectBook};
 use c1projects::book::{self, Action, BookLayout, Near, Pairs, Side};
 use c1projects::crop::Crop;
-use c1projects::edition::{Content, EditionId, InsertKind, Place, Rect, Template};
+use c1projects::edition::{Content, EditionId, InsertKind, PageDefault, Place, Rect, Template};
 use c1projects::history::Batch;
 use c1projects::{Doc, Op, PhotoRef, SectionId, Slot, SlotId, SlotKind, VersionId, diff};
 use rand::rngs::SmallRng;
@@ -267,6 +268,24 @@ pub fn run(c: &Config) -> anyhow::Result<()> {
     let mut pinned_acts = Acts::default();
     pinned_acts.run(&book, edition, &mut laid, &mut rng, &mut at)?;
 
+    // Story edits with books laying out the version: the one above, one with no layouts of
+    // its pages' own (passed over unread), and one with some (laid out to drop those whose
+    // page goes).
+    book.create_edition(project.id, "bench plain", Some(version), at)?;
+    let own = book.create_edition(project.id, "bench own", Some(version), at)?.edition;
+    let keys: Vec<u32> =
+        book.book_layout(own)?.book.spreads.iter().flat_map(|s| s.sides.iter().filter_map(|p| p.key)).collect();
+    let some: Vec<u32> = keys.iter().copied().step_by(37).collect();
+    book.act(own, &[Action::SetLayout { pages: some, template: Some(Template::Window) }], "bench".into(), at)?;
+    let mut book_edits = Vec::with_capacity(TIMES * 4);
+    doc = book.doc(version)?.doc;
+    for n in 0..TIMES * 4 {
+        let ops = random_edit(&mut rng, &doc);
+        let started = Instant::now();
+        doc = book.edit(version, batch(ops, at + 10_000 * (n as i64 + 1)))?.doc;
+        book_edits.push(started.elapsed());
+    }
+
     println!("history   {} revisions, {:.1} MB on disk", reopened.rev, size as f64 / 1e6);
     println!(
         "book      {spreads} spreads laid out of {} slots; after {ACTS} changes {pinned} pinned; then all {all_pinned} pinned",
@@ -286,13 +305,14 @@ pub fn run(c: &Config) -> anyhow::Result<()> {
     );
     println!();
     println!("{:<12} {:>6} {:>8} {:>8} {:>8}  gate", "", "count", "p50", "p95", "max");
-    let edit_ok = percentile(&edits, 95.0) < EDIT_P95_MAX;
+    let edit_ok = percentile(&edits, 95.0) < EDIT_P95_MAX && percentile(&book_edits, 95.0) < EDIT_P95_MAX;
     let open_ok = percentile(&opens, 100.0) < OPEN_MAX;
     let diff_ok = percentile(&diffs, 100.0) < DIFF_MAX && percentile(&by_photo, 100.0) < DIFF_MAX;
     let page_ok = percentile(&pages, 100.0) < PAGE_MAX && percentile(&since, 100.0) < PAGE_MAX;
     let act_ok = percentile(&acts.taken, 95.0) < ACT_P95_MAX && percentile(&pinned_acts.taken, 95.0) < ACT_P95_MAX;
     let layout_ok = percentile(&reads, 100.0) < LAYOUT_MAX && percentile(&pinned_reads, 100.0) < LAYOUT_MAX;
     row("edit", &edits, &format!("p95 < {EDIT_P95_MAX:.0} ms {}", verdict(edit_ok)));
+    row("edit, books", &book_edits, "(three books lay it out, one with pages' own layouts)");
     row("open", &opens, &format!("max < {OPEN_MAX:.0} ms {}", verdict(open_ok)));
     row("open, cold", &[cold], "(the book opened again)");
     row("history", &histories, "(every revision listed)");
@@ -443,14 +463,31 @@ impl Acts {
     }
 }
 
-/// A change as the book window makes them: frames moved (most), templates set, crops.
+/// A change as the book window makes them: frames moved (most), templates set, layouts of
+/// pages (one, or several at once), the book's default layout, crops.
 fn random_action(rng: &mut SmallRng, laid: &BookLayout) -> Action {
     let spread = &laid.spreads[rng.random_range(0..laid.spreads.len())];
     let photos: Vec<_> = spread.frames.iter().filter(|f| matches!(f.content, Content::Slot { .. })).collect();
     let slots: Vec<SlotId> = laid.spreads.iter().flat_map(|s| s.slots.iter().copied()).collect();
     let any = |rng: &mut SmallRng| slots[rng.random_range(0..slots.len())];
     let place = |rng: &mut SmallRng| if rng.random_bool(0.5) { Place::Before } else { Place::After };
-    match rng.random_range(0..13) {
+    let keys: Vec<u32> =
+        laid.spreads.iter().filter(|s| !s.pinned).flat_map(|s| s.sides.iter()).filter_map(|p| p.key).collect();
+    let layouts =
+        [Template::Full, Template::Margin, Template::Window, Template::TwoTall, Template::Four, Template::Text];
+    match rng.random_range(0..16) {
+        // A page's layout, or several pages' at once (a chapter's worth).
+        13 | 14 if !keys.is_empty() => {
+            let start = rng.random_range(0..keys.len());
+            let n = if rng.random_bool(0.5) { 1 } else { rng.random_range(2..=12) };
+            let pages = keys[start..(start + n).min(keys.len())].to_vec();
+            let template = rng.random_bool(0.85).then(|| layouts[rng.random_range(0..layouts.len())]);
+            Action::SetLayout { pages, template }
+        }
+        15 => {
+            let all = [PageDefault::Margin, PageDefault::Full, PageDefault::Window, PageDefault::Varied];
+            Action::SetDefaultLayout { layout: all[rng.random_range(0..all.len())] }
+        }
         // The book's own changes against the story: a page, a break, a slot elsewhere.
         10 if !slots.is_empty() => {
             let kind = if rng.random_bool(0.5) { InsertKind::Blank } else { InsertKind::Text };

@@ -1672,6 +1672,13 @@ export type ChapterOpening = "continue" | "title_page" | "title_spread" | "unkno
 /** How a book lays its photos on spreads (its Pairs): facing pages (what a book from before
  *  the setting lays out), or one photo to a spread, on its right page. */
 export type Pairing = "facing" | "one_per_spread" | "unknown";
+/** A book's Default layout: the layout of its photo pages that have none of their own.
+ *  "rhythm": a book from before page layouts, laid out as it was (spread by spread, on the
+ *  rhythm of templates); new books start on "margin"; "varied" gives Margin, Window,
+ *  Margin, Full in turn. */
+export type PageDefault = "margin" | "full" | "window" | "varied" | "rhythm" | "unknown";
+/** A page's layout of its own (and the words of a text layout). */
+export type PageLayout = { template: BookTemplate; text: string };
 export type InsertId = string;
 /** Before or after the slot something is anchored to. */
 export type Place = "before" | "after";
@@ -1691,7 +1698,9 @@ export type StoryChange =
   | { type: "moved"; slot: SlotId; anchor: SlotId; place: Place }
   | { type: "left_out"; slot: SlotId }
   | { type: "insert"; insert: InsertId; kind: InsertKind; anchor: SlotId; place: Place }
-  | { type: "chapter_page"; section: SectionId };
+  | { type: "chapter_page"; section: SectionId }
+  /** A page's layout of its own, by the page number it is kept by (`PageInfo.key`). */
+  | { type: "page_layout"; page: number; template: BookTemplate };
 /** A spread the user changed, as the edition keeps it. */
 export type BookSpread = {
   id: SpreadId;
@@ -1734,6 +1743,10 @@ export type Edition = {
         first_page?: FirstPage | null;
         /** null: a book from before the setting (facing pages). */
         pairing?: Pairing | null;
+        /** null: a book from before page layouts (its rhythm). */
+        default_layout?: PageDefault | null;
+        /** Its pages' own layouts, by page number (as text: JSON's keys). */
+        pages?: Record<string, PageLayout>;
       }
     | { type: "unknown" };
 };
@@ -1792,6 +1805,13 @@ export type PageInfo = {
   chapter: SectionId | null;
   auto: boolean;
   breaks: InsertId[];
+  /** A photo page laid out by the book's layouts (not on a pinned spread): the page number
+   *  its layout is kept by (its own, unless the layout put a blank before it). */
+  key: number | null;
+  /** Its layout is its own, not the book's default. */
+  own: boolean;
+  /** The photo it starts with (for a text or blank layout: the one it pushed on). */
+  lead: SlotId | null;
 };
 /** An edition's book. `version`: the one laid out (the project's current one when the
  *  edition's was deleted: `version_gone`). `changes`: how it differs from the story.
@@ -1801,7 +1821,14 @@ export type EditionLayout = {
   view: EditionView;
   version: VersionId;
   version_gone: boolean;
-  book: { format: BookFormat; spreads: LaidSpread[]; first_page: FirstPage; chapter_start: ChapterOpening; pairing: Pairing };
+  book: {
+    format: BookFormat;
+    spreads: LaidSpread[];
+    first_page: FirstPage;
+    chapter_start: ChapterOpening;
+    pairing: Pairing;
+    default_layout: PageDefault;
+  };
   changes: StoryChange[];
   /** The story's slots in the book's order (those it leaves out too), each with the index of
    *  the chapter it is in there. */
@@ -1837,6 +1864,10 @@ export type BookAction =
   | { action: "set_chapter_start"; start: Exclude<ChapterOpening, "unknown"> }
   | { action: "set_first_page"; page: FirstPage }
   | { action: "set_pairing"; pairing: Exclude<Pairing, "unknown"> }
+  /** Pages' own layouts (by `PageInfo.key`), several at once in one change, each page
+   *  following the photo it started with; null: the book's default again. */
+  | { action: "set_layout"; pages: number[]; template: BookTemplate | null }
+  | { action: "set_default_layout"; layout: Exclude<PageDefault, "unknown"> }
   /** The change dropped: the book follows the story there again. */
   | { action: "follow_story"; change: StoryChange };
 /** A photo as a book needs it: `shown` its size in pixels as shown (shape, and print

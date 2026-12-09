@@ -1384,7 +1384,15 @@ click, ← →, Page Up, Page Down, Home and End go from one to another.
 a book opens, the inside cover facing it, or left), *Chapter start* (below) and *Pairs*:
 *Facing pages* (photos on both pages, as the template rhythm lays them) or *One photo per
 spread* (each photo on a right page of its own, the left one blank). A book from before
-0.14 lays out facing pages, as it did. The bar also says whether the book follows the
+0.14 lays out facing pages, as it did. *Default layout* is the layout of every photo page
+that has none of its own (below): *Margin* (new books), *Full bleed*, *Window*, or
+*Varied* (Margin, Window, Margin, Full in turn). A book made before page layouts shows
+*Classic rhythm* there and looks exactly as it did: spread by spread, on the old rhythm of
+templates (Blank facing Window, 2 tall facing Margin, a photo across the spread, Margin
+facing Blank, 2 wide facing Full, Window facing Window; a run too short for the next one
+gets a spread that fits it; the first photo of a title spread full; one photo per spread
+on Margin). Once you pick another
+default, Classic rhythm is gone from the list. The bar also says whether the book follows the
 story (*✓ follows the story*) or how it differs (*N changes vs story ▾*, below), and *N
 left out ▾* lists the slots this book leaves out: *Restore* one, or *Restore all*.
 
@@ -1445,9 +1453,34 @@ the book's order stays as it was, and a move that only holds with another move o
 book is refused until that one goes to the story first), *Follow story* drops a change from this book, and *Follow story everywhere* drops them
 all.
 
-*Template* under the spread sets the left page, the right page or the whole spread
-(*Full*, *Margin*, *Window*, *2 tall*, *2 wide*, *4*, *Text*, *Blank*, *Spread*): photos
-that no longer fit go on to the next spreads, and empty frames take the next photos.
+**Page layouts.** The *layout bar* under the spread gives the page shown (*left*,
+*right*, or a click on it) a layout of its own: *Full (bleed)*, *Margin*, *Window*, *2
+tall*, *2 wide*, *4 grid*, *Text*, *Blank* or *Spread*. The bar says *Layout · p.N*, and
+*own* when the page has one. A layout with more frames pulls the next photos onto the
+page; it stops at a chapter's start, a break or a page of the book's own, and the frames
+left over stay empty. *Text* and *Blank* on a photo page push its photo on to the next
+page. *Spread* lays the photo across a spread that starts on a left page (a blank page
+before it when needed). The status line says how many photos were pulled in or moved on,
+and how many pages the book gained or lost. *Book default* gives the page the book's
+Default layout again. Right-click a page for the same as *Layout ▸*.
+
+A page's own layout is kept by its page number. When that page no longer holds a photo
+page (the story changed, a page was inserted before it), the layout is dropped and the
+status line says so. *N changes vs story ▾* lists each as *Layout of p.N: …*; *Follow
+story* gives the page the book's default again.
+
+To give several pages one layout, pick them: Ctrl+click a page to pick it (or let go of
+it), Shift+click picks every page from the last one picked to this one, across spreads;
+the page menu has *Pick all photo pages of this chapter* and *of the book*. The bar then
+says *Layout · N pages* and gives them all the layout in one change (one Ctrl+Z); each
+page follows the photo it started with, so the pick stays on the same photos. *Book
+default* gives them all the default again. The spreads in the strip with pages picked
+are marked ✓; Esc or × lets go of the pick. Shift+F10 (or the Menu key) opens the page
+menu from the keyboard. Pages on a pinned spread keep their templates and are not picked.
+
+On a pinned spread, or a page that takes no layout (a title page, a page of the book's
+own), the bar sets a *Template* for the page instead, which pins the spread: photos that
+no longer fit go on to the next spreads, and empty frames take the next photos.
 Click a frame to pick it; drag it to move it, or drag a corner to resize it. It snaps to
 the margins, the middle of a page and the other frames' edges (shown by pink lines),
 otherwise to a 5 mm grid, and stays 15 mm at least. Alt and a drag onto another photo
@@ -1547,7 +1580,9 @@ caption sent with *Save to C1*.
 | Enter, double-click (spreads) | Crop the picked photo, or type in a text frame; cropping, keep the crop |
 | Wheel, `+` `-` (spreads) | Cropping: zoom the photo in its frame |
 | Delete, Backspace (spreads) | On a chapter's title page: take the chapter page out of this book; on a page of the book's own: delete it |
-| Esc (spreads) | Cancel a drag; cropping, leave the crop as it was; else let go of the picked frame, close a menu |
+| Ctrl+click, Shift+click (spreads) | Pick a photo page for a layout, or let go of it; pick the pages from the last one picked to this one, across spreads |
+| Shift+F10, Menu (spreads) | The page menu of the page shown: pages and breaks of the book's own, its layout, picking pages |
+| Esc (spreads) | Cancel a drag; cropping, leave the crop as it was; else let go of the picked frame, then of the picked pages; close a menu |
 | Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z (spreads) | Undo; redo the last change made in the book's tab (the story's or the book's, the strip's included); with none, in the book's history |
 | Click, Ctrl+click, Shift+click (strip) | Pick a tile, and the spreads show its page; add or remove one; add a range |
 | ←, →, Home, End (strip) | Move the focus between tiles, in the book's order; with Shift, pick a range |

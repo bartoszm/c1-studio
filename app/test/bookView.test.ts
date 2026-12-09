@@ -4,7 +4,8 @@ import type { BookFormat, BookPhoto, BookSpread, Edition, LaidFrame, LaidSpread,
 import {
   CHAPTER_START, FORMAT_PRESETS, appliesToStory, changeText, nearOf, PAGE_TEMPLATES, aspectOf, captionSource, captionText, chapterName, chapterPageOn, chooseKey, cornerScale, cropOf,
   cycledKey, formatProblem, formatText, frameAt, isPhoto, needsSharp, nudged, pagesText, removedChapterPages, sameCrop, sameFormat, sideOf, slotOf,
-  stripWindow, takesPhoto, templateFrames, templateName,
+  stripWindow, takesPhoto, templateFrames, templateName, DEFAULT_LAYOUTS, anchorsOf, chapterKeys, defaultLayoutName, droppedLayouts, droppedText,
+  keysBetween, keysLeading, layoutEffect, layoutPages, leadOf, ownLayouts, pageCount, shiftedLayouts, shiftedText,
 } from "../src/lib/bookView";
 
 const F: BookFormat = { width: 240, height: 300, bleed: 3, margins: { outer: 15, inner: 20, top: 18, bottom: 26 } };
@@ -164,7 +165,7 @@ test("a chapter with no title is a part, numbered from 1", () => {
 });
 
 const title = (section: string, x: number): LaidFrame => frame({ id: `t-${section}`, rect: { x, y: 0.36, w: 0.8, h: 0.16 }, content: { type: "section", section }, key: null, number: null });
-const noPage: PageInfo = { slots: [], insert: null, chapter: null, auto: false, breaks: [] };
+const noPage: PageInfo = { slots: [], insert: null, chapter: null, auto: false, breaks: [], key: null, own: false, lead: null };
 const laid = (frames: LaidFrame[]): LaidSpread => ({
   id: "s",
   template: ["text", "full"],
@@ -221,7 +222,7 @@ test("chapter pages out of a book: taken out, or gone with another template, in 
 });
 
 test("a page's own pages go next to its slots, else the page itself, else its chapter's title", () => {
-  const page = (over: Partial<PageInfo>): PageInfo => ({ slots: [], insert: null, chapter: null, auto: false, breaks: [], ...over });
+  const page = (over: Partial<PageInfo>): PageInfo => ({ slots: [], insert: null, chapter: null, auto: false, breaks: [], key: null, own: false, lead: null, ...over });
   assert.deepEqual(nearOf(page({ slots: ["a", "b"] }), "before"), { type: "slot", slot: "a" });
   assert.deepEqual(nearOf(page({ slots: ["a", "b"] }), "after"), { type: "slot", slot: "b" });
   assert.deepEqual(nearOf(page({ insert: "i" }), "after"), { type: "insert", insert: "i" });
@@ -242,4 +243,72 @@ test("a book's changes against its story, in words; only moves and slots left ou
     ["A moved after B", "C left out", "Blank page before D", "Break after D", "Chapter page of “Chapter x” removed"],
   );
   assert.deepEqual([moved, out, blank, brk, page].map(appliesToStory), [true, true, false, false, false]);
+});
+
+// Page layouts.
+const pg = (key: number | null, slots: string[], over: Partial<PageInfo> = {}): PageInfo => ({ ...noPage, key, slots, lead: slots[0] ?? null, ...over });
+const sp = (l: PageInfo, r: PageInfo, template: LaidSpread["template"] = ["margin", "margin"], over: Partial<LaidSpread> = {}): LaidSpread => ({
+  ...laid([]),
+  template,
+  sides: [l, r],
+  slots: [...l.slots, ...r.slots],
+  ...over,
+});
+
+test("the pages that take a layout, in order; one across a spread counts once", () => {
+  const book = [
+    sp(noPage, pg(1, ["a"]), ["blank", "margin"], { cover: true }),
+    sp(pg(2, ["b"]), pg(3, ["c", "d"]), ["margin", "two_tall"]),
+    sp(pg(4, ["e"]), pg(4, ["e"]), ["spread", "spread"]),
+    sp(pg(null, ["f"]), pg(null, ["g"]), ["full", "full"], { pinned: true }),
+    sp(pg(6, [], { lead: "h" }), pg(7, ["h"]), ["text", "margin"]),
+  ];
+  const pages = layoutPages(book);
+  assert.deepEqual(pages.map((p) => [p.key, p.template]), [[1, "margin"], [2, "margin"], [3, "two_tall"], [4, "spread"], [6, "text"], [7, "margin"]]);
+  assert.equal(pageCount(book), 9);
+  // Shift+click: a range either way round, across spreads; the pinned spread is passed over.
+  assert.deepEqual(keysBetween(pages, 7, 3), [3, 4, 6, 7]);
+  assert.deepEqual(keysBetween(pages, 99, 3), [3], "from a page gone: just the one");
+  assert.deepEqual(keysBetween(pages, 1, 99), []);
+  // A chapter's pages: by the photo each starts with (a text page: the one it pushed on).
+  const chapter = new Map([["a", "x"], ["b", "x"], ["c", "y"], ["e", "y"], ["h", "y"]]);
+  assert.deepEqual(chapterKeys(pages, "y", (s) => chapter.get(s)), [3, 4, 6, 7]);
+  // The pick follows its photos: a page with none by the one it pushed on.
+  const anchors = anchorsOf(pages, [3, 6]);
+  assert.deepEqual([...anchors].sort(), ["c", "d", "h"]);
+  assert.deepEqual(keysLeading(pages, anchors), [3, 6], "the first page for each photo");
+  assert.equal(leadOf(pg(6, [], { lead: "h" })), "h");
+});
+
+test("what a layout did, in words: photos pulled in, moved on, pages gained or lost", () => {
+  const before = layoutPages([sp(pg(2, ["a"]), pg(3, ["b"])), sp(pg(4, ["c"]), pg(5, ["d"]))]);
+  // p.2 takes 4 grid: b, c, d join it; the book loses two pages.
+  const after = layoutPages([sp(pg(2, ["a", "b", "c", "d"]), pg(null, [], { auto: true }), ["four", "blank"])]);
+  assert.equal(layoutEffect(before, after, [2], 4, 2), "3 photos pulled in; 2 pages fewer");
+  // p.3 takes Text: b moves on.
+  const text = layoutPages([sp(pg(2, ["a"]), pg(3, [], { lead: "b" }), ["margin", "text"]), sp(pg(4, ["b"]), pg(5, ["c"])), sp(pg(6, ["d"]), noPage)]);
+  assert.equal(layoutEffect(before, text, [3], 4, 6), "1 photo moved on; 2 pages more");
+  assert.equal(layoutEffect(before, before, [3], 4, 4), "");
+});
+
+test("own layouts a change dropped by itself, not those it named or a pinned spread took", () => {
+  const e = { layout: { ...edition({}).layout, pages: { "3": { template: "window", text: "" }, "12": { template: "four", text: "" }, x: { template: "full", text: "" } } } } as Pick<Edition, "layout">;
+  assert.deepEqual([...ownLayouts(e)], [[3, "window"], [12, "four"]]);
+  assert.deepEqual(droppedLayouts([3, 5, 7, 12], [12], [5], [7]), [3]);
+  assert.equal(droppedText([3]), "the own layout of p.3 was dropped: no photo page there now");
+  assert.equal(droppedText([3, 9]), "the own layouts of pp.3, 9 were dropped: no photo pages there now");
+  assert.equal(changeText({ type: "page_layout", page: 7, template: "four" }, String, String), "Layout of p.7: 4 grid");
+  assert.equal(appliesToStory({ type: "page_layout", page: 7, template: "four" }), false);
+  assert.equal(defaultLayoutName("varied"), "Varied");
+  assert.deepEqual(DEFAULT_LAYOUTS.map((d) => d.id), ["margin", "full", "window", "varied", "rhythm"]);
+});
+
+test("own layouts kept by their page numbers that a change left on other photos", () => {
+  // p.3 takes 2 tall: b and c on it; p.6's own Full, on e before, starts with f now.
+  const before = layoutPages([sp(pg(2, ["a"]), pg(3, ["b"])), sp(pg(4, ["c"]), pg(5, ["d"])), sp(pg(6, ["e"], { own: true }), pg(7, ["f"]))]);
+  const after = layoutPages([sp(pg(2, ["a"]), pg(3, ["b", "c"], { own: true }), ["margin", "two_tall"]), sp(pg(4, ["d"]), pg(5, ["e"])), sp(pg(6, ["f"], { own: true }), noPage)]);
+  assert.deepEqual(shiftedLayouts(before, after, [3]), [6]);
+  assert.deepEqual(shiftedLayouts(before, before, []), []);
+  assert.equal(shiftedText([6]), "the own layout of p.6 stays on its page, now with another photo");
+  assert.equal(shiftedText([6, 9]), "the own layouts of pp.6, 9 stay on their pages, now with other photos");
 });

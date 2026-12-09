@@ -91,9 +91,12 @@ impl Default for Edition {
 }
 
 impl Edition {
-    /// A new book of `version`, in the default format, every spread laid out from it.
+    /// A new book of `version`, in the default format, every spread laid out from it, its
+    /// photo pages on the *Margin* layout. (A book from before page layouts has no default
+    /// layout: it keeps its rhythm, see [`PageDefault::Rhythm`].)
     pub fn book(version: VersionId) -> Self {
-        Self { version, ..Self::default() }
+        let book = Book { default_layout: Some(PageDefault::Margin), ..Book::default() };
+        Self { version, layout: Layout::Book(book), ..Self::default() }
     }
 
     /// The book it lays out; none for a layout of a kind only a newer build knows.
@@ -195,6 +198,54 @@ pub enum Pairing {
     Unknown,
 }
 
+/// The layout a book gives the photo pages that have none of their own (*Default layout*).
+///
+/// A book from before page layouts has none set and keeps its rhythm ([`PageDefault::Rhythm`]):
+/// the spreads it showed, page for page. New books start on [`PageDefault::Margin`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageDefault {
+    /// One photo a page, within the margins.
+    #[default]
+    Margin,
+    /// One photo a page, to the trim edges and into the bleed.
+    Full,
+    /// One photo a page, smaller, with room around it.
+    Window,
+    /// One photo a page, in turn: Margin, Window, Margin, Full ([`VARIED`]).
+    Varied,
+    /// The rhythm of templates books were laid out on before page layouts, spread by spread
+    /// ([`Book::rhythm`]), with the chapters' first photos full facing their titles.
+    Rhythm,
+    /// A way a newer build wrote: the edition opens read-only.
+    #[serde(other)]
+    Unknown,
+}
+
+/// The layouts [`PageDefault::Varied`] gives photo pages, in turn.
+pub const VARIED: [Template; 4] = [Template::Margin, Template::Window, Template::Margin, Template::Full];
+
+impl PageDefault {
+    /// The one template it gives every photo page, if it gives one.
+    pub fn template(self) -> Option<Template> {
+        match self {
+            PageDefault::Margin => Some(Template::Margin),
+            PageDefault::Full => Some(Template::Full),
+            PageDefault::Window => Some(Template::Window),
+            PageDefault::Varied | PageDefault::Rhythm | PageDefault::Unknown => None,
+        }
+    }
+}
+
+/// A page's layout of its own: its template and, for a text layout, its words.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PageLayout {
+    pub template: Template,
+    /// The words of a [`Template::Text`] page.
+    pub text: String,
+}
+
 /// A crop kept for the photo it was set on.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -253,6 +304,37 @@ pub struct Book {
     /// ([`EditionOp::TakeLayout`]): it lays out none that come back to the story (an undo
     /// there), so they are never shown twice.
     pub layout_taken: bool,
+    /// The layout of its photo pages that have none of their own (its *Default layout*);
+    /// none for a book from before page layouts, which keeps its rhythm
+    /// ([`PageDefault::Rhythm`]).
+    pub default_layout: Option<PageDefault>,
+    /// The pages with a layout of their own, by page number (the page where the layout
+    /// starts: before a blank the layout puts in front of it). Kept by number, not by what
+    /// the page shows: a page whose number holds no photo page any more loses it
+    /// (`book::stale_layouts`).
+    #[serde(with = "page_numbers")]
+    pub pages: BTreeMap<u32, PageLayout>,
+}
+
+/// A book's own page layouts in JSON: an object by page number, its keys as text, as JSON
+/// has them (and as a book read inside its tagged [`Layout`] can read them back).
+mod page_numbers {
+    use std::collections::BTreeMap;
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::PageLayout;
+
+    pub fn serialize<S: Serializer>(pages: &BTreeMap<u32, PageLayout>, s: S) -> Result<S::Ok, S::Error> {
+        let by_text: BTreeMap<String, &PageLayout> = pages.iter().map(|(k, v)| (k.to_string(), v)).collect();
+        by_text.serialize(s)
+    }
+
+    /// A key that is not a page number is passed over.
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<u32, PageLayout>, D::Error> {
+        let by_text = BTreeMap::<String, PageLayout>::deserialize(d)?;
+        Ok(by_text.into_iter().filter_map(|(k, v)| Some((k.parse().ok()?, v))).collect())
+    }
 }
 
 impl Default for Book {
@@ -268,6 +350,8 @@ impl Default for Book {
             first_page: None,
             pairing: None,
             layout_taken: false,
+            default_layout: None,
+            pages: BTreeMap::new(),
         }
     }
 }
@@ -282,6 +366,12 @@ impl Book {
     /// How it lays its photos on spreads: its own setting, else facing pages.
     pub fn pairs(&self) -> Pairing {
         self.pairing.unwrap_or_default()
+    }
+
+    /// The layout of its photo pages that have none of their own: its own setting, else (a
+    /// book from before page layouts) its rhythm.
+    pub fn page_default(&self) -> PageDefault {
+        self.default_layout.unwrap_or(PageDefault::Rhythm)
     }
 
     /// The insert `id`.
@@ -619,6 +709,15 @@ pub enum EditionOp {
     TakeLayout,
     /// How the book lays its photos on spreads (*Pairs*).
     SetPairing { pairing: Pairing },
+    /// The layout of the book's photo pages that have none of their own.
+    SetDefaultLayout { layout: PageDefault },
+    /// The layout of the page `page` of its own (its page number, see [`Book::pages`]);
+    /// none: the book's default again.
+    SetPageLayout {
+        page: u32,
+        #[serde(default)]
+        layout: Option<PageLayout>,
+    },
     /// An op a newer build wrote: applying it fails, and the edition opens read-only.
     #[serde(other)]
     Unknown,
@@ -635,7 +734,9 @@ impl EditionOp {
             EditionOp::Unknown
             | EditionOp::SetChapterPages { pages: ChapterPages::Unknown }
             | EditionOp::SetChapterStart { start: ChapterOpening::Unknown }
-            | EditionOp::SetPairing { pairing: Pairing::Unknown } => false,
+            | EditionOp::SetPairing { pairing: Pairing::Unknown }
+            | EditionOp::SetDefaultLayout { layout: PageDefault::Unknown } => false,
+            EditionOp::SetPageLayout { layout: Some(l), .. } => l.template != Template::Unknown,
             EditionOp::Insert { insert, .. } => insert.kind != InsertKind::Unknown,
             EditionOp::PinSpread { spread } | EditionOp::SetSpread { spread } => spread_known(spread),
             _ => true,
@@ -670,6 +771,8 @@ impl EditionOp {
             EditionOp::SetFirstPage { .. } => "first page".to_owned(),
             EditionOp::TakeLayout => "layout taken".to_owned(),
             EditionOp::SetPairing { .. } => "pairing".to_owned(),
+            EditionOp::SetDefaultLayout { .. } => "default layout".to_owned(),
+            EditionOp::SetPageLayout { page, .. } => format!("page {page}"),
             EditionOp::Unknown => String::new(),
         }
     }
@@ -693,6 +796,8 @@ impl Document for Edition {
             || book.chapter_pages == ChapterPages::Unknown
             || book.chapter_start == Some(ChapterOpening::Unknown)
             || book.pairing == Some(Pairing::Unknown)
+            || book.default_layout == Some(PageDefault::Unknown)
+            || book.pages.values().any(|l| l.template == Template::Unknown)
             || book.inserts.iter().any(|i| i.kind == InsertKind::Unknown)
             || book.spreads.iter().any(|s| !EditionOp::PinSpread { spread: s.clone() }.is_known());
         unknown.then(|| "holds a template, frame or setting only a newer C1 Studio knows".to_owned())
@@ -924,6 +1029,25 @@ fn apply_one(edition: &mut Edition, op: &EditionOp) -> Result<(), Error> {
                 return Err(Error::Unknown);
             }
             edition.book_mut()?.pairing = Some(*pairing);
+            Ok(())
+        }
+        EditionOp::SetDefaultLayout { layout } => {
+            if *layout == PageDefault::Unknown {
+                return Err(Error::Unknown);
+            }
+            edition.book_mut()?.default_layout = Some(*layout);
+            Ok(())
+        }
+        EditionOp::SetPageLayout { page, layout } => {
+            if *page == 0 {
+                return Err(Error::Invalid("pages are numbered from 1"));
+            }
+            let book = edition.book_mut()?;
+            match layout {
+                Some(l) if l.template == Template::Unknown => return Err(Error::Unknown),
+                Some(l) => book.pages.insert(*page, l.clone()),
+                None => book.pages.remove(page),
+            };
             Ok(())
         }
         EditionOp::Unknown => Err(Error::Unknown),

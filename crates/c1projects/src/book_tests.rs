@@ -45,6 +45,16 @@ fn held(layout: &BookLayout) -> Vec<SlotId> {
     layout.spreads.iter().flat_map(|s| s.slots.iter().copied()).collect()
 }
 
+/// A book as made before page layouts, laid out on the rhythm of templates: what these
+/// tests were written for (page layouts are tested in `page_tests`).
+fn legacy_book() -> Edition {
+    let mut edition = Edition::book(VersionId::new());
+    if let crate::edition::Layout::Book(book) = &mut edition.layout {
+        book.default_layout = None;
+    }
+    edition
+}
+
 fn slot_ids(doc: &Doc) -> Vec<SlotId> {
     doc.sequence.slots().map(|s| s.id).collect()
 }
@@ -76,7 +86,7 @@ fn photo_frames(s: &Laid) -> Vec<&LaidFrame> {
 fn a_chapter_opens_with_its_title_and_photos_follow_the_rhythm() {
     use Template::*;
     let doc = story(&[("I. Arrival", 7)]);
-    let edition = Edition::book(VersionId::new());
+    let edition = legacy_book();
     let left = layout(&edition, &doc, LEFT);
     // Title on the left, first photo full on the right; then the rhythm: (blank, window)
     // 1, (two tall, margin) 3, across 1, and the last photo on (margin, blank).
@@ -109,7 +119,7 @@ fn chapters_open_on_a_new_spread_or_run_on() {
     let mut doc = story(&[("One", 1), ("Two", 2)]);
     let words = Slot { id: SlotId::new(), kind: SlotKind::Text { text: "Words".into() }, note: String::new() };
     doc.sequence.sections[0].slots.push(words);
-    let edition = Edition::book(VersionId::new());
+    let edition = legacy_book();
     let own = layout(&edition, &doc, LEFT);
     assert_eq!(templates(&own)[..3], [[Text, Full], [Text, Blank], [Text, Full]], "Two opens a spread of its own");
     assert!(own.spreads[1].sides[1].auto && !own.spreads[1].sides[0].auto, "an automatic blank before Two");
@@ -143,7 +153,7 @@ fn texts_blank_pages_and_pauses_take_pages() {
     section.slots.insert(1, text);
     section.slots.insert(2, blank);
     section.slots.push(pause);
-    let l = layout(&Edition::book(VersionId::new()), &doc, LEFT);
+    let l = layout(&legacy_book(), &doc, LEFT);
     whole(&l, &doc);
     let with = |id: SlotId| l.spreads.iter().position(|s| s.slots.contains(&id)).unwrap();
     assert!(l.spreads[with(t)].frames.iter().any(|f| f.content == Content::Slot { slot: t }), "a text in a text frame");
@@ -154,7 +164,7 @@ fn texts_blank_pages_and_pauses_take_pages() {
 #[test]
 fn a_frame_moved_pins_its_spread_which_the_sequence_never_rewrites() {
     let mut doc = story(&[("One", 9), ("Two", 5)]);
-    let mut edition = Edition::book(VersionId::new());
+    let mut edition = legacy_book();
     let before = layout(&edition, &doc, LEFT);
     let target = &before.spreads[2];
     let frame = photo_frames(target)[0];
@@ -208,7 +218,7 @@ fn a_frame_moved_pins_its_spread_which_the_sequence_never_rewrites() {
 #[test]
 fn a_template_with_fewer_frames_sends_photos_on_and_one_with_more_takes_the_next() {
     let doc = story(&[("One", 12)]);
-    let mut edition = Edition::book(VersionId::new());
+    let mut edition = legacy_book();
     let before = layout(&edition, &doc, LEFT);
     // [two tall, margin]: three photos. A window on the left: one goes on.
     let s = before.spreads.iter().find(|s| s.template == [Template::TwoTall, Template::Margin]).unwrap();
@@ -245,7 +255,7 @@ fn a_template_with_fewer_frames_sends_photos_on_and_one_with_more_takes_the_next
 #[test]
 fn a_new_format_lays_out_again_and_marks_pinned_spreads() {
     let doc = story(&[("One", 6)]);
-    let mut edition = Edition::book(VersionId::new());
+    let mut edition = legacy_book();
     let before = layout(&edition, &doc, LEFT);
     let s = &before.spreads[1];
     let f = photo_frames(s)[0];
@@ -276,7 +286,7 @@ fn a_crop_pins_nothing_and_goes_with_its_photo() {
     let slot = doc.sequence.sections[0].slots[1].id;
     doc.pool.push(crate::PoolEntry { photo: PhotoRef { key: "alt".into(), name: "alt".into() }, note: String::new() });
     crate::apply(&mut doc, &[Op::AddAlternate { id: slot, key: "alt".into() }]).unwrap();
-    let mut edition = Edition::book(VersionId::new());
+    let mut edition = legacy_book();
     let crop = Crop { zoom: 1.5, cx: 0.4, cy: 0.6 };
     let ops = act(&mut edition, &doc, LEFT, Action::SetCrop { slot, crop: Some(crop) });
     assert_eq!(ops, [EditionOp::SetCrop { slot, key: "c0p1".into(), crop: Some(crop) }]);
@@ -300,7 +310,7 @@ fn a_crop_pins_nothing_and_goes_with_its_photo() {
 #[test]
 fn photos_swap_with_their_captions_and_pin_the_spread() {
     let doc = story(&[("", 8)]);
-    let mut edition = Edition::book(VersionId::new());
+    let mut edition = legacy_book();
     let l = layout(&edition, &doc, LEFT);
     let s = l.spreads.iter().find(|s| s.template == [Template::TwoTall, Template::Margin]).unwrap();
     let photos = photo_frames(s);
@@ -328,7 +338,7 @@ fn random_changes_keep_every_slot_laid_out_once() {
         let named: Vec<(&str, usize)> = sizes.iter().map(|(t, n)| (t.as_str(), *n)).collect();
         let mut doc = story(&named);
         let pairs = if round % 2 == 0 { LEFT } else { RIGHT };
-        let mut edition = Edition::book(VersionId::new());
+        let mut edition = legacy_book();
         for _ in 0..40 {
             let l = layout(&edition, &doc, pairs);
             whole(&l, &doc);
@@ -388,7 +398,7 @@ fn random_changes_keep_every_slot_laid_out_once() {
 #[test]
 fn a_batch_that_fails_part_way_changes_nothing_and_ops_read_back() {
     let doc = story(&[("One", 5)]);
-    let mut edition = Edition::book(VersionId::new());
+    let mut edition = legacy_book();
     let l = layout(&edition, &doc, LEFT);
     let s = &l.spreads[1];
     let f = photo_frames(s)[0];
@@ -481,7 +491,7 @@ impl Memory {
 #[test]
 fn a_drag_that_pins_and_the_drags_after_it_are_one_step_and_undo_unpins() {
     let doc = story(&[("One", 6)]);
-    let start = Edition::book(VersionId::new());
+    let start = legacy_book();
     let mut memory = Memory::new(start.clone());
     let l = layout(&start, &doc, LEFT);
     let s = &l.spreads[2];
@@ -519,7 +529,7 @@ fn a_pinned_spread_that_comes_first_is_never_drawn_on_the_inside_cover() {
     // The review's case: a book starting on the right, a pinned [two tall, margin] whose
     // first photo is then moved to the start of the sequence.
     let mut doc = story(&[("", 12)]);
-    let mut edition = Edition::book(VersionId::new());
+    let mut edition = legacy_book();
     let before = layout(&edition, &doc, RIGHT);
     let s = before.spreads.iter().find(|s| s.template == [Template::TwoTall, Template::Margin]).unwrap().clone();
     let f = photo_frames(&s)[0].clone();
@@ -537,7 +547,7 @@ fn a_pinned_spread_that_comes_first_is_never_drawn_on_the_inside_cover() {
     assert_eq!(kept.pages, [Some(2), Some(3)]);
     whole(&after, &doc);
     // A spread pinned as the first, its left page empty, stays the first, on the cover.
-    let mut edition = Edition::book(VersionId::new());
+    let mut edition = legacy_book();
     let l = layout(&edition, &doc, RIGHT);
     let s0 = l.spreads[0].clone();
     let f = photo_frames(&s0)[0].clone();
@@ -555,7 +565,7 @@ fn a_pinned_spread_with_a_chapters_first_photo_keeps_the_title_before_it() {
     let doc = story(&[("One", 6), ("Two", 3)]);
     for chapter_start in [ChapterStart::NewSpread, ChapterStart::Continuous] {
         let pairs = Pairs { chapter_start, first_page: FirstPage::Right };
-        let mut edition = Edition::book(VersionId::new());
+        let mut edition = legacy_book();
         let before = layout(&edition, &doc, pairs);
         assert_eq!(before.spreads[0].template, [Blank, Text]);
         let first = before.spreads[1].clone();
@@ -604,7 +614,7 @@ fn a_pinned_spread_opens_its_chapters_in_every_case() {
         let pairs = Pairs { chapter_start, first_page: FirstPage::Left };
         let doc = story(&[("One", 6), ("Two", 4)]);
         for at in 0..3 {
-            let mut edition = Edition::book(VersionId::new());
+            let mut edition = legacy_book();
             let before = layout(&edition, &doc, pairs);
             let s = before.spreads[at].clone();
             act(&mut edition, &doc, pairs, Action::SetTemplate { spread: s.id, side: Side::Right, template: TwoTall });
@@ -621,7 +631,7 @@ fn a_pinned_spread_opens_its_chapters_in_every_case() {
     for chapter_start in starts {
         let pairs = Pairs { chapter_start, first_page: FirstPage::Right };
         let doc = story(&[("", 6)]);
-        let mut edition = Edition::book(VersionId::new());
+        let mut edition = legacy_book();
         let before = layout(&edition, &doc, pairs);
         let s = before
             .spreads
@@ -645,7 +655,7 @@ fn a_pinned_spread_opens_its_chapters_in_every_case() {
     for chapter_start in starts {
         let pairs = Pairs { chapter_start, first_page: FirstPage::Right };
         let mut doc = story(&[("One", 4), ("Two", 4)]);
-        let mut edition = Edition::book(VersionId::new());
+        let mut edition = legacy_book();
         let before = layout(&edition, &doc, pairs);
         let s = before.spreads[1].clone();
         act(&mut edition, &doc, pairs, Action::SetTemplate { spread: s.id, side: Side::Right, template: TwoTall });
@@ -670,7 +680,7 @@ fn a_pinned_spread_opens_its_chapters_in_every_case() {
     for chapter_start in starts {
         let pairs = Pairs { chapter_start, first_page: FirstPage::Right };
         let mut doc = story(&[("One", 8)]);
-        let mut edition = Edition::book(VersionId::new());
+        let mut edition = legacy_book();
         let before = layout(&edition, &doc, pairs);
         let s = before.spreads.iter().find(|x| x.template == [TwoTall, Margin]).unwrap().clone();
         let f = photo_frames(&s)[0].clone();
@@ -695,7 +705,7 @@ fn a_pinned_spread_opens_its_chapters_in_every_case() {
 #[test]
 fn a_chapter_title_spread_whose_anchor_went_goes_back_before_its_chapter() {
     let mut doc = story(&[("One", 3), ("Two", 3)]);
-    let mut edition = Edition::book(VersionId::new());
+    let mut edition = legacy_book();
     let l = layout(&edition, &doc, LEFT);
     // Two's title spread with its photo sent on: pinned, holding no slot, after One's last.
     let two = doc.sequence.sections[1].id;
@@ -728,7 +738,7 @@ fn a_chapter_page_given_another_template_is_gone_until_reset() {
             let pairs = Pairs { chapter_start, first_page };
             for template in [Blank, Margin] {
                 let case = format!("{chapter_start:?} {first_page:?} {template:?}");
-                let mut edition = Edition::book(VersionId::new());
+                let mut edition = legacy_book();
                 let before = layout(&edition, &doc, pairs);
                 let at = before.spreads.iter().position(|s| shows(s, two)).unwrap();
                 let s = before.spreads[at].clone();
@@ -771,7 +781,7 @@ fn a_chapter_page_given_another_template_is_gone_until_reset() {
 #[test]
 fn a_chapter_opener_without_its_title_whose_slots_went_goes_back_before_its_chapter() {
     let mut doc = story(&[("One", 3), ("Two", 3)]);
-    let mut edition = Edition::book(VersionId::new());
+    let mut edition = legacy_book();
     let l = layout(&edition, &doc, LEFT);
     let two = doc.sequence.sections[1].id;
     let opener = l.spreads.iter().find(|s| opens(s) == Some(two)).unwrap().clone();
@@ -829,7 +839,7 @@ fn chapters_open_on_a_title_spread_a_title_page_or_run_on() {
     let firsts: HashSet<SlotId> = doc.sequence.sections.iter().filter_map(|s| s.slots.first().map(|x| x.id)).collect();
     let titled: HashSet<usize> = [0, 1, 3].into();
     for first_page in [FirstPage::Left, FirstPage::Right] {
-        let start = Edition::book(VersionId::new());
+        let start = legacy_book();
         let mut counts = Vec::new();
         for opening in [ChapterOpening::TitleSpread, ChapterOpening::TitlePage, ChapterOpening::Continue] {
             let case = format!("{first_page:?} {opening:?}");
@@ -896,7 +906,7 @@ fn a_book_from_before_chapter_start_keeps_what_it_showed() {
     let doc = story(&[("One", 6), ("Two", 5)]);
     for (start, pages, opening) in cases {
         assert_eq!(ChapterOpening::from_legacy(start, pages), opening);
-        let old = with_pages(&Edition::book(VersionId::new()), pages);
+        let old = with_pages(&legacy_book(), pages);
         let pairs = Pairs { chapter_start: start, first_page: FirstPage::Left };
         let l = layout(&old, &doc, pairs);
         assert_eq!(l.chapter_start, opening);
@@ -915,7 +925,7 @@ fn a_book_from_before_chapter_start_keeps_what_it_showed() {
     assert!(book.inserts.is_empty() && old.left_out.is_empty() && old.moves.is_empty());
     let newer: Edition = serde_json::from_str(r#"{"layout":{"type":"book","chapter_start":"in_margin"}}"#).unwrap();
     assert!(history::Document::unreadable(&newer).is_some(), "a Chapter start of a newer build");
-    let mut e = Edition::book(VersionId::new());
+    let mut e = legacy_book();
     assert!(apply(&mut e, &[EditionOp::SetChapterStart { start: ChapterOpening::Unknown }]).is_err());
 }
 
@@ -928,7 +938,7 @@ fn a_chapter_page_taken_out_and_put_back() {
         for first_page in [FirstPage::Left, FirstPage::Right] {
             let pairs = Pairs { chapter_start, first_page };
             let case = format!("{chapter_start:?} {first_page:?}");
-            let start = Edition::book(VersionId::new());
+            let start = legacy_book();
             let before = layout(&start, &doc, pairs);
             let mut memory = Memory::new(start.clone());
             let remove = Action::RemoveChapterPage { section: two };
@@ -966,7 +976,7 @@ fn a_chapter_page_on_a_pinned_spread_is_left_blank_while_out() {
     use Template::*;
     let doc = story(&[("One", 6), ("Two", 5)]);
     let two = doc.sequence.sections[1].id;
-    let mut edition = Edition::book(VersionId::new());
+    let mut edition = legacy_book();
     let before = layout(&edition, &doc, LEFT);
     let opener = before.spreads.iter().find(|s| opens(s) == Some(two)).unwrap().clone();
     let f = photo_frames(&opener)[0].clone();
@@ -1002,7 +1012,7 @@ fn a_chapter_page_gone_with_another_template_is_put_back_before_its_spread() {
         for first_page in [FirstPage::Left, FirstPage::Right] {
             let pairs = Pairs { chapter_start, first_page };
             let case = format!("{chapter_start:?} {first_page:?}");
-            let mut edition = Edition::book(VersionId::new());
+            let mut edition = legacy_book();
             let before = layout(&edition, &doc, pairs);
             let s = before.spreads.iter().find(|s| opens(s) == Some(two)).unwrap().clone();
             let title = s.frames.iter().find(|f| f.content == Content::Section { section: two }).unwrap();
@@ -1033,7 +1043,7 @@ fn a_book_from_before_chapter_pages_opens_chapters_with_title_and_photo() {
     assert_eq!(book.chapter_pages, ChapterPages::TitleAndPhoto);
     assert!(book.untitled.is_empty());
     assert!(history::Document::unreadable(&old).is_none());
-    let mut e = Edition::book(VersionId::new());
+    let mut e = legacy_book();
     apply(&mut e, &[EditionOp::SetChapterPages { pages: ChapterPages::None }]).unwrap();
     apply(&mut e, &[EditionOp::RemoveChapterPage { section: SectionId::new() }]).unwrap();
     let back: Edition = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
@@ -1052,7 +1062,7 @@ fn one_photo_per_spread_puts_each_photo_on_a_right_page_of_its_own() {
     use crate::edition::Pairing;
     use Template::*;
     let doc = story(&[("One", 4), ("", 3)]);
-    let mut edition = Edition::book(VersionId::new());
+    let mut edition = legacy_book();
     // A book from before the setting lays out facing pages.
     assert_eq!(layout(&edition, &doc, RIGHT).pairing, Pairing::Facing);
     act(&mut edition, &doc, RIGHT, Action::SetChapterStart { start: ChapterOpening::Continue });

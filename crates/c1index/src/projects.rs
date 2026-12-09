@@ -643,7 +643,8 @@ impl ProjectBook {
         if let Some(before) = before
             && view.read_only.is_none()
         {
-            editions::reanchor_in(&tx, view.project, version, &before, &view.doc, label, crate::edits::now_ms(), None)?;
+            let at = crate::edits::now_ms();
+            editions::reanchor_in(&tx, view.project, version, Some(&before), &view.doc, label, at, None, true)?;
         }
         tx.commit()?;
         Ok(view)
@@ -958,8 +959,9 @@ fn edit_in(tx: &redb::WriteTransaction, version: VersionId, batch: Batch) -> any
 }
 
 /// [`edit_in`], for an edit of the story: slots it takes out take the pages and breaks the
-/// version's books anchored to them along to a neighbour (a revision in each book that has
-/// some). `before` is the version at its head, when the caller has read it already.
+/// version's books anchored to them along to a neighbour, and pages it moves take away the
+/// books' own page layouts whose numbers then hold no photo page (a revision in each book
+/// that changes). `before` is the version at its head, when the caller has read it already.
 fn story_edit_in(
     tx: &redb::WriteTransaction,
     version: VersionId,
@@ -986,6 +988,21 @@ fn story_edit_in(
                 | Op::Choose { .. }
         )
     };
+    // Ops that never move a page of a book.
+    let still = |op: &Op| {
+        matches!(
+            op,
+            Op::AddPhotos { .. }
+                | Op::RemovePhotos { .. }
+                | Op::NotePhoto { .. }
+                | Op::NoteSection { .. }
+                | Op::NoteSlot { .. }
+                | Op::AddAlternate { .. }
+                | Op::RemoveAlternate { .. }
+                | Op::Choose { .. }
+        )
+    };
+    let moved = !batch.ops.iter().all(still);
     let read;
     let before = match before {
         _ if batch.ops.iter().all(keeps) => None,
@@ -997,8 +1014,8 @@ fn story_edit_in(
     };
     let (label, at) = (batch.label.clone(), batch.at);
     let (view, changed) = edit_in(tx, version, batch)?;
-    if changed && let Some(before) = before {
-        editions::reanchor_in(tx, view.project, version, before, &view.doc, &label, at, None)?;
+    if changed && (before.is_some() || moved) {
+        editions::reanchor_in(tx, view.project, version, before, &view.doc, &label, at, None, moved)?;
     }
     Ok((view, changed))
 }

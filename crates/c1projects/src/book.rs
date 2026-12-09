@@ -26,7 +26,7 @@ use uuid::Uuid;
 use crate::crop::Crop;
 use crate::edition::{
     Book, ChapterOpening, ChapterPages, Content, Edition, EditionOp, Format, Frame, FrameId, Insert, InsertId,
-    InsertKind, Pairing, Place, Rect, Spread, SpreadId, Template, default_rhythm,
+    InsertKind, PageDefault, PageLayout, Pairing, Place, Rect, Spread, SpreadId, Template, VARIED, default_rhythm,
 };
 use crate::flow::{self, Step, Unit, Why};
 use crate::overlay::{self, Change, Placed};
@@ -161,6 +161,15 @@ pub struct PageInfo {
     pub auto: bool,
     /// The book's breaks right after it.
     pub breaks: Vec<InsertId>,
+    /// A photo page laid out by the book's layouts (not on a pinned spread): the page
+    /// number its layout is kept by (see `Book::pages`), which is its own number unless the
+    /// layout put a blank before it.
+    pub key: Option<u32>,
+    /// Its layout is its own, not the book's default.
+    pub own: bool,
+    /// The photo it starts with: its first, or for a page of no photos (a text or blank
+    /// layout), the one it pushed on.
+    pub lead: Option<SlotId>,
 }
 
 /// A frame as laid out.
@@ -189,6 +198,9 @@ pub struct BookLayout {
     pub chapter_start: ChapterOpening,
     /// How it lays its photos on spreads (*Pairs*), its own setting or facing pages.
     pub pairing: Pairing,
+    /// The layout of its photo pages with none of their own: its own setting, or for a
+    /// book from before page layouts, its rhythm.
+    pub default_layout: PageDefault,
 }
 
 /// What a slot is to the layout.
@@ -224,6 +236,9 @@ struct Page {
     chapter: Option<SectionId>,
     auto: bool,
     breaks: Vec<InsertId>,
+    key: Option<u32>,
+    own: bool,
+    lead: Option<SlotId>,
 }
 
 impl Page {
@@ -257,6 +272,9 @@ impl Page {
             chapter: self.chapter,
             auto: self.auto,
             breaks: self.breaks.clone(),
+            key: self.key,
+            own: self.own,
+            lead: self.lead,
         }
     }
 
@@ -318,12 +336,104 @@ struct Builder<'a> {
     used: HashSet<SpreadId>,
     /// The slot laid out last.
     last: Option<SlotId>,
+    first_page: FirstPage,
+    /// The layout of photo pages with none of their own.
+    default: PageDefault,
+    /// The rhythm a book from before page layouts is laid out on, and its next beat.
+    rhythm: Vec<[Template; 2]>,
+    beat: usize,
+    /// How many photo pages took the default so far (for [`PageDefault::Varied`]).
+    auto: usize,
+    /// A layout being given to several pages at once.
+    pick: Option<Pick>,
+}
+
+/// A layout given to several pages at once, as the layout goes: the first page that starts
+/// with one of `anchors` (the photos the picked pages hold, or push on) takes `template`,
+/// so each picked page follows the photo it started with and a photo pulled onto a page
+/// before gets no page of its own. The picked pages' own layouts (`cleared`) are not read:
+/// with no template, they are back on the book's default (and pages not picked keep
+/// theirs). `done`: the pages that started with an anchor, by layout number.
+struct Pick {
+    anchors: HashSet<SlotId>,
+    cleared: HashSet<u32>,
+    template: Option<Template>,
+    done: Vec<u32>,
 }
 
 impl Builder<'_> {
     /// Whether the next page is a left one.
     fn at_left(&self) -> bool {
         self.open.is_none()
+    }
+
+    /// The number of the next page laid out.
+    fn next_page(&self) -> u32 {
+        let n = self.out.len() as u32;
+        let right = u32::from(self.open.is_some());
+        match self.first_page {
+            FirstPage::Right => 2 * n + right,
+            FirstPage::Left => 2 * n + 1 + right,
+        }
+    }
+
+    /// The layout of its own the page `key` starting with `lead` takes: a pick's, else the
+    /// book's (one being picked again is not read).
+    fn own_layout(&mut self, key: u32, lead: SlotId) -> Option<PageLayout> {
+        let kept = self.book.pages.get(&key).filter(|l| l.template != Template::Unknown);
+        let text = || kept.map(|l| l.text.clone()).unwrap_or_default();
+        if let Some(pick) = &mut self.pick {
+            if pick.anchors.remove(&lead) {
+                pick.done.push(key);
+                if let Some(template) = pick.template {
+                    return Some(PageLayout { template, text: text() });
+                }
+            }
+            // A picked page back on the default; a page not picked keeps its own.
+            if pick.cleared.contains(&key) {
+                return None;
+            }
+        }
+        kept.cloned()
+    }
+
+    /// The template the book's default gives the next photo page, `left` photos of its run
+    /// still to lay (this page's too). `facing`: the page faces its chapter's title. A
+    /// book's rhythm lays a spread at a time: on a left page it says the right page's too,
+    /// into `due`; on a right page it lays `was`, the one due, if any.
+    fn auto_template(
+        &mut self,
+        left: usize,
+        facing: bool,
+        was: Option<Template>,
+        due: &mut Option<Template>,
+    ) -> Template {
+        if self.default != PageDefault::Rhythm {
+            let t = self.default.template().unwrap_or(VARIED[self.auto % VARIED.len()]);
+            self.auto += 1;
+            return t;
+        }
+        // As books were laid out before page layouts.
+        if facing {
+            return Template::Full;
+        }
+        if self.book.pairs() == Pairing::OnePerSpread {
+            return Template::Margin;
+        }
+        if !self.at_left() {
+            return was.unwrap_or(Template::Margin);
+        }
+        let mut t = self.rhythm[self.beat % self.rhythm.len()];
+        self.beat += 1;
+        if t[0] == Template::Spread || t[1] == Template::Spread {
+            return Template::Spread;
+        }
+        let need = photos_in(t[0]) + photos_in(t[1]);
+        if need == 0 || need > left {
+            t = fitting(left);
+        }
+        *due = Some(t[1]);
+        t[0]
     }
 
     fn page(&mut self, page: Page) {
@@ -613,14 +723,22 @@ enum Item<'a> {
 /// `pairs` for a book from before it had its own). An edition of a kind this build does not
 /// know lays out as no spreads.
 pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
+    lay_out(edition, doc, pairs, None).0
+}
+
+/// [`layout`], giving `pick`'s layout to the pages it picks as it goes; and the pick, with
+/// the pages that took it.
+fn lay_out(edition: &Edition, doc: &Doc, pairs: Pairs, pick: Option<Pick>) -> (BookLayout, Option<Pick>) {
     let Some(book) = edition.as_book() else {
-        return BookLayout {
+        let empty = BookLayout {
             format: crate::edition::Format::default(),
             spreads: Vec::new(),
             first_page: pairs.first_page,
             chapter_start: ChapterOpening::from_legacy(pairs.chapter_start, ChapterPages::default()),
             pairing: Pairing::default(),
+            default_layout: PageDefault::default(),
         };
+        return (empty, pick);
     };
     let first_page = book.first_page.unwrap_or(pairs.first_page);
     let opening = book.opening(pairs.chapter_start);
@@ -645,9 +763,14 @@ pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
         open: (first_page == FirstPage::Right).then(|| (Page::blank(), true)),
         used: book.spreads.iter().map(|s| s.id).collect(),
         last: None,
+        first_page,
+        default: book.page_default(),
+        rhythm,
+        beat: 0,
+        auto: 0,
+        pick,
     };
     let mut opened: HashSet<usize> = HashSet::new();
-    let mut beat = 0usize;
     let mut i = 0;
     while i < items.len() {
         let k = match &items[i] {
@@ -685,9 +808,7 @@ pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
         };
         let (slot, s) = order[k];
         i += 1;
-        if opened.insert(s) && open_chapter(&mut b, &doc.sequence.sections[s], Some(slot)) {
-            continue;
-        }
+        let facing = opened.insert(s) && open_chapter(&mut b, &doc.sequence.sections[s], Some(slot));
         match class(slot) {
             Class::Photo => {
                 let mut run = vec![slot.id];
@@ -698,11 +819,7 @@ pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
                     run.push(order[*next].0.id);
                     i += 1;
                 }
-                if book.pairs() == Pairing::OnePerSpread {
-                    lay_singles(&mut b, run);
-                } else {
-                    lay_photos(&mut b, run, &rhythm, &mut beat);
-                }
+                lay_run(&mut b, run, facing);
             }
             Class::Text => b.page(Page::text(Content::Slot { slot: slot.id }, vec![slot.id])),
             Class::Blank => b.page(Page { slots: vec![slot.id], ..Page::blank() }),
@@ -716,6 +833,7 @@ pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
         }
     }
     b.close();
+    let pick = b.pick.take();
     let mut spreads = b.out;
     for (n, spread) in spreads.iter_mut().enumerate() {
         let n = n as u32;
@@ -725,7 +843,15 @@ pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
             FirstPage::Left => [Some(2 * n + 1), Some(2 * n + 2)],
         };
     }
-    BookLayout { format: book.format, spreads, first_page, chapter_start: opening, pairing: book.pairs() }
+    let laid = BookLayout {
+        format: book.format,
+        spreads,
+        first_page,
+        chapter_start: opening,
+        pairing: book.pairs(),
+        default_layout: book.page_default(),
+    };
+    (laid, pick)
 }
 
 /// What to lay out, in turn: the flow's steps (`order`'s slots, around the pinned
@@ -875,8 +1001,9 @@ fn has_title_page(b: &Builder<'_>, section: &crate::Section) -> bool {
 
 /// Opens the chapter `section` before the first of it laid out (`first`, when a slot), as
 /// the book's *Chapter start* says: on a title spread, on a new spread with its title on
-/// the left page and its first photo full on the right; on a title page, its title on a
-/// page where it comes. A chapter with no title page runs on. Whether that took `first`.
+/// the left page and its first photo facing it; on a title page, its title on a page where
+/// it comes. A chapter with no title page runs on. Whether `first`, a photo, faces the
+/// title.
 fn open_chapter(b: &mut Builder<'_>, section: &crate::Section, first: Option<&Slot>) -> bool {
     if !has_title_page(b, section) {
         return false;
@@ -887,15 +1014,7 @@ fn open_chapter(b: &mut Builder<'_>, section: &crate::Section, first: Option<&Sl
     }
     let at_left = b.at_left();
     b.page(Page::chapter(section.id));
-    if spread
-        && at_left
-        && let Some(first) = first
-        && class(first) == Class::Photo
-    {
-        b.page(Page::photos(Template::Full, vec![first.id], b.format));
-        return true;
-    }
-    false
+    spread && at_left && first.is_some_and(|f| class(f) == Class::Photo)
 }
 
 /// Opens the chapter `section` before a pinned spread that holds its first slot: its title
@@ -909,43 +1028,48 @@ fn open_title(b: &mut Builder<'_>, section: &crate::Section) {
     }
 }
 
-/// Lays a run of photo slots out on the rhythm: a page on its own when a right page is
-/// free, else the rhythm's next spread (or one that fits what is left).
-fn lay_photos(b: &mut Builder<'_>, run: Vec<SlotId>, rhythm: &[[Template; 2]], beat: &mut usize) {
+/// Lays a run of photo slots (of one chapter, with nothing of the book's own between them)
+/// out a page at a time. Each page takes its layout of its own, else the book's default,
+/// and as many photos as its layout has frames: fewer at the run's end, the frames left
+/// empty. A layout of no photos (text, blank) pushes the photo on to the next page. A
+/// layout across the spread starts on a left page, and in a book of one photo per spread a
+/// page of one photo on a right page: a blank before it when needed. `facing`: the first
+/// page faces its chapter's title.
+fn lay_run(b: &mut Builder<'_>, run: Vec<SlotId>, facing: bool) {
     let mut queue: VecDeque<SlotId> = run.into();
-    let take = |queue: &mut VecDeque<SlotId>, n: usize| queue.drain(..n.min(queue.len())).collect::<Vec<_>>();
-    while !queue.is_empty() {
-        if !b.at_left() {
-            let one = take(&mut queue, 1);
-            b.page(Page::photos(Template::Margin, one, b.format));
-            continue;
+    let mut facing = facing;
+    let mut due: Option<Template> = None;
+    while let Some(&lead) = queue.front() {
+        let key = b.next_page();
+        let was = due.take();
+        let own = b.own_layout(key, lead);
+        let template = match &own {
+            Some(l) => l.template,
+            None => b.auto_template(queue.len(), facing, was, &mut due),
+        };
+        facing = false;
+        let mark = |page: Page| Page { key: Some(key), own: own.is_some(), lead: Some(lead), ..page };
+        let n = photos_in(template);
+        if template == Template::Spread {
+            let one = queue.pop_front().into_iter().collect();
+            b.across(mark(Page::photos(Template::Spread, one, b.format)));
+        } else if n == 0 {
+            let page = match (&own, template) {
+                (Some(l), Template::Text) => Page::text(Content::Text { text: l.text.clone() }, Vec::new()),
+                _ => Page { template, ..Page::blank() },
+            };
+            b.page(mark(page));
+        } else {
+            if n == 1 && b.book.pairs() == Pairing::OnePerSpread && b.at_left() {
+                b.page(Page::filler());
+            }
+            let photos: Vec<SlotId> = queue.drain(..n.min(queue.len())).collect();
+            b.page(mark(Page::photos(template, photos, b.format)));
         }
-        let mut t = rhythm[*beat % rhythm.len()];
-        *beat += 1;
-        if t[0] == Template::Spread || t[1] == Template::Spread {
-            let one = take(&mut queue, 1);
-            b.across(Page::photos(Template::Spread, one, b.format));
-            continue;
-        }
-        let need = photos_in(t[0]) + photos_in(t[1]);
-        if need == 0 || need > queue.len() {
-            t = fitting(queue.len());
-        }
-        let left = take(&mut queue, photos_in(t[0]));
-        b.page(Page::photos(t[0], left, b.format));
-        let right = take(&mut queue, photos_in(t[1]));
-        b.page(Page::photos(t[1], right, b.format));
     }
-}
-
-/// Lays a run of photo slots out one to a spread (*One photo per spread*): each on a right
-/// page, the left page facing it left blank.
-fn lay_singles(b: &mut Builder<'_>, run: Vec<SlotId>) {
-    for slot in run {
-        if b.at_left() {
-            b.page(Page::filler());
-        }
-        b.page(Page::photos(Template::Margin, vec![slot], b.format));
+    // A rhythm's right page of no photos, its photos all laid out: blank, as before.
+    if due.is_some() {
+        b.page(Page::blank());
     }
 }
 
@@ -1084,6 +1208,23 @@ pub enum Action {
     SetPairing {
         pairing: Pairing,
     },
+    /// A layout of their own for photo pages laid out by the book's layouts, given by the
+    /// numbers their layouts are kept by ([`PageInfo::key`]): `template`, or none (or the
+    /// book's default layout itself) for the book's default again. A layout of more photos
+    /// pulls the photos laid out next onto the page, up to the chapter's end or a page of
+    /// the book's own; one of fewer sends them on. Several pages are one change, made as
+    /// the layout goes: each picked page follows the photo it started with, so a photo
+    /// pulled onto a picked page before it gets no page of its own, and nothing spills into
+    /// the next chapter.
+    SetLayout {
+        pages: Vec<u32>,
+        #[serde(default)]
+        template: Option<Template>,
+    },
+    /// The layout of the book's photo pages that have none of their own.
+    SetDefaultLayout {
+        layout: PageDefault,
+    },
     /// A change dropped: the book follows the story there again.
     FollowStory {
         change: Change,
@@ -1121,12 +1262,118 @@ impl Action {
 pub fn plan(edition: &Edition, doc: &Doc, pairs: Pairs, actions: &[Action]) -> Result<Vec<EditionOp>, Error> {
     let mut now = edition.clone();
     let mut out = Vec::new();
+    let mut moves = false;
     for action in actions {
         let ops = plan_one(&now, doc, pairs, action)?;
         crate::edition::apply(&mut now, &ops)?;
+        moves |= action.moves_pages(&ops);
         out.extend(ops);
     }
+    // Pages' own layouts whose numbers no longer hold a photo page go.
+    if moves {
+        out.extend(drop_stale(&now, doc, pairs));
+    }
     Ok(out)
+}
+
+impl Action {
+    /// Whether it may move pages, made as `ops`: a crop, a caption, a page's words or an
+    /// alternate moves none; a frame moved or swapped, or words typed in one, only when it
+    /// pins its spread (the default layout then passes over it: a rhythm or Varied may lay
+    /// the pages after it otherwise), not on every step of a drag or every key typed.
+    fn moves_pages(&self, ops: &[EditionOp]) -> bool {
+        match self {
+            Action::SetCrop { .. }
+            | Action::SetCaption { .. }
+            | Action::SetPageText { .. }
+            | Action::Choose { .. }
+            | Action::Reviewed { .. } => false,
+            Action::MoveFrame { .. } | Action::SwapFrames { .. } | Action::SetText { .. } => {
+                ops.iter().any(|op| matches!(op, EditionOp::PinSpread { .. }))
+            }
+            _ => true,
+        }
+    }
+}
+
+/// The page numbers of `edition`'s own page layouts that hold no photo page laid out by the
+/// book's layouts now: what a change that moved pages makes them lose.
+pub fn stale_layouts(edition: &Edition, doc: &Doc, pairs: Pairs) -> Vec<u32> {
+    let Some(book) = edition.as_book() else { return Vec::new() };
+    if book.pages.is_empty() {
+        return Vec::new();
+    }
+    let live: HashSet<u32> = layout(edition, doc, pairs)
+        .spreads
+        .iter()
+        .flat_map(|s| s.sides.iter())
+        .filter(|p| p.own)
+        .filter_map(|p| p.key)
+        .collect();
+    book.pages.keys().copied().filter(|k| !live.contains(k)).collect()
+}
+
+/// The ops that drop `edition`'s stale page layouts ([`stale_layouts`]).
+pub fn drop_stale(edition: &Edition, doc: &Doc, pairs: Pairs) -> Vec<EditionOp> {
+    stale_layouts(edition, doc, pairs).into_iter().map(|page| EditionOp::SetPageLayout { page, layout: None }).collect()
+}
+
+/// The ops that give the pages `keys` of `edition` the layout `template` (none: the book's
+/// default), as [`Action::SetLayout`] says.
+fn set_layout(
+    edition: &Edition,
+    doc: &Doc,
+    pairs: Pairs,
+    keys: &[u32],
+    template: Option<Template>,
+) -> Result<Vec<EditionOp>, Error> {
+    let book = edition.as_book().ok_or(Error::Unknown)?;
+    if keys.is_empty() {
+        return Err(Error::Invalid("no page picked"));
+    }
+    if template == Some(Template::Unknown) {
+        return Err(Error::Unknown);
+    }
+    let picked: HashSet<u32> = keys.iter().copied().collect();
+    let now = layout(edition, doc, pairs);
+    let pages: Vec<&PageInfo> =
+        now.spreads.iter().filter(|s| !s.pinned).flat_map(|s| s.sides.iter()).filter(|p| p.key.is_some()).collect();
+    let mut anchors = Vec::new();
+    let mut found = HashSet::new();
+    for page in pages.iter().filter(|p| p.key.is_some_and(|k| picked.contains(&k))) {
+        found.extend(page.key);
+        if page.slots.is_empty() {
+            anchors.extend(page.lead);
+        } else {
+            anchors.extend(page.slots.iter().copied());
+        }
+    }
+    if found.len() != picked.len() {
+        return Err(Error::Invalid("only a photo page laid out by the book's layouts takes a layout of its own"));
+    }
+    // The book's default itself: no layout of its own.
+    let template = template.filter(|t| Some(*t) != book.page_default().template());
+    let pick = Pick { anchors: anchors.into_iter().collect(), cleared: picked.clone(), template, done: Vec::new() };
+    let (_, pick) = lay_out(edition, doc, pairs, Some(pick));
+    let done = pick.map(|p| p.done).unwrap_or_default();
+    let mut all: Vec<u32> = picked.iter().chain(done.iter()).copied().collect();
+    all.sort_unstable();
+    all.dedup();
+    let mut ops = Vec::new();
+    for k in all {
+        let kept = book.pages.get(&k);
+        let want = match template {
+            Some(t) if done.contains(&k) => {
+                Some(PageLayout { template: t, text: kept.map(|l| l.text.clone()).unwrap_or_default() })
+            }
+            _ if picked.contains(&k) => None,
+            _ => kept.cloned(),
+        };
+        if kept != want.as_ref() {
+            ops.push(EditionOp::SetPageLayout { page: k, layout: want });
+        }
+    }
+    Ok(ops)
 }
 
 fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Result<Vec<EditionOp>, Error> {
@@ -1146,7 +1393,9 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
                     rebuilt.opens.or_else(|| book.spread(*spread).and_then(|s| chapters(s).first().copied()));
                 vec![EditionOp::SetSpread { spread: rebuilt }]
             } else {
-                vec![EditionOp::PinSpread { spread: rebuilt }]
+                let mut ops = vec![EditionOp::PinSpread { spread: rebuilt }];
+                ops.extend(absorb(&spreads[at]));
+                ops
             }
         }
         Action::MoveFrame { spread, frame, rect } => {
@@ -1190,6 +1439,16 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
             let f = s.frames.iter().find(|f| f.id == *frame).ok_or(Error::Invalid("no such frame"))?;
             if !matches!(f.content, Content::Text { .. }) {
                 return Err(Error::Invalid("only a text frame takes words (a chapter's title is the sequence's)"));
+            }
+            // The words of a page with a text layout of its own: kept with its layout.
+            let page = &s.sides[if s.template[0] == Template::Spread { 0 } else { f.rect.side() }];
+            if !s.pinned
+                && page.own
+                && let Some(key) = page.key
+                && let Some(own) = book.pages.get(&key).filter(|l| l.template == Template::Text)
+            {
+                let layout = Some(PageLayout { text: text.clone(), ..own.clone() });
+                return Ok(vec![EditionOp::SetPageLayout { page: key, layout }]);
             }
             let mut ops = pin(s);
             ops.push(EditionOp::SetText { spread: *spread, frame: *frame, text: text.clone() });
@@ -1299,6 +1558,13 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
             }
             vec![EditionOp::SetPairing { pairing: *pairing }]
         }
+        Action::SetLayout { pages, template } => set_layout(edition, doc, pairs, pages, *template)?,
+        Action::SetDefaultLayout { layout } => {
+            if *layout == PageDefault::Unknown {
+                return Err(Error::Unknown);
+            }
+            vec![EditionOp::SetDefaultLayout { layout: *layout }]
+        }
         Action::FollowStory { change } => match change {
             Change::Moved { slot, .. } => {
                 if !edition.moves.iter().any(|m| m.slot == *slot) {
@@ -1310,6 +1576,12 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
             Change::Insert { insert, .. } => take_insert(book, *insert, None)?,
             Change::ChapterPage { section } => {
                 plan_one(edition, doc, pairs, &Action::RestoreChapterPage { section: *section })?
+            }
+            Change::PageLayout { page, .. } => {
+                if !book.pages.contains_key(page) {
+                    return Err(Error::Invalid("that page has no layout of its own"));
+                }
+                vec![EditionOp::SetPageLayout { page: *page, layout: None }]
             }
         },
     })
@@ -1423,13 +1695,26 @@ fn take_insert(book: &Book, id: InsertId, breaks: Option<bool>) -> Result<Vec<Ed
     Ok(ops)
 }
 
-/// The op that pins a spread laid out from the sequence, with what it shows; none for one
+/// The ops that pin a spread laid out from the sequence, with what it shows; none for one
 /// pinned already.
 fn pin(laid: &Laid) -> Vec<EditionOp> {
     if laid.pinned {
         return Vec::new();
     }
-    vec![EditionOp::PinSpread { spread: kept(laid) }]
+    let mut ops = vec![EditionOp::PinSpread { spread: kept(laid) }];
+    ops.extend(absorb(laid));
+    ops
+}
+
+/// The ops that drop the page layouts of its own a spread being pinned shows: the pinned
+/// spread keeps them as they are.
+fn absorb(laid: &Laid) -> Vec<EditionOp> {
+    laid.sides
+        .iter()
+        .filter(|p| p.own)
+        .filter_map(|p| p.key)
+        .map(|page| EditionOp::SetPageLayout { page, layout: None })
+        .collect()
 }
 
 /// A laid-out spread, as it is kept pinned.
@@ -1627,3 +1912,7 @@ impl Book {
 #[cfg(test)]
 #[path = "book_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "page_tests.rs"]
+mod page_tests;

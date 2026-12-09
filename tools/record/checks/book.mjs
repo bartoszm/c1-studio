@@ -1,6 +1,7 @@
 // P4b of Projects: the book's spreads editor. Makes a project of 40 photos in two chapters
 // (one slot a stack of two), makes a book with + Book (its tab opens), steps through
-// the spreads by keys and by the strip, applies a template (the spread pins), moves a frame
+// the spreads by keys and by the strip, gives a page a layout of its own from the layout bar
+// (P4c: it pulls the next photo in, pins nothing; a swap then pins it), moves a frame
 // by a drag and by the arrows (pinned, the said line tells), resizes one by a corner, cancels
 // drags (Esc, pointercancel) and sees a refused change put back, swaps two photos by Alt+drag
 // and by Alt+←, picks a frame by Tab alone and undoes a nudge at once, crops in crop mode
@@ -10,7 +11,11 @@
 // format by a preset (pinned spreads to review, one marked reviewed), undoes and redoes,
 // resets a spread to its template, takes a chapter's title page out and puts it back (by
 // the bar, the book bar's "changes vs story" chip, Delete and Ctrl+Z, and Chapter start: Continue
-// in Book settings), renames the book from its tab's menu (the spread shown stays), and times
+// in Book settings), sets the Default layout (Varied, Margin), picks several pages (Ctrl+click,
+// Shift+click across spreads, the page menu's chapter pick) and gives them one layout in
+// one change (Ctrl+Z, Book default, Esc), uses Layout ▸ in the page menu (Shift+F10) and
+// sees a page's own layout dropped when a page put before it takes its number, renames
+// the book from its tab's menu (the spread shown stays), and times
 // opening the tab of a book of a 1000-slot version. Real mouse and key input on the page; the projects
 // are made through the app's own calls. Only the test instance's library is written; the
 // projects made, and the caption queued, are taken away at the end.
@@ -144,24 +149,30 @@ export default {
         await d.click(`.book .strip .mini[data-spread=${id}]`);
         await when(`(${CUR}) === ${id} && !!document.querySelector(".book .stage .spread [data-frame]")`);
       };
-      // A spread of photos laid out from the sequence: the first with two photo frames or more.
+      // A spread of photos laid out from the sequence: a photo on each page, both Margin (a
+      // new book's default layout).
       const photosOn = (s) => s.frames.filter((f) => f.content.type === "slot" && f.key);
-      let at = book.book.spreads.findIndex((s) => !s.pinned && photosOn(s).length === 1 && !s.cover && s.template[0] !== "spread");
+      const BAR = `document.querySelector(".book .templates")?.innerText ?? ""`;
+      check("a new book lays out its photo pages in Margin", book.book.default_layout === "margin", book.book.default_layout);
+      let at = book.book.spreads.findIndex((s) => !s.pinned && photosOn(s).length === 2 && !s.cover && s.template[0] === "margin" && s.template[1] === "margin" && s.sides[1].key != null);
       await show(at);
       check("a click on the strip shows that spread", (await d.evaluate(CUR)) === book.book.spreads[at].id, { at });
 
-      // A template: "2 tall" on the right page pins the spread.
+      // A page layout: "2 tall" on the right page, from the layout bar, is the page's own: it
+      // pulls the next photo in, and pins nothing.
       const sid = book.book.spreads[at].id;
+      const key1 = book.book.spreads[at].sides[1].key;
       await d.click(".book .templates .seg button", "right");
+      check("the layout bar names the page shown", await when(`(${BAR}).includes("Layout · p.${key1}")`), await d.evaluate(BAR));
       await d.click(".book .templates .tp", "2 tall");
       let s = (await poll(async () => {
         const x = await spreadOf(sid);
-        return x?.pinned && x.template[1] === "two_tall" && x;
+        return x?.template[1] === "two_tall" && x.sides[1].own && x;
       })) || (await spreadOf(sid));
-      await saidLike(/Template/);
-      check("a template on the right page pins the spread", s?.pinned && s.template[1] === "two_tall", { template: s?.template, pinned: s?.pinned, said: await said() });
-      check("the strip shows the pin", await when(`!!document.querySelector('.book .strip .mini[data-spread="${sid}"] .badge.pin')`));
-      check("the bar offers Reset to template", await when(`(${EBAR}).includes("Reset to template")`));
+      check("a layout on a page is its own: two photos on it, the spread not pinned", s && !s.pinned && s.sides[1].key === key1 && photosOn(s).filter((f) => f.rect.x >= 1).length === 2, { template: s?.template, pinned: s?.pinned, side: s?.sides[1] });
+      check("the said line tells of the photo pulled in", await saidLike(new RegExp(`^Layout “2 tall” on p\\.${key1}; 1 photo pulled in`)), await said());
+      check("the bar marks the page's layout its own", await when(`!!document.querySelector(".book .templates .chip.own")`));
+      check("changes vs story lists the page's layout", (await lay()).changes.some((c) => c.type === "page_layout" && c.page === key1 && c.template === "two_tall"), (await lay()).changes);
 
       // Swap: Alt+drag one photo onto the other.
       let [a, b] = photosOn(s).filter((f) => f.rect.x >= 1);
@@ -174,6 +185,11 @@ export default {
       const swapped = await poll(async () => (await frameOf(sid, a.id))?.key === kb && (await frameOf(sid, b.id))?.key === ka);
       check("Alt+drag onto another frame swaps the photos", swapped, { said: await said() });
       check("the said line tells of the swap", await saidLike(/^Swapped the photos/), await said());
+      s = await spreadOf(sid);
+      check("a swap pins the spread; the page's layout goes with it (no own layout left)", s?.pinned && s.template[1] === "two_tall" && !(await lay()).changes.some((c) => c.type === "page_layout" && c.page === key1), { template: s?.template, pinned: s?.pinned });
+      check("the strip shows the pin", await when(`!!document.querySelector('.book .strip .mini[data-spread="${sid}"] .badge.pin')`));
+      check("the bar offers Reset to template", await when(`(${EBAR}).includes("Reset to template")`));
+      check("on a pinned spread the bar sets a Template", await when(`(${BAR}).startsWith("Template")`), await d.evaluate(BAR));
       // And back by the keys: the frame picked, Alt+← swaps it with the photo before it.
       await d.clickAt(fb.x, fb.y);
       await when(`(${SEL}) === ${JSON.stringify(b.id)}`);
@@ -182,10 +198,16 @@ export default {
 
       // Move: a frame of an unpinned spread dragged pins it, with no call while dragged and
       // one when let go.
+      // Its left page in Window first (a Margin photo is too big to move and resize on).
       book = await lay();
-      at = book.book.spreads.findIndex((x, i) => i > at && !x.pinned && photosOn(x).length >= 1 && !x.cover);
+      at = book.book.spreads.findIndex((x, i) => i > at && !x.pinned && !x.cover && x.template[0] === "margin" && x.sides[0].key != null && x.sides[0].slots.length === 1);
       await show(at);
       const msid = book.book.spreads[at].id;
+      await d.click(".book .templates .seg button", "left");
+      await d.click(".book .templates .tp", "Window");
+      await poll(async () => (await spreadOf(msid))?.template[0] === "window");
+      book = await lay();
+      at = book.book.spreads.findIndex((x) => x.id === msid);
       const mf = photosOn(book.book.spreads[at])[0];
       const box = await d.evaluate(FRAME(mf.id));
       await idle();
@@ -476,7 +498,91 @@ export default {
       check("Chapter start: Continue leaves no title page", await poll(async () => (await lay()).book.spreads.every((x) => !x.frames.some((f) => f.content.type === "section"))));
       await d.click(".book .settings .seg button", "Title spread");
       check("Title spread brings them back", await poll(titled));
+
+      // Default layout: Varied gives the photo pages Margin, Window, Margin, Full in turn.
+      await d.click(".book .settings .seg button", "Varied");
+      const varied = await poll(async () => {
+        const l = await lay();
+        return l.book.default_layout === "varied" && l;
+      });
+      const used = new Set((varied?.book.spreads ?? []).flatMap((x) => [0, 1].flatMap((k) => (x.sides[k].key != null && !x.sides[k].own ? [x.template[k]] : []))));
+      check("Default layout: Varied lays the photo pages out in turn", varied && ["margin", "window", "full"].every((t) => used.has(t)), { used: [...used], said: await said() });
+      check("the said line tells the default layout", await saidLike(/^Default layout: Varied/), await said());
+      await d.click(".book .settings .seg button", "Margin");
+      check("Default layout: Margin again", await poll(async () => (await lay()).book.default_layout === "margin"));
       await d.click(".book .settings .buttons button", "Close");
+
+      // Several pages at once: the left page shown, Ctrl+click the right one, Shift+click on
+      // to a page two spreads on; "Window" gives them all theirs in one change, Ctrl+Z takes
+      // it all back; Book default; Esc lets go.
+      const windows = async () => (await lay()).changes.filter((c) => c.type === "page_layout" && c.template === "window").length;
+      book = await lay();
+      const free = (i) => i >= 0 && i < book.book.spreads.length && !book.book.spreads[i].pinned && !book.book.spreads[i].cover && book.book.spreads[i].template[0] !== "spread" && book.book.spreads[i].sides.every((p) => p.key != null && p.slots.length === 1);
+      const first = book.book.spreads.findIndex((x, i) => free(i) && free(i + 1) && free(i + 2));
+      await show(first);
+      await d.click(".book .templates .seg button", "left");
+      const page = async (side) => {
+        const r = await d.evaluate(BOX(".book .stage .spread"));
+        return [r.left + r.w * (side ? 0.75 : 0.25), r.top + r.h * 0.5];
+      };
+      await d.clickAt(...(await page(1)), { modifiers: 2 });
+      check("Ctrl+click picks a page, with the page shown: the bar says Layout · 2 pages", await when(`(${BAR}).includes("Layout · 2 pages")`), await d.evaluate(BAR));
+      await show(first + 2);
+      await d.clickAt(...(await page(1)), { modifiers: 8 });
+      check("Shift+click picks the pages on to it, across spreads", await when(`(${BAR}).includes("Layout · 6 pages")`), await d.evaluate(BAR));
+      check("the strip marks the spreads with pages picked", await when(`document.querySelectorAll(".book .strip .badge.picked").length === 3`));
+      const rev0 = (await lay()).view.rev;
+      await d.click(".book .templates .tp", "Window");
+      check("one layout for all the pages picked", await poll(async () => (await windows()) === 6), { windows: await windows(), said: await said() });
+      check("in one change", (await lay()).view.rev === rev0 + 1, { rev0, rev: (await lay()).view.rev });
+      check("the said line tells how many pages", await saidLike(/^Layout “Window” on 6 pages/), await said());
+      check("the pick stays on the same pages", await when(`(${BAR}).includes("Layout · 6 pages")`), await d.evaluate(BAR));
+      await d.evaluate(`document.querySelector(".book .stage .spread").focus()`);
+      await d.key("z", { modifiers: 2 });
+      check("Ctrl+Z takes back all six at once", await poll(async () => (await windows()) === 0), { windows: await windows() });
+      await d.key("y", { modifiers: 2 });
+      await poll(async () => (await windows()) === 6);
+      await d.click(".book .templates button", "Book default");
+      check("Book default gives every page picked the default again", await poll(async () => (await windows()) === 0), { windows: await windows(), said: await said() });
+      await d.evaluate(`document.querySelector(".book .stage .spread").focus()`);
+      await d.key("Escape");
+      check("Esc lets go of the pick", await when(`!(${BAR}).includes("pages") && !document.querySelector(".book .strip .badge.picked")`), await d.evaluate(BAR));
+
+      // The page menu from the keyboard (Shift+F10): pick a chapter's photo pages; Layout ▸.
+      await d.evaluate(`document.querySelector(".book .stage .spread").focus()`);
+      await d.key("F10", { modifiers: 8 });
+      await d.waitFor(".menu button", "Pick all photo pages of this chapter");
+      await d.click(".menu button", "Pick all photo pages of this chapter");
+      book = await lay();
+      const doc = (await inv("project_doc", { version: setup.version })).doc;
+      const shownSpread = book.book.spreads[first + 2];
+      const chapterOf = new Map(doc.sequence.sections.flatMap((x) => x.slots.map((sl) => [sl.id, x.id])));
+      const ch = chapterOf.get(shownSpread.sides[0].slots[0]);
+      const inChapter = book.book.spreads.flatMap((x) => (x.template[0] === "spread" ? [x.sides[0]] : x.sides)).filter((p) => p.key != null && chapterOf.get(p.slots[0] ?? p.lead) === ch).length;
+      check("Pick all photo pages of this chapter", await when(`(${BAR}).includes("Layout · ${inChapter} pages")`), { bar: await d.evaluate(BAR), inChapter });
+      await d.key("Escape");
+      await when(`!(${BAR}).includes("pages")`);
+      const target = shownSpread.sides[0].key;
+      await d.click(".book .templates .seg button", "left");
+      await d.evaluate(`document.querySelector(".book .stage .spread").focus()`);
+      await d.key("F10", { modifiers: 8 });
+      await d.waitFor(".menu button", "Layout");
+      await d.click(".menu button", "Layout");
+      await d.waitFor(".menu button", "4 grid");
+      await d.click(".menu button", "4 grid");
+      const four = await poll(async () => (await lay()).changes.some((c) => c.type === "page_layout" && c.page === target && c.template === "four"));
+      check("Layout ▸ 4 grid in the page menu: the page's own, pulling the next photos in", four && (await saidLike(new RegExp(`^Layout “4 grid” on p\\.${target}; \\d+ photos? pulled in`))), await said());
+      // A blank page put before it: p.N is no photo page now, and its own layout goes, said.
+      await d.evaluate(`document.querySelector(".book .stage .spread").focus()`);
+      await d.key("F10", { modifiers: 8 });
+      await d.waitFor(".menu button", "Insert blank page before");
+      await d.click(".menu button", "Insert blank page before");
+      const gone = await poll(async () => !(await lay()).changes.some((c) => c.type === "page_layout"));
+      check("a page's own layout is dropped when its page holds no photo page, and the said line tells", gone && (await saidLike(new RegExp(`own layout of p\\.${target} was dropped`))), await said());
+      await d.key("z", { modifiers: 2 });
+      check("Ctrl+Z brings the page's own layout back with the page gone", await poll(async () => (await lay()).changes.some((c) => c.type === "page_layout" && c.page === target)));
+      await d.key("z", { modifiers: 2 });
+      check("and Ctrl+Z again: the book default", await poll(async () => !(await lay()).changes.some((c) => c.type === "page_layout")));
 
       // Renaming the book keeps the spread shown (it is not opened again from the start).
       book = await lay();

@@ -5,28 +5,168 @@
 // across the spread).
 
 import type {
-  BookCrop, BookFormat, BookPhoto, BookRect, BookTemplate, ChapterOpening, Edition, InsertKind, LaidFrame, LaidSpread, Near, PageInfo, Place,
-  ReviewWhy, SectionId, SlotId, StoryChange,
+  BookCrop, BookFormat, BookPhoto, BookRect, BookTemplate, ChapterOpening, Edition, InsertKind, LaidFrame, LaidSpread, Near, PageDefault, PageInfo,
+  Place, ReviewWhy, SectionId, SlotId, StoryChange,
 } from "./api";
 import { pageMargins, reviewText } from "./book";
 import { centred, clamped } from "./bookCrop";
 
-/** The templates of one page, in the strip's order, and their names. */
+/** The layouts of one page, in the layout bar's order, and their names. */
 export const PAGE_TEMPLATES: { id: Exclude<BookTemplate, "spread" | "unknown">; name: string }[] = [
-  { id: "blank", name: "Blank" },
-  { id: "full", name: "Full" },
+  { id: "full", name: "Full (bleed)" },
   { id: "margin", name: "Margin" },
   { id: "window", name: "Window" },
   { id: "two_tall", name: "2 tall" },
   { id: "two_wide", name: "2 wide" },
-  { id: "four", name: "4" },
+  { id: "four", name: "4 grid" },
   { id: "text", name: "Text" },
+  { id: "blank", name: "Blank" },
 ];
 
 export function templateName(t: BookTemplate): string {
   if (t === "spread") return "Spread";
   return PAGE_TEMPLATES.find((p) => p.id === t)?.name ?? "Unknown";
 }
+
+/** A book's Default layouts, as Book settings offers them ("rhythm" only shown while the
+ *  book has it: a book from before page layouts). */
+export const DEFAULT_LAYOUTS: { id: Exclude<PageDefault, "unknown">; name: string; title: string }[] = [
+  { id: "margin", name: "Margin", title: "Every photo page: one photo within the margins" },
+  { id: "full", name: "Full bleed", title: "Every photo page: one photo to the edges" },
+  { id: "window", name: "Window", title: "Every photo page: one smaller photo, with room around it" },
+  { id: "varied", name: "Varied", title: "Margin, Window, Margin, Full in turn" },
+  { id: "rhythm", name: "Classic rhythm", title: "As books were laid out before page layouts: spread by spread, on a rhythm of templates" },
+];
+
+export const defaultLayoutName = (d: PageDefault) => DEFAULT_LAYOUTS.find((x) => x.id === d)?.name ?? "Unknown";
+
+/** A book's pages with a layout of their own: page number → its template. */
+export function ownLayouts(e: Pick<Edition, "layout">): Map<number, BookTemplate> {
+  if (e.layout.type !== "book") return new Map();
+  return new Map(Object.entries(e.layout.pages ?? {}).flatMap(([k, v]) => (/^\d+$/.test(k) ? [[Number(k), v.template] as const] : [])));
+}
+
+/** A page of a laid book that takes a layout (its key: `PageInfo.key`), in the book's order. */
+export type LayoutPage = { at: number; side: 0 | 1; info: PageInfo; template: BookTemplate; key: number };
+
+/** The pages of `spreads` that take a layout, in order. */
+export function layoutPages(spreads: readonly Pick<LaidSpread, "sides" | "template">[]): LayoutPage[] {
+  const out: LayoutPage[] = [];
+  spreads.forEach((s, at) => {
+    const across = s.template[0] === "spread";
+    for (const side of [0, 1] as const) {
+      const info = s.sides[side];
+      if (info.key == null || (side === 1 && across)) continue;
+      out.push({ at, side, info, template: across ? "spread" : s.template[side], key: info.key });
+    }
+  });
+  return out;
+}
+
+/** The keys of the pages from `a` to `b` (either way round), in the book's order: a
+ *  Shift+click's range. Just `b` when `a` is not a page of the book any more. */
+export function keysBetween(pages: readonly LayoutPage[], a: number, b: number): number[] {
+  const i = pages.findIndex((p) => p.key === a);
+  const j = pages.findIndex((p) => p.key === b);
+  if (j < 0) return [];
+  if (i < 0) return [b];
+  return pages.slice(Math.min(i, j), Math.max(i, j) + 1).map((p) => p.key);
+}
+
+/** The photo a page starts with: its first slot, else the one its layout pushed on. */
+export const leadOf = (p: PageInfo) => p.slots[0] ?? p.lead ?? null;
+
+/** The keys of the pages whose photos are in `chapter` (`sectionOf` tells a slot's). */
+export function chapterKeys(pages: readonly LayoutPage[], chapter: SectionId, sectionOf: (s: SlotId) => SectionId | undefined): number[] {
+  return pages
+    .filter((p) => {
+      const lead = leadOf(p.info);
+      return lead != null && sectionOf(lead) === chapter;
+    })
+    .map((p) => p.key);
+}
+
+/** The photos the picked pages hold (for a page with none, the one it pushed on): after a
+ *  layout, the pages leading with them are the pick again. */
+export function anchorsOf(pages: readonly LayoutPage[], keys: readonly number[]): Set<SlotId> {
+  const want = new Set(keys);
+  const out = new Set<SlotId>();
+  for (const p of pages) {
+    if (!want.has(p.key)) continue;
+    if (p.info.slots.length) for (const s of p.info.slots) out.add(s);
+    else if (p.info.lead) out.add(p.info.lead);
+  }
+  return out;
+}
+
+/** The keys of the pages that lead with one of `anchors`, the first page for each (a text
+ *  page that pushed its photo on, not the page the photo went to). */
+export function keysLeading(pages: readonly LayoutPage[], anchors: ReadonlySet<SlotId>): number[] {
+  const seen = new Set<SlotId>();
+  const out: number[] = [];
+  for (const p of pages) {
+    const lead = leadOf(p.info);
+    if (lead == null || !anchors.has(lead) || seen.has(lead)) continue;
+    seen.add(lead);
+    out.push(p.key);
+  }
+  return out;
+}
+
+/** How many pages a laid book has (the inside cover is none). */
+export const pageCount = (spreads: readonly Pick<LaidSpread, "cover">[]) => spreads.reduce((n, s) => n + (s.cover ? 1 : 2), 0);
+
+/** What a layout given to the pages `keys` did, in words: the photos they pulled in from
+ *  the pages after, those they moved on, and the pages the book gained or lost. */
+export function layoutEffect(before: readonly LayoutPage[], after: readonly LayoutPage[], keys: readonly number[], pagesBefore: number, pagesAfter: number): string {
+  const anchors = anchorsOf(before, keys);
+  const want = new Set(keys);
+  const had = new Set(before.filter((p) => want.has(p.key)).flatMap((p) => p.info.slots));
+  const lead = new Set(keysLeading(after, anchors));
+  const now = new Set(after.filter((p) => lead.has(p.key)).flatMap((p) => p.info.slots));
+  const pulled = [...now].filter((s) => !had.has(s)).length;
+  const sent = [...had].filter((s) => !now.has(s)).length;
+  const n = (k: number, one: string) => `${k} ${k === 1 ? one : `${one}s`}`;
+  const parts: string[] = [];
+  if (pulled) parts.push(`${n(pulled, "photo")} pulled in`);
+  if (sent) parts.push(`${n(sent, "photo")} moved on`);
+  const d = pagesAfter - pagesBefore;
+  if (d) parts.push(`${n(Math.abs(d), "page")} ${d > 0 ? "more" : "fewer"}`);
+  return parts.join("; ");
+}
+
+/** Pages' own layouts a change dropped by itself (their page held no photo page after
+ *  it): those kept `before` and not `after`, but for those the change set or cleared
+ *  (`named`) and those a pinned spread took in (`absorbed`). */
+export function droppedLayouts(before: Iterable<number>, after: Iterable<number>, named: Iterable<number>, absorbed: Iterable<number>): number[] {
+  const kept = new Set(after);
+  const skip = new Set([...named, ...absorbed]);
+  return [...before].filter((k) => !kept.has(k) && !skip.has(k)).sort((a, b) => a - b);
+}
+
+/** Pages' own layouts, kept by their page numbers, that a change left on other photos:
+ *  those of `before` still own `after` whose page starts with another photo, but for those
+ *  the change named itself (`named`). */
+export function shiftedLayouts(before: readonly LayoutPage[], after: readonly LayoutPage[], named: Iterable<number>): number[] {
+  const skip = new Set(named);
+  const was = new Map(before.filter((p) => p.info.own).map((p) => [p.key, leadOf(p.info)]));
+  return after
+    .filter((p) => p.info.own && !skip.has(p.key) && was.has(p.key) && was.get(p.key) !== leadOf(p.info))
+    .map((p) => p.key)
+    .sort((a, b) => a - b);
+}
+
+/** The pages' own layouts in `shifted`, in words. */
+export const shiftedText = (shifted: readonly number[]) =>
+  shifted.length === 1
+    ? `the own layout of p.${shifted[0]} stays on its page, now with another photo`
+    : `the own layouts of pp.${shifted.join(", ")} stay on their pages, now with other photos`;
+
+/** The pages' own layouts in `dropped`, in words. */
+export const droppedText = (dropped: readonly number[]) =>
+  dropped.length === 1
+    ? `the own layout of p.${dropped[0]} was dropped: no photo page there now`
+    : `the own layouts of pp.${dropped.join(", ")} were dropped: no photo pages there now`;
 
 /** The gap between two photos of a template, mm (as `c1projects::book`). */
 const GAP_MM = 5;
@@ -279,6 +419,8 @@ export function changeText(c: StoryChange, slot: (id: SlotId) => string, chapter
       return c.kind === "break" ? `Break ${c.place} ${slot(c.anchor)}` : `${INSERT_NAMES[c.kind]} ${c.place} ${slot(c.anchor)}`;
     case "chapter_page":
       return `Chapter page of “${chapter(c.section)}” removed`;
+    case "page_layout":
+      return `Layout of p.${c.page}: ${templateName(c.template)}`;
   }
 }
 

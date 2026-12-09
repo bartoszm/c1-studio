@@ -17,11 +17,14 @@
   // to Apply to story (a move, a slot left out) or Follow story (drop it); the "left out"
   // chip brings slots left out back. How chapters open (Chapter start), the first page and
   // how photos pair on spreads (Pairs) are the book's, in Book settings.
+  // Each photo page takes the book's Default layout (Book settings) or one of its own, kept
+  // by its page number: the layout bar under the spreads gives it to the page shown, or to
+  // the pages picked (Ctrl+click, Shift+click, the page menu), all in one change.
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import * as api from "./lib/api";
   import type {
     BookAction, BookCrop, BookFormat, BookPhoto, BookRect, BookTemplate, ChapterOpening, EditionInfo, EditionLayout, FrameId, LaidFrame, LaidSpread,
-    FirstPage, InsertId, PageInfo, Pairing, Place, Project, ProjectDoc, SectionId, Slot, SlotId, StoryChange, VersionId,
+    FirstPage, InsertId, PageDefault, PageInfo, Pairing, Place, Project, ProjectDoc, SectionId, Slot, SlotId, StoryChange, VersionId,
   } from "./lib/api";
   import Menu from "./Menu.svelte";
   import { MIN_FRAME_MM, SOFT_PPI, frameShape, moved, pageMargins, resized, type Guide, type Handle } from "./lib/book";
@@ -30,6 +33,8 @@
     CAPTION_SOURCE, CHAPTER_START, FORMAT_PRESETS, INSERT_NAMES, appliesToStory, changeText, nearOf, PAGE_TEMPLATES, aspectOf, captionSource, captionText, chapterName, chapterPageOn, chooseKey,
     cornerScale, cropOf, cycledKey, formatProblem, formatText, frameAt, isPhoto, isText, needsSharp, nudged, pagesText, removedChapterPages,
     reviewTitle, sameCrop, sameFormat, sideOf, slotOf, stripWindow, takesPhoto, templateFrames, templateName,
+    DEFAULT_LAYOUTS, anchorsOf, chapterKeys, defaultLayoutName, droppedLayouts, droppedText, keysBetween, keysLeading, layoutEffect, layoutPages,
+    leadOf, ownLayouts, pageCount, shiftedLayouts, shiftedText, type LayoutPage,
   } from "./lib/bookView";
   import { keepFlag, readFlag } from "./lib/stored";
   import { typingIn } from "./lib/keys";
@@ -99,7 +104,7 @@
   let settingsOpen = $state(false);
   /** A menu open: the changes against the story ("changes"), the slots left out ("out"), or
    *  a page's (right-click on it: `page` is its side). */
-  let menu = $state.raw<{ x: number; y: number; changes?: boolean; out?: boolean; page?: 0 | 1 } | null>(null);
+  let menu = $state.raw<{ x: number; y: number; changes?: boolean; out?: boolean; page?: 0 | 1; layouts?: 0 | 1 } | null>(null);
 
   let book = $derived(layout?.book ?? null);
   let format = $derived(book?.format ?? null);
@@ -133,6 +138,31 @@
   };
   let keptNames = $derived(new Map((edoc?.pool ?? []).map((e) => [e.photo.key, e.photo.name])));
   let readOnly = $derived(!!layout?.view.read_only);
+
+  /** The pages that take layouts, in the book's order, and the book's default layout. */
+  let lpages = $derived<LayoutPage[]>(layoutPages(spreads));
+  let defaultLayout = $derived<PageDefault | null>(layout?.book.default_layout ?? null);
+  /** Pages picked for a layout (Ctrl+click, Shift+click, the page menu), by their keys, in
+   *  the book's order; `pickFrom`: where a Shift+click's range starts. */
+  let picked = $state.raw<number[]>([]);
+  let pickFrom = $state<number | null>(null);
+  // Keys the book has no more drop out of the pick.
+  $effect(() => {
+    const have = new Set(lpages.map((p) => p.key));
+    const kept = untrack(() => picked).filter((k) => have.has(k));
+    if (kept.length !== untrack(() => picked).length) picked = kept;
+  });
+  let pickedSet = $derived(new Set(picked));
+  /** The page shown (the side picked) when it takes a layout. */
+  let shownPage = $derived.by<LayoutPage | null>(() => {
+    if (!spread) return null;
+    const s = spread.cover ? 1 : side;
+    return lpages.find((p) => p.at === cur && (p.side === s || p.template === "spread")) ?? null;
+  });
+  /** The pages the layout bar changes: those picked, else the page shown. */
+  let targets = $derived<number[]>(picked.length ? picked : shownPage ? [shownPage.key] : []);
+  /** The slot → chapter of the story. */
+  let sectionOf = $derived(new Map((edoc?.sequence.sections ?? []).flatMap((s) => s.slots.map((x) => [x.id, s.id] as const))));
   let selFrame = $derived(spread?.frames.find((f) => f.id === sel) ?? null);
   /** The chapter whose title page is picked: its title's frame, or with no frame picked, the
    *  page the template strip sets. */
@@ -251,11 +281,30 @@
     const made = chain.then(async () => {
       try {
         const was = layout?.view.rev;
+        // The pages' own layouts before, and where they were: one the change dropped by
+        // itself (its page holds no photo page now) is said.
+        const owned = layout ? [...ownLayouts(layout.view.doc).keys()] : [];
+        const wasSpreads = spreads;
+        const wasPages = lpages;
         const view = await api.projectEditionAct(id, actions, label);
         await relayout();
         // A change joined to the last one (or one that changed nothing) is no step of its own.
         if (view.rev !== was) onchanged?.(false);
-        const text = done?.(before);
+        let text = done?.(before);
+        if (layout && owned.length) {
+          const named = actions.flatMap((a) =>
+            a.action === "set_layout" ? a.pages : a.action === "follow_story" && a.change.type === "page_layout" ? [a.change.page] : [],
+          );
+          const pinned = new Set(spreads.filter((s) => s.pinned).map((s) => s.id));
+          const absorbed = wasSpreads.filter((s) => !s.pinned && pinned.has(s.id)).flatMap((s) => s.sides.flatMap((p) => (p.key != null ? [p.key] : [])));
+          const dropped = droppedLayouts(owned, ownLayouts(layout.view.doc).keys(), named, absorbed);
+          // Those kept by their page numbers, now on another photo (a page before them
+          // took more photos, or fewer).
+          const shifted = shiftedLayouts(wasPages, lpages, named);
+          for (const more of [dropped.length ? droppedText(dropped) : "", shifted.length ? shiftedText(shifted) : ""]) {
+            if (more) text = text ? `${text}; ${more}` : more.replace(/^t/, "T");
+          }
+        }
         if (text) say(text);
         return true;
       } catch (e) {
@@ -416,6 +465,15 @@
         ? { kind: "scale", start: cropping.now, x0: e.clientX, y0: e.clientY, cx: box.left + box.width / 2, cy: box.top + box.height / 2, on: false }
         : { kind: "pan", start: cropping.now, x0: e.clientX, y0: e.clientY, fw: box.width, fh: box.height, on: false };
       capture(e);
+      return;
+    }
+    // Ctrl+click picks a page for a layout (or lets go of it), Shift+click a range of them.
+    if ((e.ctrlKey || e.metaKey || e.shiftKey) && !e.altKey && !cropping && !t.closest(".capf")) {
+      const s: 0 | 1 = spread.cover || at(e, r).x >= 1 ? 1 : 0;
+      const page = lpages.find((p) => p.at === cur && (p.side === s || p.template === "spread"));
+      spreadEl.focus({ preventScroll: true });
+      if (page && !readOnly) pickPage(page.key, e.shiftKey);
+      else if (!readOnly) say(spread.pinned ? "A pinned spread keeps its templates: it takes no page layout (Reset to template lets it follow the book's layouts)" : "Only photo pages take a page layout");
       return;
     }
     if (readOnly && !f) return;
@@ -753,6 +811,77 @@
       return `Template “${templateName(t)}” ${where}${s.pinned ? "" : "; the spread is pinned now"}${gone ? `; ${plural(gone, "photo")} go${gone === 1 ? "es" : ""} on to the next spreads` : ""}`;
     });
   }
+  // Page layouts: the page shown, or the pages picked, take one (null: the book's default
+  // again), in one change; each page follows the photo it started with. A page that takes
+  // none (a pinned spread's, a title page, a page of the book's own) takes a template.
+  function setLayout(t: BookTemplate | null) {
+    if (!spread || readOnly) return;
+    const keys = targets;
+    if (!keys.length) {
+      if (t) setTemplate(t);
+      return;
+    }
+    const many = picked.length > 0;
+    const was = lpages;
+    const count = pageCount(spreads);
+    const anchors = anchorsOf(was, keys);
+    const shown = shownPage ? (shownPage.info.slots[0] ?? shownPage.info.lead) : null;
+    sel = null;
+    const name = t ? `“${templateName(t)}”` : `Book default (${defaultLayout ? defaultLayoutName(defaultLayout) : ""})`;
+    const where = keys.length === 1 ? `p.${keys[0]}` : `${keys.length} pages`;
+    void act([{ action: "set_layout", pages: keys, template: t }], keys.length === 1 ? "Page layout" : "Page layouts", () => {
+      const effect = layoutEffect(was, lpages, keys, count, pageCount(spreads));
+      if (many) {
+        picked = keysLeading(lpages, anchors);
+        pickFrom = null;
+      }
+      // The view stays with the photo the page shown started with.
+      const to = shown ? spreads.findIndex((s) => s.slots.includes(shown) || s.sides.some((p) => p.lead === shown)) : -1;
+      if (to >= 0 && to !== cur) go(to);
+      if (to >= 0) {
+        const p = lpages.find((x) => x.at === to && (x.info.slots[0] ?? x.info.lead) === shown);
+        if (p) side = p.side;
+      }
+      return `${t ? `Layout ${name}` : name} on ${where}${effect ? `; ${effect}` : ""}`;
+    });
+  }
+  /** The book's Default layout: every photo page without one of its own takes it. */
+  function setDefaultLayout(to: Exclude<PageDefault, "unknown">) {
+    if (readOnly || defaultLayout === to) return;
+    const count = pageCount(spreads);
+    void act([{ action: "set_default_layout", layout: to }], "Default layout", () => {
+      const d = pageCount(spreads) - count;
+      return `Default layout: ${defaultLayoutName(to)}${d ? `; ${Math.abs(d)} page${Math.abs(d) === 1 ? "" : "s"} ${d > 0 ? "more" : "fewer"}` : ""}`;
+    });
+  }
+  // Picking pages for a layout.
+  /** Ctrl+click (`range` false) or Shift+click (true) on page `key`. */
+  function pickPage(key: number, range: boolean) {
+    const from = pickFrom ?? (picked.length ? null : (shownPage?.key ?? null));
+    if (range && from != null) {
+      const add = keysBetween(lpages, from, key);
+      const next = new Set([...picked, ...add]);
+      picked = lpages.filter((p) => next.has(p.key)).map((p) => p.key);
+    } else {
+      // The first page picked takes the page shown with it: the bar was acting on that one.
+      const next = new Set(picked.length || shownPage?.key == null ? picked : [shownPage.key]);
+      if (next.has(key) && (picked.length || key !== shownPage?.key)) next.delete(key);
+      else next.add(key);
+      picked = lpages.filter((p) => next.has(p.key)).map((p) => p.key);
+      pickFrom = key;
+    }
+  }
+  function pickAll(keys: number[], what: string) {
+    picked = keys;
+    pickFrom = null;
+    say(keys.length ? `${keys.length} page${keys.length === 1 ? "" : "s"} picked (${what}): the layout bar gives them a layout` : `No photo pages ${what}`);
+  }
+  function clearPick() {
+    if (!picked.length) return false;
+    picked = [];
+    pickFrom = null;
+    return true;
+  }
   function resetSpread() {
     if (!spread?.pinned) return;
     sel = null;
@@ -801,6 +930,11 @@
     const s: 0 | 1 = spread.cover || at(e, spreadEl.getBoundingClientRect()).x >= 1 ? 1 : 0;
     side = s;
     menu = { x: e.clientX, y: e.clientY, page: s };
+  }
+  /** A page menu's item done: the menu goes, and the keys are the spread's again. */
+  function closeMenu() {
+    menu = null;
+    spreadEl?.focus({ preventScroll: true });
   }
   function insertPage(page: PageInfo, place: Place, kind: "blank" | "text") {
     const near = nearOf(page, place);
@@ -1019,6 +1153,17 @@
       sel = null;
       return true;
     }
+    if (e.key === "Escape" && clearPick()) {
+      say("Pages let go of: the layout bar gives the page shown a layout");
+      return true;
+    }
+    // The page menu from the keyboard, for the page shown.
+    if ((e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) && spread && spreadEl && t === spreadEl && !cropping) {
+      const r = spreadEl.getBoundingClientRect();
+      const s: 0 | 1 = spread.cover ? 1 : side;
+      menu = { x: r.left + r.width * (s ? 0.75 : 0.25), y: r.top + r.height / 3, page: s };
+      return true;
+    }
     if (t?.closest?.(".pool")) return false;
     // Delete on a chapter's title page (its frame picked, or the page with the spread
     // focused) takes the page out of this book.
@@ -1154,7 +1299,7 @@
         }}>{leftOut.length} left out ▾</button>
       {/if}
       <span class="tools">
-        <button class="toggle" class:on={settingsOpen} aria-expanded={settingsOpen} aria-haspopup="dialog" title="First page, Chapter start and Pairs: this book's own" onclick={() => { formatOpen = false; settingsOpen = !settingsOpen; }}>Book settings ▾</button>
+        <button class="toggle" class:on={settingsOpen} aria-expanded={settingsOpen} aria-haspopup="dialog" title="First page, Chapter start, Pairs and Default layout: this book's own" onclick={() => { formatOpen = false; settingsOpen = !settingsOpen; }}>Book settings ▾</button>
         <button class="toggle" class:on={guidesOn} aria-pressed={guidesOn} title="Show the bleed (red) and the margins (blue)" onclick={() => keepFlag("book-guides-off", !(guidesOn = !guidesOn))}>Bleed and margins</button>
         <button class="toggle" class:on={formatOpen} aria-expanded={formatOpen} disabled={!format || readOnly} onclick={() => { settingsOpen = false; openFormat(); }}>Format…</button>
       </span>
@@ -1188,8 +1333,17 @@
               <button class="toggle" class:on={pairing === "one_per_spread"} aria-pressed={pairing === "one_per_spread"} title="Each photo on a spread of its own, on the right page, the left one blank" disabled={readOnly} onclick={() => setPairing("one_per_spread")}>One photo per spread</button>
             </span>
           {/if}
+          {#if defaultLayout && defaultLayout !== "unknown"}
+            <span class="muted">Default layout</span>
+            <span class="seg" role="group" aria-label="Default layout">
+              {#each DEFAULT_LAYOUTS.filter((d) => d.id !== "rhythm" || defaultLayout === "rhythm") as d (d.id)}
+                <button class="toggle" class:on={defaultLayout === d.id} aria-pressed={defaultLayout === d.id} title={d.title} disabled={readOnly} onclick={() => setDefaultLayout(d.id)}>{d.name}</button>
+              {/each}
+            </span>
+          {/if}
         </div>
         <p class="muted"><b>Continue</b>: no title page, the photos run on. <b>Title page</b>: the chapter's title on a page of its own. <b>Title spread</b>: the title on a left page, the chapter's first photo facing it, on a new spread (a blank page before it when needed). Untitled chapters never get a title page.</p>
+        <p class="muted"><b>Default layout</b>: what every photo page without a layout of its own takes. A page's own layout (the layout bar) is kept by its page number.{defaultLayout === "rhythm" ? " Classic rhythm: this book is laid out as before page layouts; once you pick another, it is gone from the list." : ""}</p>
         <p class="muted">These are this book's own: the story and the other books keep theirs.</p>
         <div class="buttons"><button class="toggle" onclick={() => (settingsOpen = false)}>Close</button></div>
       </div>
@@ -1302,6 +1456,12 @@
           oncontextmenu={pageMenu}
         >
           {#if spread.cover}<div class="cover" aria-hidden="true"></div>{/if}
+          {#each SIDES as s}
+            {@const k = spread.sides[s].key}
+            {#if k != null && pickedSet.has(k)}
+              <div class="pickedpage" style="left:{s * 50}%;{spread.template[0] === 'spread' ? 'width:100%' : ''}" aria-hidden="true"></div>
+            {/if}
+          {/each}
           {#if guidesOn}
             <div class="bleed" style="inset:{(-f.bleed / f.height) * 100}% {(-f.bleed / (2 * f.width)) * 100}%"></div>
             {#each SIDES as s}
@@ -1420,15 +1580,29 @@
 
     {#if spread && format && !readOnly}
       {@const across = spread.template[0] === "spread"}
-      {@const now = across ? "spread" : spread.template[side]}
-      <div class="templates" role="toolbar" aria-label="Template">
-        <span class="muted">Template</span>
-        <span class="seg" role="group" aria-label="Page">
-          <button class="toggle" class:on={side === 0} aria-pressed={side === 0} disabled={spread.cover} onclick={() => (side = 0)}>left</button>
-          <button class="toggle" class:on={side === 1} aria-pressed={side === 1} onclick={() => (side = 1)}>right</button>
-        </span>
+      {@const many = picked.length > 0}
+      {@const pickedPages = lpages.filter((p) => pickedSet.has(p.key))}
+      {@const now = many ? (pickedPages.every((p) => p.template === pickedPages[0]?.template) ? pickedPages[0]?.template : null) : across ? "spread" : spread.template[side]}
+      {@const own = many ? pickedPages.some((p) => p.info.own) : !!shownPage?.info.own}
+      {@const where = many ? `the ${picked.length} pages picked` : shownPage ? `p.${shownPage.key}` : `the ${side ? "right" : "left"} page`}
+      <div class="templates" role="toolbar" aria-label={many ? `Layout of ${picked.length} pages` : shownPage ? `Layout of page ${shownPage.key}` : "Template"}>
+        {#if many}
+          <span class="muted">Layout · {picked.length} pages</span>
+          <button class="toggle clear" aria-label="Let go of the picked pages" title="Let go of the picked pages (Esc)" onclick={clearPick}>×</button>
+        {:else if shownPage}
+          <span class="muted">Layout · p.{shownPage.key}</span>
+          {#if shownPage.info.own}<span class="chip own" title="This page has a layout of its own, kept by its page number; Book default gives it the book's again">own</span>{/if}
+        {:else}
+          <span class="muted" title={spread.pinned ? "A pinned spread keeps its templates" : "This page takes no page layout: a template pins the spread"}>Template</span>
+        {/if}
+        {#if !many}
+          <span class="seg" role="group" aria-label="Page">
+            <button class="toggle" class:on={side === 0} aria-pressed={side === 0} disabled={spread.cover} onclick={() => (side = 0)}>left</button>
+            <button class="toggle" class:on={side === 1} aria-pressed={side === 1} onclick={() => (side = 1)}>right</button>
+          </span>
+        {/if}
         {#each PAGE_TEMPLATES as t}
-          <button class="tp" class:on={now === t.id} aria-pressed={now === t.id} disabled={spread.cover && side === 0} title="“{t.name}” on the {side ? 'right' : 'left'} page" onclick={() => setTemplate(t.id)}>
+          <button class="tp" class:on={now === t.id} aria-pressed={now === t.id} disabled={!many && spread.cover && side === 0} title="“{t.name}” on {where}" onclick={() => setLayout(t.id)}>
             <svg viewBox="0 0 30 38" width="30" height="38" aria-hidden="true">
               <rect width="30" height="38" fill="#ece8e1" />
               {#each templateFrames(t.id, side, format) as tf}
@@ -1439,10 +1613,13 @@
             <span>{t.name}</span>
           </button>
         {/each}
-        <button class="tp" class:on={across} aria-pressed={across} disabled={spread.cover} title="One photo across both pages" onclick={() => setTemplate("spread")}>
+        <button class="tp" class:on={now === "spread"} aria-pressed={now === "spread"} disabled={!many && spread.cover} title={targets.length ? `One photo across a spread from ${where}, starting on a left page` : "One photo across both pages"} onclick={() => setLayout("spread")}>
           <svg viewBox="0 0 60 38" width="60" height="38" aria-hidden="true"><rect width="60" height="38" fill="#8d97a6" /><path d="M30 0v38" stroke="#0004" /></svg>
           <span>Spread</span>
         </button>
+        {#if targets.length}
+          <button class="toggle" disabled={!own} title={own ? `${where} take${many ? "" : "s"} the book's Default layout again (${defaultLayout ? defaultLayoutName(defaultLayout) : ""})` : "Already the book's Default layout"} onclick={() => setLayout(null)}>Book default</button>
+        {/if}
       </div>
     {/if}
 
@@ -1456,7 +1633,7 @@
             style="left:{i * MINI}px"
             data-spread={s.id}
             aria-current={i === cur ? "true" : undefined}
-            aria-label="Spread {i + 1}{pagesText(s) ? `, ${pagesText(s)}` : ''}{s.pinned ? ', pinned' : ''}{s.review.length ? ', to review' : ''}"
+            aria-label="Spread {i + 1}{pagesText(s) ? `, ${pagesText(s)}` : ''}{s.pinned ? ', pinned' : ''}{s.review.length ? ', to review' : ''}{picked.length && s.sides.some((p) => p.key != null && pickedSet.has(p.key)) ? ', pages picked' : ''}"
             onclick={() => go(i)}
           >
             <span class="page" style="aspect-ratio:{format ? (2 * format.width) / format.height : 1.6}">
@@ -1477,12 +1654,25 @@
             <span class="label">{pagesText(s) || "cover"}</span>
             {#if s.pinned}<i class="badge pin" title="pinned"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={PIN} /></svg></i>{/if}
             {#if s.review.length}<i class="badge review" title="to review: {reviewTitle(s.review)}">!</i>{/if}
+            {#if picked.length && s.sides.some((p) => p.key != null && pickedSet.has(p.key))}<i class="badge picked" title="pages picked for a layout">✓</i>{/if}
           </button>
         {/each}
       </div>
     </div>
   {/if}
 </div>
+
+{#snippet layoutItems(key: number, s: 0 | 1)}
+  {@const p = lpages.find((x) => x.key === key)}
+  {@const lead = p ? leadOf(p.info) : null}
+  {@const chapter = lead ? sectionOf.get(lead) : undefined}
+  <button role="menuitem" aria-haspopup="menu" onclick={() => (menu = menu && { x: menu.x, y: menu.y, layouts: s })}>Layout{p ? `: ${templateName(p.template)}${p.info.own ? " (own)" : ""}` : ""} ▸</button>
+  <button role="menuitem" onclick={() => { pickPage(key, false); closeMenu(); }}>{pickedSet.has(key) ? "Let go of this page" : picked.length ? "Add this page to the pick" : "Pick this page"}<span class="key">Ctrl+click</span></button>
+  {#if chapter}
+    <button role="menuitem" onclick={() => { pickAll(chapterKeys(lpages, chapter, (x) => sectionOf.get(x)), `of “${titles.get(chapter) ?? ""}”`); closeMenu(); }}>Pick all photo pages of this chapter</button>
+  {/if}
+  <button role="menuitem" onclick={() => { pickAll(lpages.map((x) => x.key), "of the book"); closeMenu(); }}>Pick all photo pages of the book</button>
+{/snippet}
 
 {#snippet pic(p: BookPhoto | undefined, key: string)}
   {#if p?.row != null}
@@ -1513,16 +1703,39 @@
       <button role="menuitem" disabled={readOnly} onclick={() => { menu = null; followStory(changes, removed); }}>Follow story everywhere ({changeCount})</button>
     {/if}
   </Menu>
+{:else if menu?.layouts !== undefined}
+  {@const key = pageInfo(menu.layouts)?.key ?? null}
+  {@const tpl = key != null ? lpages.find((p) => p.key === key)?.template : undefined}
+  {@const isOwn = key != null && !!lpages.find((p) => p.key === key)?.info.own}
+  <Menu x={menu.x} y={menu.y} title={key != null ? `Layout of p.${key}` : "Layout"} onclose={() => (menu = null)}>
+    {#if key != null}
+      {@const close = (run: () => void) => () => { run(); closeMenu(); }}
+      {@const one = () => { picked = []; pickFrom = null; side = menu?.layouts ?? side; }}
+      {#each [...PAGE_TEMPLATES, { id: "spread" as const, name: "Spread" }] as t (t.id)}
+        <button role="menuitemradio" aria-checked={tpl === t.id} onclick={close(() => { one(); setLayout(t.id); })}>{t.name}{#if tpl === t.id}<span class="key">✓</span>{/if}</button>
+      {/each}
+      <div class="menu-sep" role="separator"></div>
+      <button role="menuitem" disabled={!isOwn} onclick={close(() => { one(); setLayout(null); })}>Book default ({defaultLayout ? defaultLayoutName(defaultLayout) : ""})</button>
+    {/if}
+  </Menu>
 {:else if menu?.page !== undefined}
   {@const page = pageInfo(menu.page)}
   {@const own = page?.insert ? inserts.get(page.insert) : undefined}
-  <Menu x={menu.x} y={menu.y} title={own ? INSERT_NAMES[own.kind] : page?.chapter ? `Chapter page · “${titles.get(page.chapter) ?? ""}”` : page?.slots.length ? plural(page.slots.length, "slot") : "Blank page"} onclose={() => (menu = null)}>
+  <Menu x={menu.x} y={menu.y} title={own ? INSERT_NAMES[own.kind] : page?.chapter ? `Chapter page · “${titles.get(page.chapter) ?? ""}”` : page?.slots.length ? plural(page.slots.length, "slot") : page?.key != null ? `p.${page.key}` : "Blank page"} onclose={() => (menu = null)}>
     {#if readOnly || !page}
       <div class="menu-note">This book cannot be changed here.</div>
     {:else if !nearOf(page, "after")}
-      <div class="menu-note">A blank page the layout keeps (for the next page to start a spread): nothing to change on it.</div>
+      {#if page.key != null}
+        {@render layoutItems(page.key, menu.page)}
+      {:else}
+        <div class="menu-note">A blank page the layout keeps (for the next page to start a spread): nothing to change on it.</div>
+      {/if}
     {:else}
-      {@const close = (run: () => void) => () => { menu = null; run(); }}
+      {@const close = (run: () => void) => () => { run(); closeMenu(); }}
+      {#if page.key != null}
+        {@render layoutItems(page.key, menu.page)}
+        <div class="menu-sep" role="separator"></div>
+      {/if}
       <button role="menuitem" onclick={close(() => insertPage(page, "before", "blank"))}>Insert blank page before</button>
       <button role="menuitem" onclick={close(() => insertPage(page, "after", "blank"))}>Insert blank page after</button>
       <button role="menuitem" onclick={close(() => insertPage(page, "before", "text"))}>Insert text page before</button>
@@ -1656,6 +1869,9 @@
   .badge.pin { right: 7px; background: var(--queued); color: #0b1220; }
   .badge.pin svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2; }
   .badge.review { left: 7px; background: #ffc46b; color: #221; }
+  .badge.picked { left: 50%; translate: -50% 0; background: var(--queued); color: #0b1220; }
+  .pickedpage { position: absolute; top: 0; bottom: 0; width: 50%; outline: 3px solid var(--queued); outline-offset: -3px; background: #7fb6ff1a; pointer-events: none; z-index: 5; }
+  .clear { padding: 0 7px; }
 
   .format { position: absolute; right: 10px; top: 40px; z-index: 40; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; width: min(440px, calc(100% - 20px)); box-shadow: 0 20px 40px #000a; }
   .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
