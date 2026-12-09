@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { BookFormat, BookPhoto, BookSpread, Edition, LaidFrame, LaidSpread } from "../src/lib/api";
+import type { BookFormat, BookPhoto, BookSpread, Edition, LaidFrame, LaidSpread, PageInfo, StoryChange } from "../src/lib/api";
 import {
-  CHAPTER_PAGES, FORMAT_PRESETS, PAGE_TEMPLATES, aspectOf, captionSource, captionText, chapterName, chapterPageOn, chooseKey, cornerScale, cropOf,
+  CHAPTER_START, FORMAT_PRESETS, appliesToStory, changeText, nearOf, PAGE_TEMPLATES, aspectOf, captionSource, captionText, chapterName, chapterPageOn, chooseKey, cornerScale, cropOf,
   cycledKey, formatProblem, formatText, frameAt, isPhoto, needsSharp, nudged, pagesText, removedChapterPages, sameCrop, sameFormat, sideOf, slotOf,
   stripWindow, takesPhoto, templateFrames, templateName,
 } from "../src/lib/bookView";
@@ -158,12 +158,13 @@ test("a chapter with no title is a part, numbered from 1", () => {
   assert.equal(chapterName("", 0), "Part 1");
   assert.equal(chapterName("  ", 2), "Part 3");
   assert.deepEqual(
-    CHAPTER_PAGES.map((m) => m.name),
-    ["Title + photo", "Title only", "None"],
+    CHAPTER_START.map((m) => m.name),
+    ["Continue", "Title page", "Title spread"],
   );
 });
 
 const title = (section: string, x: number): LaidFrame => frame({ id: `t-${section}`, rect: { x, y: 0.36, w: 0.8, h: 0.16 }, content: { type: "section", section }, key: null, number: null });
+const noPage: PageInfo = { slots: [], insert: null, chapter: null, auto: false, breaks: [] };
 const laid = (frames: LaidFrame[]): LaidSpread => ({
   id: "s",
   template: ["text", "full"],
@@ -173,16 +174,18 @@ const laid = (frames: LaidFrame[]): LaidSpread => ({
   pages: [1, 2],
   after: null,
   slots: [],
+  inserts: [],
+  sides: [noPage, noPage],
   frames,
 });
 const kept = (over: Partial<BookSpread>): BookSpread => ({ id: "p", template: ["blank", "full"], review: false, after: null, slots: [], frames: [], opens: null, ...over });
-const edition = (over: { chapter_pages?: "title_and_photo" | "title_only" | "none"; untitled?: string[]; spreads?: BookSpread[] }): Pick<Edition, "layout"> => ({
+const edition = (over: { untitled?: string[]; spreads?: BookSpread[] }): Pick<Edition, "layout"> => ({
   layout: {
     type: "book",
     format: F,
     rhythm: [],
     spreads: over.spreads ?? [],
-    chapter_pages: over.chapter_pages ?? "title_and_photo",
+    chapter_pages: "title_and_photo",
     untitled: over.untitled ?? [],
   },
 });
@@ -202,17 +205,41 @@ test("chapter pages out of a book: taken out, or gone with another template, in 
     { id: "c4", title: "Four" },
   ];
   // Taken out, in the sequence's order whatever the order kept.
-  assert.deepEqual(removedChapterPages(edition({ untitled: ["c4", "c2"] }), [], sections), ["c2", "c4"]);
+  assert.deepEqual(removedChapterPages(edition({ untitled: ["c4", "c2"] }), [], sections, "title_spread"), ["c2", "c4"]);
   // A pinned spread that opened "Four" and shows its title nowhere: out too.
   const gone = edition({ spreads: [kept({ opens: "c4" })] });
-  assert.deepEqual(removedChapterPages(gone, [laid([title("c1", 0.1)])], sections), ["c4"]);
+  assert.deepEqual(removedChapterPages(gone, [laid([title("c1", 0.1)])], sections, "title_page"), ["c4"]);
   // Its title shown (on it, or before it once restored): not out.
-  assert.deepEqual(removedChapterPages(gone, [laid([title("c4", 0.1)])], sections), []);
+  assert.deepEqual(removedChapterPages(gone, [laid([title("c4", 0.1)])], sections, "title_page"), []);
   // An untitled chapter has no page to lose with a template.
-  assert.deepEqual(removedChapterPages(edition({ spreads: [kept({ opens: "c3" })] }), [], sections), []);
+  assert.deepEqual(removedChapterPages(edition({ spreads: [kept({ opens: "c3" })] }), [], sections, "title_spread"), []);
   // A chapter no longer in the version is not listed.
-  assert.deepEqual(removedChapterPages(edition({ untitled: ["gone"] }), [], sections), []);
+  assert.deepEqual(removedChapterPages(edition({ untitled: ["gone"] }), [], sections, "title_spread"), []);
   // No chapter pages at all: nothing to restore one by one.
-  assert.deepEqual(removedChapterPages(edition({ chapter_pages: "none", untitled: ["c2"] }), [], sections), []);
-  assert.deepEqual(removedChapterPages({ layout: { type: "unknown" } }, [], sections), []);
+  assert.deepEqual(removedChapterPages(edition({ untitled: ["c2"] }), [], sections, "continue"), []);
+  assert.deepEqual(removedChapterPages({ layout: { type: "unknown" } }, [], sections, "title_spread"), []);
+});
+
+test("a page's own pages go next to its slots, else the page itself, else its chapter's title", () => {
+  const page = (over: Partial<PageInfo>): PageInfo => ({ slots: [], insert: null, chapter: null, auto: false, breaks: [], ...over });
+  assert.deepEqual(nearOf(page({ slots: ["a", "b"] }), "before"), { type: "slot", slot: "a" });
+  assert.deepEqual(nearOf(page({ slots: ["a", "b"] }), "after"), { type: "slot", slot: "b" });
+  assert.deepEqual(nearOf(page({ insert: "i" }), "after"), { type: "insert", insert: "i" });
+  assert.deepEqual(nearOf(page({ chapter: "c" }), "before"), { type: "chapter", section: "c" });
+  assert.equal(nearOf(page({ auto: true }), "before"), null);
+});
+
+test("a book's changes against its story, in words; only moves and slots left out go to the story", () => {
+  const slot = (id: string) => id.toUpperCase();
+  const chapter = (id: string) => `Chapter ${id}`;
+  const moved: StoryChange = { type: "moved", slot: "a", anchor: "b", place: "after" };
+  const out: StoryChange = { type: "left_out", slot: "c" };
+  const blank: StoryChange = { type: "insert", insert: "i", kind: "blank", anchor: "d", place: "before" };
+  const brk: StoryChange = { type: "insert", insert: "j", kind: "break", anchor: "d", place: "after" };
+  const page: StoryChange = { type: "chapter_page", section: "x" };
+  assert.deepEqual(
+    [moved, out, blank, brk, page].map((c) => changeText(c, slot, chapter)),
+    ["A moved after B", "C left out", "Blank page before D", "Break after D", "Chapter page of “Chapter x” removed"],
+  );
+  assert.deepEqual([moved, out, blank, brk, page].map(appliesToStory), [true, true, false, false, false]);
 });

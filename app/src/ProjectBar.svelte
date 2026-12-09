@@ -3,13 +3,13 @@
   // the view over it, the tile size, pairs, and undo and redo.
   import Menu from "./Menu.svelte";
   import TileSize from "./TileSize.svelte";
-  import type { ChapterStart, FirstPage, Project, VersionId, VersionStatus } from "./lib/api";
+  import type { Project, VersionId, VersionStatus } from "./lib/api";
   import { STATUSES, statusLabel, type View } from "./lib/projects";
 
   let {
     projects, project, version, view, pairs, size, max, fit, canUndo, canRedo, readOnly, versionsOn, comparing,
     onopen, oncreate, onrename, ondelete, onversion, onfork, onrenameversion, onstatus, onreceives,
-    onpromote, ondeleteversion, onexport, onversions, oncompare, onpairs, onchapterstart, onfirstpage, onsize, onundo, onredo, onview,
+    onpromote, ondeleteversion, onexport, onversions, oncompare, onpairs, onsize, onundo, onredo, onview,
   }: {
     projects: Project[];
     project: Project | null;
@@ -45,10 +45,6 @@
     onstatus: (status: VersionStatus) => void;
     onreceives: (on: boolean) => void;
     onpairs: () => void;
-    /** Where chapters start in pairs: a project setting. */
-    onchapterstart: (start: ChapterStart) => void;
-    /** Which page of the first spread the sequence starts on, in pairs: a project setting. */
-    onfirstpage: (page: FirstPage) => void;
     onsize: (px: number) => void;
     onundo: () => void;
     onredo: () => void;
@@ -94,22 +90,6 @@
       <button disabled title="Exhibition walls to scale: in a later version">Walls</button>
     </nav>
     {#if view === "sequence"}<button class="toggle" class:on={pairs} aria-pressed={pairs} title="Show the sequence as facing pages, the first on the right (P)" onclick={onpairs}>Pairs</button>{/if}
-    {#if (pairs || view === "spreads") && project}
-      {@const own = (project.meta.chapter_start ?? "new_spread") !== "continuous"}
-      <button
-        class="toggle"
-        class:on={own}
-        aria-pressed={own}
-        title="Each chapter starts on a spread of its own, a blank page before it when needed; off, chapters run on (a setting of the project)"
-        onclick={() => onchapterstart(own ? "continuous" : "new_spread")}
-      >Chapters on new spreads</button>
-      {@const left = project.meta.first_page === "left"}
-      <span class="seg" role="group" aria-label="First page" title="Which page of the first spread the sequence starts on: right, as a book opens (a blank page facing it), or left (a setting of the project)">
-        <span class="muted">First page</span>
-        <button class="toggle" class:on={left} aria-pressed={left} onclick={() => !left && onfirstpage("left")}>Left</button>
-        <button class="toggle" class:on={!left} aria-pressed={!left} onclick={() => left && onfirstpage("right")}>Right</button>
-      </span>
-    {/if}
     <!-- Comparing, the strips have a size of their own, set in the comparison's head. -->
     {#if !comparing && view === "sequence"}<TileSize {size} {min} {max} {fit} what="the whole sequence" {onsize} />{/if}
     <span class="undo">
@@ -181,7 +161,5 @@
   .undo button { font-size: 15px; line-height: 1; padding: 3px 9px; }
   .undo button:disabled { opacity: 0.4; cursor: default; }
   .ro { color: #f0c674; font-size: 12px; }
-  .seg { display: inline-flex; align-items: center; gap: 4px; }
-  .seg .muted { color: var(--muted); font-size: 12px; }
   .toggle:focus-visible, .pick:focus-visible { outline: 2px solid var(--queued); outline-offset: 1px; }
 </style>

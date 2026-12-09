@@ -8,6 +8,11 @@
 //! (`book::layout`), so a change to the sequence reaches it at once, and a pinned spread is
 //! never rewritten: it is marked for review instead.
 //!
+//! An edition follows its version's sequence (the story) live, with changes of its own on
+//! top (`overlay`): slots it leaves out, slots it puts elsewhere (anchored before or after
+//! another slot, as pinned spreads are), and in a book, pages and breaks of its own between
+//! them. Each is shown as differing from the story, to be applied to it or dropped.
+//!
 //! Places on a spread are in fractions of a page: `x` runs from 0 (the left page's outer
 //! edge) to 2 (the right page's), `y` from 0 (top) to 1 (bottom), so a pinned spread keeps
 //! its look when the format changes.
@@ -18,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::crop::Crop;
 use crate::history::Document;
-use crate::{Error, SCHEMA, SectionId, SlotId, VersionId};
+use crate::{Error, FirstPage, SCHEMA, SectionId, SlotId, VersionId};
 
 id!(
     /// An edition of a project: a book (later an exhibition) with a history of its own.
@@ -32,6 +37,10 @@ id!(
 id!(
     /// A frame of a spread.
     FrameId
+);
+id!(
+    /// A page or a break a book puts among the story's slots, of its own.
+    InsertId
 );
 
 /// What the user calls an edition. Not part of any history.
@@ -57,6 +66,12 @@ pub struct Edition {
     /// How a slot's photo is cropped in its frame; a slot with none is centred on its
     /// subject. Kept for the photo it was set on: another alternate starts afresh.
     pub crops: BTreeMap<SlotId, PhotoCrop>,
+    /// The story's slots this edition leaves out.
+    pub left_out: BTreeSet<SlotId>,
+    /// The slots this edition puts elsewhere than the story does, in the order they were
+    /// put there (one per slot). A move whose slot or anchor the story no longer has is
+    /// passed over.
+    pub moves: Vec<LocalMove>,
     pub layout: Layout,
 }
 
@@ -68,6 +83,8 @@ impl Default for Edition {
             chosen: BTreeMap::new(),
             captions: BTreeMap::new(),
             crops: BTreeMap::new(),
+            left_out: BTreeSet::new(),
+            moves: Vec::new(),
             layout: Layout::default(),
         }
     }
@@ -93,6 +110,73 @@ impl Edition {
             Layout::Unknown => Err(Error::Unknown),
         }
     }
+}
+
+/// Before or after the slot something is anchored to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    Before,
+    #[default]
+    After,
+}
+
+/// A slot of the story an edition puts elsewhere: right before or after `anchor`, wherever
+/// the story has that, so the move survives any change to the story that keeps both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LocalMove {
+    pub slot: SlotId,
+    pub anchor: SlotId,
+    pub place: Place,
+}
+
+/// A page or break of a book's own, anchored before or after a slot of the story. Those
+/// anchored to the same slot on the same side come in the order the book keeps them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Insert {
+    pub id: InsertId,
+    pub kind: InsertKind,
+    pub anchor: SlotId,
+    pub place: Place,
+    /// The words of a text page.
+    pub text: String,
+}
+
+/// What a book puts among the story's slots.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InsertKind {
+    /// A page left blank.
+    #[default]
+    Blank,
+    /// A page of words.
+    Text,
+    /// No page: the next page starts on a new spread.
+    Break,
+    /// A kind a newer build wrote: the edition opens read-only.
+    #[serde(other)]
+    Unknown,
+}
+
+/// How a book opens its chapters (its *Chapter start*). A chapter with no title, or whose
+/// title page the book took out, gets none of it: it runs on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChapterOpening {
+    /// No title page: the chapter runs on from the one before.
+    Continue,
+    /// The title on a page of its own, where the chapter comes; its photos go on from the
+    /// next page.
+    TitlePage,
+    /// On a new spread: the title on its left page (a blank before it when needed), the
+    /// chapter's first photo full on the right.
+    #[default]
+    TitleSpread,
+    /// A way a newer build wrote: the edition opens read-only.
+    #[serde(other)]
+    Unknown,
 }
 
 /// A crop kept for the photo it was set on.
@@ -130,11 +214,25 @@ pub struct Book {
     /// The spreads changed by hand, which the layout keeps as they are (any order: each
     /// goes where its slots are in the sequence).
     pub spreads: Vec<Spread>,
-    /// How its chapters open.
+    /// How its chapters opened before *Chapter start* (a book of 0.12): read only while
+    /// `chapter_start` is not set, with the project's setting (see
+    /// [`ChapterOpening::from_legacy`]).
     pub chapter_pages: ChapterPages,
     /// The chapters whose title page was taken out of this book: their titles are shown
     /// nowhere in it (on a pinned spread, the title's frame is left out).
     pub untitled: BTreeSet<SectionId>,
+    /// Its pages and breaks of its own, anchored among the story's slots.
+    pub inserts: Vec<Insert>,
+    /// How its chapters open; none for a book from before the setting, which keeps what it
+    /// showed (from the project's setting and its `chapter_pages`).
+    pub chapter_start: Option<ChapterOpening>,
+    /// Which page of its first spread it starts on; none for a book from before the
+    /// setting: the project's.
+    pub first_page: Option<FirstPage>,
+    /// It took the story's blank pages and pauses over as pages and breaks of its own
+    /// ([`EditionOp::TakeLayout`]): it lays out none that come back to the story (an undo
+    /// there), so they are never shown twice.
+    pub layout_taken: bool,
 }
 
 impl Default for Book {
@@ -145,14 +243,45 @@ impl Default for Book {
             spreads: Vec::new(),
             chapter_pages: ChapterPages::default(),
             untitled: BTreeSet::new(),
+            inserts: Vec::new(),
+            chapter_start: None,
+            first_page: None,
+            layout_taken: false,
         }
     }
 }
 
 impl Book {
-    /// Whether the chapter `section` has its title page in this book (when it has a title).
-    pub fn titles(&self, section: SectionId) -> bool {
-        self.chapter_pages != ChapterPages::None && !self.untitled.contains(&section)
+    /// How its chapters open: its own setting or, for a book from before it, what it showed
+    /// with the project's `legacy` setting.
+    pub fn opening(&self, legacy: crate::ChapterStart) -> ChapterOpening {
+        self.chapter_start.unwrap_or_else(|| ChapterOpening::from_legacy(legacy, self.chapter_pages))
+    }
+
+    /// The insert `id`.
+    pub fn insert(&self, id: InsertId) -> Option<&Insert> {
+        self.inserts.iter().find(|i| i.id == id)
+    }
+}
+
+impl ChapterOpening {
+    /// What a book of 0.12 showed, with the project's `start` and the book's `pages`:
+    ///
+    /// | project's chapter start | book's chapter pages | Chapter start |
+    /// |---|---|---|
+    /// | new spread | title and photo, title only | Title spread |
+    /// | continuous | title and photo, title only | Title page |
+    /// | either | none | Continue |
+    ///
+    /// Title only on a new spread had the rhythm's photo facing the title, where a title
+    /// spread has the chapter's first photo full; chapters with no title page on new
+    /// spreads now run on.
+    pub fn from_legacy(start: crate::ChapterStart, pages: ChapterPages) -> Self {
+        match (pages, start) {
+            (ChapterPages::None, _) => ChapterOpening::Continue,
+            (_, crate::ChapterStart::NewSpread) => ChapterOpening::TitleSpread,
+            (_, crate::ChapterStart::Continuous) => ChapterOpening::TitlePage,
+        }
     }
 }
 
@@ -339,6 +468,8 @@ pub struct Spread {
     /// The chapter it opened when it was pinned: the layout counts its title as shown here,
     /// so a title page the user took off stays off (none: it opened none).
     pub opens: Option<SectionId>,
+    /// The book's own pages laid out on it (its text pages are shown by its frames too).
+    pub inserts: Vec<InsertId>,
 }
 
 impl Spread {
@@ -388,6 +519,8 @@ pub enum Content {
     },
     /// The caption of the slot's photo: the edition's own, or the catalog's.
     Caption { slot: SlotId },
+    /// The words of a text page of the book's own.
+    Insert { insert: InsertId },
     /// A kind a newer build wrote: the edition opens read-only.
     #[serde(other)]
     Unknown,
@@ -433,6 +566,31 @@ pub enum EditionOp {
     RemoveChapterPage { section: SectionId },
     /// Puts a chapter's title page taken out of the book back.
     RestoreChapterPage { section: SectionId },
+    /// Leaves slots of the story out of this edition.
+    LeaveOut { slots: Vec<SlotId> },
+    /// Brings slots left out back, where the edition has them.
+    BringBack { slots: Vec<SlotId> },
+    /// Puts a slot before or after another in this edition, in place of any move of it
+    /// before. Not checked against the story: a move whose slots it lacks is passed over.
+    MoveLocal { slot: SlotId, anchor: SlotId, place: Place },
+    /// Drops the edition's move of a slot: it goes where the story has it.
+    FollowOrder { slot: SlotId },
+    /// Puts a page or break of the book's own into it: before the insert `before` among
+    /// its inserts, at their end for none.
+    Insert { insert: Insert, before: Option<InsertId> },
+    /// Takes a page or break of the book's own out.
+    RemoveInsert { insert: InsertId },
+    /// The words of a text page of the book's own.
+    SetInsertText { insert: InsertId, text: String },
+    /// Anchors a page or break elsewhere (its anchor left the story), and moves it before
+    /// the insert `before` (to the end for none).
+    Reanchor { insert: InsertId, anchor: SlotId, place: Place, before: Option<InsertId> },
+    /// How the book opens its chapters.
+    SetChapterStart { start: ChapterOpening },
+    /// Which page of its first spread the book starts on.
+    SetFirstPage { page: FirstPage },
+    /// The book took the story's blank pages and pauses over (see [`Book::layout_taken`]).
+    TakeLayout,
     /// An op a newer build wrote: applying it fails, and the edition opens read-only.
     #[serde(other)]
     Unknown,
@@ -446,7 +604,10 @@ impl EditionOp {
                 && s.frames.iter().all(|f| !matches!(f.content, Content::Unknown))
         };
         match self {
-            EditionOp::Unknown | EditionOp::SetChapterPages { pages: ChapterPages::Unknown } => false,
+            EditionOp::Unknown
+            | EditionOp::SetChapterPages { pages: ChapterPages::Unknown }
+            | EditionOp::SetChapterStart { start: ChapterOpening::Unknown } => false,
+            EditionOp::Insert { insert, .. } => insert.kind != InsertKind::Unknown,
             EditionOp::PinSpread { spread } | EditionOp::SetSpread { spread } => spread_known(spread),
             _ => true,
         }
@@ -468,6 +629,17 @@ impl EditionOp {
             EditionOp::ResetSpread { spread } | EditionOp::Reviewed { spread } => spread.to_string(),
             EditionOp::SetChapterPages { .. } => "chapter pages".to_owned(),
             EditionOp::RemoveChapterPage { section } | EditionOp::RestoreChapterPage { section } => section.to_string(),
+            EditionOp::LeaveOut { slots } | EditionOp::BringBack { slots } => {
+                slots.iter().map(SlotId::to_string).collect::<Vec<_>>().join(",")
+            }
+            EditionOp::MoveLocal { slot, .. } | EditionOp::FollowOrder { slot } => slot.to_string(),
+            EditionOp::Insert { insert, .. } => insert.id.to_string(),
+            EditionOp::RemoveInsert { insert }
+            | EditionOp::SetInsertText { insert, .. }
+            | EditionOp::Reanchor { insert, .. } => insert.to_string(),
+            EditionOp::SetChapterStart { .. } => "chapter start".to_owned(),
+            EditionOp::SetFirstPage { .. } => "first page".to_owned(),
+            EditionOp::TakeLayout => "layout taken".to_owned(),
             EditionOp::Unknown => String::new(),
         }
     }
@@ -489,6 +661,8 @@ impl Document for Edition {
         };
         let unknown = book.rhythm.iter().flatten().any(|t| *t == Template::Unknown)
             || book.chapter_pages == ChapterPages::Unknown
+            || book.chapter_start == Some(ChapterOpening::Unknown)
+            || book.inserts.iter().any(|i| i.kind == InsertKind::Unknown)
             || book.spreads.iter().any(|s| !EditionOp::PinSpread { spread: s.clone() }.is_known());
         unknown.then(|| "holds a template, frame or setting only a newer C1 Studio knows".to_owned())
     }
@@ -634,7 +808,101 @@ fn apply_one(edition: &mut Edition, op: &EditionOp) -> Result<(), Error> {
             edition.book_mut()?.untitled.remove(section);
             Ok(())
         }
+        EditionOp::LeaveOut { slots } => {
+            edition.left_out.extend(slots.iter().copied());
+            Ok(())
+        }
+        EditionOp::BringBack { slots } => {
+            for slot in slots {
+                edition.left_out.remove(slot);
+            }
+            Ok(())
+        }
+        EditionOp::MoveLocal { slot, anchor, place } => {
+            if slot == anchor {
+                return Err(Error::Invalid("a slot cannot be put next to itself"));
+            }
+            edition.moves.retain(|m| m.slot != *slot);
+            edition.moves.push(LocalMove { slot: *slot, anchor: *anchor, place: *place });
+            Ok(())
+        }
+        EditionOp::FollowOrder { slot } => {
+            edition.moves.retain(|m| m.slot != *slot);
+            Ok(())
+        }
+        EditionOp::Insert { insert, before } => {
+            if insert.kind == InsertKind::Unknown {
+                return Err(Error::Unknown);
+            }
+            if insert.id.0.is_nil() {
+                return Err(Error::Invalid("a page of the book's own needs an id"));
+            }
+            let book = edition.book_mut()?;
+            if book.insert(insert.id).is_some() {
+                return Err(Error::Taken(insert.id.to_string()));
+            }
+            let at = insert_at(book, *before)?;
+            book.inserts.insert(at, insert.clone());
+            Ok(())
+        }
+        EditionOp::RemoveInsert { insert } => {
+            let book = edition.book_mut()?;
+            let at = inserted(book, *insert)?;
+            book.inserts.remove(at);
+            Ok(())
+        }
+        EditionOp::SetInsertText { insert, text } => {
+            let book = edition.book_mut()?;
+            let at = inserted(book, *insert)?;
+            if book.inserts[at].kind != InsertKind::Text {
+                return Err(Error::Invalid("only a text page takes words"));
+            }
+            book.inserts[at].text.clone_from(text);
+            Ok(())
+        }
+        EditionOp::Reanchor { insert, anchor, place, before } => {
+            if before == &Some(*insert) {
+                return Err(Error::Invalid("a page cannot be put before itself"));
+            }
+            let book = edition.book_mut()?;
+            let at = inserted(book, *insert)?;
+            let mut moved = book.inserts.remove(at);
+            moved.anchor = *anchor;
+            moved.place = *place;
+            let to = insert_at(book, *before)?;
+            book.inserts.insert(to, moved);
+            Ok(())
+        }
+        EditionOp::SetChapterStart { start } => {
+            if *start == ChapterOpening::Unknown {
+                return Err(Error::Unknown);
+            }
+            edition.book_mut()?.chapter_start = Some(*start);
+            Ok(())
+        }
+        EditionOp::SetFirstPage { page } => {
+            edition.book_mut()?.first_page = Some(*page);
+            Ok(())
+        }
+        EditionOp::TakeLayout => {
+            edition.book_mut()?.layout_taken = true;
+            Ok(())
+        }
         EditionOp::Unknown => Err(Error::Unknown),
+    }
+}
+
+/// The index of the insert `id`.
+fn inserted(book: &Book, id: InsertId) -> Result<usize, Error> {
+    book.inserts.iter().position(|i| i.id == id).ok_or(Error::Invalid("no such page of the book's own"))
+}
+
+/// Where an insert put before `before` goes among the book's inserts (at their end for
+/// none).
+fn insert_at(book: &Book, before: Option<InsertId>) -> Result<usize, Error> {
+    match before {
+        None => Ok(book.inserts.len()),
+        Some(id) => inserted(book, id),
     }
 }
 
@@ -677,16 +945,22 @@ fn check_spread(book: &Book, spread: &Spread) -> Result<(), Error> {
     if has_repeats(&spread.slots) {
         return Err(Error::Invalid("a spread lists a slot once"));
     }
+    if has_repeats(&spread.inserts) {
+        return Err(Error::Invalid("a spread lists a page of the book's own once"));
+    }
     let mine: HashSet<SlotId> = spread.held().into_iter().collect();
     for other in book.spreads.iter().filter(|s| s.id != spread.id) {
         if let Some(slot) = other.held().iter().find(|s| mine.contains(s)) {
             return Err(Error::Taken(format!("slot {slot} on another pinned spread")));
         }
+        if let Some(insert) = other.inserts.iter().find(|i| spread.inserts.contains(i)) {
+            return Err(Error::Taken(format!("page {insert} on another pinned spread")));
+        }
     }
     Ok(())
 }
 
-fn has_repeats(ids: &[SlotId]) -> bool {
+fn has_repeats<T: Eq + std::hash::Hash + Copy>(ids: &[T]) -> bool {
     let mut seen = HashSet::new();
     ids.iter().any(|id| !seen.insert(*id))
 }

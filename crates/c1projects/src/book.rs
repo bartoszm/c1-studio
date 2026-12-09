@@ -1,15 +1,18 @@
 //! Books: an edition's sequence laid out as spreads ([`layout`]), and the changes the
 //! window makes to them, turned into the edition's ops ([`plan`]).
 //!
-//! The layout follows the prototype the user chose. Each chapter (section) opens on a
-//! spread of its own (unless the project lays chapters out continuously), with its title on
-//! the left page and its first photo full on the right; a book may open them with the title
-//! alone, or with no title page, and take one chapter's title page out. Its photos are then
-//! laid out on the
-//! book's rhythm of templates, in turn; a template with more frames than the photos left
-//! gives way to one that fits. A text of the sequence takes a page; a blank page a page; a
-//! pause leaves the rest of the spread and one more blank. The first page is the right one
-//! (the inside cover facing it) unless the project says otherwise.
+//! The layout follows the prototype the user chose. The book lays out its story (the
+//! version's sequence) in its own order, without the slots it leaves out, with its own
+//! pages and breaks among them (`overlay`). Each chapter (section) opens as the book's
+//! *Chapter start* says: on a spread of its own, its title on the left page and its first
+//! photo full on the right (a title spread), with its title on a page where it comes, or
+//! with no title page; a chapter with no title, or whose title page the book took out,
+//! runs on. Its photos are then laid out on the book's rhythm of templates, in turn; a
+//! template with more frames than the photos left gives way to one that fits. A text of
+//! the story takes a page, a page of the book's own a page, and a break ends the spread.
+//! The first page is the right one (the inside cover facing it) unless the book says
+//! otherwise. (A version written before books had pages of their own may still hold blank
+//! pages and pauses: a blank page takes a page, a pause the rest of the spread and one more.)
 //!
 //! Spreads the user pinned are kept as they are, where their first slot is (`flow`), and
 //! what the sequence did to them since is reported. Each photo frame has a caption frame,
@@ -22,13 +25,16 @@ use uuid::Uuid;
 
 use crate::crop::Crop;
 use crate::edition::{
-    Book, ChapterPages, Content, Edition, EditionOp, Format, Frame, FrameId, Rect, Spread, SpreadId, Template,
-    default_rhythm,
+    Book, ChapterOpening, ChapterPages, Content, Edition, EditionOp, Format, Frame, FrameId, Insert, InsertId,
+    InsertKind, Place, Rect, Spread, SpreadId, Template, default_rhythm,
 };
 use crate::flow::{self, Step, Unit, Why};
+use crate::overlay::{self, Change, Placed};
 use crate::{ChapterStart, Doc, Error, FirstPage, PlaceholderKind, ProjectMeta, SectionId, Slot, SlotId, SlotKind};
 
-/// How the project lays a sequence out in pairs of pages (its settings).
+/// How the project laid a sequence out in pairs of pages (its settings before each book
+/// had its own): what a book that has not set its own *First page* and *Chapter start*
+/// keeps showing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Pairs {
     pub chapter_start: ChapterStart,
@@ -136,6 +142,25 @@ pub struct Laid {
     /// The slots it holds: those its frames show, and the blank pages and pauses on it.
     pub slots: Vec<SlotId>,
     pub frames: Vec<LaidFrame>,
+    /// The book's own pages on it.
+    pub inserts: Vec<InsertId>,
+    /// What each of its pages is, left and right (one across both: the left).
+    pub sides: [PageInfo; 2],
+}
+
+/// What a page of a laid out spread is: for the window to say, and to put pages next to.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct PageInfo {
+    /// The story's slots laid out on it.
+    pub slots: Vec<SlotId>,
+    /// The page of the book's own it is.
+    pub insert: Option<InsertId>,
+    /// The chapter whose title it shows.
+    pub chapter: Option<SectionId>,
+    /// Left blank by the layout, for the next page to start where it must (a new spread).
+    pub auto: bool,
+    /// The book's breaks right after it.
+    pub breaks: Vec<InsertId>,
 }
 
 /// A frame as laid out.
@@ -158,6 +183,10 @@ pub struct LaidFrame {
 pub struct BookLayout {
     pub format: Format,
     pub spreads: Vec<Laid>,
+    /// The page the book starts on, its own or the project's.
+    pub first_page: FirstPage,
+    /// How its chapters open, its own setting or what it showed before it had one.
+    pub chapter_start: ChapterOpening,
 }
 
 /// What a slot is to the layout.
@@ -184,16 +213,49 @@ fn class(slot: &Slot) -> Class {
 
 /// A page about to be laid out: its template, what each of its frames holds (in the
 /// template's order), and the slots it holds.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct Page {
     template: Template,
     contents: Vec<Content>,
     slots: Vec<SlotId>,
+    inserts: Vec<InsertId>,
+    chapter: Option<SectionId>,
+    auto: bool,
+    breaks: Vec<InsertId>,
 }
 
 impl Page {
     fn blank() -> Self {
-        Page { template: Template::Blank, contents: Vec::new(), slots: Vec::new() }
+        Page { template: Template::Blank, ..Page::default() }
+    }
+
+    /// A page the layout leaves blank for the next to start where it must.
+    fn filler() -> Self {
+        Page { auto: true, ..Page::blank() }
+    }
+
+    /// A chapter's title page.
+    fn chapter(section: SectionId) -> Self {
+        Page { chapter: Some(section), ..Page::text(Content::Section { section }, Vec::new()) }
+    }
+
+    /// A page of the book's own: blank, or its words.
+    fn insert(insert: &Insert) -> Self {
+        let page = match insert.kind {
+            InsertKind::Text => Page::text(Content::Insert { insert: insert.id }, Vec::new()),
+            _ => Page::blank(),
+        };
+        Page { inserts: vec![insert.id], ..page }
+    }
+
+    fn info(&self) -> PageInfo {
+        PageInfo {
+            slots: self.slots.clone(),
+            insert: self.inserts.first().copied(),
+            chapter: self.chapter,
+            auto: self.auto,
+            breaks: self.breaks.clone(),
+        }
     }
 
     /// A page of `template` with `photos` in its photo frames, in order, and nothing in the
@@ -207,11 +269,11 @@ impl Page {
                 Kind::Text => Content::Text { text: String::new() },
             })
             .collect();
-        Page { template, contents, slots: photos }
+        Page { template, contents, slots: photos, ..Page::default() }
     }
 
     fn text(content: Content, slots: Vec<SlotId>) -> Self {
-        Page { template: Template::Text, contents: vec![content], slots }
+        Page { template: Template::Text, contents: vec![content], slots, ..Page::default() }
     }
 }
 
@@ -243,6 +305,8 @@ fn derive(seed: Uuid, n: u64) -> Uuid {
 struct Builder<'a> {
     edition: &'a Edition,
     book: &'a Book,
+    /// How chapters open.
+    opening: ChapterOpening,
     format: &'a Format,
     slots: &'a HashMap<SlotId, &'a Slot>,
     out: Vec<Laid>,
@@ -272,7 +336,7 @@ impl Builder<'_> {
         self.close();
         if let Some((cover, _)) = self.open.take() {
             // The inside cover: its spread is laid out with a blank right page first.
-            self.finish([cover, Page::blank()]);
+            self.finish([cover, Page::filler()]);
         }
         let spread = Page { template: Template::Spread, ..page };
         self.finish([spread, Page::blank()]);
@@ -282,8 +346,25 @@ impl Builder<'_> {
     /// the book's first page.
     fn close(&mut self) {
         if matches!(self.open, Some((_, false))) {
-            self.page(Page::blank());
+            self.page(Page::filler());
         }
+    }
+
+    /// Notes the book's break `id` on the page laid out last.
+    fn mark_break(&mut self, id: InsertId) {
+        if let Some((page, false)) = &mut self.open {
+            page.breaks.push(id);
+        } else if self.open.is_none()
+            && let Some(last) = self.out.last_mut()
+        {
+            let side = usize::from(last.template[0] != Template::Spread);
+            last.sides[side].breaks.push(id);
+        }
+    }
+
+    /// Whether the title of the chapter `section` is shown in this book (where it has one).
+    fn titles(&self, section: SectionId) -> bool {
+        self.opening != ChapterOpening::Continue && !self.book.untitled.contains(&section)
     }
 
     /// Gives the next spread an id: from the first slot or section it shows, else from the
@@ -328,6 +409,8 @@ impl Builder<'_> {
         let slots: Vec<SlotId> = pages.iter().flat_map(|p| p.slots.iter().copied()).collect();
         let n = frames.len() as u64;
         let mut laid = self.laid(id, template, false, Vec::new(), self.last, slots, frames);
+        laid.inserts = pages.iter().flat_map(|p| p.inserts.iter().copied()).collect();
+        laid.sides = if across { [pages[0].info(), PageInfo::default()] } else { [pages[0].info(), pages[1].info()] };
         // Each photo gets its caption frame, numbered as the photo.
         let captions: Vec<LaidFrame> = laid
             .frames
@@ -360,18 +443,53 @@ impl Builder<'_> {
             // its place (it was pinned as the first spread). Any other is never drawn on
             // the cover: the cover gets a spread of its own, its right page left blank.
             Some((_, true)) if left_empty(spread) => {}
-            Some((cover, true)) => self.finish([cover, Page::blank()]),
-            Some((left, false)) => self.finish([left, Page::blank()]),
+            Some((cover, true)) => self.finish([cover, Page::filler()]),
+            Some((left, false)) => self.finish([left, Page::filler()]),
             None => {}
         }
         // A title taken out of the book is not shown on it either: its page is left blank.
-        let frames = spread
+        // A slot the book leaves out leaves its frame empty, with no caption.
+        let out = |slot: &SlotId| self.edition.left_out.contains(slot);
+        let frames: Vec<Frame> = spread
             .frames
             .iter()
-            .filter(|f| !matches!(f.content, Content::Section { section } if !self.book.titles(section)))
-            .cloned()
+            .filter(|f| match f.content {
+                Content::Section { section } => self.titles(section),
+                Content::Caption { slot } => !out(&slot),
+                _ => true,
+            })
+            .map(|f| match f.content {
+                Content::Slot { slot } if out(&slot) => Frame { content: Content::Empty, ..f.clone() },
+                _ => f.clone(),
+            })
             .collect();
-        let laid = self.laid(spread.id, spread.template, true, review, spread.after, spread.slots.clone(), frames);
+        let across = spread.template[0] == Template::Spread;
+        let mut sides = [PageInfo::default(), PageInfo::default()];
+        for f in &frames {
+            let side = if across { 0 } else { f.rect.side() };
+            match f.content {
+                Content::Slot { slot } => sides[side].slots.push(slot),
+                Content::Section { section } => sides[side].chapter = Some(section),
+                Content::Insert { insert } => sides[side].insert = Some(insert),
+                _ => {}
+            }
+        }
+        // What it holds that no frame shows (a blank page) is on a page with nothing else.
+        let bare = |p: &PageInfo| p.slots.is_empty() && p.insert.is_none() && p.chapter.is_none();
+        let empty = if across || bare(&sides[0]) { 0 } else { 1 };
+        let shown: HashSet<SlotId> = sides.iter().flat_map(|p| p.slots.iter().copied()).collect();
+        for slot in spread.slots.iter().filter(|s| !out(s) && !shown.contains(s)) {
+            sides[empty].slots.push(*slot);
+        }
+        for insert in &spread.inserts {
+            if !sides.iter().any(|p| p.insert == Some(*insert)) && sides[empty].insert.is_none() {
+                sides[empty].insert = Some(*insert);
+            }
+        }
+        let slots = spread.slots.iter().copied().filter(|s| !out(s)).collect();
+        let mut laid = self.laid(spread.id, spread.template, true, review, spread.after, slots, frames);
+        laid.inserts = spread.inserts.clone();
+        laid.sides = sides;
         if let Some(slot) = spread.held().last() {
             self.last = Some(*slot);
         }
@@ -416,7 +534,19 @@ impl Builder<'_> {
                 slots.push(slot);
             }
         }
-        Laid { id, template, pinned, review, cover: false, pages: [None, None], after, slots, frames }
+        Laid {
+            id,
+            template,
+            pinned,
+            review,
+            cover: false,
+            pages: [None, None],
+            after,
+            slots,
+            frames,
+            inserts: Vec::new(),
+            sides: Default::default(),
+        }
     }
 }
 
@@ -466,43 +596,59 @@ fn fitting(n: usize) -> [Template; 2] {
     }
 }
 
-/// `edition`'s book laid out from the sequence of `doc` (the version it lays out), as the
-/// project's `pairs` say. An edition of a kind this build does not know lays out as no
-/// spreads.
+/// What the layout lays out, in turn.
+enum Item<'a> {
+    /// A page or break of the book's own, in the section (its index) of its anchor.
+    Insert(&'a Insert, usize),
+    /// The slot at this index of the order, laid out by the rules.
+    Free(usize),
+    /// The pinned spread at this index, and why it wants looking at.
+    Pinned(usize, Vec<Why>),
+}
+
+/// `edition`'s book laid out from the sequence of `doc` (the version it lays out), in the
+/// edition's order and with its own pages, as the book's settings say (the project's
+/// `pairs` for a book from before it had its own). An edition of a kind this build does not
+/// know lays out as no spreads.
 pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
     let Some(book) = edition.as_book() else {
-        return BookLayout { format: crate::edition::Format::default(), spreads: Vec::new() };
+        return BookLayout {
+            format: crate::edition::Format::default(),
+            spreads: Vec::new(),
+            first_page: pairs.first_page,
+            chapter_start: ChapterOpening::from_legacy(pairs.chapter_start, ChapterPages::default()),
+        };
     };
-    let order: Vec<(&Slot, usize)> = doc
-        .sequence
-        .sections
-        .iter()
-        .enumerate()
-        .flat_map(|(s, section)| section.slots.iter().map(move |slot| (slot, s)))
-        .collect();
+    let first_page = book.first_page.unwrap_or(pairs.first_page);
+    let opening = book.opening(pairs.chapter_start);
+    let slots: HashMap<SlotId, &Slot> = doc.sequence.slots().map(|s| (s.id, s)).collect();
+    let eff = overlay::effective(edition, doc);
+    let order: Vec<(&Slot, usize)> =
+        eff.iter().filter(|(id, _)| !edition.left_out.contains(id)).map(|(id, s)| (slots[id], *s)).collect();
     let ids: Vec<SlotId> = order.iter().map(|(slot, _)| slot.id).collect();
-    let slots: HashMap<SlotId, &Slot> = order.iter().map(|(slot, _)| (slot.id, *slot)).collect();
     let section_of: HashMap<SlotId, usize> = order.iter().map(|(slot, s)| (slot.id, *s)).collect();
     let live: HashSet<SlotId> = ids.iter().copied().collect();
     let units: Vec<Unit> = book.spreads.iter().map(|s| unit(s, doc, &live)).collect();
     let steps = flow::interleave(&ids, &units);
+    let items = stream(book, &eff, &edition.left_out, &ids, &units, steps);
     let rhythm = if book.rhythm.is_empty() { default_rhythm() } else { book.rhythm.clone() };
     let mut b = Builder {
         edition,
         book,
+        opening,
         format: &book.format,
         slots: &slots,
         out: Vec::new(),
-        open: (pairs.first_page == FirstPage::Right).then(|| (Page::blank(), true)),
+        open: (first_page == FirstPage::Right).then(|| (Page::blank(), true)),
         used: book.spreads.iter().map(|s| s.id).collect(),
         last: None,
     };
     let mut opened: HashSet<usize> = HashSet::new();
     let mut beat = 0usize;
     let mut i = 0;
-    while i < steps.len() {
-        let k = match &steps[i] {
-            Step::Pinned(u, why) => {
+    while i < items.len() {
+        let k = match &items[i] {
+            Item::Pinned(u, why) => {
                 let spread = &book.spreads[*u];
                 let titled: HashSet<usize> =
                     chapters(spread).into_iter().filter_map(|section| doc.sequence.section(section)).collect();
@@ -511,7 +657,7 @@ pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
                 // opened the chapter when it was pinned (its title page since taken off).
                 for s in spread.held().iter().filter_map(|s| section_of.get(s).copied()) {
                     if !titled.contains(&s) && opened.insert(s) {
-                        open_title(&mut b, &doc.sequence.sections[s], pairs);
+                        open_title(&mut b, &doc.sequence.sections[s]);
                     }
                 }
                 opened.extend(titled);
@@ -519,21 +665,30 @@ pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
                 i += 1;
                 continue;
             }
-            Step::Free(k) => *k,
+            Item::Insert(insert, s) => {
+                i += 1;
+                if insert.kind == InsertKind::Break {
+                    b.mark_break(insert.id);
+                    b.close();
+                    continue;
+                }
+                if opened.insert(*s) {
+                    open_chapter(&mut b, &doc.sequence.sections[*s], None);
+                }
+                b.page(Page::insert(insert));
+                continue;
+            }
+            Item::Free(k) => *k,
         };
         let (slot, s) = order[k];
-        let mut consumed = false;
-        if opened.insert(s) {
-            consumed = open_chapter(&mut b, &doc.sequence.sections[s], slot, pairs);
-        }
         i += 1;
-        if consumed {
+        if opened.insert(s) && open_chapter(&mut b, &doc.sequence.sections[s], Some(slot)) {
             continue;
         }
         match class(slot) {
             Class::Photo => {
                 let mut run = vec![slot.id];
-                while let Some(Step::Free(next)) = steps.get(i)
+                while let Some(Item::Free(next)) = items.get(i)
                     && order[*next].1 == s
                     && class(order[*next].0) == Class::Photo
                 {
@@ -557,13 +712,117 @@ pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
     let mut spreads = b.out;
     for (n, spread) in spreads.iter_mut().enumerate() {
         let n = n as u32;
-        spread.cover = n == 0 && pairs.first_page == FirstPage::Right;
-        spread.pages = match pairs.first_page {
+        spread.cover = n == 0 && first_page == FirstPage::Right;
+        spread.pages = match first_page {
             FirstPage::Right => [(n > 0).then_some(2 * n), Some(2 * n + 1)],
             FirstPage::Left => [Some(2 * n + 1), Some(2 * n + 2)],
         };
     }
-    BookLayout { format: book.format, spreads }
+    BookLayout { format: book.format, spreads, first_page, chapter_start: opening }
+}
+
+/// What to lay out, in turn: the flow's steps (`order`'s slots, around the pinned
+/// `units`), with the book's pages and breaks where their anchors are in the edition's
+/// order `eff` (those of a slot left out too, where it would have been). The pages a pinned
+/// spread holds are its own; one whose anchor a pinned spread holds goes before the spread
+/// (before its first slot) or after it.
+fn stream<'a>(
+    book: &'a Book,
+    eff: &[Placed],
+    left_out: &std::collections::BTreeSet<SlotId>,
+    order: &[SlotId],
+    units: &[Unit],
+    steps: Vec<Step>,
+) -> Vec<Item<'a>> {
+    let at: HashMap<SlotId, usize> = eff.iter().enumerate().map(|(i, p)| (p.0, i)).collect();
+    let held: HashSet<InsertId> = book.spreads.iter().flat_map(|s| s.inserts.iter().copied()).collect();
+    let mut before: HashMap<SlotId, Vec<&Insert>> = HashMap::new();
+    let mut after: HashMap<SlotId, Vec<&Insert>> = HashMap::new();
+    for insert in &book.inserts {
+        if held.contains(&insert.id) || insert.kind == InsertKind::Unknown || !at.contains_key(&insert.anchor) {
+            continue;
+        }
+        let side = if insert.place == Place::Before { &mut before } else { &mut after };
+        side.entry(insert.anchor).or_default().push(insert);
+    }
+    if before.is_empty() && after.is_empty() {
+        return steps
+            .into_iter()
+            .map(|step| match step {
+                Step::Free(k) => Item::Free(k),
+                Step::Pinned(u, why) => Item::Pinned(u, why),
+            })
+            .collect();
+    }
+    let live: HashSet<SlotId> = order.iter().copied().collect();
+    let attach = |out: &mut Vec<Item<'a>>, side: &HashMap<SlotId, Vec<&'a Insert>>, slot: SlotId| {
+        if let Some(list) = side.get(&slot) {
+            let section = eff[at[&slot]].1;
+            out.extend(list.iter().map(|insert| Item::Insert(insert, section)));
+        }
+    };
+    let both = |out: &mut Vec<Item<'a>>, slot: SlotId| {
+        attach(out, &before, slot);
+        attach(out, &after, slot);
+    };
+    // Those of the slots left out up to `upto` in the edition's order, not yet laid out.
+    let flush = |out: &mut Vec<Item<'a>>, done: &mut HashSet<SlotId>, cursor: &mut usize, upto: usize| {
+        for p in &eff[(*cursor).min(upto)..upto] {
+            if left_out.contains(&p.0) && done.insert(p.0) {
+                both(out, p.0);
+            }
+        }
+        *cursor = (*cursor).max(upto);
+    };
+    let mut out = Vec::with_capacity(steps.len() + book.inserts.len());
+    let mut done: HashSet<SlotId> = HashSet::new();
+    let mut cursor = 0;
+    for step in steps {
+        match step {
+            Step::Free(k) => {
+                let slot = order[k];
+                let e = at[&slot];
+                flush(&mut out, &mut done, &mut cursor, e);
+                done.insert(slot);
+                attach(&mut out, &before, slot);
+                out.push(Item::Free(k));
+                attach(&mut out, &after, slot);
+                cursor = cursor.max(e + 1);
+            }
+            Step::Pinned(u, why) => {
+                let mine: HashSet<SlotId> = units[u].slots.iter().copied().filter(|s| live.contains(s)).collect();
+                let mut places: Vec<usize> = mine.iter().map(|s| at[s]).collect();
+                places.sort_unstable();
+                let (Some(&first), Some(&last)) = (places.first(), places.last()) else {
+                    out.push(Item::Pinned(u, why));
+                    continue;
+                };
+                flush(&mut out, &mut done, &mut cursor, first);
+                let lead = eff[first].0;
+                let new = done.insert(lead);
+                if new {
+                    attach(&mut out, &before, lead);
+                }
+                out.push(Item::Pinned(u, why));
+                if new {
+                    attach(&mut out, &after, lead);
+                }
+                for p in &eff[first + 1..=last] {
+                    if (mine.contains(&p.0) || left_out.contains(&p.0)) && done.insert(p.0) {
+                        both(&mut out, p.0);
+                    }
+                }
+                cursor = cursor.max(last + 1);
+            }
+        }
+    }
+    flush(&mut out, &mut done, &mut cursor, eff.len());
+    for p in eff {
+        if done.insert(p.0) {
+            both(&mut out, p.0);
+        }
+    }
+    out
 }
 
 /// A pinned spread as the flow sees it. One that holds no slot of the sequence goes after
@@ -604,38 +863,42 @@ fn chapters(spread: &Spread) -> Vec<SectionId> {
 /// Whether the chapter `section` opens with a title page in this book: it has a title, and
 /// the book shows chapter pages, this one's too.
 fn has_title_page(b: &Builder<'_>, section: &crate::Section) -> bool {
-    !section.title.trim().is_empty() && b.book.titles(section.id)
+    !section.title.trim().is_empty() && b.titles(section.id)
 }
 
-/// Opens the chapter `section` before its first slot laid out, `first`: on a spread of its
-/// own when the project says so, with its title (when it has one, and the book shows it) on
-/// a page, and on the left, as the book says, its first photo full on the right. Whether
-/// that took `first`.
-fn open_chapter(b: &mut Builder<'_>, section: &crate::Section, first: &Slot, pairs: Pairs) -> bool {
-    if pairs.chapter_start == ChapterStart::NewSpread {
-        b.close();
-    }
+/// Opens the chapter `section` before the first of it laid out (`first`, when a slot), as
+/// the book's *Chapter start* says: on a title spread, on a new spread with its title on
+/// the left page and its first photo full on the right; on a title page, its title on a
+/// page where it comes. A chapter with no title page runs on. Whether that took `first`.
+fn open_chapter(b: &mut Builder<'_>, section: &crate::Section, first: Option<&Slot>) -> bool {
     if !has_title_page(b, section) {
         return false;
     }
+    let spread = b.opening == ChapterOpening::TitleSpread;
+    if spread {
+        b.close();
+    }
     let at_left = b.at_left();
-    b.page(Page::text(Content::Section { section: section.id }, Vec::new()));
-    if at_left && class(first) == Class::Photo && b.book.chapter_pages == ChapterPages::TitleAndPhoto {
+    b.page(Page::chapter(section.id));
+    if spread
+        && at_left
+        && let Some(first) = first
+        && class(first) == Class::Photo
+    {
         b.page(Page::photos(Template::Full, vec![first.id], b.format));
         return true;
     }
     false
 }
 
-/// Opens the chapter `section` before a pinned spread that holds its first slot: on a spread
-/// of its own when the project says so, with its title (when it has one, and the book
-/// shows it) on a page.
-fn open_title(b: &mut Builder<'_>, section: &crate::Section, pairs: Pairs) {
-    if pairs.chapter_start == ChapterStart::NewSpread {
-        b.close();
-    }
+/// Opens the chapter `section` before a pinned spread that holds its first slot: its title
+/// on a page (on a new spread, on a title spread).
+fn open_title(b: &mut Builder<'_>, section: &crate::Section) {
     if has_title_page(b, section) {
-        b.page(Page::text(Content::Section { section: section.id }, Vec::new()));
+        if b.opening == ChapterOpening::TitleSpread {
+            b.close();
+        }
+        b.page(Page::chapter(section.id));
     }
 }
 
@@ -738,7 +1001,8 @@ pub enum Action {
     SetVersion {
         version: crate::VersionId,
     },
-    /// How the book's chapters open: title and photo, title only, or with no title page.
+    /// How the book's chapters opened before *Chapter start*: title and photo, title only,
+    /// or with no title page. Read only while the book has not set its Chapter start.
     SetChapterPages {
         mode: ChapterPages,
     },
@@ -752,6 +1016,66 @@ pub enum Action {
     RestoreChapterPage {
         section: SectionId,
     },
+    /// Slots of the story left out of this book.
+    LeaveOut {
+        slots: Vec<SlotId>,
+    },
+    /// Slots left out brought back, where the book has them.
+    BringBack {
+        slots: Vec<SlotId>,
+    },
+    /// Slots put right before or after `anchor` in this book only, in the order given.
+    MoveLocal {
+        slots: Vec<SlotId>,
+        anchor: SlotId,
+        place: Place,
+    },
+    /// A blank or text page of the book's own, right before or after `near`.
+    InsertPage {
+        near: Near,
+        place: Place,
+        kind: InsertKind,
+        #[serde(default)]
+        text: String,
+    },
+    /// A page of the book's own taken out.
+    DeletePage {
+        insert: InsertId,
+    },
+    /// The page after `near` starts on a new spread.
+    BreakAfter {
+        near: Near,
+    },
+    RemoveBreak {
+        insert: InsertId,
+    },
+    /// The words of a text page of the book's own.
+    SetPageText {
+        insert: InsertId,
+        text: String,
+    },
+    /// How the book opens its chapters.
+    SetChapterStart {
+        start: ChapterOpening,
+    },
+    /// Which page of its first spread the book starts on.
+    SetFirstPage {
+        page: FirstPage,
+    },
+    /// A change dropped: the book follows the story there again.
+    FollowStory {
+        change: Change,
+    },
+}
+
+/// What a page of the book's own (or a break) is put next to: a slot's page, another page
+/// of the book's own, or a chapter's title page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Near {
+    Slot { slot: SlotId },
+    Insert { insert: InsertId },
+    Chapter { section: SectionId },
 }
 
 impl Action {
@@ -763,6 +1087,7 @@ impl Action {
             Action::SetCrop { .. } => Some("crop"),
             Action::SetCaption { .. } => Some("caption"),
             Action::SetText { .. } => Some("text"),
+            Action::SetPageText { .. } => Some("page text"),
             _ => None,
         }
     }
@@ -901,7 +1226,173 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
             ops
         }
         Action::SetVersion { version } => vec![EditionOp::SetVersion { version: *version }],
+        Action::LeaveOut { slots } => {
+            let mut out = Vec::new();
+            for slot in slots {
+                doc.sequence.find(*slot).ok_or(Error::NoSlot(*slot))?;
+                if !edition.left_out.contains(slot) && !out.contains(slot) {
+                    out.push(*slot);
+                }
+            }
+            if out.is_empty() {
+                return Err(Error::Invalid("that is left out of this book already"));
+            }
+            vec![EditionOp::LeaveOut { slots: out }]
+        }
+        Action::BringBack { slots } => {
+            let back: Vec<SlotId> = slots.iter().copied().filter(|s| edition.left_out.contains(s)).collect();
+            if back.is_empty() {
+                return Err(Error::Invalid("that is not left out of this book"));
+            }
+            vec![EditionOp::BringBack { slots: back }]
+        }
+        Action::MoveLocal { slots, anchor, place } => move_local(edition, doc, slots, *anchor, *place)?,
+        Action::InsertPage { near, place, kind, text } => {
+            if !matches!(kind, InsertKind::Blank | InsertKind::Text) {
+                return Err(Error::Invalid("a page of the book's own is blank or of words"));
+            }
+            let (anchor, place, before) = next_to(edition, doc, *near, *place)?;
+            let text = if *kind == InsertKind::Text { text.clone() } else { String::new() };
+            let insert = Insert { id: InsertId::new(), kind: *kind, anchor, place, text };
+            vec![EditionOp::Insert { insert, before }]
+        }
+        Action::BreakAfter { near } => {
+            let (anchor, place, before) = next_to(edition, doc, *near, Place::After)?;
+            let insert = Insert { id: InsertId::new(), kind: InsertKind::Break, anchor, place, text: String::new() };
+            vec![EditionOp::Insert { insert, before }]
+        }
+        Action::DeletePage { insert } => take_insert(book, *insert, Some(false))?,
+        Action::RemoveBreak { insert } => take_insert(book, *insert, Some(true))?,
+        Action::SetPageText { insert, text } => vec![EditionOp::SetInsertText { insert: *insert, text: text.clone() }],
+        Action::SetChapterStart { start } => {
+            if *start == ChapterOpening::Unknown {
+                return Err(Error::Unknown);
+            }
+            vec![EditionOp::SetChapterStart { start: *start }]
+        }
+        Action::SetFirstPage { page } => vec![EditionOp::SetFirstPage { page: *page }],
+        Action::FollowStory { change } => match change {
+            Change::Moved { slot, .. } => {
+                if !edition.moves.iter().any(|m| m.slot == *slot) {
+                    return Err(Error::Invalid("this book does not put that slot elsewhere"));
+                }
+                vec![EditionOp::FollowOrder { slot: *slot }]
+            }
+            Change::LeftOut { slot } => plan_one(edition, doc, pairs, &Action::BringBack { slots: vec![*slot] })?,
+            Change::Insert { insert, .. } => take_insert(book, *insert, None)?,
+            Change::ChapterPage { section } => {
+                plan_one(edition, doc, pairs, &Action::RestoreChapterPage { section: *section })?
+            }
+        },
     })
+}
+
+/// The ops that put `slots` right before or after `anchor` in `edition`, one after the
+/// other, and drop the moves that no longer change its order.
+fn move_local(
+    edition: &Edition,
+    doc: &Doc,
+    slots: &[SlotId],
+    anchor: SlotId,
+    place: Place,
+) -> Result<Vec<EditionOp>, Error> {
+    if slots.is_empty() {
+        return Err(Error::Invalid("nothing to move"));
+    }
+    if slots.contains(&anchor) {
+        return Err(Error::Invalid("a slot cannot be put next to itself"));
+    }
+    let mut seen = HashSet::new();
+    for slot in slots.iter().chain([&anchor]) {
+        doc.sequence.find(*slot).ok_or(Error::NoSlot(*slot))?;
+        if !seen.insert(*slot) {
+            return Err(Error::Taken(slot.to_string()));
+        }
+    }
+    let mut ops: Vec<EditionOp> = slots
+        .iter()
+        .enumerate()
+        .map(|(i, slot)| {
+            let (anchor, place) = if i == 0 { (anchor, place) } else { (slots[i - 1], Place::After) };
+            EditionOp::MoveLocal { slot: *slot, anchor, place }
+        })
+        .collect();
+    let mut next = edition.clone();
+    crate::edition::apply(&mut next, &ops)?;
+    ops.extend(overlay::idle_moves(&next, doc).into_iter().map(|slot| EditionOp::FollowOrder { slot }));
+    Ok(ops)
+}
+
+/// Where a page of the book's own put `place` `near` goes: its anchor, its side of it, and
+/// the insert it goes before among the book's (none: at their end). Next to a slot's page
+/// it is nearest the slot; next to another page of the book's own, nearest that; after a
+/// chapter's title page, before the chapter's first slot (in the book's order), and before
+/// it, after the last slot of the chapter before.
+fn next_to(edition: &Edition, doc: &Doc, near: Near, place: Place) -> Result<(SlotId, Place, Option<InsertId>), Error> {
+    let book = edition.as_book().ok_or(Error::Unknown)?;
+    let first_before =
+        |slot: SlotId| book.inserts.iter().find(|i| i.anchor == slot && i.place == Place::Before).map(|i| i.id);
+    match near {
+        Near::Slot { slot } => {
+            doc.sequence.find(slot).ok_or(Error::NoSlot(slot))?;
+            let before = match place {
+                Place::Before => None,
+                Place::After => book.inserts.iter().find(|i| i.anchor == slot && i.place == Place::After).map(|i| i.id),
+            };
+            Ok((slot, place, before))
+        }
+        Near::Insert { insert } => {
+            let at = book
+                .inserts
+                .iter()
+                .position(|i| i.id == insert)
+                .ok_or(Error::Invalid("no such page of the book's own"))?;
+            let it = &book.inserts[at];
+            let before = match place {
+                Place::Before => Some(it.id),
+                Place::After => book.inserts.get(at + 1).map(|i| i.id),
+            };
+            Ok((it.anchor, it.place, before))
+        }
+        Near::Chapter { section } => {
+            let s = doc.sequence.section(section).ok_or(Error::NoSection(section))?;
+            let order = overlay::effective(edition, doc);
+            match place {
+                Place::After => {
+                    let first = order.iter().find(|p| p.1 == s).ok_or(Error::Invalid("the chapter is empty"))?.0;
+                    Ok((first, Place::Before, first_before(first)))
+                }
+                Place::Before => {
+                    let last = order
+                        .iter()
+                        .rev()
+                        .find(|p| p.1 < s)
+                        .ok_or(Error::Invalid("nothing comes before the first chapter"))?
+                        .0;
+                    Ok((last, Place::After, None))
+                }
+            }
+        }
+    }
+}
+
+/// The ops that take the page or break `id` out of `book` (`breaks`: whether it must be a
+/// break, or a page; none: either). A pinned spread that holds it is laid out again.
+fn take_insert(book: &Book, id: InsertId, breaks: Option<bool>) -> Result<Vec<EditionOp>, Error> {
+    let insert = book.insert(id).ok_or(Error::Invalid("no such page of the book's own"))?;
+    match breaks {
+        Some(true) if insert.kind != InsertKind::Break => return Err(Error::Invalid("that is a page, not a break")),
+        Some(false) if insert.kind == InsertKind::Break => return Err(Error::Invalid("that is a break, not a page")),
+        _ => {}
+    }
+    let mut ops: Vec<EditionOp> = book
+        .spreads
+        .iter()
+        .filter(|s| s.inserts.contains(&id))
+        .map(|s| EditionOp::ResetSpread { spread: s.id })
+        .collect();
+    ops.push(EditionOp::RemoveInsert { insert: id });
+    Ok(ops)
 }
 
 /// The op that pins a spread laid out from the sequence, with what it shows; none for one
@@ -923,6 +1414,7 @@ fn kept(laid: &Laid) -> Spread {
         slots: laid.slots.clone(),
         frames: laid.frames.iter().map(|f| Frame { id: f.id, rect: f.rect, content: f.content.clone() }).collect(),
         opens: opens(laid),
+        inserts: laid.inserts.clone(),
     }
 }
 
@@ -979,7 +1471,7 @@ fn rebuild(
     let mut texts: VecDeque<Content> = frames
         .iter()
         .filter(|f| {
-            matches!(f.content, Content::Text { .. } | Content::Section { .. })
+            matches!(f.content, Content::Text { .. } | Content::Section { .. } | Content::Insert { .. })
                 || (matches!(f.content, Content::Slot { .. }) && !is_photo(&f.content))
         })
         .map(|f| f.content.clone())
@@ -1049,8 +1541,32 @@ fn rebuild(
             slots.push(slot);
         }
     }
+    // The book's own pages: a text page its frames no longer show goes back to the flow.
+    let words = |frames: &[Frame]| -> Vec<InsertId> {
+        frames
+            .iter()
+            .filter_map(|f| match f.content {
+                Content::Insert { insert } => Some(insert),
+                _ => None,
+            })
+            .collect()
+    };
+    let was: Vec<Frame> =
+        s.frames.iter().map(|f| Frame { id: f.id, rect: f.rect, content: f.content.clone() }).collect();
+    let shown_before = words(&was);
+    let mut inserts: Vec<InsertId> = s.inserts.iter().copied().filter(|i| !shown_before.contains(i)).collect();
+    inserts.extend(words(&out));
     out.extend(captions);
-    Ok(Spread { id: s.id, template: pages, review: false, after: s.after, slots, frames: out, opens: opens(s) })
+    Ok(Spread {
+        id: s.id,
+        template: pages,
+        review: false,
+        after: s.after,
+        slots,
+        frames: out,
+        opens: opens(s),
+        inserts,
+    })
 }
 
 /// Every photo key a layout shows, once, in the order first shown.

@@ -3038,6 +3038,7 @@ pub fn run() {
             projects::project_edition_delete,
             projects::project_edition_layout,
             projects::project_edition_act,
+            projects::project_edition_apply_to_story,
             projects::project_edition_undo,
             projects::project_edition_redo,
             projects::project_book_photos,

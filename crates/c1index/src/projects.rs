@@ -15,6 +15,7 @@ use std::path::Path;
 use anyhow::{Context, anyhow, bail};
 use c1projects::diff::{self, Change, Entry, Matching};
 use c1projects::history::{self, Batch, Head, Rev, Revision, Revisions, Write};
+use c1projects::overlay;
 use c1projects::pool::{self, Use};
 use c1projects::{
     ChapterStart, Doc, FirstPage, Op, PoolScope, Project, ProjectId, ProjectMeta, SCHEMA, SectionId, Status, Version,
@@ -34,8 +35,14 @@ const REVS: TableDefinition<(u128, u64), &[u8]> = TableDefinition::new("revs");
 /// (version id, revision) → JSON [`Doc`]: the document at revision 0, and every
 /// [`history::SNAPSHOT_EVERY`] revisions down a path.
 const SNAPS: TableDefinition<(u128, u64), &[u8]> = TableDefinition::new("snaps");
-/// The book's own settings: the schema it was written with.
+/// The book's own settings: the schema it was written with, and whether the stories' blank
+/// pages and pauses were moved into their books ([`LAYOUT_MOVED`]).
 const META: TableDefinition<&str, &str> = TableDefinition::new("meta");
+/// The [`META`] key set once every version's blank pages and pauses (from before books had
+/// pages of their own) were moved into its books.
+const LAYOUT_MOVED: &str = "layout_moved";
+/// What that move is called in each history.
+pub const LAYOUT_MOVED_LABEL: &str = "Layout moved to editions";
 
 /// Where a version's history stands, and whose version it is.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -296,6 +303,15 @@ impl ProjectBook {
                 }
             }
         };
+        if newer.is_none() && tx.open_table(META)?.get(LAYOUT_MOVED)?.is_none() {
+            let (moved, all) = move_layout(&tx, crate::edits::now_ms())?;
+            if moved > 0 {
+                eprintln!("projects: blank pages and pauses of {moved} version(s) moved into their books");
+            }
+            if all {
+                tx.open_table(META)?.insert(LAYOUT_MOVED, "1")?;
+            }
+        }
         tx.commit()?;
         Ok(Self { db, newer })
     }
@@ -465,9 +481,12 @@ impl ProjectBook {
 
     /// Applies `batch` to the version `version` at its head, as one revision (or joined to
     /// the head's: see `c1projects::history`). A batch that fails changes nothing.
+    ///
+    /// Slots taken out of the story take the pages and breaks the version's books anchored
+    /// to them along to a neighbour (a revision in each book that has some).
     pub fn edit(&self, version: VersionId, batch: Batch) -> anyhow::Result<DocView> {
         let tx = self.begin_write()?;
-        let (view, changed) = edit_in(&tx, version, batch)?;
+        let (view, changed) = story_edit_in(&tx, version, batch, None)?;
         // Nothing changed: nothing to keep.
         if changed {
             tx.commit()?;
@@ -507,7 +526,8 @@ impl ProjectBook {
                     batch.extend(then.iter().cloned());
                 }
                 if !batch.is_empty() {
-                    match edit_in(&tx, version, Batch { ops: batch, label: label.clone(), coalesce: None, at }) {
+                    let batch = Batch { ops: batch, label: label.clone(), coalesce: None, at };
+                    match story_edit_in(&tx, version, batch, Some(&doc)) {
                         Ok((now, made)) => {
                             outcome.changed = made;
                             changed |= made;
@@ -561,18 +581,18 @@ impl ProjectBook {
 
     /// Moves the head back a revision; the version as it was when nothing is left to undo.
     pub fn undo(&self, version: VersionId) -> anyhow::Result<DocView> {
-        self.move_head(version, |stored, head| history::undo(stored, head))
+        self.move_head(version, "Undo", |stored, head| history::undo(stored, head))
     }
 
     /// Moves the head forward to the revision last undone.
     pub fn redo(&self, version: VersionId) -> anyhow::Result<DocView> {
-        self.move_head(version, |_, head| Ok(history::redo(head)))
+        self.move_head(version, "Redo", |_, head| Ok(history::redo(head)))
     }
 
     /// Moves the head to the revision `rev`, any of the version's history: back along its
     /// path as that many undos, forward as that many redos (see `history::restore`).
     pub fn restore(&self, version: VersionId, rev: Rev) -> anyhow::Result<DocView> {
-        self.move_head(version, |stored, head| Ok(Some(history::restore(stored, head, rev)?)))
+        self.move_head(version, "Restore", |stored, head| Ok(Some(history::restore(stored, head, rev)?)))
     }
 
     /// The version `version` as it was at the revision `rev`, to look at: its head stays.
@@ -595,24 +615,36 @@ impl ProjectBook {
         })
     }
 
-    /// Moves a version's head where `to` says (nowhere for none), and reads it there.
+    /// Moves a version's head where `to` says (nowhere for none), and reads it there. Slots
+    /// the story loses on the way take the pages its books anchored to them along to a
+    /// neighbour, as an edit does (`label` names that step in the books).
     fn move_head(
         &self,
         version: VersionId,
+        label: &str,
         to: impl FnOnce(&Stored<'_, Table<'_, (u128, u64), &'static [u8]>>, &Head) -> anyhow::Result<Option<Head>>,
     ) -> anyhow::Result<DocView> {
         let tx = self.begin_write()?;
-        let view = {
+        let (view, before) = {
             let mut heads = tx.open_table(HEADS)?;
             let (revs, snaps) = (tx.open_table(REVS)?, tx.open_table(SNAPS)?);
             let mut stored = read_head(&heads, version)?;
             let revisions = Stored { version: version.0.as_u128(), revs: &revs, snaps: &snaps };
+            let mut before = None;
             if let Some(head) = to(&revisions, &stored.head)? {
+                if head.rev != stored.head.rev {
+                    before = Some(history::materialise(&revisions, stored.head.rev)?.doc);
+                }
                 stored.head = head;
                 write_head(&mut heads, version, &stored)?;
             }
-            view(&revisions, version, &stored)?
+            (view(&revisions, version, &stored)?, before)
         };
+        if let Some(before) = before
+            && view.read_only.is_none()
+        {
+            editions::reanchor_in(&tx, view.project, version, &before, &view.doc, label, crate::edits::now_ms(), None)?;
+        }
         tx.commit()?;
         Ok(view)
     }
@@ -837,7 +869,7 @@ impl ProjectBook {
             if ops.is_empty() {
                 (DocView::new(&stored, target, a.doc, a.read_only), false)
             } else {
-                edit_in(&tx, target, Batch { ops, label, coalesce: None, at })?
+                story_edit_in(&tx, target, Batch { ops, label, coalesce: None, at }, Some(&a.doc))?
             }
         };
         if changed {
@@ -925,6 +957,52 @@ fn edit_in(tx: &redb::WriteTransaction, version: VersionId, batch: Batch) -> any
     Ok((DocView::new(&stored, version, edited.doc, None), true))
 }
 
+/// [`edit_in`], for an edit of the story: slots it takes out take the pages and breaks the
+/// version's books anchored to them along to a neighbour (a revision in each book that has
+/// some). `before` is the version at its head, when the caller has read it already.
+fn story_edit_in(
+    tx: &redb::WriteTransaction,
+    version: VersionId,
+    batch: Batch,
+    before: Option<&Doc>,
+) -> anyhow::Result<(DocView, bool)> {
+    // Ops that never take a slot out of the story need not read it first.
+    let keeps = |op: &Op| {
+        matches!(
+            op,
+            Op::AddPhotos { .. }
+                | Op::NotePhoto { .. }
+                | Op::AddSection { .. }
+                | Op::RenameSection { .. }
+                | Op::NoteSection { .. }
+                | Op::MoveSection { .. }
+                | Op::InsertSlots { .. }
+                | Op::MoveSlots { .. }
+                | Op::NoteSlot { .. }
+                | Op::SetKind { .. }
+                | Op::Unstack { .. }
+                | Op::AddAlternate { .. }
+                | Op::RemoveAlternate { .. }
+                | Op::Choose { .. }
+        )
+    };
+    let read;
+    let before = match before {
+        _ if batch.ops.iter().all(keeps) => None,
+        Some(doc) => Some(doc),
+        None => {
+            read = open_in(tx, version)?.1.doc;
+            Some(&read)
+        }
+    };
+    let (label, at) = (batch.label.clone(), batch.at);
+    let (view, changed) = edit_in(tx, version, batch)?;
+    if changed && let Some(before) = before {
+        editions::reanchor_in(tx, view.project, version, before, &view.doc, &label, at, None)?;
+    }
+    Ok((view, changed))
+}
+
 /// The version `version` at its head, as `tx` sees it, with where its head is.
 fn open_in(tx: &redb::WriteTransaction, version: VersionId) -> anyhow::Result<(DocHead, history::Opened)> {
     let stored = read_head(&tx.open_table(HEADS)?, version)?;
@@ -932,6 +1010,49 @@ fn open_in(tx: &redb::WriteTransaction, version: VersionId) -> anyhow::Result<(D
     let opened =
         history::materialise(&Stored { version: version.0.as_u128(), revs: &revs, snaps: &snaps }, stored.head.rev)?;
     Ok((stored, opened))
+}
+
+/// Moves the blank pages and pauses of every version's story (written before books had
+/// pages of their own) into the version's books, at the same places, and out of the story:
+/// one revision in each book and each version that changes. An undo in the version brings
+/// them back to the story, but not to its books, which took them over (see
+/// `c1projects::edition::Book::layout_taken`). A version this build cannot change is passed
+/// over; so is one with a book it cannot change, or with nothing but blank pages and pauses
+/// (nothing to anchor them to): its story keeps them, and its books lay them out as before.
+/// How many versions changed, and whether every one could be (else it is tried again on the
+/// next open).
+fn move_layout(tx: &redb::WriteTransaction, at: i64) -> anyhow::Result<(usize, bool)> {
+    let mut todo = Vec::new();
+    {
+        let heads = tx.open_table(HEADS)?;
+        let (revs, snaps) = (tx.open_table(REVS)?, tx.open_table(SNAPS)?);
+        for entry in heads.iter()? {
+            let (key, bytes) = entry?;
+            let Ok(stored) = serde_json::from_slice::<DocHead>(bytes.value()) else { continue };
+            let v = key.value();
+            let Ok(opened) = history::materialise(&Stored { version: v, revs: &revs, snaps: &snaps }, stored.head.rev)
+            else {
+                continue;
+            };
+            let gone = overlay::legacy_layout(&opened.doc);
+            if opened.read_only.is_none() && !gone.is_empty() {
+                todo.push((VersionId(uuid::Uuid::from_u128(v)), stored.project, opened.doc, gone));
+            }
+        }
+    }
+    let (mut moved, mut all) = (0, true);
+    for (version, project, doc, gone) in todo {
+        if !editions::layout_moved_in(tx, project, version, &doc, LAYOUT_MOVED_LABEL, at)? {
+            all = false;
+            continue;
+        }
+        let batch =
+            Batch { ops: vec![Op::RemoveSlots { ids: gone }], label: LAYOUT_MOVED_LABEL.into(), coalesce: None, at };
+        if edit_in(tx, version, batch)?.1 {
+            moved += 1;
+        }
+    }
+    Ok((moved, all))
 }
 
 /// The versions of `project` a change made in `source` reaches by `scope`: the source

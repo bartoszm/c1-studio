@@ -6,7 +6,7 @@ use rand::rngs::SmallRng;
 use rand::{RngExt, SeedableRng};
 
 use super::*;
-use crate::edition::{ChapterPages, Margins, apply};
+use crate::edition::{ChapterOpening, ChapterPages, Margins, apply};
 use crate::history::{self, Batch, Head, Revision, Revisions};
 use crate::{Op, PhotoRef, Section, VersionId};
 
@@ -112,10 +112,15 @@ fn chapters_open_on_a_new_spread_or_run_on() {
     let edition = Edition::book(VersionId::new());
     let own = layout(&edition, &doc, LEFT);
     assert_eq!(templates(&own)[..3], [[Text, Full], [Text, Blank], [Text, Full]], "Two opens a spread of its own");
+    assert!(own.spreads[1].sides[1].auto && !own.spreads[1].sides[0].auto, "an automatic blank before Two");
+    assert_eq!(own.spreads[2].sides[0].chapter, Some(doc.sequence.sections[1].id));
     assert_eq!(own.spreads.iter().filter(|s| opens(s).is_some()).count(), 2);
+    // A project that ran chapters on: their books open them with a title page where they
+    // come, the photos following on the rhythm.
     let on = Pairs { chapter_start: ChapterStart::Continuous, first_page: FirstPage::Left };
     let run = layout(&edition, &doc, on);
-    assert_eq!(templates(&run)[..2], [[Text, Full], [Text, Text]], "Two's title faces One's last page");
+    assert_eq!(run.chapter_start, ChapterOpening::TitlePage);
+    assert_eq!(templates(&run)[..2], [[Text, Margin], [Text, Text]], "Two's title faces One's last page");
     assert!(opens(&run.spreads[1]).is_some());
     whole(&run, &doc);
     let mut untitled = doc.clone();
@@ -814,7 +819,7 @@ fn shown_titles(layout: &BookLayout) -> Vec<SectionId> {
 }
 
 #[test]
-fn chapters_open_with_title_and_photo_title_only_or_no_title_page() {
+fn chapters_open_on_a_title_spread_a_title_page_or_run_on() {
     use Template::*;
     let mut doc = story(&[("One", 6), ("Two", 5), ("", 3), ("Four", 2)]);
     let words = Slot { id: SlotId::new(), kind: SlotKind::Text { text: "Words".into() }, note: String::new() };
@@ -822,50 +827,96 @@ fn chapters_open_with_title_and_photo_title_only_or_no_title_page() {
     let chapter_of: HashMap<SlotId, usize> =
         doc.sequence.sections.iter().enumerate().flat_map(|(c, s)| s.slots.iter().map(move |x| (x.id, c))).collect();
     let firsts: HashSet<SlotId> = doc.sequence.sections.iter().filter_map(|s| s.slots.first().map(|x| x.id)).collect();
-    for chapter_start in [ChapterStart::NewSpread, ChapterStart::Continuous] {
-        for first_page in [FirstPage::Left, FirstPage::Right] {
-            let pairs = Pairs { chapter_start, first_page };
-            let start = Edition::book(VersionId::new());
-            for pages in [ChapterPages::TitleAndPhoto, ChapterPages::TitleOnly, ChapterPages::None] {
-                let case = format!("{chapter_start:?} {first_page:?} {pages:?}");
-                let edition = with_pages(&start, pages);
-                let l = layout(&edition, &doc, pairs);
-                whole(&l, &doc);
-                if pages == ChapterPages::None {
-                    assert!(shown_titles(&l).is_empty(), "{case}: no title page");
-                } else {
-                    titles_lead(&l, &doc);
-                }
-                // A title on the left with the chapter's first photo full facing it: only
-                // with title and photo.
-                let opener = |s: &Laid| {
-                    s.template == [Text, Full]
-                        && opens(s).is_some()
-                        && photo_frames(s)
-                            .iter()
-                            .any(|f| matches!(f.content, Content::Slot { slot } if firsts.contains(&slot)))
-                };
-                let openers = l.spreads.iter().filter(|s| opener(s)).count();
-                if pages == ChapterPages::TitleAndPhoto && first_page == FirstPage::Left {
-                    assert!(openers > 0, "{case}: a chapter opens with its photo");
-                } else if pages != ChapterPages::TitleAndPhoto {
-                    assert_eq!(openers, 0, "{case}: no first photo pulled full");
-                }
-                // On new spreads, no spread holds two chapters' slots, titles or none.
-                if chapter_start == ChapterStart::NewSpread {
-                    for s in &l.spreads {
-                        let mut of: Vec<usize> = s.slots.iter().map(|x| chapter_of[x]).collect();
-                        of.dedup();
-                        assert!(of.len() <= 1, "{case}: a spread holds one chapter's slots");
+    let titled: HashSet<usize> = [0, 1, 3].into();
+    for first_page in [FirstPage::Left, FirstPage::Right] {
+        let start = Edition::book(VersionId::new());
+        let mut counts = Vec::new();
+        for opening in [ChapterOpening::TitleSpread, ChapterOpening::TitlePage, ChapterOpening::Continue] {
+            let case = format!("{first_page:?} {opening:?}");
+            let mut edition = start.clone();
+            act(&mut edition, &doc, LEFT, Action::SetFirstPage { page: first_page });
+            act(&mut edition, &doc, LEFT, Action::SetChapterStart { start: opening });
+            // The book's own settings win over the project's.
+            let l =
+                layout(&edition, &doc, Pairs { chapter_start: ChapterStart::Continuous, first_page: FirstPage::Left });
+            assert_eq!((l.first_page, l.chapter_start), (first_page, opening), "{case}");
+            assert_eq!(l.spreads[0].cover, first_page == FirstPage::Right, "{case}");
+            whole(&l, &doc);
+            if opening == ChapterOpening::Continue {
+                assert!(shown_titles(&l).is_empty(), "{case}: no title page");
+            } else {
+                titles_lead(&l, &doc);
+                assert_eq!(shown_titles(&l).len(), 3, "{case}: the untitled chapter has none");
+            }
+            // A title on the left with the chapter's first photo full facing it: only on a
+            // title spread.
+            let opener = |s: &Laid| {
+                s.template == [Text, Full]
+                    && opens(s).is_some()
+                    && photo_frames(s)
+                        .iter()
+                        .any(|f| matches!(f.content, Content::Slot { slot } if firsts.contains(&slot)))
+            };
+            let openers = l.spreads.iter().filter(|s| opener(s)).count();
+            if opening == ChapterOpening::TitleSpread {
+                assert!(openers >= 2, "{case}: chapters open with their photo");
+                // Each titled chapter after the first opens a spread of its own, its title on
+                // the left: an automatic blank page before it when needed.
+                for s in &l.spreads {
+                    let mut of: Vec<usize> =
+                        s.slots.iter().map(|x| chapter_of[x]).filter(|c| titled.contains(c)).collect();
+                    of.dedup();
+                    assert!(of.len() <= 1, "{case}: a spread holds one titled chapter's slots");
+                    if let Some(at) = s.sides.iter().position(|p| p.chapter.is_some()) {
+                        assert!(at == 0 || s.cover, "{case}: a title on the left, or facing the cover");
                     }
                 }
-                assert_eq!(layout(&edition, &doc, pairs), l, "{case}: the same layout twice");
+            } else {
+                assert_eq!(openers, 0, "{case}: no first photo pulled full");
             }
-            // No title pages: never more spreads than with them.
-            let titled = layout(&start, &doc, pairs).spreads.len();
-            assert!(layout(&with_pages(&start, ChapterPages::None), &doc, pairs).spreads.len() <= titled);
+            assert_eq!(layout(&edition, &doc, LEFT), layout(&edition, &doc, LEFT), "{case}: the same layout twice");
+            counts.push(l.spreads.len());
         }
+        assert!(counts[2] <= counts[1] && counts[1] <= counts[0], "fewer spreads with less opening: {counts:?}");
     }
+}
+
+#[test]
+fn a_book_from_before_chapter_start_keeps_what_it_showed() {
+    // The project's chapter start and the book's chapter pages map to one Chapter start.
+    use ChapterOpening::*;
+    let cases = [
+        (ChapterStart::NewSpread, ChapterPages::TitleAndPhoto, TitleSpread),
+        (ChapterStart::NewSpread, ChapterPages::TitleOnly, TitleSpread),
+        (ChapterStart::NewSpread, ChapterPages::None, Continue),
+        (ChapterStart::Continuous, ChapterPages::TitleAndPhoto, TitlePage),
+        (ChapterStart::Continuous, ChapterPages::TitleOnly, TitlePage),
+        (ChapterStart::Continuous, ChapterPages::None, Continue),
+    ];
+    let doc = story(&[("One", 6), ("Two", 5)]);
+    for (start, pages, opening) in cases {
+        assert_eq!(ChapterOpening::from_legacy(start, pages), opening);
+        let old = with_pages(&Edition::book(VersionId::new()), pages);
+        let pairs = Pairs { chapter_start: start, first_page: FirstPage::Left };
+        let l = layout(&old, &doc, pairs);
+        assert_eq!(l.chapter_start, opening);
+        // Set on the book, the same: nothing changes when the user picks what it shows.
+        let mut set = old.clone();
+        act(&mut set, &doc, pairs, Action::SetChapterStart { start: opening });
+        assert_eq!(layout(&set, &doc, pairs), l, "{start:?} {pages:?}");
+        // Set, the project's setting no longer counts.
+        let other = Pairs { chapter_start: ChapterStart::Continuous, first_page: FirstPage::Left };
+        assert_eq!(layout(&set, &doc, other).chapter_start, opening);
+    }
+    // A book of 0.12 reads with neither set.
+    let old: Edition = serde_json::from_str(r#"{"layout":{"type":"book","chapter_pages":"title_only"}}"#).unwrap();
+    let book = old.as_book().unwrap();
+    assert_eq!((book.chapter_start, book.first_page), (None, None));
+    assert!(book.inserts.is_empty() && old.left_out.is_empty() && old.moves.is_empty());
+    let newer: Edition = serde_json::from_str(r#"{"layout":{"type":"book","chapter_start":"in_margin"}}"#).unwrap();
+    assert!(history::Document::unreadable(&newer).is_some(), "a Chapter start of a newer build");
+    let mut e = Edition::book(VersionId::new());
+    assert!(apply(&mut e, &[EditionOp::SetChapterStart { start: ChapterOpening::Unknown }]).is_err());
 }
 
 #[test]

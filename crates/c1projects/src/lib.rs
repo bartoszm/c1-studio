@@ -74,6 +74,7 @@ id!(
 // After the `id!` macro, which they use too.
 pub mod book;
 pub mod edition;
+pub mod overlay;
 
 /// A photo, by key, with the name it had when it was added: what is shown when the
 /// library no longer has it.
