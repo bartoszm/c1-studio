@@ -144,6 +144,24 @@ export function droppedLayouts(before: Iterable<number>, after: Iterable<number>
   return [...before].filter((k) => !kept.has(k) && !skip.has(k)).sort((a, b) => a - b);
 }
 
+/** Pages' own layouts, kept by their page numbers, that a change left on other photos:
+ *  those of `before` still own `after` whose page starts with another photo, but for those
+ *  the change named itself (`named`). */
+export function shiftedLayouts(before: readonly LayoutPage[], after: readonly LayoutPage[], named: Iterable<number>): number[] {
+  const skip = new Set(named);
+  const was = new Map(before.filter((p) => p.info.own).map((p) => [p.key, leadOf(p.info)]));
+  return after
+    .filter((p) => p.info.own && !skip.has(p.key) && was.has(p.key) && was.get(p.key) !== leadOf(p.info))
+    .map((p) => p.key)
+    .sort((a, b) => a - b);
+}
+
+/** The pages' own layouts in `shifted`, in words. */
+export const shiftedText = (shifted: readonly number[]) =>
+  shifted.length === 1
+    ? `the own layout of p.${shifted[0]} stays on its page, now with another photo`
+    : `the own layouts of pp.${shifted.join(", ")} stay on their pages, now with other photos`;
+
 /** The pages' own layouts in `dropped`, in words. */
 export const droppedText = (dropped: readonly number[]) =>
   dropped.length === 1

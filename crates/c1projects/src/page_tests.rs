@@ -689,3 +689,41 @@ fn random_layouts_and_story_changes_never_lose_or_repeat_a_photo() {
         }
     }
 }
+
+#[test]
+fn a_drag_or_words_typed_look_for_stale_layouts_only_when_they_pin_a_spread() {
+    let doc = story(&[("", 8)]);
+    let mut e = plain(&doc, LEFT);
+    act(&mut e, &doc, LEFT, Action::SetLayout { pages: vec![5], template: Some(Template::Text) });
+    // A layout kept for a page the book has not: what a change that moves pages drops.
+    let stale = || EditionOp::SetPageLayout {
+        page: 999,
+        layout: Some(PageLayout { template: Template::Full, text: String::new() }),
+    };
+    let dropped = |ops: &[EditionOp]| ops.contains(&EditionOp::SetPageLayout { page: 999, layout: None });
+    apply(&mut e, &[stale()]).unwrap();
+    // Words typed on the page's own Text layout: no pin, nothing moves, no look.
+    let l = layout(&e, &doc, LEFT);
+    let s = l.spreads.iter().find(|s| s.sides.iter().any(|p| p.key == Some(5))).unwrap();
+    let words = s.frames.iter().find(|f| matches!(f.content, Content::Text { .. })).unwrap();
+    let ops = act(&mut e, &doc, LEFT, Action::SetText { spread: s.id, frame: words.id, text: "Dawn".into() });
+    assert!(!dropped(&ops) && !s.pinned, "{ops:?}");
+    assert_eq!(e.as_book().unwrap().pages[&5].text, "Dawn");
+    // The first drag step pins its spread: the default layout passes over it now, so look.
+    let s = layout(&e, &doc, LEFT).spreads[0].clone();
+    let f = s.frames.iter().find(|f| matches!(f.content, Content::Slot { .. })).unwrap().clone();
+    let step = |x: f64| Action::MoveFrame { spread: s.id, frame: f.id, rect: Rect { x, ..f.rect } };
+    let ops = act(&mut e, &doc, LEFT, step(f.rect.x + 0.01));
+    assert!(ops.iter().any(|op| matches!(op, EditionOp::PinSpread { .. })) && dropped(&ops), "{ops:?}");
+    // The next steps, on the pinned spread, move no page: no look (no second layout).
+    apply(&mut e, &[stale()]).unwrap();
+    for k in 2..5 {
+        let ops = act(&mut e, &doc, LEFT, step(f.rect.x + 0.01 * k as f64));
+        assert!(!dropped(&ops), "{ops:?}");
+    }
+    let photos: Vec<FrameId> =
+        s.frames.iter().filter(|f| matches!(f.content, Content::Slot { .. })).map(|f| f.id).collect();
+    if let [a, b, ..] = photos[..] {
+        assert!(!dropped(&act(&mut e, &doc, LEFT, Action::SwapFrames { spread: s.id, a, b })));
+    }
+}

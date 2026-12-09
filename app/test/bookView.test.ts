@@ -5,7 +5,7 @@ import {
   CHAPTER_START, FORMAT_PRESETS, appliesToStory, changeText, nearOf, PAGE_TEMPLATES, aspectOf, captionSource, captionText, chapterName, chapterPageOn, chooseKey, cornerScale, cropOf,
   cycledKey, formatProblem, formatText, frameAt, isPhoto, needsSharp, nudged, pagesText, removedChapterPages, sameCrop, sameFormat, sideOf, slotOf,
   stripWindow, takesPhoto, templateFrames, templateName, DEFAULT_LAYOUTS, anchorsOf, chapterKeys, defaultLayoutName, droppedLayouts, droppedText,
-  keysBetween, keysLeading, layoutEffect, layoutPages, leadOf, ownLayouts, pageCount,
+  keysBetween, keysLeading, layoutEffect, layoutPages, leadOf, ownLayouts, pageCount, shiftedLayouts, shiftedText,
 } from "../src/lib/bookView";
 
 const F: BookFormat = { width: 240, height: 300, bleed: 3, margins: { outer: 15, inner: 20, top: 18, bottom: 26 } };
@@ -301,4 +301,14 @@ test("own layouts a change dropped by itself, not those it named or a pinned spr
   assert.equal(appliesToStory({ type: "page_layout", page: 7, template: "four" }), false);
   assert.equal(defaultLayoutName("varied"), "Varied");
   assert.deepEqual(DEFAULT_LAYOUTS.map((d) => d.id), ["margin", "full", "window", "varied", "rhythm"]);
+});
+
+test("own layouts kept by their page numbers that a change left on other photos", () => {
+  // p.3 takes 2 tall: b and c on it; p.6's own Full, on e before, starts with f now.
+  const before = layoutPages([sp(pg(2, ["a"]), pg(3, ["b"])), sp(pg(4, ["c"]), pg(5, ["d"])), sp(pg(6, ["e"], { own: true }), pg(7, ["f"]))]);
+  const after = layoutPages([sp(pg(2, ["a"]), pg(3, ["b", "c"], { own: true }), ["margin", "two_tall"]), sp(pg(4, ["d"]), pg(5, ["e"])), sp(pg(6, ["f"], { own: true }), noPage)]);
+  assert.deepEqual(shiftedLayouts(before, after, [3]), [6]);
+  assert.deepEqual(shiftedLayouts(before, before, []), []);
+  assert.equal(shiftedText([6]), "the own layout of p.6 stays on its page, now with another photo");
+  assert.equal(shiftedText([6, 9]), "the own layouts of pp.6, 9 stay on their pages, now with other photos");
 });

@@ -542,3 +542,63 @@ fn a_story_edit_drops_the_page_layouts_whose_page_holds_no_photo_page_then() {
     book.undo_edition(ed).unwrap();
     assert_eq!(own(&book), [first, last], "the book's own undo brings it back");
 }
+
+#[test]
+fn a_story_edit_passes_over_books_with_no_page_layouts_of_their_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let book = open(&dir);
+    let (id, version) = project(&book, 8);
+    let plain = book.create_edition(id, "Plain", None, 10).unwrap().edition;
+    let laid = book.create_edition(id, "Laid", None, 11).unwrap().edition;
+    let noted = |ed: EditionId| {
+        let tx = book.begin_write().unwrap();
+        read_edition(&tx.open_table(EDITIONS).unwrap(), ed).unwrap().own_layouts
+    };
+    assert_eq!((noted(plain), noted(laid)), (Some(false), Some(false)));
+    let key = book
+        .book_layout(laid)
+        .unwrap()
+        .book
+        .spreads
+        .iter()
+        .flat_map(|s| s.sides.iter().filter_map(|p| p.key))
+        .last()
+        .unwrap();
+    book.act(laid, &[Action::SetLayout { pages: vec![key], template: Some(Template::Window) }], "Layout".into(), 20)
+        .unwrap();
+    assert_eq!(noted(laid), Some(true));
+    let copy = book.duplicate_edition(laid, "Copy", 21).unwrap().edition;
+    assert_eq!(noted(copy), Some(true));
+    book.undo_edition(laid).unwrap();
+    assert_eq!(noted(laid), Some(false), "undone: none again");
+    book.redo_edition(laid).unwrap();
+    assert_eq!(noted(laid), Some(true));
+    // A head kept before the note: read, as one that may have some.
+    {
+        let tx = book.begin_write().unwrap();
+        {
+            let mut eds = tx.open_table(EDITIONS).unwrap();
+            let mut stored = read_edition(&eds, copy).unwrap();
+            stored.own_layouts = None;
+            write_edition(&mut eds, copy, &stored).unwrap();
+        }
+        tx.commit().unwrap();
+    }
+    let revs = (book.edition(plain).unwrap().rev, book.edition(laid).unwrap().rev, book.edition(copy).unwrap().rev);
+    let slots: Vec<SlotId> = book.doc(version).unwrap().doc.sequence.slots().map(|s| s.id).collect();
+    let section = book.doc(version).unwrap().doc.sequence.sections[0].id;
+    // A move loses no slot and changes no page count: nothing dropped, nothing kept.
+    let ops = vec![Op::MoveSlots { ids: vec![slots[0]], section, after: Some(slots[1]) }];
+    book.edit(version, Batch { ops, label: "Move".into(), coalesce: None, at: 30 }).unwrap();
+    assert_eq!(
+        (book.edition(plain).unwrap().rev, book.edition(laid).unwrap().rev, book.edition(copy).unwrap().rev),
+        revs
+    );
+    // Two photos out: the layouts at the last page go in both books that have them; the
+    // plain book keeps no revision.
+    let ops = vec![Op::RemoveSlots { ids: slots[2..4].to_vec() }];
+    book.edit(version, Batch { ops, label: "Remove".into(), coalesce: None, at: 40 }).unwrap();
+    assert_eq!(book.edition(plain).unwrap().rev, revs.0);
+    assert_eq!((book.edition(laid).unwrap().rev, book.edition(copy).unwrap().rev), (revs.1 + 1, revs.2 + 1));
+    assert_eq!((noted(laid), noted(copy)), (Some(false), Some(false)));
+}

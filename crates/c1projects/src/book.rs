@@ -1266,8 +1266,8 @@ pub fn plan(edition: &Edition, doc: &Doc, pairs: Pairs, actions: &[Action]) -> R
     for action in actions {
         let ops = plan_one(&now, doc, pairs, action)?;
         crate::edition::apply(&mut now, &ops)?;
+        moves |= action.moves_pages(&ops);
         out.extend(ops);
-        moves |= action.moves_pages();
     }
     // Pages' own layouts whose numbers no longer hold a photo page go.
     if moves {
@@ -1277,17 +1277,22 @@ pub fn plan(edition: &Edition, doc: &Doc, pairs: Pairs, actions: &[Action]) -> R
 }
 
 impl Action {
-    /// Whether it may move pages: a crop, a caption, a page's words or an alternate moves
-    /// none (a frame moved may pin its spread, which the default layout then passes over).
-    fn moves_pages(&self) -> bool {
-        !matches!(
-            self,
+    /// Whether it may move pages, made as `ops`: a crop, a caption, a page's words or an
+    /// alternate moves none; a frame moved or swapped, or words typed in one, only when it
+    /// pins its spread (the default layout then passes over it: a rhythm or Varied may lay
+    /// the pages after it otherwise), not on every step of a drag or every key typed.
+    fn moves_pages(&self, ops: &[EditionOp]) -> bool {
+        match self {
             Action::SetCrop { .. }
-                | Action::SetCaption { .. }
-                | Action::SetPageText { .. }
-                | Action::Choose { .. }
-                | Action::Reviewed { .. }
-        )
+            | Action::SetCaption { .. }
+            | Action::SetPageText { .. }
+            | Action::Choose { .. }
+            | Action::Reviewed { .. } => false,
+            Action::MoveFrame { .. } | Action::SwapFrames { .. } | Action::SetText { .. } => {
+                ops.iter().any(|op| matches!(op, EditionOp::PinSpread { .. }))
+            }
+            _ => true,
+        }
     }
 }
 

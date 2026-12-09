@@ -268,6 +268,24 @@ pub fn run(c: &Config) -> anyhow::Result<()> {
     let mut pinned_acts = Acts::default();
     pinned_acts.run(&book, edition, &mut laid, &mut rng, &mut at)?;
 
+    // Story edits with books laying out the version: the one above, one with no layouts of
+    // its pages' own (passed over unread), and one with some (laid out to drop those whose
+    // page goes).
+    book.create_edition(project.id, "bench plain", Some(version), at)?;
+    let own = book.create_edition(project.id, "bench own", Some(version), at)?.edition;
+    let keys: Vec<u32> =
+        book.book_layout(own)?.book.spreads.iter().flat_map(|s| s.sides.iter().filter_map(|p| p.key)).collect();
+    let some: Vec<u32> = keys.iter().copied().step_by(37).collect();
+    book.act(own, &[Action::SetLayout { pages: some, template: Some(Template::Window) }], "bench".into(), at)?;
+    let mut book_edits = Vec::with_capacity(TIMES * 4);
+    doc = book.doc(version)?.doc;
+    for n in 0..TIMES * 4 {
+        let ops = random_edit(&mut rng, &doc);
+        let started = Instant::now();
+        doc = book.edit(version, batch(ops, at + 10_000 * (n as i64 + 1)))?.doc;
+        book_edits.push(started.elapsed());
+    }
+
     println!("history   {} revisions, {:.1} MB on disk", reopened.rev, size as f64 / 1e6);
     println!(
         "book      {spreads} spreads laid out of {} slots; after {ACTS} changes {pinned} pinned; then all {all_pinned} pinned",
@@ -287,13 +305,14 @@ pub fn run(c: &Config) -> anyhow::Result<()> {
     );
     println!();
     println!("{:<12} {:>6} {:>8} {:>8} {:>8}  gate", "", "count", "p50", "p95", "max");
-    let edit_ok = percentile(&edits, 95.0) < EDIT_P95_MAX;
+    let edit_ok = percentile(&edits, 95.0) < EDIT_P95_MAX && percentile(&book_edits, 95.0) < EDIT_P95_MAX;
     let open_ok = percentile(&opens, 100.0) < OPEN_MAX;
     let diff_ok = percentile(&diffs, 100.0) < DIFF_MAX && percentile(&by_photo, 100.0) < DIFF_MAX;
     let page_ok = percentile(&pages, 100.0) < PAGE_MAX && percentile(&since, 100.0) < PAGE_MAX;
     let act_ok = percentile(&acts.taken, 95.0) < ACT_P95_MAX && percentile(&pinned_acts.taken, 95.0) < ACT_P95_MAX;
     let layout_ok = percentile(&reads, 100.0) < LAYOUT_MAX && percentile(&pinned_reads, 100.0) < LAYOUT_MAX;
     row("edit", &edits, &format!("p95 < {EDIT_P95_MAX:.0} ms {}", verdict(edit_ok)));
+    row("edit, books", &book_edits, "(three books lay it out, one with pages' own layouts)");
     row("open", &opens, &format!("max < {OPEN_MAX:.0} ms {}", verdict(open_ok)));
     row("open, cold", &[cold], "(the book opened again)");
     row("history", &histories, "(every revision listed)");

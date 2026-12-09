@@ -34,7 +34,7 @@
     cornerScale, cropOf, cycledKey, formatProblem, formatText, frameAt, isPhoto, isText, needsSharp, nudged, pagesText, removedChapterPages,
     reviewTitle, sameCrop, sameFormat, sideOf, slotOf, stripWindow, takesPhoto, templateFrames, templateName,
     DEFAULT_LAYOUTS, anchorsOf, chapterKeys, defaultLayoutName, droppedLayouts, droppedText, keysBetween, keysLeading, layoutEffect, layoutPages,
-    leadOf, ownLayouts, pageCount, type LayoutPage,
+    leadOf, ownLayouts, pageCount, shiftedLayouts, shiftedText, type LayoutPage,
   } from "./lib/bookView";
   import { keepFlag, readFlag } from "./lib/stored";
   import { typingIn } from "./lib/keys";
@@ -285,6 +285,7 @@
         // itself (its page holds no photo page now) is said.
         const owned = layout ? [...ownLayouts(layout.view.doc).keys()] : [];
         const wasSpreads = spreads;
+        const wasPages = lpages;
         const view = await api.projectEditionAct(id, actions, label);
         await relayout();
         // A change joined to the last one (or one that changed nothing) is no step of its own.
@@ -297,7 +298,12 @@
           const pinned = new Set(spreads.filter((s) => s.pinned).map((s) => s.id));
           const absorbed = wasSpreads.filter((s) => !s.pinned && pinned.has(s.id)).flatMap((s) => s.sides.flatMap((p) => (p.key != null ? [p.key] : [])));
           const dropped = droppedLayouts(owned, ownLayouts(layout.view.doc).keys(), named, absorbed);
-          if (dropped.length) text = text ? `${text}; ${droppedText(dropped)}` : droppedText(dropped).replace(/^t/, "T");
+          // Those kept by their page numbers, now on another photo (a page before them
+          // took more photos, or fewer).
+          const shifted = shiftedLayouts(wasPages, lpages, named);
+          for (const more of [dropped.length ? droppedText(dropped) : "", shifted.length ? shiftedText(shifted) : ""]) {
+            if (more) text = text ? `${text}; ${more}` : more.replace(/^t/, "T");
+          }
         }
         if (text) say(text);
         return true;
