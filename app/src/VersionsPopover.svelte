@@ -93,10 +93,11 @@
   $effect(() => {
     if (menu) queueMicrotask(() => document.querySelector<HTMLButtonElement>(".versions-menu button:not(:disabled)")?.focus());
   });
+  // Runs before the menu closes, while what its items read is still there.
   const act = (run: () => unknown) => () => {
+    run();
     menu = null;
     onclose(false);
-    run();
   };
   function more(id: VersionId, e: MouseEvent) {
     const el = e.currentTarget as HTMLElement;
@@ -126,7 +127,7 @@
             aria-current={isCur ? "true" : undefined}
             aria-label="{row.name}, {statusLabel(row.status)}{c ? `, ${c.glance.photos} photos, edited ${agoText(c.edited)}` : ''}, {from}{isCur ? ', open' : ''}{c?.read_only ? ', read-only' : ''}"
             title={isCur ? "The version open" : `Open “${row.name}”`}
-            onclick={() => (isCur ? onclose(true) : (onclose(false), onopen(row.id)))}
+            onclick={() => (isCur ? onclose(true) : (onopen(row.id), onclose(false)))}
           >
             <span class="cov">{#if cover?.row != null}<img src={api.thumbUrl(cover.row)} alt="" decoding="async" />{/if}</span>
             <span class="vt">
@@ -163,7 +164,7 @@
     {@const isCur = v.id === current}
     {@const ro = c?.read_only ?? null}
     {@const one = project.versions.length <= 1}
-    <Menu x={m.x} y={m.y} class="versions-menu" title={v.meta.name} onclose={() => { menu = null; m.from.focus(); }}>
+    <Menu x={m.x} y={m.y} class="versions-menu" title={v.meta.name} onclose={() => { const from = m.from; menu = null; from.focus(); }}>
       {#if m.page === "status"}
         {#each STATUSES as s (s.value)}
           <button role="menuitemradio" aria-checked={v.meta.status === s.value} onclick={act(() => onstatus(v.id, s.value))}>{v.meta.status === s.value ? "● " : "○ "}{s.label}</button>

@@ -77,9 +77,9 @@ export type Part = { kind: "mv" | "ad" | "rm" | "ch" | "nt" | "cr" | "pl"; text:
 export function summaryParts(s: TimelineSummary): Part[] {
   const out: Part[] = [];
   const add = (n: number, kind: Part["kind"], text: string) => n && out.push({ kind, text });
-  add(s.moved, "mv", `moved ${s.moved}`);
-  add(s.added, "ad", `added ${s.added}`);
-  add(s.removed, "rm", `removed ${s.removed}`);
+  add(s.moved, "mv", `${s.moved} moved`);
+  add(s.added, "ad", `${s.added} added`);
+  add(s.removed, "rm", `${s.removed} removed`);
   const chosen = s.chosen + s.alternates;
   add(chosen, "ch", `${plural(chosen, "alternate")} chosen`);
   add(s.notes, "nt", plural(s.notes, "note"));
@@ -94,7 +94,7 @@ export function summaryParts(s: TimelineSummary): Part[] {
   return out;
 }
 
-/** What changed, in words: "moved 8 · added 4", or what to say when nothing did. */
+/** What changed, in words: "8 moved · 4 added", or what to say when nothing did. */
 export function summaryText(s: TimelineSummary | null): string {
   if (!s) return "only undone edits";
   const parts = summaryParts(s);

@@ -33,7 +33,7 @@ const chosen = (version) =>
 /** The History's rows: kind, its text, NOW or not. */
 const ROWS = `[...document.querySelectorAll(".history [role=treeitem]")].map((r) => ({ key: r.dataset.key, kind: ["ses", "cp", "und", "raw", "made"].find((c) => r.classList.contains(c)), text: r.innerText.replace(/\\s+/g, " ").trim(), now: !!r.querySelector(".nowtag"), on: r.classList.contains("on") }))`;
 /** The middle of the History's row whose text has `text`. */
-const ROW = (text) => `(() => { const r = [...document.querySelectorAll(".history [role=treeitem]")].find((x) => x.innerText.includes(${JSON.stringify(text)})); if (!r) return null; r.scrollIntoView({ block: "nearest" }); const b = r.getBoundingClientRect(); return { x: b.x + 60, y: b.y + 10 }; })()`;
+const ROW = (text, kind = "") => `(() => { const r = [...document.querySelectorAll(".history [role=treeitem]${kind}")].find((x) => x.innerText.includes(${JSON.stringify(text)})); if (!r) return null; r.scrollIntoView({ block: "nearest" }); const b = r.getBoundingClientRect(); return { x: b.x + 60, y: b.y + 10 }; })()`;
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** How fast the check works: a pause longer than this ends a session. */
 const GAP = 400;
@@ -69,8 +69,8 @@ export default {
       await d.key("Enter");
       await d.sleep(700);
     };
-    const clickRow = async (text) => {
-      const p = await d.evaluate(ROW(text));
+    const clickRow = async (text, kind) => {
+      const p = await d.evaluate(ROW(text, kind));
       if (!p) throw new Error(`no History row with ${text}`);
       await d.clickAt(p.x, p.y);
       await d.sleep(700);
@@ -151,7 +151,7 @@ export default {
     );
 
     // The checkpoint looked at: six tiles, read-only, the one taken out since marked gone now.
-    await clickRow("Six photos");
+    await clickRow("Six photos", ".cp");
     await d.waitFor(".projects .past", null);
     const MARKS = `({ tiles: document.querySelectorAll(".projects .board [data-slot]").length, rm: document.querySelectorAll(".projects .board .mk.rm").length, ad: document.querySelectorAll(".projects .board .mk.ad").length, banner: document.querySelector(".projects .past")?.innerText ?? "" })`;
     const since = await d.evaluate(MARKS);
@@ -259,14 +259,14 @@ export default {
     r = await rows();
     check(
       "status Final on the card names the head revision “Final”: a checkpoint in the History",
-      project.versions.find((v) => v.id === branched.id)?.meta.status === "final" && r[0].kind === "cp" && r[0].text.includes("Final"),
+      project.versions.find((v) => v.id === branched.id)?.meta.status === "final" && ((r[0].kind === "cp" && r[0].text.includes("Final")) || (r[0].kind === "made" && r[0].text.includes("◆ Final"))),
       { top: r[0], said: await said() },
     );
 
     // Save as new version…, from the checkpoint of Version 1 looked at.
     await openVersion("Version 1");
     await d.waitFor(".history [role=treeitem].cp", "Six photos");
-    await clickRow("Six photos");
+    await clickRow("Six photos", ".cp");
     await d.waitFor(".projects .past", null);
     await d.click(".projects .past button", "Save as new version");
     await answer("From the checkpoint");

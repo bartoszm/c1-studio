@@ -52,7 +52,7 @@ test("plurals of edits and undone edits", () => {
 test("what a session changed, in words", () => {
   const s = { ...ZERO, moved: 8, added: 4, removed: 2, chosen: 2, alternates: 1, notes: 1, chapters_renamed: 2, pool_added: 3 };
   assert.deepEqual(summaryParts(s).map((p) => p.kind), ["mv", "ad", "rm", "ch", "nt", "cr", "pl"]);
-  assert.equal(summaryText(s), "moved 8 · added 4 · removed 2 · 3 alternates chosen · 1 note · 2 chapters renamed · 3 to the pool");
+  assert.equal(summaryText(s), "8 moved · 4 added · 2 removed · 3 alternates chosen · 1 note · 2 chapters renamed · 3 to the pool");
   assert.equal(summaryText({ ...ZERO, chosen: 1, notes: 2, chapters_added: 1 }), "1 alternate chosen · 2 notes · 1 chapter added");
   assert.equal(summaryText(ZERO), "no net change: the edits cancel out");
   assert.equal(summaryText(null), "only undone edits");

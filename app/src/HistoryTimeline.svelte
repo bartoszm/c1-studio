@@ -320,10 +320,11 @@
     menu = null;
     from?.focus();
   }
+  // Runs before the menu closes, while what its items read is still there.
   const act = (run: () => unknown) => () => {
     const from = menu?.from;
-    menu = null;
     run();
+    menu = null;
     if (!document.activeElement || document.activeElement === document.body) from?.focus();
   };
   function menuKey(e: KeyboardEvent) {
@@ -527,7 +528,7 @@
                 role="treeitem"
                 aria-level={1}
                 aria-selected={on}
-                aria-label="Made {whenLong(page.made.at)}, {madeLabel}{isHead ? ', the state now' : ''}"
+                aria-label="Made {whenLong(page.made.at)}, {madeLabel}{page.made.name ? `, checkpoint ${page.made.name}` : ''}{isHead ? ', the state now' : ''}"
                 tabindex={stop === row.key ? 0 : -1}
                 data-key={MADE_KEY}
                 onclick={() => look(row)}
@@ -537,6 +538,7 @@
                 <span class="rail end" aria-hidden="true"><i class="dot sq"></i></span>
                 <div class="rb">
                   <div class="l1"><b>Made</b><span class="muted">{rangeText(page.made.at, page.made.at)}</span>{#if isHead}<span class="nowtag">NOW</span>{/if}</div>
+                  {#if page.made.name}<span class="rsl named" title="A checkpoint: the version as it was made"><span class="bmk" aria-hidden="true">◆</span> {page.made.name}</span>{/if}
                   <div class="sum muted">{madeLabel}</div>
                 </div>
               </div>
@@ -641,6 +643,8 @@
   .ti.raw:hover .more, .ti.raw:focus .more, .ti.raw.on .more { opacity: 1; }
   .more:hover { background: var(--hover); }
   .made .sum { color: var(--muted); }
+  .rsl.named { color: var(--text); }
+  .named .bmk { color: var(--queued); }
   .older { display: block; margin: 10px auto 4px; padding: 4px 14px; border-radius: 5px; border: 1px solid var(--line); }
   .older:hover:not(:disabled) { background: var(--hover); }
   .empty { margin: 14px 14px 4px 20px; color: var(--muted); line-height: 1.5; }
