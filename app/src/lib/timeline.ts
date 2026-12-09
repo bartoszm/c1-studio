@@ -4,17 +4,26 @@
 // shows against now. Pure: HistoryTimeline and ProjectsPane turn these into calls. The
 // sessions and their net changes are the backend's.
 
-import type { ChangeEntry, Glanced, RevisionInfo, SectionId, SlotId, TimelineOrigin, TimelinePage, TimelineQuery, TimelineSession, TimelineSummary } from "./api";
+import type {
+  ChangeEntry, Glanced, RevisionInfo, SectionId, SessionRange, SessionRevisions, SlotId, TimelineOrigin, TimelinePage, TimelineQuery, TimelineSession,
+  TimelineSummary,
+} from "./api";
 import { TAGS } from "./versions";
 
 /** Where the History panel reads a document's timeline from: a version's (or, later, a
  *  book's). `doc` names the document: another one starts the panel afresh. `stamp` changes
- *  whenever its history may have (an edit, an undo, a name given): the panel reads again. */
+ *  whenever its history may have (an edit, an undo, a name given): the panel reads its
+ *  newest sessions again. `deep` changes when older ones may have too (a name given to an
+ *  old revision): it reads all it shows again. */
 export type TimelineSource = {
   doc: string;
   stamp: string;
+  deep: string;
+  /** The revision the document stands at. */
+  head: number;
   read: (query: TimelineQuery) => Promise<TimelinePage>;
   glances: (revs: number[], tiles: number) => Promise<Glanced[]>;
+  edits: (ranges: SessionRange[]) => Promise<SessionRevisions[]>;
 };
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -46,8 +55,13 @@ export function dayLabel(at: number, now = Date.now()): string {
   return `${DAYS[new Date(at).getDay()]} ${shortDate(at, now)}`;
 }
 
-/** A time with its day: "Today 14:05", "Mon 7 Dec 14:05". */
+/** A time with its day: "Today 14:05", "Mon 7 Dec 14:05". For the screen only: what is
+ *  kept (a label, a name) says `dateTime`. */
 export const whenLong = (at: number, now = Date.now()) => `${dayLabel(at, now)} ${hm(at)}`;
+
+/** A time with its date, as kept in a label or a name: "7 Dec 14:05" ("7 Dec 2025 14:05" in
+ *  another year than `now`'s), never "Today", which would be wrong tomorrow. */
+export const dateTime = (at: number, now = Date.now()) => `${shortDate(at, now)} ${hm(at)}`;
 
 /** How long ago: "just now", "5 min ago", "2 h ago", "yesterday", "3 Dec". */
 export function agoText(at: number, now = Date.now()): string {
@@ -101,10 +115,16 @@ export function summaryText(s: TimelineSummary | null): string {
   return parts.length ? parts.map((p) => p.text).join(" · ") : "no net change: the edits cancel out";
 }
 
-/** What a restore is called in the history: `Restored to “Print test”`, `Restored to Mon 7
- *  Dec 14:45`. */
+/** What a restore is called in the history (kept as its label): `Restored to “Print test”`,
+ *  `Restored to 7 Dec 14:45`. */
 export const restoreLabel = (name: string | null, at: number, now = Date.now()) =>
-  name ? `Restored to “${name}”` : `Restored to ${whenLong(at, now)}`;
+  name ? `Restored to “${name}”` : `Restored to ${dateTime(at, now)}`;
+
+/** What a session's summary says: what it changed, or why that cannot be said. */
+export function sessionSays(s: Pick<TimelineSession, "summary" | "unreadable">): string {
+  if (s.unreadable) return "not summed up here: saved by a newer C1 Studio";
+  return summaryText(s.summary);
+}
 
 /** Where a version came from, as its card says: "from Main · 3 Dec", "from Main (deleted)",
  *  "original · made 3 Dec". */
@@ -122,8 +142,26 @@ export function madeText(page: Pick<TimelinePage, "made">, photos: number | null
   return `from ${name}${from.deleted ? " (deleted)" : ""}${from.at != null ? ` as it was ${whenLong(from.at, now)}` : ""}`;
 }
 
-/** What a row of the timeline is. */
-export type RowKind = "session" | "checkpoint" | "undone" | "raw" | "made";
+/** What a row of the timeline is: also, under an opened session, its edits still being
+ *  read (`loading`) and older ones to read (`more`). */
+export type RowKind = "session" | "checkpoint" | "undone" | "raw" | "made" | "loading" | "more";
+
+/** A session's edits as read so far (newest pages first; `revisions` oldest first), for the
+ *  session as it was (`last`, `end`): read again when it has grown or its path moved. */
+export type SessionEdits = { last: number; end: number | null; revisions: RevisionInfo[]; more: number | null };
+/** The edits read of `s`, when they are still its. */
+export const editsOf = (s: TimelineSession, edits: ReadonlyMap<number, SessionEdits>): SessionEdits | undefined => {
+  const e = edits.get(s.first);
+  return e && e.last === s.last && e.end === s.end ? e : undefined;
+};
+/** Where to read a session's edits from: all its newest, or those below `before`. */
+export const rangeOf = (s: TimelineSession, before: number | null = null): SessionRange => ({ first: s.first, last: s.last, end: s.end, before });
+/** Older edits of a session read (`older`) put before those held. */
+export const withOlder = (held: SessionEdits, older: SessionRevisions): SessionEdits => ({
+  ...held,
+  revisions: [...older.revisions, ...held.revisions],
+  more: older.more,
+});
 
 /** A row of the timeline tree: a session (a checkpoint, when it ends on a named state), the
  *  undone edits of one, one edit, or the version as made. */
@@ -154,27 +192,37 @@ export const MADE_KEY = "m";
 export function timelineRows(
   sessions: readonly TimelineSession[],
   made: TimelinePage["made"],
-  o: { every: boolean; open: ReadonlySet<string>; openUndone: ReadonlySet<string>; now?: number },
+  o: { every: boolean; open: ReadonlySet<string>; openUndone: ReadonlySet<string>; edits: ReadonlyMap<number, SessionEdits>; now?: number },
 ): Row[] {
   const now = o.now ?? Date.now();
   const out: Row[] = [];
+  // A session's edits, newest first (on its path, or undone), as read so far; then what is
+  // still to read: all of them, or older ones.
+  const edits = (s: TimelineSession, day: string, undone: boolean) => {
+    const e = editsOf(s, o.edits);
+    const tag = undone ? "u" : "s";
+    if (!e) {
+      out.push({ key: `l${tag}:${s.first}`, kind: "loading", level: 2, day, session: s, expanded: null, undone });
+      return;
+    }
+    for (const r of [...e.revisions].reverse()) {
+      if (r.on_path !== undone) out.push({ key: rawKey(r.rev), kind: "raw", level: 2, day, session: s, rev: r, expanded: null, undone: undone || undefined });
+    }
+    if (e.more != null) out.push({ key: `x${tag}:${s.first}`, kind: "more", level: 2, day, session: s, expanded: null, undone });
+  };
   for (const s of sessions) {
     const day = dayLabel(s.begun, now);
     if (s.edits > 0) {
       const key = sessionKey(s);
       const expanded = o.every !== o.open.has(key);
       out.push({ key, kind: s.name ? "checkpoint" : "session", level: 1, day, session: s, expanded });
-      if (expanded) {
-        for (const r of [...s.revisions].reverse()) if (r.on_path) out.push({ key: rawKey(r.rev), kind: "raw", level: 2, day, session: s, rev: r, expanded: null });
-      }
+      if (expanded) edits(s, day, false);
     }
     if (s.undone > 0) {
       const key = undoneKey(s);
       const expanded = o.openUndone.has(key);
       out.push({ key, kind: "undone", level: 1, day, session: s, expanded });
-      if (expanded) {
-        for (const r of [...s.revisions].reverse()) if (!r.on_path) out.push({ key: rawKey(r.rev), kind: "raw", level: 2, day, session: s, rev: r, expanded: null, undone: true });
-      }
+      if (expanded) edits(s, day, true);
     }
   }
   if (made) out.push({ key: MADE_KEY, kind: "made", level: 1, day: dayLabel(made.at, now), expanded: null });
@@ -321,9 +369,23 @@ export function glanceRevs(rows: readonly Row[], have: ReadonlySet<number>): num
   return out;
 }
 
-/** The sessions of two pages as one: `older` after `held`, none twice (a page read again
- *  after an edit replaces the newest ones). */
+/** The sessions of two pages as one: `older` after `held`, none twice. */
 export function joinPages(held: readonly TimelineSession[], older: readonly TimelineSession[]): TimelineSession[] {
   const seen = new Set(held.map((s) => s.first));
   return [...held, ...older.filter((s) => !seen.has(s.first))];
+}
+
+/** The newest sessions read again (`fresh`, after edits or undos at the top) over those
+ *  held: the fresh ones, then the held ones older than them, when the two meet with no gap
+ *  (the oldest fresh session starts just after a held one ends) and nothing held can have
+ *  changed: `low` is the lowest revision the head stood at since they were read (an undo
+ *  takes the revisions above it off the path; nothing at or below it changes). Null when
+ *  they do not: all that is shown must be read again. `fresh` reaching revision 0 (`whole`)
+ *  is all there is. */
+export function refreshPages(held: readonly TimelineSession[], fresh: readonly TimelineSession[], whole: boolean, low: number): TimelineSession[] | null {
+  if (whole) return [...fresh];
+  const oldest = fresh.at(-1);
+  if (!oldest || oldest.first > low + 1) return null;
+  const at = held.findIndex((s) => s.last === oldest.first - 1);
+  return at < 0 ? null : [...fresh, ...held.slice(at)];
 }

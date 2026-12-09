@@ -38,6 +38,8 @@ pub const SESSION_GAP_MS: i64 = 20 * 60 * 1000;
 pub const SESSIONS_PER_PAGE: usize = 30;
 /// The most revisions one call of [`ProjectBook::glances`] reads.
 pub const GLANCES_MAX: usize = 8;
+/// The edits of a session [`ProjectBook::session_revisions`] reads at a time.
+pub const SESSION_REVISIONS_PAGE: usize = 200;
 
 /// Which sessions [`ProjectBook::timeline`] reads.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -65,6 +67,8 @@ impl Default for TimelineQuery {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Timeline {
     pub head: Head,
+    /// The head revision itself: its name and when it was made (Now).
+    pub now: Option<RevisionInfo>,
     /// Newest first.
     pub sessions: Vec<Session>,
     /// Revision 0, once the page reaches it.
@@ -99,12 +103,36 @@ pub struct Session {
     pub end: Option<Rev>,
     /// The name of `end`: the session closes on a checkpoint.
     pub name: Option<String>,
-    /// What the session changed, net: `start` compared with `end`.
+    /// What the session changed, net: `start` compared with `end`. None when no revision of
+    /// it is on the head's path, or when it cannot be read here (`unreadable`).
     pub summary: Option<Summary>,
+    /// Why what the session changed cannot be said here: `start` or `end` holds a change only
+    /// a newer build knows, so this build reads it only up to that change.
+    pub unreadable: Option<String>,
     /// Its revisions off the head's path: undone, or on a branch left behind.
     pub undone: usize,
-    /// Every revision of it, oldest first.
+    /// The label of its last restore on the head's path (`Restored to …`), if it has one.
+    pub restored: Option<String>,
+}
+
+/// The revisions of a session to list ([`ProjectBook::session_revisions`]): `first` to
+/// `last`, of which `end` and the revisions undo reaches from it are on the head's path (as
+/// the [`Session`] says), the newest below `before` (all for none).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct SessionRange {
+    pub first: Rev,
+    pub last: Rev,
+    pub end: Option<Rev>,
+    #[serde(default)]
+    pub before: Option<Rev>,
+}
+
+/// Edits of a session, oldest first; `more`: older ones are left, below this revision.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SessionRevisions {
+    pub first: Rev,
     pub revisions: Vec<RevisionInfo>,
+    pub more: Option<Rev>,
 }
 
 /// What changed between two states of a sequence, counted (`c1projects::diff`), and the
@@ -190,10 +218,13 @@ pub struct Glance {
     pub photos: usize,
     /// The photos its first photo slots show, in order: the first is its cover.
     pub keys: Vec<String>,
+    /// Why this build reads it only in part (a change only a newer build knows, and all after
+    /// it, left out), if it does.
+    pub unreadable: Option<String>,
 }
 
 impl Glance {
-    fn of(rev: Rev, doc: &Doc, tiles: usize) -> Self {
+    fn of(rev: Rev, doc: &Doc, tiles: usize, unreadable: Option<String>) -> Self {
         let mut photos = 0;
         let mut keys = Vec::new();
         for slot in doc.sequence.slots() {
@@ -204,7 +235,7 @@ impl Glance {
                 }
             }
         }
-        Glance { rev, slots: doc.sequence.slots().count(), photos, keys }
+        Glance { rev, slots: doc.sequence.slots().count(), photos, keys, unreadable }
     }
 }
 
@@ -216,7 +247,8 @@ pub struct VersionCard {
     pub status: Status,
     pub receives_pool_updates: bool,
     pub from: Option<Origin>,
-    /// When it was made (its revision 0), and last changed (its newest revision), epoch ms.
+    /// When it was made (its revision 0), and when its head (the state it shows) was made,
+    /// epoch ms.
     pub made: i64,
     pub edited: i64,
     pub head: Rev,
@@ -268,8 +300,9 @@ impl Building {
             end,
             name: on.last().and_then(|r| r.name.clone()),
             summary: None,
+            unreadable: None,
             undone: self.revs.len() - on.len(),
-            revisions: self.revs,
+            restored: on.iter().rev().find(|r| r.restored.is_some()).map(|r| r.label.clone()),
         }
     }
 }
@@ -352,13 +385,25 @@ impl ProjectBook {
             }
         }
         let docs = history::materialise_many(&revisions, &bounds)?;
-        let at: HashMap<Rev, &Doc> = bounds.iter().copied().zip(docs.iter().map(|o| &o.doc)).collect();
+        let at: HashMap<Rev, &history::Opened<Doc>> = bounds.iter().copied().zip(docs.iter()).collect();
         for s in &mut sessions {
             if let (Some(a), Some(b)) = (s.start, s.end) {
-                s.summary = Some(Summary::of(at[&a], at[&b]));
+                let (a, b) = (at[&a], at[&b]);
+                // Read only up to a change a newer build made: what it changed is not known.
+                match a.read_only.as_ref().or(b.read_only.as_ref()) {
+                    Some(why) => s.unreadable = Some(why.clone()),
+                    None => s.summary = Some(Summary::of(&a.doc, &b.doc)),
+                }
             }
         }
-        Ok(Timeline { head: stored.head, sessions, made, more })
+        let now = match revs.get((v, stored.head.rev))? {
+            Some(bytes) => {
+                let listed: Listed = serde_json::from_slice(bytes.value())?;
+                Some(RevisionInfo::of(stored.head.rev, listed, true))
+            }
+            None => None,
+        };
+        Ok(Timeline { head: stored.head, now, sessions, made, more })
     }
 
     /// Revision 0 of the version `version`, with where it came from.
@@ -392,7 +437,53 @@ impl ProjectBook {
         let (revs_t, snaps) = (tx.open_table(REVS)?, tx.open_table(SNAPS)?);
         let read =
             history::materialise_many(&Stored { version: version.0.as_u128(), revs: &revs_t, snaps: &snaps }, revs)?;
-        Ok(revs.iter().zip(&read).map(|(rev, o)| Glance::of(*rev, &o.doc, tiles)).collect())
+        Ok(revs.iter().zip(read).map(|(rev, o)| Glance::of(*rev, &o.doc, tiles, o.read_only)).collect())
+    }
+
+    /// The edits of sessions of the version `version`, oldest first, at most `limit` of each
+    /// (the newest below its `before`): what a session opened in the History lists.
+    pub fn session_revisions(
+        &self,
+        version: VersionId,
+        ranges: &[SessionRange],
+        limit: usize,
+    ) -> anyhow::Result<Vec<SessionRevisions>> {
+        let tx = self.db.begin_read()?;
+        let stored = read_head(&tx.open_table(HEADS)?, version)?;
+        let v = version.0.as_u128();
+        let (revs, snaps) = (tx.open_table(REVS)?, tx.open_table(SNAPS)?);
+        let revisions = Stored { version: v, revs: &revs, snaps: &snaps };
+        let limit = limit.max(1);
+        let mut out = Vec::with_capacity(ranges.len());
+        for range in ranges {
+            if range.first > range.last || range.last > stored.head.last {
+                bail!("version {version} has no revisions {}..={}", range.first, range.last);
+            }
+            // On the head's path: `end` and what undo reaches from it within the session.
+            let mut path = std::collections::HashSet::new();
+            let mut at = range.end;
+            while let Some(rev) = at.filter(|r| *r >= range.first) {
+                path.insert(rev);
+                at = revisions.parent(rev)?;
+            }
+            let hi = range.before.unwrap_or(range.last + 1).min(range.last + 1);
+            let mut list = Vec::new();
+            let mut more = None;
+            for entry in revs.range((v, range.first)..(v, hi))?.rev() {
+                let (k, bytes) = entry?;
+                let rev = k.value().1;
+                if list.len() == limit {
+                    more = list.last().map(|r: &RevisionInfo| r.rev);
+                    break;
+                }
+                let listed: Listed =
+                    serde_json::from_slice(bytes.value()).map_err(|e| anyhow!("reading revision {rev}: {e}"))?;
+                list.push(RevisionInfo::of(rev, listed, path.contains(&rev)));
+            }
+            list.reverse();
+            out.push(SessionRevisions { first: range.first, revisions: list, more });
+        }
+        Ok(out)
     }
 
     /// Two versions, each at a revision (its head for none), and what `b` has that `a` has
@@ -470,11 +561,12 @@ impl ProjectBook {
                 receives_pool_updates: version.meta.receives_pool_updates,
                 from,
                 made: time(0)?,
-                edited: time(stored.head.last)?,
+                // The version as shown: its head, not a newer revision undone.
+                edited: time(stored.head.rev)?,
                 head: stored.head.rev,
                 revisions: stored.head.last + 1,
+                glance: Glance::of(stored.head.rev, &opened.doc, tiles, opened.read_only.clone()),
                 read_only: opened.read_only,
-                glance: Glance::of(stored.head.rev, &opened.doc, tiles),
             });
         }
         Ok(out)

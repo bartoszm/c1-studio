@@ -10,7 +10,7 @@
   import { fitted } from "./lib/fitted";
   import { STATUSES, statusLabel } from "./lib/projects";
   import { agoText, originText } from "./lib/timeline";
-  import { versionTree } from "./lib/versions";
+  import { latestOnly, versionTree } from "./lib/versions";
 
   let {
     project, current, x, y, readOnly, onopen, oncompare, onduplicate, onrename, onstatus, ondelete, onnew, onpromote, onexport, onreceives, onclose, onerror,
@@ -44,17 +44,20 @@
   let tree = $derived(versionTree(project));
   let open = $derived(project.versions.find((v) => v.id === current));
 
-  // Read each time it opens, and when the project changes under it.
+  // Read each time it opens, and when the project changes under it: only the last read
+  // asked counts (an older one coming back later would show the cards of before).
+  const cardsRead = latestOnly(api.projectVersionCards);
   $effect(() => {
     const id = project.id;
     void project;
-    api
-      .projectVersionCards(id, 1)
+    cardsRead
+      .run(id, 1)
       .then((read) => {
-        if (project.id === id) cards = new Map(read.map((c) => [c.id, c]));
+        if (read && project.id === id) cards = new Map(read.map((c) => [c.id, c]));
       })
       .catch((e) => onerror(String(e)));
   });
+  $effect(() => () => cardsRead.drop());
   // The open version's card has the focus at first.
   $effect(() => {
     queueMicrotask(() => box?.querySelector<HTMLElement>(`[data-version="${current}"]`)?.focus());
@@ -80,6 +83,18 @@
       e.preventDefault();
       e.stopPropagation();
       onclose(true);
+      return;
+    }
+    // A dialog: Tab goes round its own buttons, not out behind it.
+    if (e.key === "Tab" && box) {
+      const all = [...box.querySelectorAll<HTMLElement>("button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex='-1'])")];
+      const at = all.indexOf(document.activeElement as HTMLElement);
+      const next = at < 0 ? (e.shiftKey ? all.at(-1) : all[0]) : e.shiftKey ? (at === 0 ? all.at(-1) : null) : at === all.length - 1 ? all[0] : null;
+      if (next) {
+        e.preventDefault();
+        e.stopPropagation();
+        next.focus();
+      }
       return;
     }
     const mains = [...(box?.querySelectorAll<HTMLElement>(".vmain") ?? [])];

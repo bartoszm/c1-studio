@@ -3050,6 +3050,7 @@ pub fn run() {
             projects::project_history,
             projects::project_restore,
             projects::project_timeline,
+            projects::project_session_revisions,
             projects::project_glances,
             projects::project_compare_at,
             projects::project_version_cards,

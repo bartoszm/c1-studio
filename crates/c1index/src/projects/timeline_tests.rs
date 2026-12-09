@@ -49,6 +49,31 @@ fn page(book: &ProjectBook, version: VersionId, gap: i64) -> Timeline {
     book.timeline(version, &TimelineQuery { gap_ms: gap, sessions: 1000, ..TimelineQuery::default() }).unwrap()
 }
 
+/// Every revision of a session, oldest first, as the History lists it once opened.
+fn edits_of(book: &ProjectBook, version: VersionId, s: &Session) -> Vec<RevisionInfo> {
+    let range = SessionRange { first: s.first, last: s.last, end: s.end, before: None };
+    let mut read = book.session_revisions(version, &[range], 100_000).unwrap();
+    assert!(read[0].more.is_none());
+    read.remove(0).revisions
+}
+
+/// Puts a revision only a newer build knows on top of the version `version`'s head.
+fn newer_on_top(book: &ProjectBook, version: VersionId, at: i64) -> Rev {
+    let tx = book.db.begin_write().unwrap();
+    let v = version.0.as_u128();
+    let mut heads = tx.open_table(HEADS).unwrap();
+    let mut stored = read_head(&heads, version).unwrap();
+    let rev = stored.head.last + 1;
+    let parent = stored.head.rev;
+    let newer = serde_json::json!({ "parent": parent, "at": at, "label": "Pin", "ops": [{ "op": "pin_spread", "spread": "s" }], "depth": 1 + parent });
+    tx.open_table(REVS).unwrap().insert((v, rev), serde_json::to_vec(&newer).unwrap().as_slice()).unwrap();
+    stored.head = Head { rev, last: rev, redo: Vec::new() };
+    write_head(&mut heads, version, &stored).unwrap();
+    drop(heads);
+    tx.commit().unwrap();
+    rev
+}
+
 #[test]
 fn sessions_break_on_a_pause_and_say_what_changed_net() {
     let dir = tempfile::tempdir().unwrap();
@@ -72,7 +97,9 @@ fn sessions_break_on_a_pause_and_say_what_changed_net() {
     // A note on a photo added in the same session is part of adding it.
     assert_eq!((s.added, s.moved, s.notes, s.pool_added), (4, 0, 0, 4), "the move and its move back cancel out");
     assert_eq!((older.begun, older.ended), (t, t + 3 * MIN));
-    assert_eq!(older.revisions.iter().map(|r| r.rev).collect::<Vec<_>>(), [1, 2, 3, 4], "oldest first");
+    assert_eq!(edits_of(&book, v, older).iter().map(|r| r.rev).collect::<Vec<_>>(), [1, 2, 3, 4], "oldest first");
+    // The head itself, for Now.
+    assert_eq!(tl.now.as_ref().map(|r| (r.rev, r.at, r.on_path)), Some((5, t + 40 * MIN, true)));
     // A smaller gap: every revision a session of its own.
     assert_eq!(page(&book, v, 30_000).sessions.len(), 5);
 }
@@ -114,7 +141,7 @@ fn undone_edits_stay_in_their_session_apart_from_its_path() {
     assert_eq!(tl.sessions.len(), 2);
     let s = &tl.sessions[0];
     assert_eq!((s.first, s.last, s.edits, s.undone, s.start, s.end), (2, 5, 2, 2, Some(1), Some(5)));
-    let off: Vec<Rev> = s.revisions.iter().filter(|r| !r.on_path).map(|r| r.rev).collect();
+    let off: Vec<Rev> = edits_of(&book, v, s).iter().filter(|r| !r.on_path).map(|r| r.rev).collect();
     assert_eq!(off, [3, 4]);
     let sum = s.summary.as_ref().unwrap();
     assert_eq!((sum.notes, sum.added), (2, 0), "notes on slots 0 and 1: what the branch kept");
@@ -180,16 +207,87 @@ fn pages_of_sessions_have_no_gap_and_no_repeat() {
         assert_eq!(paged, whole.sessions, "paged as read whole (path given: {with_path})");
     }
     // Every revision but 0 once, in order, newest first.
-    let revs: Vec<Rev> = whole.sessions.iter().flat_map(|s| s.revisions.iter().rev().map(|r| r.rev)).collect();
+    let edits: Vec<Vec<RevisionInfo>> = whole.sessions.iter().map(|s| edits_of(&book, v, s)).collect();
+    let revs: Vec<Rev> = edits.iter().flat_map(|e| e.iter().rev().map(|r| r.rev)).collect();
     let last = book.history(v).unwrap().head.last;
     assert_eq!(revs, (1..=last).rev().collect::<Vec<_>>());
     // On the path as the history says.
     let listed = book.history(v).unwrap().revisions;
-    for s in &whole.sessions {
-        for r in &s.revisions {
-            assert_eq!(r.on_path, listed[r.rev as usize].on_path, "revision {}", r.rev);
+    for r in edits.iter().flatten() {
+        assert_eq!(r, &listed[r.rev as usize], "revision {}", r.rev);
+    }
+}
+
+#[test]
+fn a_sessions_edits_are_read_when_opened_a_page_at_a_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let book = open(&dir);
+    let t = noon();
+    let (_, v, ids, _) = filled(&book, 3, t);
+    // One long sitting: 9 edits a minute apart, the last two undone, then one more.
+    for n in 0..9 {
+        edit(&book, v, note(ids[n % 3], &format!("{n}")), t + (n as i64 + 1) * MIN);
+    }
+    book.undo(v).unwrap();
+    book.undo(v).unwrap();
+    edit(&book, v, note(ids[0], "x"), t + 10 * MIN);
+    let tl = page(&book, v, 20 * MIN);
+    assert_eq!(tl.sessions.len(), 1);
+    let s = &tl.sessions[0];
+    assert_eq!((s.first, s.last, s.edits, s.undone), (1, 11, 9, 2));
+    // Pages of 4, newest first, each oldest first within.
+    let mut range = SessionRange { first: s.first, last: s.last, end: s.end, before: None };
+    let mut pages: Vec<Vec<Rev>> = Vec::new();
+    loop {
+        let read = book.session_revisions(v, &[range], 4).unwrap().remove(0);
+        pages.push(read.revisions.iter().map(|r| r.rev).collect());
+        match read.more {
+            Some(before) => range.before = Some(before),
+            None => break,
         }
     }
+    assert_eq!(pages, [vec![8, 9, 10, 11], vec![4, 5, 6, 7], vec![1, 2, 3]]);
+    let all = edits_of(&book, v, s);
+    let off: Vec<Rev> = all.iter().filter(|r| !r.on_path).map(|r| r.rev).collect();
+    assert_eq!(off, [9, 10], "the two undone");
+    // Several sessions at once; a range past the last revision is refused.
+    let both = [range, SessionRange { first: 1, last: 2, end: Some(2), before: None }];
+    assert_eq!(book.session_revisions(v, &both, 100).unwrap().len(), 2);
+    assert!(book.session_revisions(v, &[SessionRange { first: 1, last: 99, end: None, before: None }], 10).is_err());
+}
+
+#[test]
+fn what_a_newer_build_changed_is_not_summed_up_and_its_glance_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let book = open(&dir);
+    let t = noon();
+    let (_, v, ids, _) = filled(&book, 3, t);
+    edit(&book, v, note(ids[0], "a"), t + MIN);
+    // Later, a change this build does not know.
+    let rev = newer_on_top(&book, v, t + 40 * MIN);
+    let tl = page(&book, v, 20 * MIN);
+    assert_eq!(tl.sessions.len(), 2, "{tl:#?}");
+    let (newest, older) = (&tl.sessions[0], &tl.sessions[1]);
+    assert_eq!((newest.first, newest.end), (rev, Some(rev)));
+    assert!(newest.summary.is_none() && newest.unreadable.is_some(), "not 'no net change': unknown");
+    assert!(older.summary.is_some() && older.unreadable.is_none());
+    let g = book.glances(v, &[rev, 2], 2).unwrap();
+    assert!(g[0].unreadable.is_some() && g[1].unreadable.is_none());
+}
+
+#[test]
+fn a_session_says_the_restore_in_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let book = open(&dir);
+    let t = noon();
+    let (_, v, ids, _) = filled(&book, 3, t);
+    edit(&book, v, note(ids[0], "a"), t + MIN);
+    book.restore_to(v, 1, "Restored to 1 Dec 12:00", t + 2 * MIN).unwrap();
+    let s = &page(&book, v, 20 * MIN).sessions[0];
+    assert_eq!(s.restored.as_deref(), Some("Restored to 1 Dec 12:00"));
+    // Undone, the restore is not the session's any more.
+    book.undo(v).unwrap();
+    assert_eq!(page(&book, v, 20 * MIN).sessions[0].restored, None);
 }
 
 #[test]
@@ -306,4 +404,9 @@ fn version_cards_say_what_each_version_is() {
     let cards = book.version_cards(p, 2).unwrap();
     let from = cards[1].from.as_ref().unwrap();
     assert_eq!((from.name.as_str(), from.deleted), ("Long cut", true));
+    // Its last edit undone: edited when the state it shows was made, not the edit undone.
+    edit(&book, a, note(ids[1], "late"), t + 50 * MIN);
+    book.undo(a).unwrap();
+    let card = book.version_cards(p, 2).unwrap().into_iter().find(|x| x.id == a).unwrap();
+    assert_eq!((card.head, card.edited), (2, t + 10 * MIN));
 }

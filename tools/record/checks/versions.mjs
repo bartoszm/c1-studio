@@ -209,25 +209,32 @@ export default {
       raws.map((x) => x.text),
     );
 
-    // The tree's keys: ↓ looks at the next row after a moment, Esc goes back to now,
-    // Shift+F10 opens the row's menu.
+    // The tree's keys: ↓ looks at the next row after a moment; Space on it keeps looking;
+    // Shift+F10 opens the row's menu, and Esc closes it and no more; Esc again goes back to
+    // now.
     await d.evaluate(`document.querySelector(".history [role=treeitem][tabindex='0']")?.focus()`);
     await d.key("Home");
     await d.key("ArrowDown");
     await d.sleep(900);
-    const lookedByKey = await d.evaluate(`({ past: !!document.querySelector(".projects .past"), on: document.querySelector(".history [role=treeitem].on")?.dataset.key ?? null, focus: document.activeElement?.dataset?.key ?? null })`);
-    await d.key("Escape");
+    const LOOKED = `({ past: !!document.querySelector(".projects .past"), on: document.querySelector(".history [role=treeitem].on")?.dataset.key ?? null, focus: document.activeElement?.dataset?.key ?? null, menu: !!document.querySelector(".history-menu") })`;
+    const lookedByKey = await d.evaluate(LOOKED);
+    await d.key(" ");
     await d.sleep(500);
-    const backByKey = await d.evaluate(`!document.querySelector(".projects .past")`);
+    const keptBySpace = await d.evaluate(LOOKED);
     await d.key("F10", { modifiers: 8 });
     await d.sleep(400);
     const keyMenu = await d.evaluate(`[...document.querySelectorAll(".history-menu button")].map((b) => b.innerText.split("\\n")[0].trim())`);
     await d.key("Escape");
-    await d.sleep(300);
+    await d.sleep(400);
+    const menuClosed = await d.evaluate(LOOKED);
+    await d.key("Escape");
+    await d.sleep(500);
+    const backByKey = await d.evaluate(`!document.querySelector(".projects .past")`);
     check(
-      "the tree's keys: ↓ looks at the next row a moment later, Esc back to now, Shift+F10 the row's menu",
-      lookedByKey.past && lookedByKey.on === lookedByKey.focus && backByKey && keyMenu.join("|").startsWith("Preview|Restore to here"),
-      { lookedByKey, backByKey, keyMenu },
+      "the tree's keys: ↓ looks at the next row a moment later, Space keeps it, Shift+F10 the row's menu, Esc closes the menu and keeps looking, Esc again back to now",
+      lookedByKey.past && lookedByKey.on === lookedByKey.focus && keptBySpace.past && keptBySpace.on === lookedByKey.on &&
+        keyMenu.join("|").startsWith("Preview|Restore to here") && !menuClosed.menu && menuClosed.past && menuClosed.focus === lookedByKey.on && backByKey,
+      { lookedByKey, keptBySpace, keyMenu, menuClosed, backByKey },
     );
 
     // New version from here…, on the sequence of six before the alternate: a version of it

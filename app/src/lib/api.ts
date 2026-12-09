@@ -1604,11 +1604,19 @@ export type TimelineSession = {
   start: number | null;
   end: number | null;
   name: string | null;
+  /** None: no edit of it on the path, or it cannot be read here (`unreadable`). */
   summary: TimelineSummary | null;
+  /** Why what it changed cannot be said here (a change only a newer build knows). */
+  unreadable: string | null;
   undone: number;
-  /** Oldest first. */
-  revisions: RevisionInfo[];
+  /** The label of its last restore on the head's path. */
+  restored: string | null;
 };
+/** Which edits of a session `projectSessionRevisions` reads: `first`..`last`, on the head's
+ *  path from `end` down, the newest below `before`. */
+export type SessionRange = { first: number; last: number; end: number | null; before?: number | null };
+/** Edits of a session, oldest first; `more`: older ones are left, below that revision. */
+export type SessionRevisions = { first: number; revisions: RevisionInfo[]; more: number | null };
 /** The version another was forked from: `name` kept once it was deleted. */
 export type TimelineOrigin = { version: VersionId; rev: number; name: string; deleted: boolean; at: number | null };
 /** Where the next page of sessions starts. */
@@ -1616,6 +1624,8 @@ export type TimelineMore = { before: number; path: number | null };
 /** A page of a version's History: sessions newest first, revision 0 once reached. */
 export type TimelinePage = {
   head: Head;
+  /** The head revision itself. */
+  now: RevisionInfo | null;
   sessions: TimelineSession[];
   made: { at: number; label: string; name: string | null; from: TimelineOrigin | null } | null;
   more: TimelineMore | null;
@@ -1625,7 +1635,7 @@ export type TimelinePage = {
 export type TimelineQuery = { before?: number | null; path?: number | null; sessions?: number; gap_ms?: number };
 /** The sequence at a revision at a glance: its first photos (`keys`, as the library has them
  *  in `shown`), how many slots and photo slots. */
-export type Glanced = { rev: number; slots: number; photos: number; keys: string[]; shown: ProjectPhoto[] };
+export type Glanced = { rev: number; slots: number; photos: number; keys: string[]; unreadable: string | null; shown: ProjectPhoto[] };
 /** A version as a card. */
 export type VersionCard = {
   id: VersionId;
@@ -1638,7 +1648,7 @@ export type VersionCard = {
   head: number;
   revisions: number;
   read_only: string | null;
-  glance: { rev: number; slots: number; photos: number; keys: string[] };
+  glance: { rev: number; slots: number; photos: number; keys: string[]; unreadable: string | null };
   shown: ProjectPhoto[];
 };
 /** A revision of a version for `projectCompareAt`: its head for none. */
@@ -1648,6 +1658,9 @@ export type At = { version: VersionId; rev?: number | null };
 export const projectTimeline = (version: VersionId, query?: TimelineQuery) => invoke<TimelinePage>("project_timeline", { version, query: query ?? null });
 /** The sequence at up to 8 revisions, at a glance (its first `tiles` photos). */
 export const projectGlances = (version: VersionId, revs: number[], tiles: number) => invoke<Glanced[]>("project_glances", { version, revs, tiles });
+/** The edits of sessions, at most `limit` of each (200 for none). */
+export const projectSessionRevisions = (version: VersionId, ranges: SessionRange[], limit?: number) =>
+  invoke<SessionRevisions[]>("project_session_revisions", { version, ranges, limit: limit ?? null });
 /** Two states (a version at a revision, or at its head) and what `b` has that `a` has not. */
 export const projectCompareAt = (a: At, b: At) => invoke<Comparison>("project_compare_at", { a, b });
 /** Every version of a project as a card, with its first `tiles` photos. */

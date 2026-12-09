@@ -9,6 +9,9 @@
   // menu. A tree for the keyboard: ↑ ↓ move and look after a moment, → ← open and close,
   // Space looks now, Esc goes back to now, Shift+F10 the menu.
   //
+  // A session's edits are read when it opens, a page at a time. After an edit, the newest
+  // sessions are read again (a moment after the last of a burst) over those held.
+  //
   // What it reads comes through a `TimelineSource`, so another document (a book) can have
   // the same panel.
   import { untrack } from "svelte";
@@ -19,8 +22,9 @@
   import { keepFlag, readFlag } from "./lib/stored";
   import { latestOnly } from "./lib/versions";
   import {
-    MADE_KEY, agoText, dayGroups, editsText, joinPages, madeText, rangeText, sessionKey, summaryParts, targetOf,
-    timelineRows, undoneText, whenLong, type Row, type Target, type TimelineSource,
+    MADE_KEY, agoText, dayGroups, editsOf, editsText, joinPages, madeText, rangeOf, rangeText, refreshPages, sessionKey, sessionSays,
+    summaryParts, targetOf, timelineRows, undoneKey, undoneText, whenLong, withOlder, type Row, type SessionEdits, type Target,
+    type TimelineSource,
   } from "./lib/timeline";
 
   let {
@@ -52,6 +56,8 @@
   const PAGE = 30;
   const TILES = 8;
   const BATCH = 8;
+  /** How long after a change the History reads again: a burst of edits reads once. */
+  const SETTLE = 250;
 
   let page = $state.raw<TimelinePage | null>(null);
   let sessions = $state.raw<TimelineSession[]>([]);
@@ -61,13 +67,15 @@
   const openUndone = new SvelteSet<string>();
   /** The glances read, by revision. */
   let glanced = $state.raw(new Map<number, Glanced>());
+  /** The edits read of the sessions opened, by their first revision. */
+  let edits = $state.raw(new Map<number, SessionEdits>());
   /** The row with the keyboard focus (the tree's one tab stop). */
   let focusKey = $state<string | null>(null);
   let menu = $state.raw<{ target: Target; x: number; y: number; from: HTMLElement | null } | null>(null);
   let tree = $state<HTMLElement>();
   let scroller = $state<HTMLElement>();
 
-  let rows = $derived(timelineRows(sessions, page?.more ? null : (page?.made ?? null), { every, open, openUndone }));
+  let rows = $derived(timelineRows(sessions, page?.more ? null : (page?.made ?? null), { every, open, openUndone, edits }));
   let groups = $derived(dayGroups(rows));
   let madeAt = $derived(page?.made?.at ?? null);
   /** The head as the timeline has it: its name and when it was made. */
@@ -75,22 +83,30 @@
     if (!page) return null;
     const rev = page.head.rev;
     if (rev === 0 && page.made) return { rev, name: page.made.name, at: page.made.at };
-    for (const s of sessions) {
-      const r = s.revisions.find((x) => x.rev === rev);
-      if (r) return { rev, name: r.name, at: r.at };
-    }
-    return { rev, name: null, at: null };
+    const now = page.now;
+    return now?.rev === rev ? { rev, name: now.name, at: now.at } : { rev, name: null, at: null };
   });
 
   const fail = (e: unknown) => onerror(String(e));
   const reads = latestOnly((q: api.TimelineQuery) => source.read(q));
 
-  /** The newest sessions again (as many as are shown): after an edit, an undo, a name. */
-  async function readAgain() {
+  /** The lowest revision the head stood at since the sessions held were asked for: nothing
+   *  at or below it changed since (see `refreshPages`); `lowSince`, since the last read was
+   *  asked for, which becomes `low` once that read is shown (one asked for later drops it). */
+  let low = Infinity;
+  let lowSince = Infinity;
+  /** Reads the newest sessions again, after an edit, an undo, a restore: only a page of
+   *  them, over the older ones held when nothing of those can have changed; else (or
+   *  `deep`, after a name given) as many as are shown. */
+  async function readAgain(deep: boolean) {
+    const doc = source.doc;
+    const since = Math.min(low, source.head);
+    const asked = deepAsked;
+    lowSince = source.head;
     try {
-      const want = Math.max(PAGE, sessions.length);
-      const next = await reads.run({ sessions: want });
-      if (!next) return;
+      const all = deep || asked !== deepShown || !page || !sessions.length;
+      const next = await reads.run({ sessions: all ? Math.max(PAGE, sessions.length) : PAGE });
+      if (!next || doc !== source.doc) return;
       // The newest session's end may have changed in place (an edit joined to it).
       const stale = next.sessions[0]?.end;
       if (stale != null && glanced.has(stale)) {
@@ -98,8 +114,25 @@
         g.delete(stale);
         glanced = g;
       }
-      page = next;
-      sessions = next.sessions;
+      const joined = all || !page || !next.more ? null : refreshPages(sessions, next.sessions, false, Math.min(since, page.head.rev, next.head.rev));
+      if (all || !page || !next.more) {
+        page = next;
+        sessions = next.sessions;
+      } else if (joined) {
+        // The older sessions held stay, and so do where the next older page starts and the
+        // version as made (its name given reads all again).
+        page = { ...next, more: page.more, made: page.made };
+        sessions = joined;
+      } else {
+        await readAgain(true);
+        return;
+      }
+      if (all) {
+        // A name may have changed anywhere: the edits read are read again.
+        if (asked !== deepShown) edits = new Map();
+        deepShown = asked;
+      }
+      low = lowSince;
     } catch (e) {
       fail(e);
     }
@@ -107,10 +140,15 @@
   async function readOlder() {
     if (!page?.more || loadingOlder) return;
     loadingOlder = true;
+    const doc = source.doc;
+    const from = page.more;
     try {
-      const older = await source.read({ before: page.more.before, path: page.more.path, sessions: PAGE });
+      const older = await source.read({ before: from.before, path: from.path, sessions: PAGE });
+      // Another document, or read again meanwhile from elsewhere (an edit that a page read
+      // again could not join): this page does not follow what is held any more.
+      if (doc !== source.doc || page?.more?.before !== from.before || page.more.path !== from.path) return;
       sessions = joinPages(sessions, older.sessions);
-      page = { ...older, head: page.head };
+      page = { ...older, head: page.head, now: page.now };
     } catch (e) {
       fail(e);
     } finally {
@@ -118,29 +156,105 @@
     }
   }
 
-  // Another document, or this one changed: read again. Another document starts closed.
+  // Another document: read it, closed. This one changed: read again once the changes
+  // settle (a burst of edits reads once), all shown when a name may have changed.
   let readFor: string | null = null;
+  let deepFor = "";
+  /** Asked for reading all shown again (a name given), and the last such read shown: one
+   *  dropped for a later read is still owed. */
+  let deepAsked = 0;
+  let deepShown = 0;
+  let settle: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
     const stamp = source.stamp;
+    const deep = source.deep;
+    const head = source.head;
     const doc = source.doc;
     untrack(() => {
+      void stamp;
+      clearTimeout(settle);
       if (readFor !== doc) {
         readFor = doc;
+        deepFor = deep;
+        deepShown = deepAsked;
+        low = lowSince = Infinity;
         sessions = [];
         page = null;
         glanced = new Map();
+        edits = new Map();
+        editsReading.clear();
+        waiting = [];
+        reading = new Set();
         open.clear();
         openUndone.clear();
         focusKey = null;
+        void readAgain(true);
+        return;
       }
-      void stamp;
-      void readAgain();
+      low = Math.min(low, head);
+      lowSince = Math.min(lowSince, head);
+      if (deep !== deepFor) {
+        deepFor = deep;
+        deepAsked++;
+      }
+      settle = setTimeout(() => void readAgain(false), SETTLE);
     });
   });
+  $effect(() => () => clearTimeout(settle));
 
-  // Thumbnails: the rows that come into view, read a batch at a time.
+  // The edits of the sessions opened, read when they show (all at once when every change
+  // is), and older ones a page at a time.
+  const editsReading = new Set<string>();
+  const editsKey = (s: TimelineSession) => `${source.doc}:${s.first}:${s.last}:${s.end}`;
+  async function readEdits(want: TimelineSession[]) {
+    const todo = want.filter((s) => !editsReading.has(editsKey(s)));
+    if (!todo.length) return;
+    const keys = todo.map(editsKey);
+    for (const k of keys) editsReading.add(k);
+    const doc = source.doc;
+    try {
+      const read = await source.edits(todo.map((s) => rangeOf(s)));
+      if (doc !== source.doc) return;
+      const m = new Map(edits);
+      todo.forEach((s, i) => {
+        // A session that changed meanwhile waits for its own read.
+        const now = sessions.find((x) => x.first === s.first);
+        if (!now || (now.last === s.last && now.end === s.end)) m.set(s.first, { last: s.last, end: s.end, revisions: read[i].revisions, more: read[i].more });
+      });
+      edits = m;
+    } catch (e) {
+      fail(e);
+    } finally {
+      for (const k of keys) editsReading.delete(k);
+    }
+  }
+  $effect(() => {
+    const want = new Map<number, TimelineSession>();
+    for (const r of rows) if (r.kind === "loading" && r.session) want.set(r.session.first, r.session);
+    if (want.size) untrack(() => void readEdits([...want.values()]));
+  });
+  let readingEarlier = $state<number | null>(null);
+  async function readEarlier(s: TimelineSession) {
+    const held = editsOf(s, edits);
+    if (!held || held.more == null || readingEarlier !== null) return;
+    readingEarlier = s.first;
+    const doc = source.doc;
+    try {
+      const [older] = await source.edits([rangeOf(s, held.more)]);
+      // Read again meanwhile (the session changed): what was held is not its any more.
+      if (doc !== source.doc || edits.get(s.first) !== held) return;
+      edits = new Map(edits).set(s.first, withOlder(held, older));
+    } catch (e) {
+      fail(e);
+    } finally {
+      readingEarlier = null;
+    }
+  }
+
+  // Thumbnails: the rows that come into view, read a batch at a time; another document
+  // drops what was waiting (and what comes back for the one before).
   let waiting: number[] = [];
-  const reading = new Set<number>();
+  let reading = new Set<number>();
   let flushing = false;
   async function flush() {
     if (flushing) return;
@@ -148,7 +262,8 @@
     try {
       while (waiting.length) {
         const batch = waiting.splice(0, BATCH);
-        for (const r of batch) reading.add(r);
+        const now = reading;
+        for (const r of batch) now.add(r);
         const doc = source.doc;
         try {
           const read = await source.glances(batch, TILES);
@@ -157,7 +272,7 @@
           for (const x of read) g.set(x.rev, x);
           glanced = g;
         } finally {
-          for (const r of batch) reading.delete(r);
+          for (const r of batch) now.delete(r);
         }
       }
     } catch (e) {
@@ -171,35 +286,47 @@
     waiting.push(rev);
     queueMicrotask(flush);
   }
-  // A row in view (or near it) asks for the glance of the state it shows: again when that
-  // changes under it (a new edit ends the newest session elsewhere, or joins its end).
+  // A row in view of the timeline's scroller (or 200px from it) asks for the glance of the
+  // state it shows: again when that changes under it (a new edit ends the newest session
+  // elsewhere, or joins its end).
   const visible = new Set<Element>();
   const revOf = new Map<Element, number | null>();
-  const seen = new IntersectionObserver(
-    (entries) => {
-      for (const e of entries) {
-        if (!e.isIntersecting) {
-          visible.delete(e.target);
-          continue;
+  let seen: IntersectionObserver | null = null;
+  $effect(() => {
+    const root = scroller;
+    if (!root) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          if (!e.isIntersecting) {
+            visible.delete(e.target);
+            continue;
+          }
+          visible.add(e.target);
+          const rev = revOf.get(e.target);
+          if (rev != null) want(rev);
         }
-        visible.add(e.target);
-        const rev = revOf.get(e.target);
-        if (rev != null) want(rev);
-      }
-    },
-    { rootMargin: "200px 0px" },
-  );
-  $effect(() => () => seen.disconnect());
+      },
+      { root, rootMargin: "200px 0px" },
+    );
+    for (const node of revOf.keys()) io.observe(node);
+    seen = io;
+    return () => {
+      io.disconnect();
+      seen = null;
+      visible.clear();
+    };
+  });
   function glance(node: HTMLElement, rev: number | null) {
     revOf.set(node, rev);
-    seen.observe(node);
+    seen?.observe(node);
     return {
       update(next: number | null) {
         revOf.set(node, next);
         if (next != null && visible.has(node)) want(next);
       },
       destroy() {
-        seen.unobserve(node);
+        seen?.unobserve(node);
         visible.delete(node);
         revOf.delete(node);
       },
@@ -221,15 +348,23 @@
   /** The row the keys are on: the one focused, else the one looked at, else the first. */
   let stop = $derived(rows.some((r) => r.key === focusKey) ? focusKey : rows.some((r) => r.key === looking) ? looking : (rows[0]?.key ?? null));
 
-  function look(row: Row) {
+  /** Looks at a row's state; a click on the row looked at goes back to now (`keep`, the
+   *  keys: it stays). */
+  function look(row: Row, keep = false) {
     clearTimeout(lookLater);
     focusKey = row.key;
     if (row.kind === "undone") {
       toggle(row);
       return;
     }
+    if (row.kind === "more" && row.session) {
+      void readEarlier(row.session);
+      return;
+    }
     const t = targetOf(row, madeAt);
-    if (t) onlook(looking === row.key ? null : t);
+    if (!t) return;
+    if (looking !== row.key) onlook(t);
+    else if (!keep) onlook(null);
   }
   function toggle(row: Row, to?: boolean) {
     const set = row.kind === "undone" ? openUndone : open;
@@ -253,8 +388,8 @@
     }
   }
   function parentOf(row: Row): string | null {
-    if (row.kind !== "raw" || !row.session) return null;
-    return row.undone ? `u:${row.session.first}` : sessionKey(row.session);
+    if (row.level !== 2 || !row.session) return null;
+    return row.undone ? undoneKey(row.session) : sessionKey(row.session);
   }
   function treeKey(e: KeyboardEvent, row: Row) {
     if (e.target !== e.currentTarget) return;
@@ -284,10 +419,10 @@
         break;
       case "Enter":
         if (row.expanded === false || row.kind === "undone") toggle(row);
-        else look(row);
+        else look(row, true);
         break;
       case " ":
-        look(row);
+        look(row, true);
         break;
       case "Escape":
         clearTimeout(lookLater);
@@ -349,7 +484,8 @@
   }
   /** The thumbnails of a state: its first photos, and how many more. */
   const thumbsOf = (rev: number | null) => (rev == null ? undefined : glanced.get(rev));
-  const restoredOf = (s: TimelineSession) => s.revisions.filter((r) => r.on_path && r.restored != null).at(-1) ?? null;
+  /** What a session changed, for its row's label. */
+  const saysOf = (s: TimelineSession, parts: { text: string }[]) => (parts.length ? parts.map((p) => p.text).join(", ") : sessionSays(s));
   const madeLabel = $derived(page?.made ? madeText(page, null) : "");
   const headLine = $derived(
     head ? `${head.name ? `checkpoint “${head.name}”` : head.at != null ? agoText(head.at) : "now"} · ${photos} photo${photos === 1 ? "" : "s"}` : "",
@@ -390,7 +526,7 @@
             {@const on = looking === row.key}
             {#if row.kind === "session" && s}
               {@const parts = s.summary ? summaryParts(s.summary) : []}
-              {@const rs = restoredOf(s)}
+              {@const rs = s.restored}
               {@const gl = thumbsOf(s.end)}
               {@const isHead = s.end === page?.head.rev}
               <div
@@ -400,7 +536,7 @@
                 aria-level={1}
                 aria-expanded={row.expanded ?? undefined}
                 aria-selected={on}
-                aria-label="{rangeText(s.begun, s.ended)}, {editsText(s.edits)}{rs ? `, ${rs.label}` : ''}: {parts.map((p) => p.text).join(', ') || 'no net change'}{isHead ? ', the state now' : ''}"
+                aria-label="{rangeText(s.begun, s.ended)}, {editsText(s.edits)}{rs ? `, ${rs}` : ''}: {saysOf(s, parts)}{isHead ? ', the state now' : ''}"
                 tabindex={stop === row.key ? 0 : -1}
                 data-key={row.key}
                 onclick={() => look(row)}
@@ -415,11 +551,11 @@
                     <span class="sp"></span>
                     <button class="car" tabindex="-1" aria-hidden="true" title={row.expanded ? "Hide each change" : "Show each change"} onclick={(e) => { e.stopPropagation(); focusKey = row.key; toggle(row); }}>{row.expanded ? "▾" : "▸"}</button>
                   </div>
-                  {#if rs}<span class="rsl" title={rs.label}>↺ {rs.label}</span>{/if}
+                  {#if rs}<span class="rsl" title={rs}>↺ {rs}</span>{/if}
                   <div class="sum">
-                    {#each parts as p, k (k)}{#if k}<span class="dsep">·</span>{/if}<span class="sx {p.kind}">{p.text}</span>{:else}<span class="muted">no net change: the edits cancel out</span>{/each}
+                    {#each parts as p, k (k)}{#if k}<span class="dsep">·</span>{/if}<span class="sx {p.kind}">{p.text}</span>{:else}<span class="muted" class:unread={!!s.unreadable} title={s.unreadable ?? undefined}>{sessionSays(s)}</span>{/each}
                   </div>
-                  <div class="ths" aria-hidden="true" use:glance={s.end}>
+                  <div class="ths" aria-hidden="true" use:glance={s.end} title={gl?.unreadable ? "Saved by a newer C1 Studio: shown as far as this one reads it" : undefined}>
                     {#if gl}
                       {#each gl.shown as ph (ph.key)}
                         {#if ph.row != null}<img src={api.thumbUrl(ph.row)} alt="" loading="lazy" decoding="async" />{:else}<i></i>{/if}
@@ -443,7 +579,7 @@
                 aria-level={1}
                 aria-expanded={row.expanded ?? undefined}
                 aria-selected={on}
-                aria-label="Checkpoint “{s.name}”, {rangeText(s.begun, s.ended)}, {editsText(s.edits)}: {parts.map((p) => p.text).join(', ') || 'no net change'}{gl ? `, ${gl.photos} photos` : ''}{isHead ? ', the state now' : ''}"
+                aria-label="Checkpoint “{s.name}”, {rangeText(s.begun, s.ended)}, {editsText(s.edits)}: {saysOf(s, parts)}{gl ? `, ${gl.photos} photos` : ''}{isHead ? ', the state now' : ''}"
                 tabindex={stop === row.key ? 0 : -1}
                 data-key={row.key}
                 onclick={() => look(row)}
@@ -463,7 +599,7 @@
                     <button class="car" tabindex="-1" aria-hidden="true" title={row.expanded ? "Hide each change" : "Show each change"} onclick={(e) => { e.stopPropagation(); focusKey = row.key; toggle(row); }}>{row.expanded ? "▾" : "▸"}</button>
                   </div>
                   <div class="sum">
-                    {#each parts as p, k (k)}{#if k}<span class="dsep">·</span>{/if}<span class="sx {p.kind}">{p.text}</span>{:else}<span class="muted">no net change</span>{/each}
+                    {#each parts as p, k (k)}{#if k}<span class="dsep">·</span>{/if}<span class="sx {p.kind}">{p.text}</span>{:else}<span class="muted" class:unread={!!s.unreadable} title={s.unreadable ?? undefined}>{s.unreadable ? sessionSays(s) : "no net change"}</span>{/each}
                   </div>
                   {#if gl && gl.shown.length > 1}
                     <div class="ths" aria-hidden="true">
@@ -482,7 +618,7 @@
                 aria-level={1}
                 aria-expanded={row.expanded ?? undefined}
                 aria-selected="false"
-                aria-label="{undoneText(s.undone)}, {rangeText(s.revisions[0].begun, s.revisions.at(-1)?.at ?? s.ended)}"
+                aria-label="{undoneText(s.undone)}, {rangeText(s.begun, s.ended)}"
                 tabindex={stop === row.key ? 0 : -1}
                 data-key={row.key}
                 onclick={() => look(row)}
@@ -519,6 +655,22 @@
                 {#if r.ops > 1}<span class="oc">{r.ops} ops</span>{/if}
                 {#if isHead}<span class="nowtag">NOW</span>{/if}
                 <button class="more" tabindex="-1" aria-label="Actions for {r.label}" aria-haspopup="menu" title="Look, restore, name, new version" onclick={(e) => { e.stopPropagation(); focusKey = row.key; openMenu(row, e.currentTarget.closest("[role=treeitem]") as HTMLElement); }}>⋯</button>
+              </div>
+            {:else if (row.kind === "loading" || row.kind === "more") && s}
+              {@const busy = row.kind === "loading" || readingEarlier === s.first}
+              <div
+                class="ti sub"
+                role="treeitem"
+                aria-level={2}
+                aria-selected="false"
+                aria-busy={busy}
+                aria-label={row.kind === "loading" ? "Reading the changes" : "Show earlier changes"}
+                tabindex={stop === row.key ? 0 : -1}
+                data-key={row.key}
+                onclick={() => look(row)}
+                onkeydown={(e) => treeKey(e, row)}
+              >
+                {row.kind === "loading" ? "Reading the changes…" : busy ? "Reading earlier changes…" : "Show earlier changes"}
               </div>
             {:else if row.kind === "made" && page?.made}
               {@const isHead = page.head.rev === 0}
@@ -634,6 +786,9 @@
   .ti.und .rail svg { position: relative; width: 14px; height: 14px; color: #8b8f98; background: #1e1e1e; margin-top: 1px; }
   .ul { font-size: 11.5px; color: #aeb3bc; border-bottom: 1px dashed #5d626b; }
   .ti.raw { padding: 3px 4px 3px 48px; align-items: center; gap: 6px; }
+  .ti.sub { padding: 3px 4px 3px 48px; color: var(--muted); font-size: 11.5px; }
+  .ti.sub[aria-busy="false"] { color: #9fc2ff; }
+  .unread { font-style: italic; }
   .ti.raw .tm { width: 36px; flex: none; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 11.5px; }
   .ti.raw .lb { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ti.raw .bmk { color: var(--queued); margin-right: 4px; }

@@ -9,7 +9,8 @@ use c1index::edits::now_ms;
 use c1index::library::{AlbumPlan, AlbumQueued, AlbumTarget, BookPhoto};
 use c1index::projects::{
     At, ComparedAt, Comparison, DocView, EditionInfo, EditionLayout, EditionView, Glance, HistoryPage, HistoryView,
-    PhotoUsage, PoolEdit, PoolEdited, ProjectPhoto, ProjectUpdate, Scope, Timeline, TimelineQuery, VersionCard,
+    PhotoUsage, PoolEdit, PoolEdited, ProjectPhoto, ProjectUpdate, SESSION_REVISIONS_PAGE, Scope, SessionRange,
+    SessionRevisions, Timeline, TimelineQuery, VersionCard,
 };
 use c1projects::book::Action;
 use c1projects::edition::{EditionId, PageDefault, Template};
@@ -326,6 +327,19 @@ pub(crate) async fn project_timeline(
     blocking(app, move |s| s.library.projects().timeline(version, &query.unwrap_or_default())).await
 }
 
+/// The edits of sessions of a version's History, oldest first, at most `limit` of each (the
+/// newest below each range's `before`): what a session opened lists.
+#[tauri::command]
+pub(crate) async fn project_session_revisions(
+    app: State<'_, App>,
+    version: VersionId,
+    ranges: Vec<SessionRange>,
+    limit: Option<usize>,
+) -> Result<Vec<SessionRevisions>, String> {
+    let limit = limit.unwrap_or(SESSION_REVISIONS_PAGE);
+    blocking(app, move |s| s.library.projects().session_revisions(version, &ranges, limit)).await
+}
+
 /// The sequence at a revision at a glance, with its photos as the library has them.
 #[derive(serde::Serialize)]
 pub(crate) struct Glanced {
@@ -345,7 +359,10 @@ pub(crate) async fn project_glances(
 ) -> Result<Vec<Glanced>, String> {
     blocking(app, move |s| {
         let glances = s.library.projects().glances(version, &revs, tiles)?;
-        glances.into_iter().map(|glance| Ok(Glanced { shown: s.library.project_photos(&glance.keys)?, glance })).collect()
+        glances
+            .into_iter()
+            .map(|glance| Ok(Glanced { shown: s.library.project_photos(&glance.keys)?, glance }))
+            .collect()
     })
     .await
 }
@@ -367,7 +384,11 @@ pub(crate) struct Card {
 /// Every version of a project as a card: name, status, origin, when made and last changed,
 /// and its first `tiles` photos.
 #[tauri::command]
-pub(crate) async fn project_version_cards(app: State<'_, App>, id: ProjectId, tiles: usize) -> Result<Vec<Card>, String> {
+pub(crate) async fn project_version_cards(
+    app: State<'_, App>,
+    id: ProjectId,
+    tiles: usize,
+) -> Result<Vec<Card>, String> {
     blocking(app, move |s| {
         let cards = s.library.projects().version_cards(id, tiles)?;
         cards.into_iter().map(|card| Ok(Card { shown: s.library.project_photos(&card.glance.keys)?, card })).collect()

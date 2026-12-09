@@ -252,8 +252,8 @@ mod timeline;
 
 pub use editions::{EditionInfo, EditionLayout, EditionView};
 pub use timeline::{
-    At, GLANCES_MAX, Glance, Made, More, Origin, SESSION_GAP_MS, SESSIONS_PER_PAGE, Session, Summary, Timeline,
-    TimelineQuery, VersionCard,
+    At, GLANCES_MAX, Glance, Made, More, Origin, SESSION_GAP_MS, SESSION_REVISIONS_PAGE, SESSIONS_PER_PAGE, Session,
+    SessionRange, SessionRevisions, Summary, Timeline, TimelineQuery, VersionCard,
 };
 
 /// The name a project's first version gets.

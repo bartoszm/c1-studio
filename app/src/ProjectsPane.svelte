@@ -29,7 +29,7 @@
   import { leftToControl, typingIn } from "./lib/keys";
   import { inOrder, pickAt, type PickHow } from "./lib/selection";
   import { keepChoice, keepFlag, readChoice, readFlag, readKept } from "./lib/stored";
-  import { MARK_SIGN, legend, lookMarks, restoreLabel, whenLong, type LookMode, type Target as Looked, type TimelineSource } from "./lib/timeline";
+  import { MARK_SIGN, dateTime, legend, lookMarks, restoreLabel, whenLong, type LookMode, type Target as Looked, type TimelineSource } from "./lib/timeline";
   import { tileZoom } from "./lib/tiles.svelte";
   import { conflicted, copyName, outcomeText, reachedCount, scopeText, statusLabel, versionNames } from "./lib/projects";
   import {
@@ -191,6 +191,9 @@
   /** Bumped with each change of the version shown (an edit joined to the last keeps its
    *  revision): the History reads again. */
   let edits = $state(0);
+  /** Bumped when a revision may be named anew (a checkpoint, a status): the History reads
+   *  all it shows again, not only its newest sessions. */
+  let renamed = $state(0);
   /** A pause this long ends a session (a check sets a short one, in localStorage). */
   const gapMs = Number(readKept("history-gap-ms")) || undefined;
   let timeline = $derived.by<TimelineSource | null>(() => {
@@ -199,8 +202,11 @@
     return {
       doc: v,
       stamp: `${view.rev}:${edits}`,
+      deep: String(renamed),
+      head: view.rev,
       read: (q) => api.projectTimeline(v, { ...q, gap_ms: q.gap_ms ?? gapMs }),
       glances: (revs, tiles) => api.projectGlances(v, revs, tiles),
+      edits: (ranges) => api.projectSessionRevisions(v, ranges),
     };
   });
   $effect(() => onhide({ side: focused, strip: focused || stripOff, rail: stripOff && !focused }));
@@ -639,7 +645,7 @@
     const v = project?.versions.find((x) => x.id === id);
     if (!v || v.meta.status === status) return;
     await update({ version: { id, status } });
-    edits++;
+    renamed++;
     const named = status === "review" || status === "final";
     say(`“${v.meta.name}” is ${statusLabel(status).toLowerCase()}${named ? `: its history names the revision it stands at “${statusLabel(status)}”, if it had no name` : ""}`);
   }
@@ -703,7 +709,8 @@
     if (!project || !v || !view) return;
     const from = view.version;
     const when = whenLong(at);
-    const value = variantName(project, v.meta.name, when);
+    // Kept as its name: a date, not "Today".
+    const value = variantName(project, v.meta.name, dateTime(at));
     ask({
       text: `New version from “${v.meta.name}” as it was ${when}`,
       note: "It starts with the pool and sequence of then, and changes on its own from there. This version stays as it is.",
@@ -732,7 +739,7 @@
         try {
           const called = text.trim() || null;
           await api.projectNameRevision(v, rev, called);
-          edits++;
+          renamed++;
           say(called ? `Saved the checkpoint “${called}”` : "The checkpoint has no name now");
         } catch (e) {
           fail(e);
@@ -1303,8 +1310,9 @@
 
   function key(e: KeyboardEvent) {
     if (!view || viewing || (comparing && compareViewing) || asking || exporting || versionsAt) return;
-    // The History's tree has its own keys; only Ctrl+Z, Ctrl+Y reach the version from it.
-    if (e.target instanceof Element && e.target.closest(".history") && !((e.ctrlKey || e.metaKey) && "zy".includes(e.key.toLowerCase()))) return;
+    // The History's tree and its menu have their own keys (Esc in the menu closes it and no
+    // more); only Ctrl+Z, Ctrl+Y reach the version from the tree.
+    if (e.target instanceof Element && e.target.closest(".history, .history-menu") && !((e.ctrlKey || e.metaKey) && "zy".includes(e.key.toLowerCase()))) return;
     if (menu) {
       if (e.key === "Escape") {
         menu = null;
