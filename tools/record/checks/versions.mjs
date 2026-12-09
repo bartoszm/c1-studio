@@ -1,17 +1,25 @@
-// P2 of Projects: versions. A project of six slots (made through the app's own calls), then
-// in the tab, with real mouse and key input: the Versions panel lists the version and its
-// history; a tile taken out is a new revision at the top; "Branch from here…" on an older
-// revision makes a version of the sequence as it was then (its origin in the tree); its
-// status set to Final names its head revision; back in the first version, Restore on an
-// older revision brings it back (Ctrl+Y walks forward, Ctrl+Z back), and looking at a
-// revision shows it read-only until Esc; "New version with alternates…" makes a version in
-// which a slot shows its other photo, one undo showing the first one; Compare marks what the
-// branch has (added, removed, moved) on both strips and lists it; two of the changes picked
-// and applied are one revision, and one Ctrl+Z takes both back; a chapter removal picked
-// alone keeps its slots, and a pick from a stale comparison is refused. The strips zoom to a
-// size of their own (big tiles sharp), scroll together, and open a tile in the viewer (Enter,
-// a double-click; Esc back to it); Ctrl+0 fits them. Only the test instance's library is
-// written; the project made is deleted at the end.
+// Versions of a project and their History. A project of six slots (made through the app's own
+// calls), then in the tab, with real mouse and key input, a short pause ending a session
+// (`history-gap-ms`, so a check need not wait 20 minutes): the History lists the version's
+// sessions newest first, each saying what it changed, and the version as it was made;
+// *Save checkpoint…* names the state now and closes its session (a checkpoint row); a tile
+// taken out is a new session (*1 removed*); the checkpoint looked at shows its six tiles
+// read-only, the one gone now marked −, the keys that edit doing nothing, and *Within this
+// session* marks the six it added; *Restore this* is a new revision (*Restored to “Six
+// photos”*) that one Ctrl+Z takes back; *Show every change* lists each revision; the tree's
+// keys (↓ looks after a moment, Esc back to now, Shift+F10 the row's menu); *New version from
+// here…* on an edit makes a version of the sequence as it was then, and *Save as new
+// version…* one of the state looked at; the version button shows the versions as cards (where
+// each came from), whose ⋯ sets the status (Final names the head) and which open a version;
+// "New version with alternates…" makes a version in which a slot shows its other photo, one
+// undo showing the first one; Compare marks what the branch has (added, removed, moved) on
+// both strips and lists it; two of the changes picked and applied are one revision, and one
+// Ctrl+Z takes both back; a chapter removal picked alone keeps its slots, and a pick from a
+// stale comparison is refused. The strips zoom to a size of their own (big tiles sharp),
+// scroll together, and open a tile in the viewer (Enter, a double-click; Esc back to it);
+// Ctrl+0 fits them. Last, 40 sessions more: the History shows 30, *Show older sessions* the
+// rest, none twice, down to *Made*. Only the test instance's library is written; the project
+// made is deleted at the end.
 // Expected: every step ok, and "ALL OK" at the end.
 //
 // usage: node tools/record/drive.mjs tools/record/checks/versions.mjs --port 9240
@@ -22,14 +30,17 @@ const invoke = (cmd, args) => `window.__TAURI_INTERNALS__.invoke(${JSON.stringif
 /** The keys a version's sequence shows, in order. */
 const chosen = (version) =>
   `${invoke("project_doc", { version })}.then((v) => v.doc.sequence.sections.flatMap((s) => s.slots.map((x) => x.kind.chosen ?? x.kind.text ?? "?")))`;
-/** The history panel's rows: revision, label, name and state, newest first. */
-const HIST = `[...document.querySelectorAll(".versions .hist li:not(.empty):not(.more-rows)")].map((li) => ({ label: li.querySelector(".label")?.innerText, name: li.querySelector(".name")?.innerText ?? null, state: li.className.split(" ").find((c) => ["head", "before", "undone", "branch"].includes(c)) }))`;
-/** The button `text` in the history row of the revision labelled `label`. */
-const ROW_BUTTON = (label, text) => `(() => { const li = [...document.querySelectorAll(".versions .hist li")].find((l) => l.querySelector(".label")?.innerText === ${JSON.stringify(label)}); const b = [...(li?.querySelectorAll("button") ?? [])].find((b) => b.innerText.trim().startsWith(${JSON.stringify(text)})); if (!b) return null; b.scrollIntoView({ block: "nearest" }); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`;
+/** The History's rows: kind, its text, NOW or not. */
+const ROWS = `[...document.querySelectorAll(".history [role=treeitem]")].map((r) => ({ key: r.dataset.key, kind: ["ses", "cp", "und", "raw", "made"].find((c) => r.classList.contains(c)), text: r.innerText.replace(/\\s+/g, " ").trim(), now: !!r.querySelector(".nowtag"), on: r.classList.contains("on") }))`;
+/** The middle of the History's row whose text has `text`. */
+const ROW = (text) => `(() => { const r = [...document.querySelectorAll(".history [role=treeitem]")].find((x) => x.innerText.includes(${JSON.stringify(text)})); if (!r) return null; r.scrollIntoView({ block: "nearest" }); const b = r.getBoundingClientRect(); return { x: b.x + 60, y: b.y + 10 }; })()`;
+const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** How fast the check works: a pause longer than this ends a session. */
+const GAP = 400;
 
 export default {
   name: "check-versions",
-  title: "Versions of a project",
+  title: "Versions of a project and their History",
   async run(d) {
     await d.waitFor(".cell img", null, { timeout: 900000 });
     await d.reset();
@@ -41,7 +52,7 @@ export default {
     };
     const tiles = () => d.evaluate(TILES);
     const said = () => d.evaluate(SAID);
-    const hist = () => d.evaluate(HIST);
+    const rows = () => d.evaluate(ROWS);
     const get = (id) => d.evaluate(invoke("project_get", { id }));
     const menuItem = async (text) => {
       await d.waitFor(".menu[role=menu] button", text);
@@ -58,17 +69,23 @@ export default {
       await d.key("Enter");
       await d.sleep(700);
     };
-    const clickRow = async (label, text) => {
-      const p = await d.evaluate(ROW_BUTTON(label, text));
-      if (!p) throw new Error(`no ${text} in the history row ${label}`);
+    const clickRow = async (text) => {
+      const p = await d.evaluate(ROW(text));
+      if (!p) throw new Error(`no History row with ${text}`);
       await d.clickAt(p.x, p.y);
-      await d.sleep(600);
+      await d.sleep(700);
+    };
+    /** The versions' cards, under the version button. */
+    const cards = async () => {
+      if (!(await d.evaluate(`!!document.querySelector(".pop[role=dialog]")`))) await d.click(".projects .bar .pick.version");
+      await d.waitFor(".pop[role=dialog] .vmain", null);
+      await d.sleep(300);
     };
     const openVersion = async (name) => {
-      const exactly = new RegExp(`^${name}$`);
-      await d.click(".versions .vn", exactly);
-      await d.waitFor(".projects .bar .pick b", exactly);
-      await d.sleep(600);
+      await cards();
+      await d.evaluate(`[...document.querySelectorAll(".pop .vmain")].find((b) => b.querySelector(".vn b")?.innerText === ${JSON.stringify(name)})?.click()`);
+      await d.waitFor(".projects .bar .pick b", new RegExp(`^${escape(name)}$`));
+      await d.sleep(700);
     };
 
     // A project of six photos in sequence, the first with an alternate (the seventh), made
@@ -92,90 +109,56 @@ export default {
       localStorage.setItem("project", p.id);
       return { id: p.id, version: p.current, keys, slots: slots.map((s) => s.id), section: doc.sequence.sections[0].id };
     })()`);
-    const ROOM = `["project-pairs", "side-off", "project-strip-off", "project-pool-off", "project-versions", "project-compare-tiles"].forEach((k) => localStorage.removeItem(k))`;
+    const ROOM = `["project-pairs", "side-off", "project-strip-off", "project-pool-off", "project-versions", "project-compare-tiles", "history-every", "history-gap-ms"].forEach((k) => localStorage.removeItem(k))`;
     await d.evaluate(ROOM);
+    await d.evaluate(`localStorage.setItem("history-gap-ms", "${GAP}")`);
     await d.click("nav.tabs button", "Photos");
-    await d.sleep(300);
+    await d.sleep(GAP + 300);
     await d.click("nav.tabs button", "Projects");
     await d.waitFor(".projects .bar .pick b", name);
     await d.waitFor(".projects .board [data-slot]", null);
     check("the project opens on its six slots", (await tiles()).length === 6, (await tiles()).length);
 
-    // The Versions panel: the tree of one version, and its history, newest first.
-    await d.click(".projects .bar .toggle", "Versions");
-    await d.waitFor(".versions .hist li .label", "Add an alternate");
-    let rows = await hist();
-    const tree = await d.evaluate(`[...document.querySelectorAll(".versions .vi")].map((v) => v.innerText)`);
+    // The History: one session (its three edits, what they added), the version as made, NOW on it.
+    await d.click(".projects .bar .toggle", "History");
+    await d.waitFor(".history [role=treeitem].made", null);
+    let r = await rows();
     check(
-      "the Versions panel: one version, first version; four revisions, the head at the top",
-      tree.length === 1 && tree[0].includes("first version") && rows.length === 4 && rows[0].state === "head" && rows[0].label === "Add an alternate" && rows[3].label === "Made",
-      { tree, rows },
+      "the History: one session of three edits saying what it added, the state now, and Made",
+      r.length === 2 && r[0].kind === "ses" && r[0].now && /3 edits/.test(r[0].text) && /6 added/.test(r[0].text) && r[1].kind === "made" &&
+        (await d.evaluate(`document.querySelector(".history [role=tree]")?.getAttribute("aria-label") ?? ""`)).includes("newest first"),
+      r,
     );
 
-    // A tile taken out (Delete): a new revision at the top of the history.
+    // Save checkpoint…: the state now named; its session closes on it.
+    await d.click(".history .save", "Save checkpoint");
+    await answer("Six photos");
+    await d.waitFor(".history [role=treeitem].cp", "Six photos");
+    r = await rows();
+    const saveNow = await d.evaluate(`document.querySelector(".history .save")?.innerText ?? ""`);
+    check("Save checkpoint… names the state now: a checkpoint row, the button says Rename…", r[0].kind === "cp" && r[0].text.includes("Six photos") && saveNow.startsWith("Rename"), { r, saveNow });
+
+    // A tile taken out (Delete), after a pause: a new session, newest, saying 1 removed.
     let p = await d.evaluate(BOX(".projects .board [data-slot]", 5));
     await d.clickAt(p.x, p.y);
     await d.key("Delete");
-    await d.sleep(700);
-    rows = await hist();
-    check("a tile taken out is a new revision at the top", (await tiles()).length === 5 && rows.length === 5 && rows[0].state === "head" && rows[1].state === "before", rows.slice(0, 2));
-
-    // Branch from here, on the sequence of six before the alternate: a version of it as it
-    // was then, opened, with where it came from in the tree.
-    await clickRow("Add 6 photos to the sequence", "Branch from here");
-    await answer("Branched");
-    await d.waitFor(".projects .bar .pick b", "Branched");
-    await d.sleep(500);
-    let project = await get(made.id);
-    const branched = project.versions.find((v) => v.meta.name === "Branched");
-    const branchKeys = await d.evaluate(chosen(branched.id));
-    const branchTree = await d.evaluate(`[...document.querySelectorAll(".versions .vi")].map((v) => v.innerText)`);
+    await d.sleep(900);
+    r = await rows();
     check(
-      "Branch from here: a version of the sequence at revision 2, opened, its origin in the tree",
-      !!branched && branched.meta.from?.[0] === made.version && branched.meta.from?.[1] === 2 && project.current === branched.id &&
-        branchKeys.join() === made.keys.slice(0, 6).join() && (await tiles()).length === 6 && branchTree.some((t) => t.includes("Branched") && t.includes("revision 2")),
-      { from: branched?.meta.from, branchKeys, branchTree },
+      "a tile taken out after a pause: a new session at the top, 1 edit, 1 removed",
+      (await tiles()).length === 5 && r[0].kind === "ses" && r[0].now && /1 edit\b/.test(r[0].text) && /1 removed/.test(r[0].text) && r[1].kind === "cp",
+      r.slice(0, 2),
     );
 
-    // Its status set to Final in the tree: the head revision is named "Final".
-    await d.choose(".versions .vi.on select.st", "final");
-    await d.sleep(700);
-    rows = await hist();
-    project = await get(made.id);
-    check(
-      "status Final names the head revision “Final”",
-      project.versions.find((v) => v.id === branched.id)?.meta.status === "final" && rows[0].state === "head" && rows[0].name === "Final",
-      { head: rows[0], said: await said() },
-    );
-
-    // Back in the first version: Restore on the sequence of six before the alternate brings
-    // it back, nothing deleted; Ctrl+Y walks forward again, Ctrl+Z back.
-    await openVersion("Version 1");
-    await clickRow("Add 6 photos to the sequence", "Restore");
-    let at = await d.evaluate(chosen(made.version));
-    rows = await hist();
-    const restored = at.length === 6 && at[0] === made.keys[0] && rows.length === 5 && rows.find((r) => r.label === "Add 6 photos to the sequence")?.state === "head";
-    const tile = await d.evaluate(BOX(".projects .board [data-slot]", 0));
-    await d.clickAt(tile.x, tile.y);
-    await d.key("y", { modifiers: 2 });
-    await d.sleep(600);
-    const forward = await d.evaluate(invoke("project_doc", { version: made.version }));
-    await d.key("z", { modifiers: 2 });
-    await d.sleep(600);
-    const back = await d.evaluate(invoke("project_doc", { version: made.version }));
-    check(
-      "Restore moves the head back, keeping every revision; Ctrl+Y and Ctrl+Z go on from there",
-      restored && forward.rev === 3 && back.rev === 2 && (await tiles()).length === 6,
-      { at, rows: rows.map((r) => r.state), forward: forward.rev, back: back.rev, said: await said() },
-    );
-
-    // A revision looked at, read-only: the pool alone (no slots) until Esc.
-    const poolLabel = (await hist()).at(-2)?.label;
-    await d.evaluate(`[...document.querySelectorAll(".versions .hist li")].find((l) => l.querySelector(".label")?.innerText === ${JSON.stringify(poolLabel)})?.querySelector(".what")?.click()`);
+    // The checkpoint looked at: six tiles, read-only, the one taken out since marked gone now.
+    await clickRow("Six photos");
     await d.waitFor(".projects .past", null);
-    const looking = { tiles: (await tiles()).length, banner: await d.evaluate(`document.querySelector(".projects .past")?.innerText ?? ""`) };
+    const MARKS = `({ tiles: document.querySelectorAll(".projects .board [data-slot]").length, rm: document.querySelectorAll(".projects .board .mk.rm").length, ad: document.querySelectorAll(".projects .board .mk.ad").length, banner: document.querySelector(".projects .past")?.innerText ?? "" })`;
+    const since = await d.evaluate(MARKS);
     // Read-only means the keys too: Ctrl+Z, Ctrl+Y and Delete move nothing, and say why;
     // the bar's ↶ ↷ are off as well.
+    const seen0 = await d.evaluate(BOX(".projects .board [data-slot]", 0));
+    await d.clickAt(seen0.x, seen0.y);
     await d.key("z", { modifiers: 2 });
     await d.key("y", { modifiers: 2 });
     await d.key("Delete");
@@ -183,21 +166,125 @@ export default {
     const keysSaid = await said();
     const buttonsOff = await d.evaluate(`[...document.querySelectorAll(".projects .bar .undo button")].every((b) => b.disabled)`);
     const stillHead = (await d.evaluate(invoke("project_doc", { version: made.version }))).rev;
-    const stillLooking = await d.evaluate(`!!document.querySelector(".projects .past")`);
-    await d.key("Escape");
-    await d.sleep(400);
     check(
-      "a revision looked at is shown read-only (Ctrl+Z, Ctrl+Y, Delete do nothing, ↶ ↷ off), the head stays; Esc goes back",
-      looking.tiles === 0 && looking.banner.includes("read-only") && stillHead === 2 && stillLooking && keysSaid.includes("read-only") && buttonsOff &&
-        (await tiles()).length === 6 && !(await d.evaluate(`!!document.querySelector(".projects .past")`)),
-      { looking, stillHead, stillLooking, keysSaid, buttonsOff },
+      "the checkpoint looked at: six tiles read-only, the one gone now marked −, the keys that edit do nothing, the head stays",
+      since.tiles === 6 && since.rm === 1 && /gone now/.test(since.banner) && /read-only/.test(since.banner) && keysSaid.includes("read-only") && buttonsOff && stillHead === 4,
+      { since, keysSaid, buttonsOff, stillHead },
+    );
+    await d.click(".projects .past .seg button", "Within this");
+    await d.sleep(800);
+    const within = await d.evaluate(MARKS);
+    check("Within this session: the six tiles it added marked +", within.tiles === 6 && within.ad === 6 && within.rm === 0, within);
+
+    // Restore this: a new revision on the head, the six back; one Ctrl+Z goes back to five.
+    await d.click(".projects .past button", "Restore this");
+    await d.sleep(900);
+    const restored = await d.evaluate(invoke("project_history", { version: made.version }));
+    const restoredHead = restored.revisions.find((x) => x.rev === restored.head.rev);
+    const restoredTiles = (await tiles()).length;
+    r = await rows();
+    p = await d.evaluate(BOX(".projects .board [data-slot]", 0));
+    await d.clickAt(p.x, p.y);
+    await d.key("z", { modifiers: 2 });
+    await d.sleep(700);
+    const undone = { rev: (await d.evaluate(invoke("project_doc", { version: made.version }))).rev, tiles: (await tiles()).length };
+    await d.key("y", { modifiers: 2 });
+    await d.sleep(700);
+    const redone = { rev: (await d.evaluate(invoke("project_doc", { version: made.version }))).rev, tiles: (await tiles()).length };
+    check(
+      "Restore this: a new revision (Restored to “Six photos”, from revision 3), six tiles; Ctrl+Z back to five, Ctrl+Y six again",
+      !(await d.evaluate(`!!document.querySelector(".projects .past")`)) && restoredHead?.rev === 5 && restoredHead.label === "Restored to “Six photos”" && restoredHead.restored === 3 &&
+        restoredHead.parent === 4 && restoredTiles === 6 && r[0].text.includes("Restored to") && undone.rev === 4 && undone.tiles === 5 && redone.rev === 5 && redone.tiles === 6,
+      { restoredHead, restoredTiles, top: r[0], undone, redone },
+    );
+
+    // Show every change: each revision a row of its own, under its session.
+    await d.click(".history label.every", "Show every change");
+    await d.sleep(500);
+    r = await rows();
+    const raws = r.filter((x) => x.kind === "raw");
+    check(
+      "Show every change: a row per revision (5), the restore among them",
+      raws.length === 5 && raws.some((x) => x.text.includes("Restored to")) && raws.some((x) => x.text.includes("Add 6 photos to the sequence")),
+      raws.map((x) => x.text),
+    );
+
+    // The tree's keys: ↓ looks at the next row after a moment, Esc goes back to now,
+    // Shift+F10 opens the row's menu.
+    await d.evaluate(`document.querySelector(".history [role=treeitem][tabindex='0']")?.focus()`);
+    await d.key("Home");
+    await d.key("ArrowDown");
+    await d.sleep(900);
+    const lookedByKey = await d.evaluate(`({ past: !!document.querySelector(".projects .past"), on: document.querySelector(".history [role=treeitem].on")?.dataset.key ?? null, focus: document.activeElement?.dataset?.key ?? null })`);
+    await d.key("Escape");
+    await d.sleep(500);
+    const backByKey = await d.evaluate(`!document.querySelector(".projects .past")`);
+    await d.key("F10", { modifiers: 8 });
+    await d.sleep(400);
+    const keyMenu = await d.evaluate(`[...document.querySelectorAll(".history-menu button")].map((b) => b.innerText.split("\\n")[0].trim())`);
+    await d.key("Escape");
+    await d.sleep(300);
+    check(
+      "the tree's keys: ↓ looks at the next row a moment later, Esc back to now, Shift+F10 the row's menu",
+      lookedByKey.past && lookedByKey.on === lookedByKey.focus && backByKey && keyMenu.join("|").startsWith("Preview|Restore to here"),
+      { lookedByKey, backByKey, keyMenu },
+    );
+
+    // New version from here…, on the sequence of six before the alternate: a version of it
+    // as it was then, opened; its card says where it came from.
+    const raw = await d.evaluate(`(() => { const r = [...document.querySelectorAll(".history [role=treeitem].raw")].find((x) => x.innerText.includes("Add 6 photos to the sequence")); r?.scrollIntoView({ block: "nearest" }); const b = r?.querySelector(".more")?.getBoundingClientRect(); return b ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : null; })()`);
+    await d.clickAt(raw.x, raw.y);
+    await menuItem("New version from here");
+    await answer("Branched");
+    await d.waitFor(".projects .bar .pick b", "Branched");
+    await d.sleep(500);
+    let project = await get(made.id);
+    const branched = project.versions.find((v) => v.meta.name === "Branched");
+    const branchKeys = await d.evaluate(chosen(branched.id));
+    await cards();
+    const cardTexts = await d.evaluate(`[...document.querySelectorAll(".pop .vmain")].map((b) => b.innerText.replace(/\\s+/g, " "))`);
+    check(
+      "New version from here…: a version of the sequence at revision 2, opened; its card says from Version 1",
+      !!branched && branched.meta.from?.[0] === made.version && branched.meta.from?.[1] === 2 && project.current === branched.id &&
+        branchKeys.join() === made.keys.slice(0, 6).join() && (await tiles()).length === 6 && cardTexts.some((t) => t.includes("Branched") && t.includes("from Version 1")),
+      { from: branched?.meta.from, branchKeys, cardTexts },
+    );
+
+    // Its status set to Final on its card: the head revision is named "Final" (a checkpoint).
+    await d.evaluate(`document.querySelector(".pop .vmain[aria-current=true]")?.parentElement?.querySelector(".more")?.click()`);
+    await menuItem("Set status");
+    await menuItem("Final");
+    await d.sleep(900);
+    project = await get(made.id);
+    r = await rows();
+    check(
+      "status Final on the card names the head revision “Final”: a checkpoint in the History",
+      project.versions.find((v) => v.id === branched.id)?.meta.status === "final" && r[0].kind === "cp" && r[0].text.includes("Final"),
+      { top: r[0], said: await said() },
+    );
+
+    // Save as new version…, from the checkpoint of Version 1 looked at.
+    await openVersion("Version 1");
+    await d.waitFor(".history [role=treeitem].cp", "Six photos");
+    await clickRow("Six photos");
+    await d.waitFor(".projects .past", null);
+    await d.click(".projects .past button", "Save as new version");
+    await answer("From the checkpoint");
+    await d.waitFor(".projects .bar .pick b", "From the checkpoint");
+    await d.sleep(500);
+    project = await get(made.id);
+    const fromCp = project.versions.find((v) => v.meta.name === "From the checkpoint");
+    check(
+      "Save as new version… from the state looked at: a version of revision 3, opened",
+      !!fromCp && fromCp.meta.from?.[0] === made.version && fromCp.meta.from?.[1] === 3 && project.current === fromCp.id && (await tiles()).length === 6,
+      fromCp?.meta.from,
     );
 
     // New version with alternates: the first slot shows its other photo; one undo there
     // shows the first one again.
-    await d.key("y", { modifiers: 2 });
-    await d.sleep(600);
-    await d.click(".versions .btn", "New version with alternates");
+    await openVersion("Version 1");
+    await cards();
+    await d.click(".pop .foot button", "New version with alternates");
     await d.waitFor(".promote .alt", null);
     await d.click(".promote .alt:not(.was)");
     await d.sleep(200);
@@ -207,19 +294,20 @@ export default {
     project = await get(made.id);
     const promoted = project.versions.find((v) => v.meta.name.includes("(alternates)"));
     const promotedKeys = await d.evaluate(chosen(promoted.id));
-    const promotedRows = await hist();
+    const promotedHist = await d.evaluate(invoke("project_history", { version: promoted.id }));
+    const promotedTop = promotedHist.revisions.find((x) => x.rev === promotedHist.head.rev);
     const tileNow = await d.evaluate(BOX(".projects .board [data-slot]", 0));
     await d.clickAt(tileNow.x, tileNow.y);
     await d.key("z", { modifiers: 2 });
     await d.sleep(600);
-    const undone = await d.evaluate(chosen(promoted.id));
+    const undoneAlt = await d.evaluate(chosen(promoted.id));
     await d.key("y", { modifiers: 2 });
     await d.sleep(600);
     check(
       "New version with alternates: the slot shows its other photo; one undo shows the first",
       project.current === promoted.id && promoted.meta.from?.[0] === made.version && promotedKeys[0] === made.keys[6] && promotedKeys.length === 6 &&
-        promotedRows[0].label === "Promote 1 alternate" && undone[0] === made.keys[0],
-      { promotedKeys: promotedKeys.slice(0, 2), head: promotedRows[0], undone: undone[0] },
+        promotedTop?.label === "Promote 1 alternate" && undoneAlt[0] === made.keys[0],
+      { promotedKeys: promotedKeys.slice(0, 2), head: promotedTop?.label, undone: undoneAlt[0] },
     );
 
     // The branch changed through the app's calls: its last slot first, its second out, and
@@ -389,7 +477,7 @@ export default {
     await d.clickAt(tile0.x, tile0.y);
     await d.key("f");
     await d.sleep(400);
-    const focusedRoom = await d.evaluate(`({ versions: !!document.querySelector(".versions"), said: ${SAID} })`);
+    const focusedRoom = await d.evaluate(`({ versions: !!document.querySelector(".history"), said: ${SAID} })`);
     const SIZES = `(() => {
       const c = document.querySelector(".compare").getBoundingClientRect();
       const r = document.querySelector(".compare .head input[type=range]");
@@ -483,7 +571,8 @@ export default {
     // Ctrl+0: both strips across the view, none scrolling.
     await d.key("0", { modifiers: 2 });
     await d.sleep(300);
-    const fitted = await d.evaluate(SIZES);    check(
+    const fitted = await d.evaluate(SIZES);
+    check(
       "Ctrl+0 makes both strips fit across the view",
       fitted.tile < big.tile && fitted.tile > fitted.min && fitted.tile === fitted.value && fitted.strips.every((s) => s.over <= 1 && s.left === 0) && fitted.kept === String(fitted.tile),
       fitted,
@@ -494,41 +583,34 @@ export default {
     await d.key("Escape");
     await d.sleep(300);
 
-    // An old revision renamed in *named only*: the history held stays the newest hundred,
-    // with no gap, and *Show older* still counts from its oldest. Version 1 gets 110 notes
-    // and its revision 3 a name, through the app's calls.
+    // 40 sessions more, through the app's calls, a pause between each: the History shows
+    // the newest 30, Show older sessions the rest, none twice, down to Made.
+    await d.evaluate(`localStorage.setItem("history-gap-ms", "20")`);
     await d.evaluate(`(async () => {
       const inv = window.__TAURI_INTERNALS__.invoke;
       const v = ${JSON.stringify(made.version)};
       const slot = (await inv("project_doc", { version: v })).doc.sequence.sections[0].slots[0].id;
-      for (let i = 0; i < 110; i++) await inv("project_edit", { version: v, ops: [{ op: "note_slot", id: slot, note: "n" + i }], label: "Note " + i, coalesce: null });
-      await inv("project_name_revision", { version: v, rev: 3, name: "Old one" });
+      for (let i = 0; i < 40; i++) {
+        await inv("project_edit", { version: v, ops: [{ op: "note_slot", id: slot, note: "n" + i }], label: "Note " + i, coalesce: null });
+        await new Promise((r) => setTimeout(r, 40));
+      }
     })()`);
     await d.click("nav.tabs button", "Photos");
     await d.sleep(300);
     await d.click("nav.tabs button", "Projects");
     await d.waitFor(".projects .bar .pick b", /^Version 1$/);
-    if (!(await d.evaluate(`!!document.querySelector(".versions")`))) await d.click(".projects .bar .toggle", "Versions");
-    await d.waitFor(".versions .hist li .label", "Note 109");
-    const RUN = `(() => { const revs = [...document.querySelectorAll(".versions .hist li:not(.empty):not(.more-rows)")]; return { rows: revs.length, more: document.querySelector(".versions .more-rows")?.innerText ?? null, named: [...document.querySelectorAll(".versions .hist .name")].map((n) => n.innerText) }; })()`;
-    const runBefore = await d.evaluate(RUN);
-    await d.click(".versions label.chk", /named only/i);
-    await d.waitFor(".versions .hist li .name", "Old one");
-    await clickRow("Add an alternate", "Rename");
-    await d.waitFor(".versions .hist input.nm", null);
-    await d.key("a", { modifiers: 2 });
-    await d.type("Older one", 10);
-    await d.key("Enter");
-    await d.waitFor(".versions .hist li .name", "Older one", { timeout: 5000 }).catch(() => {});
-    const namedList = await d.evaluate(RUN);
-    await d.click(".versions label.chk", /named only/i);
-    await d.sleep(500);
-    const runAfter = await d.evaluate(RUN);
+    if (!(await d.evaluate(`!!document.querySelector(".history")`))) await d.click(".projects .bar .toggle", "History");
+    if (await d.evaluate(`document.querySelector(".history label.every input")?.checked`)) await d.click(".history label.every", "Show every change");
+    await d.waitFor(".history .older", null);
+    const SESSIONS = `(() => { const s = [...document.querySelectorAll(".history [role=treeitem].ses, .history [role=treeitem].cp")].map((r) => r.dataset.key); return { n: s.length, unique: new Set(s).size, made: !!document.querySelector(".history [role=treeitem].made"), older: !!document.querySelector(".history .older") }; })()`;
+    const firstPage = await d.evaluate(SESSIONS);
+    await d.click(".history .older", "Show older");
+    await d.waitFor(".history [role=treeitem].made", null, { timeout: 8000 }).catch(() => {});
+    const allPages = await d.evaluate(SESSIONS);
     check(
-      "an old revision renamed in “named only”: renamed there, the history held still the newest hundred with no gap",
-      runBefore.rows === 100 && /Show older \(\d+ more\)/.test(runBefore.more ?? "") && namedList.named.includes("Older one") &&
-        runAfter.rows === runBefore.rows && runAfter.more === runBefore.more,
-      { runBefore, namedList: namedList.named, runAfter },
+      "40 sessions more: 30 shown, Show older sessions the rest, none twice, down to Made",
+      firstPage.n === 30 && !firstPage.made && firstPage.older && allPages.n > 40 && allPages.unique === allPages.n && allPages.made && !allPages.older,
+      { firstPage, allPages },
     );
 
     await d.evaluate(`${invoke("project_delete", { id: made.id })}.catch(() => {})`);
