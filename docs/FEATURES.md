@@ -3,6 +3,10 @@
 What C1 Studio does, one feature at a time, each with a short recording of the app on a
 real catalog of 100,000 photos. The [user guide](GUIDE.md) has the details.
 
+New in 0.13.0: [projects: photos in order](#projects-photos-in-order),
+[versions and their history](#versions-and-their-history),
+[compare versions](#compare-versions), [a version as a Capture One album](#a-version-as-a-capture-one-album)
+and [a version as a book](#a-version-as-a-book).
 New in 0.11.0: [choose the best of a burst](#choose-the-best-of-a-burst),
 [keywords from a model on your own computer](#describe-photos-with-ai),
 [several keywords at once](#edit-then-write) and [the keyword tree by use](#the-keyword-tree).
@@ -39,7 +43,11 @@ and [variants](#variants). New in 0.7.0: [the selection through filters, Back an
 - [Trips and the timeline](#trips-and-the-timeline)
 - [Write, history and backups](#write-history-and-backups)
 - [History: the catalog over time](#history-the-catalog-over-time)
-- [Projects: books, exhibitions, photo stories](#projects-books-exhibitions-photo-stories)
+- [Projects: photos in order](#projects-photos-in-order)
+- [Versions and their history](#versions-and-their-history)
+- [Compare versions](#compare-versions)
+- [A version as a Capture One album](#a-version-as-a-capture-one-album)
+- [A version as a book](#a-version-as-a-book)
 - [Describe photos with AI](#describe-photos-with-ai)
 - [Correct the AI, and teach it](#correct-the-ai-and-teach-it)
 
@@ -331,40 +339,86 @@ keeps only the changes themselves, as before, and the app does no history work.
 
 [In the guide: History](GUIDE.md#history)
 
-## Projects: books, exhibitions, photo stories
+## Projects: photos in order
 
-The **Projects** tab puts photos in order. A project (the app's own, not one of Capture
-One's, and written to the catalog only when exported as an album) has a pool of candidate photos and a sequence in
-chapters, shown as a storyboard whose tiles shrink until the whole sequence is on screen,
-or as facing pages (`p`). Drag photos in from the grid below or from the pool, drag tiles
-to move them (several at once, in order), or drop one on another to stack it as an
-alternate: a *1/3* counter on the tile opens the strip to choose, and `[` `]` switch in
-place. Every drag has a key or a menu item too (Alt+← →, *Move to position…*, *Move to
-chapter ▸*, cut and paste), placeholders and texts keep room for what is still missing,
-and every change is a step for Ctrl+Z. A version can be copied to try another order; each
-keeps its own pool, and new photos reach the others' pools unless told not to, without
-taking a photo out where a sequence still uses it.
+The **Projects** tab puts photos in order for a book, an exhibition or a photo story. A
+project (the app's own, not one of Capture One's, and written to the catalog only when
+exported as an album) has a pool of candidate photos and a sequence in chapters, shown as
+a storyboard whose tiles shrink until the whole sequence is on screen. Drag photos in
+from the grid below or from the pool, drag tiles to move them (several at once, in
+order), or hold a photo on a tile to stack it there as an alternate: `[` `]` switch in
+place, and a *1/3* counter opens the strip to choose. Every drag has a key or a menu item
+too (Alt+← →, *Move to position…*, *Move to chapter ▸*, cut and paste), a *Missing
+photo* keeps room for one still to be found, and every change is a step for Ctrl+Z. The
+pool marks each photo *in sequence* or *alternate*, and *unused only* shows the rest.
+Ctrl+B, Ctrl+J and `f` give the sequence the whole window.
 
-The versions show as a tree, each under the one it came from, and each keeps its whole
-history: go back to any revision without losing the ones after it, name the ones worth
-finding again (setting a version *Final* names the one it stands at), look at one
-without restoring it, or branch a new version from it. A version can show other
-alternates as a version of its own, picked slot by slot. *Compare* puts two versions
-side by side, marks what one has added, removed, moved or changed, and brings the
-changes ticked into the other as one step that one undo takes back.
+![A photo dragged in from the grid, a tile moved, a photo stacked on another as its alternate and switched with ] and [, the pool's unused photos, and the zoom](media/features/projects.gif)
 
-A version can be exported as a Capture One album sorted by hand, in its order: a new
-album, another one, or the one it went to last. A plan shows what goes in, what is left
-out and why, and what is in the album and not in the version (taken out only once you
-agree); it is written with the other queued edits. Slot notes can go along as captions.
+[In the guide: Projects](GUIDE.md#projects)
 
-A version can be laid out as a book: spreads from templates, kept in step with the
-sequence until you change one. Frames move and resize with snapping to the margins, the
-middle and each other; Alt and a drag swaps two photos; a double-click crops a photo in
-its frame; each photo's caption is a frame of its own, Capture One's caption until you
-type another (*Save to C1* writes it back). The page size, bleed and margins can change
-at any time, and the spreads you changed are marked to look at again. A project can have
-several books, each with its own undo.
+## Versions and their history
+
+A version can be copied to try another order; each keeps its own pool, and new photos
+reach the others' pools unless told not to. The version button shows the versions as
+cards, each under the one it came from. *History* shows the open version's changes as
+sessions of work, newest first: what each session changed in the end, and its first
+photos. Click one to see the version as it was then, read-only and marked against now (−
+gone now, ↔ moved, ≈ another alternate), or what that session itself changed. *Restore
+this* makes it the version's state again as a new step, which one Ctrl+Z takes back;
+*Save checkpoint…* names the state the version is in, to find it again.
+
+![History: a checkpoint looked at, what its session changed, restored, and a new checkpoint saved](media/features/versions.gif)
+
+[In the guide: Projects](GUIDE.md#projects)
+
+## Compare versions
+
+*Compare* puts the open version and another side by side as two strips, marks what the
+other has added, removed, moved or changed, and lists those changes: tick some and
+*Apply selected* brings them over as one step that one undo takes back. *New version
+with alternates…* makes a version in which other alternates are shown, picked slot by
+slot.
+
+![The versions as cards, then Compare with a tighter edit: a move and an added photo brought over, and undone](media/features/compare-versions.gif)
+
+[In the guide: Projects](GUIDE.md#projects)
+
+## A version as a Capture One album
+
+*Export to Capture One album…* puts a version's photos into an album sorted by hand, in
+the version's order: a new album, another one, or the one it went to last. A plan shows
+what goes in, what is left out and why, and what is in the album and not in the version
+(taken out only once you agree). It is queued like any edit and written with the others;
+slot notes can go along as captions.
+
+![A version exported as a new album: the plan, then the album and its order in the Write window](media/features/export-album.gif)
+
+[In the guide: Projects](GUIDE.md#projects)
+
+## A version as a book
+
+A version can be laid out as one or more books, each a tab beside the *Story*. Frames
+move and resize with snapping to the margins, the middle and each other; Alt and a drag
+swaps two photos; a double-click crops a photo in its frame; each photo's caption is a
+frame of its own. The page size, bleed and margins can change at any time.
+
+![A book: a page laid out as Window, a frame moved and resized, two photos swapped, a crop, a caption typed, and a new format](media/features/book.gif)
+
+A book follows its story live, with a few changes of its own. The story strip under the
+spreads shows the story in the book's order: a drag there changes the story, so every
+book follows; with Alt it changes this book only. A page's menu inserts a text or blank
+page, or leaves a photo out of this book. *N changes vs story* lists the book's own
+changes, each with *Apply to story* or *Follow story*.
+
+![The story strip: a photo moved in the story, another in this book only, a text page inserted, a photo left out, then that change applied to the story](media/features/book-story.gif)
+
+The layout bar gives a page a layout of its own (*Full (bleed)*, *Margin*, *Window*, *2
+tall*, *2 wide*, *4 grid*, *Text*, *Blank*, *Spread*); a layout with more frames pulls
+in the next photos. *Book settings* has a default layout for the other pages, and
+Ctrl+click and Shift+click pick pages across spreads to give them one layout in one step.
+
+![Page layouts: 2 tall pulling in a photo, a full-bleed page, Varied as the default, and one layout for pages picked across spreads](media/features/layouts.gif)
 
 [In the guide: Projects](GUIDE.md#projects)
 
