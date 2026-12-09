@@ -317,8 +317,12 @@ impl Claude {
     /// The answer in a question's response, and the call's record. A refusal, a cut or an
     /// unreadable answer was paid for: it fails with its record, as a photo's does.
     fn answered(&self, message: &Value, millis: u64) -> Result<(Value, RunRecord), Failed> {
-        let read = answer_text(message)
-            .and_then(|raw| Ok((serde_json::from_str(&raw).map_err(|e| AiError::BadReply(e.to_string()))?, raw)));
+        // The structured answer is the whole text; one wrapped in words or a fence is read too.
+        let read = answer_text(message).and_then(|raw| {
+            let answer = serde_json::from_str(&raw)
+                .or_else(|e| crate::agy::extract_json(&raw).ok_or_else(|| AiError::BadReply(e.to_string())))?;
+            Ok((answer, raw))
+        });
         match read {
             Ok((answer, raw)) => Ok((answer, self.record(message, 0, millis, raw))),
             Err(error) => {
@@ -485,6 +489,10 @@ mod tests {
         assert!(matches!(prose.error, AiError::BadReply(_)) && prose.record.is_some_and(|r| r.cost > 0.0));
         let (said, record) = claude.answered(&answer("end_turn", "{\"order\": [2, 1]}"), 1).unwrap();
         assert_eq!((said, record.raw.as_str()), (json!({"order": [2, 1]}), "{\"order\": [2, 1]}"));
+        // Wrapped in words or a fence, it is read all the same.
+        let wrapped = "Here is my answer:\n```json\n{\"order\": [1, 2], \"note\": \"Close.\"}\n```";
+        let (said, _) = claude.answered(&answer("end_turn", wrapped), 1).unwrap();
+        assert_eq!(said, json!({"order": [1, 2], "note": "Close."}));
     }
 
     #[test]

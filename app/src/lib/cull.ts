@@ -205,6 +205,31 @@ export const placeAfter = (ids: string[], id: string | undefined, at: number): n
 export const lookedAt = (before: Pick<RankState, "done"> | null, now: Pick<RankState, "done" | "group">, shown: string | undefined): boolean =>
   shown !== undefined && now.group === shown && now.done !== before?.done;
 
+/** Where the strip of a group's frames scrolls to (its `scrollLeft`), from `scroll`, for
+ *  the frame at `left` (`size` wide, in the strip's own coordinates) to be in its `width`:
+ *  as little as it takes, not at all when it is in view. */
+export function stripScroll(scroll: number, width: number, left: number, size: number): number {
+  if (left < scroll) return Math.max(0, left);
+  if (left + size > scroll + width) return left + size - width;
+  return scroll;
+}
+
+/** The longest reason or note of a model's shown, in characters: twelve words are asked for. */
+export const WORDS_MAX = 160;
+
+/** A model's words as shown (a frame's reason, its note): on one line, cut where anything
+ *  that looks like JSON starts, at most `max` characters, cut at a word. The answers are
+ *  mended when read; this is so that none is ever shown raw, however it came. */
+export function modelWords(text: string, max = WORDS_MAX): string {
+  let s = text.replace(/\s+/g, " ").trim();
+  const json = s.search(/\{\s*"|"\s*[}\]]|"\s*:|\[\s*\{/);
+  if (json >= 0) s = s.slice(0, json).replace(/[\s",{[\\]+$/, "");
+  if ([...s].length <= max) return s;
+  const cut = [...s].slice(0, max).join("");
+  const space = cut.lastIndexOf(" ");
+  return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s\p{P}]+$/u, "")}…`;
+}
+
 /** What the bar says of the `unseen` photos, of a group of `photos`, the local model has
  *  no view of: nothing while it has not looked at the group at all (`looked`: it was just
  *  asked to), since that is every group before its first look. */

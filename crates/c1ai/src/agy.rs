@@ -388,7 +388,8 @@ fn failure(envelope: &Envelope) -> Option<AiError> {
 }
 
 /// The JSON object in a reply: the whole reply, the last fenced `json` block, or the
-/// first balanced `{…}` in it, whichever reads.
+/// first balanced `{…}` in it, whichever reads; else, of an answer cut off before its
+/// end, the values it gave in full.
 pub(crate) fn extract_json(text: &str) -> Option<Value> {
     let text = text.trim();
     if let Ok(value @ Value::Object(_)) = serde_json::from_str(text) {
@@ -398,8 +399,50 @@ pub(crate) fn extract_json(text: &str) -> Option<Value> {
         let body = block.trim_start().strip_prefix("json").unwrap_or(block);
         serde_json::from_str::<Value>(body.trim()).ok().filter(Value::is_object)
     });
-    // Else the first balanced `{…}` that reads, prose braces before it skipped.
-    fenced.or_else(|| text.match_indices('{').find_map(|(start, _)| balanced(&text[start..])))
+    // Else the first balanced `{…}` that reads, prose braces before it skipped; one that
+    // never closes is read as far as it went (not as the first object inside it that does).
+    fenced.or_else(|| {
+        text.match_indices('{').find_map(|(start, _)| balanced(&text[start..]).or_else(|| cut_short(&text[start..])))
+    })
+}
+
+/// The object an answer cut off before its end began with, closed after the last value
+/// it gave in full: `{"order": [2, 1], "frames": [{"frame": 2, "reas` reads as
+/// `{"order": [2, 1], "frames": [{"frame": 2}]}`. None when it closes, or when no value
+/// was given in full.
+fn cut_short(text: &str) -> Option<Value> {
+    // Where the text could be cut, and the brackets then left open.
+    let mut cuts: Vec<(usize, Vec<char>)> = Vec::new();
+    let mut open: Vec<char> = Vec::new();
+    let mut quoted = false;
+    let mut escaped = false;
+    for (i, c) in text.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            _ if quoted => {}
+            '{' => open.push('}'),
+            '[' => open.push(']'),
+            '}' | ']' => {
+                if open.pop() != Some(c) {
+                    return None;
+                }
+                if open.is_empty() {
+                    // It closed: not cut short (and it did not read).
+                    return None;
+                }
+                cuts.push((i + 1, open.clone()));
+            }
+            ',' => cuts.push((i, open.clone())),
+            _ => {}
+        }
+    }
+    cuts.iter().rev().take(64).find_map(|(at, open)| {
+        let closed: String =
+            text[..*at].trim_end().trim_end_matches(',').chars().chain(open.iter().rev().copied()).collect();
+        serde_json::from_str::<Value>(&closed).ok().filter(Value::is_object)
+    })
 }
 
 /// The object `text` starts with, if it closes and reads.
@@ -537,6 +580,23 @@ mod tests {
         assert_eq!(extract_json(bare).unwrap()["c"], 3);
         assert!(extract_json("no json here").is_none());
         assert_eq!(extract_json(r#"Use {curly} braces. {"d": 4}"#).unwrap()["d"], 4);
+    }
+
+    #[test]
+    fn an_answer_cut_off_keeps_the_values_it_gave_in_full() {
+        let cut = "```json\n{\"order\": [2, 1, 3], \"frames\": [{\"frame\": 2, \"reason\": \"sharp, eyes open\"}, \
+                   {\"frame\": 1, \"reason\": \"eyes clo";
+        let value = extract_json(cut).unwrap();
+        assert_eq!(value["order"], serde_json::json!([2, 1, 3]));
+        assert_eq!(value["frames"], serde_json::json!([{"frame": 2, "reason": "sharp, eyes open"}, {"frame": 1}]));
+        let verdict = crate::pick::read(&value, 3).unwrap();
+        assert_eq!(verdict.order, [1, 0, 2]);
+        assert_eq!(verdict.reasons, ["", "sharp, eyes open", ""]);
+        // A number cut off may be another: the value before it is the last one kept.
+        assert_eq!(extract_json("{\"order\": [3, 1").unwrap()["order"], serde_json::json!([3]));
+        // Nothing given in full, or a closed object that does not read: no answer.
+        assert!(extract_json("{\"order\": [").is_none());
+        assert!(extract_json("{\"order\": [1,]}").is_none());
     }
 
     #[test]

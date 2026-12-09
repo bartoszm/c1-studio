@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   CULL_DEFAULTS, afterPick, afterTurn, askCost, askPlanKey, askRecipient, cullKey, cullSettings, describePick, firstUnpicked, keeperMark, keepers,
-  isSelection, leftOutNote, lookedAt, placeAfter, restAction, restLabel, restOf, runToggle, selectionId, shownRows, stepGroup, stepPhoto,
+  isSelection, leftOutNote, lookedAt, modelWords, placeAfter, restAction, restLabel, restOf, runToggle, selectionId, shownRows, stepGroup, stepPhoto, stripScroll,
   suggestedKeep, unframedNote, unseenNote,
 } from "../src/lib/cull";
 
@@ -246,4 +246,25 @@ test("photos the model could not look at are named once it has looked", () => {
   assert.equal(unseenNote(5, 5, false), "", "never looked at: every group starts so");
   assert.equal(unseenNote(5, 5, true), "5 photos not looked at", "asked to look, and none could be");
   assert.equal(unseenNote(1, 5, false), "1 photo not looked at", "a run left one out");
+});
+
+test("the strip scrolls as little as it takes to show the active frame, and only itself", () => {
+  // A strip 500 px wide, scrolled 200 px; frames 100 px wide.
+  assert.equal(stripScroll(200, 500, 300, 100), 200, "in view: it stays");
+  assert.equal(stripScroll(200, 500, 100, 100), 100, "before it: its left edge at the strip's");
+  assert.equal(stripScroll(200, 500, 650, 100), 250, "after it: its right edge at the strip's");
+  assert.equal(stripScroll(200, 500, -4, 100), 0);
+});
+
+test("a model's words are never shown as raw JSON, nor at any length", () => {
+  // As 0.12.0 showed it: the other frames' reasons inside the first one's.
+  const leaked =
+    'Arms outstretched mid-dance, face sharp, full figures, clean scene."},{"frame":1,"reason":"Both faces visible, smiling, hands joined; static, less energy."},{"frame":11,"reason":"Dynamic spin';
+  assert.equal(modelWords(leaked), "Arms outstretched mid-dance, face sharp, full figures, clean scene.");
+  assert.equal(modelWords('{"frame": 2, "reason": "x"}'), "");
+  assert.equal(modelWords('sharp\\"}, {\\"frame\\": 2'), "sharp");
+  assert.equal(modelWords('the "peace" sign,\n eyes  open'), 'the "peace" sign, eyes open');
+  const long = modelWords("word ".repeat(100));
+  assert.ok(long.endsWith("word…") && [...long].length <= 161, long);
+  assert.equal([...modelWords("a".repeat(500), 40)].length, 41);
 });

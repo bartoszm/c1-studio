@@ -1538,8 +1538,24 @@ fn a_models_verdict_on_a_group_holds_for_the_photos_it_saw() {
     drop(lib);
     let lib = Library::open(&dir).unwrap();
     assert!(lib.verdict(&[one, two, three]).unwrap().is_some());
-    let wrong = c1index::cull::NewVerdict { order: vec![0, 2], ..said };
+    let wrong = c1index::cull::NewVerdict { order: vec![0, 2], ..said.clone() };
     assert!(lib.put_verdict(&[one, two], wrong).is_err());
+
+    // An answer kept as 0.12.0 kept it, the other frames' reasons inside the first one's:
+    // shown mended, each reason with its frame.
+    let leaked = c1index::cull::NewVerdict {
+        reasons: vec![
+            String::new(),
+            String::new(),
+            r#"the gesture"},{"frame":1,"reason":"a step early"},{"frame":2,"reason":"eyes closed"#.into(),
+        ],
+        ..said
+    };
+    lib.put_verdict(&[one, two, three], leaked).unwrap();
+    let (_, places) = lib.verdict(&[one, two, three]).unwrap().unwrap();
+    assert_eq!(places[&three], (0, "the gesture".to_owned()));
+    assert_eq!(places[&one], (1, "a step early".to_owned()));
+    assert_eq!(places[&two], (2, "eyes closed".to_owned()));
 }
 
 #[test]

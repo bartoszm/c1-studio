@@ -5,7 +5,7 @@
   import * as api from "./lib/api";
   import type { Filter } from "./lib/api";
   import Compare from "./Compare.svelte";
-  import { REST_CHOICES, SUGGEST_CHOICES, askCost, askPlanKey, askRecipient, cullKey, keepers, leftOutNote, lookedAt, restLabel, restOf, runToggle, shownRows, stepGroup, stepPhoto, suggestLabel, suggestTitle, suggestedKeep, unframedNote, unseenNote, type RestChoice } from "./lib/cull";
+  import { REST_CHOICES, SUGGEST_CHOICES, askCost, askPlanKey, askRecipient, cullKey, keepers, leftOutNote, lookedAt, modelWords, restLabel, stripScroll, restOf, runToggle, shownRows, stepGroup, stepPhoto, suggestLabel, suggestTitle, suggestedKeep, unframedNote, unseenNote, type RestChoice } from "./lib/cull";
   import { settings } from "./lib/settings.svelte";
 
   // Choosing the best of alike photos: the duplicate groups or series under the filter, one
@@ -389,25 +389,32 @@
   $effect(() => {
     const row = active;
     void view;
-    if (row === undefined) return;
-    strip?.querySelector(`[data-row="${row}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (row === undefined || !strip) return;
+    // The strip scrolls, nothing around it (as scrollIntoView would: the whole screen too).
+    const frame = strip.querySelector<HTMLElement>(`[data-row="${row}"]`);
+    if (frame) strip.scrollLeft = stripScroll(strip.scrollLeft, strip.clientWidth, frame.offsetLeft, frame.offsetWidth);
   });
 
   /** How long a group is shown before the next one is read ahead. */
   const AHEAD_MS = 150;
   const kind = $derived(selection ? "selection" : series ? "series" : "duplicate group");
+  /** What sets photo `row` apart, as shown: a model's words never raw, nor at any length. */
+  const why = (row: number | undefined): string =>
+    (row === undefined ? undefined : byRow.get(row))?.reasons.map((r) => modelWords(r)).filter(Boolean).join(", ") ?? "";
   const judged = $derived.by(() => {
     if (!view || best === undefined) return "";
     const p = byRow.get(best);
     if (!p) return "";
-    const why = p.reasons.length ? `: ${p.reasons.join(", ")}` : "";
+    const reasons = why(best);
+    const said = reasons ? `: ${reasons}` : "";
     if (view.verdict) {
       const v = view.verdict;
       const of = v.sent < view.photos.length ? ` (${v.sent} of the ${view.photos.length} frames)` : "";
-      return `${PROVIDERS[v.provider] ?? v.provider} suggests ${p.name}${why}${of}${v.note ? ` · ${v.note}` : ""}`;
+      const note = modelWords(v.note);
+      return `${PROVIDERS[v.provider] ?? v.provider} suggests ${p.name}${said}${of}${note ? ` · ${note}` : ""}`;
     }
     const more = suggestion.length > 1 ? ` (and ${suggestion.length - 1} more worth keeping)` : "";
-    return view.close ? `Too close to call; ${p.name} by a hair${why}${more}` : `Suggested: ${p.name}${why}${more}`;
+    return view.close ? `Too close to call; ${p.name} by a hair${said}${more}` : `Suggested: ${p.name}${said}${more}`;
   });
   const JUDGES: Record<api.Judge, string> = {
     cloud: "A model was shown these frames together and put them in order; frames it was not shown follow. Your own pick is still yours: Enter keeps the active photo.",
@@ -444,10 +451,11 @@
 
 {#snippet badge(row: number)}
   {@const p = byRow.get(row)}
-  {#if row === best}<span class="badge best" title={p?.reasons.join(", ")}>suggested</span>
-  {:else if suggestion.includes(row)}<span class="badge best also" title={p?.reasons.join(", ")}>suggested too</span>{/if}
+  {@const reasons = why(row)}
+  {#if row === best}<span class="badge best" title={reasons}>suggested</span>
+  {:else if suggestion.includes(row)}<span class="badge best also" title={reasons}>suggested too</span>{/if}
   {#if marked.has(row)}<span class="badge keep">keep</span>{:else if p?.kept}<span class="badge keep was" title="Picked before as the one to keep">kept</span>{/if}
-  {#if p && row !== best && p.reasons.length}<span class="why">{p.reasons.join(", ")}</span>{/if}
+  {#if p && row !== best && reasons}<span class="why">{reasons}</span>{/if}
   {#if p && p.composition !== null}
     <span class="why" title={framingTitle(p.framing)}>composition {pct(p.composition)}</span>
   {/if}
@@ -485,7 +493,7 @@
       <button title="Next group, leaving this one as it is (↓)" aria-label="Next group" disabled={at >= groups.length - 1} onclick={() => go(1)}>›</button>
       {/if}
     </span>
-    {#if view && current}<span class="judge" title={JUDGES[view.judge]}>{judged}</span>{/if}
+    {#if view && current}<span class="judge" title={`${judged}\n\n${JUDGES[view.judge]}`}>{judged}</span>{/if}
     <span class="end">
       <span class="model">
         {#if view && !view.model}
@@ -624,7 +632,7 @@
           class:active={p.row === active}
           class:shown={shown.includes(p.row)}
           data-row={p.row}
-          title="{p.name}{p.reasons.length ? ` · ${p.reasons.join(', ')}` : ''}"
+          title="{p.name}{why(p.row) ? ` · ${why(p.row)}` : ''}"
           onclick={(e) => { setActive(p.row); e.currentTarget.blur(); }}
           ondblclick={() => toggleMark(p.row)}
         >
@@ -645,9 +653,15 @@
     inset: 0;
     z-index: 10;
     display: grid;
+    /* One column the window's width: no line of the bars (a model's answer, a long error)
+       may widen it, or the photos are centred in panes wider than the window. */
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto;
+    /* Clipped, not hidden: a scroll container the strip's scrollIntoView could move. */
+    overflow: clip;
     background: #111;
   }
+  .cull > * { min-width: 0; }
   /* Over the photos, under the bar: the rows stay the bar, the photos, the strip. */
   .ask {
     position: absolute;
@@ -680,8 +694,9 @@
   .where button:disabled { opacity: 0.35; cursor: default; }
   .muted { color: var(--muted); }
   .done { color: var(--queued); }
-  .judge { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 200px; }
-  .end { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+  /* `width: 0`: its one long line takes the room left, and asks for none of its own. */
+  .judge { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 0; min-width: 0; flex: 1 1 200px; }
+  .end { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-left: auto; }
   .rest { display: flex; align-items: center; gap: 6px; color: var(--muted); }
   .suggest { display: flex; align-items: center; gap: 2px; color: var(--muted); }
   .suggest .toggle { min-width: 26px; }
@@ -695,6 +710,8 @@
   .empty.failed { color: var(--error); }
 
   .strip {
+    /* The frames' offsetParent: their offsetLeft is where they are in it. */
+    position: relative;
     display: flex;
     gap: 4px;
     padding: 6px 8px;
@@ -749,5 +766,5 @@
   .badge.best.also { opacity: 0.75; }
   .badge.keep { background: var(--queued); }
   .badge.was { opacity: 0.6; }
-  .why { color: var(--muted); font-size: 12px; }
+  .why { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 </style>

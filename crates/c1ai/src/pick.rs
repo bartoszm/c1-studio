@@ -124,7 +124,7 @@ struct RawVerdict {
 /// no frame at all is no answer.
 pub fn read(answer: &Value, frames: usize) -> Result<Verdict, AiError> {
     let raw: RawVerdict = serde_json::from_value(answer.clone()).map_err(|e| AiError::BadReply(e.to_string()))?;
-    let index = |n: i64| usize::try_from(n - 1).ok().filter(|&i| i < frames);
+    let index = |n: i64| n.checked_sub(1).and_then(|n| usize::try_from(n).ok()).filter(|&i| i < frames);
     let mut order: Vec<usize> = Vec::with_capacity(frames);
     for i in raw.order.into_iter().filter_map(index) {
         if !order.contains(&i) {
@@ -140,10 +140,153 @@ pub fn read(answer: &Value, frames: usize) -> Result<Verdict, AiError> {
         if let Some(i) = index(frame.frame)
             && reasons[i].is_empty()
         {
-            reasons[i] = frame.reason.trim().to_string();
+            reasons[i] = frame.reason;
         }
     }
-    Ok(Verdict { order, reasons, note: raw.note.trim().to_string() })
+    let mut note = raw.note;
+    mend(&mut reasons, &mut note);
+    Ok(Verdict { order, reasons, note })
+}
+
+/// The longest reason shown, in characters: twelve words are asked for.
+const REASON_MAX: usize = 140;
+/// The longest note shown: one sentence is asked for.
+const NOTE_MAX: usize = 240;
+
+/// Makes what a model said fit to be shown: `reasons` per frame (frame `i + 1` at `i`) and
+/// the `note`. A model sometimes slips into writing the rest of its answer inside one
+/// string: a reason that reads `Arms outstretched."},{"frame":1,"reason":"Both faces…`
+/// is valid JSON, and the schema holds, but the other frames' reasons are in it. Such a
+/// string is cut where the JSON begins, and the reasons (and the note) found in what was
+/// cut go to their frames where those have none. What still looks like JSON is cut off,
+/// and each text is kept short: no answer is ever shown raw. Answers kept before are
+/// mended this way when shown again.
+pub fn mend(reasons: &mut [String], note: &mut String) {
+    let mut found: Vec<(i64, String)> = Vec::new();
+    let mut found_note: Option<String> = None;
+    for text in reasons.iter_mut().chain(std::iter::once(&mut *note)) {
+        let plain = text.replace("\\\"", "\"");
+        if let Some(at) = leak_start(&plain) {
+            let (said, leaked) = plain.split_at(at);
+            found.extend(leaked.split('{').filter_map(|part| Some((number(part, "frame")?, string(part, "reason")?))));
+            if found_note.is_none() {
+                found_note = string(leaked, "note");
+            }
+            *text = said.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '"' | '\\' | ',')).to_owned();
+        }
+    }
+    for (frame, reason) in found {
+        if let Some(slot) = frame.checked_sub(1).and_then(|i| usize::try_from(i).ok()).and_then(|i| reasons.get_mut(i))
+            && slot.trim().is_empty()
+        {
+            *slot = reason;
+        }
+    }
+    if note.trim().is_empty()
+        && let Some(said) = found_note
+    {
+        *note = said;
+    }
+    for reason in reasons.iter_mut() {
+        *reason = tidy(reason, REASON_MAX);
+    }
+    *note = tidy(note, NOTE_MAX);
+}
+
+/// Where JSON starts in a model's text: an object opened (`{"`), a string closed before a
+/// brace or bracket (`"}`, `"]`) or before another string (`", "`), or one of the
+/// answer's own keys (`"frame":`). None in plain words.
+fn leak_start(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let after_space = |mut i: usize| {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        i
+    };
+    let mut first = None;
+    for (i, &b) in bytes.iter().enumerate() {
+        let leak = match b {
+            b'{' => bytes.get(after_space(i + 1)) == Some(&b'"'),
+            b'"' => {
+                let next = after_space(i + 1);
+                match bytes.get(next) {
+                    Some(b'}' | b']') => true,
+                    Some(b',') => matches!(bytes.get(after_space(next + 1)), Some(b'"' | b'{')),
+                    Some(b':') => {
+                        let key = text[..i].rfind('"').map(|open| &text[open + 1..i]);
+                        matches!(key, Some("frame" | "reason" | "note" | "order"))
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        };
+        if leak {
+            // A key's opening quote, not its closing one, is where the JSON starts.
+            let start = if b == b'"' && bytes.get(after_space(i + 1)) == Some(&b':') {
+                text[..i].rfind('"').unwrap_or(i)
+            } else {
+                i
+            };
+            first = Some(start);
+            break;
+        }
+    }
+    first
+}
+
+/// Where the value of `"key":` starts in `text`, its spaces skipped.
+fn value_of<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let quoted = format!("\"{key}\"");
+    let at = text.find(&quoted)? + quoted.len();
+    text[at..].trim_start().strip_prefix(':').map(str::trim_start)
+}
+
+/// The whole number `"key":` gives in `text`.
+fn number(text: &str, key: &str) -> Option<i64> {
+    let value = value_of(text, key)?;
+    let end = value.find(|c: char| !c.is_ascii_digit() && c != '-').unwrap_or(value.len());
+    value[..end].parse().ok()
+}
+
+/// The string `"key":` gives in `text`, its escapes read; to the end of `text` when it is
+/// not closed (the answer's last string, whose closing quote ended the one it was in).
+fn string(text: &str, key: &str) -> Option<String> {
+    let mut chars = value_of(text, key)?.strip_prefix('"')?.chars();
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => break,
+            '\\' => match chars.next() {
+                Some('n' | 't' | 'r') => out.push(' '),
+                Some(other) => out.push(other),
+                None => break,
+            },
+            c => out.push(c),
+        }
+    }
+    let out = out.trim();
+    (!out.is_empty()).then(|| out.to_owned())
+}
+
+/// `text` on one line, what still looks like JSON cut off, at most `max` characters (cut
+/// at a word, with an ellipsis).
+fn tidy(text: &str, max: usize) -> String {
+    let mut text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some(at) = ["{\"", "\":", "\"}", "[{"].iter().filter_map(|p| text.find(p)).min() {
+        text.truncate(at);
+        text = text.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '"' | ',' | '{' | '[')).to_owned();
+    }
+    if text.chars().count() <= max {
+        return text;
+    }
+    let cut: String = text.chars().take(max).collect();
+    let cut = match cut.rfind(' ') {
+        Some(space) if space > max / 2 => &cut[..space],
+        _ => cut.as_str(),
+    };
+    format!("{}…", cut.trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation()))
 }
 
 #[cfg(test)]
@@ -179,7 +322,7 @@ mod tests {
 
     #[test]
     fn frames_that_do_not_exist_and_repeats_go_and_those_left_out_follow() {
-        let answer = json!({"order": [2, 9, 2, 0, -1], "frames": [{"frame": 7, "reason": "x"}], "note": ""});
+        let answer = json!({"order": [2, 9, 2, 0, -1, i64::MIN], "frames": [{"frame": 7, "reason": "x"}], "note": ""});
         let v = read(&answer, 4).unwrap();
         assert_eq!(v.order, [1, 0, 2, 3]);
         assert!(v.reasons.iter().all(String::is_empty));
@@ -190,6 +333,74 @@ mod tests {
         assert!(matches!(read(&json!({"order": [], "frames": [], "note": ""}), 3), Err(AiError::BadReply(_))));
         assert!(matches!(read(&json!({"order": [8]}), 3), Err(AiError::BadReply(_))));
         assert!(matches!(read(&json!("no"), 3), Err(AiError::BadReply(_))));
+    }
+
+    /// An answer as Claude gave it in 0.12.0 (the frames' reasons after the first written
+    /// inside it): valid JSON, and the schema holds.
+    const LEAKED: &str = r#"{"order": [5, 1, 11, 3], "frames": [{"frame": 5, "reason": "Arms outstretched mid-dance, face sharp, full figures, clean scene.\"},{\"frame\":1,\"reason\":\"Both faces visible, smiling, hands joined; static, less energy.\"},{\"frame\":11,\"reason\":\"Dynamic spin, faces turned toward each other; heavier blur.\"},{\"frame\":3,\"reason\":\"Back to the camera"}], "note": "Frame 5 is the clear pick."}"#;
+
+    #[test]
+    fn reasons_written_inside_another_go_back_to_their_frames() {
+        let answer: Value = serde_json::from_str(LEAKED).unwrap();
+        assert!(answer["frames"][0]["reason"].as_str().unwrap().contains(r#""},{"frame":1"#), "the shape seen");
+        let v = read(&answer, 12).unwrap();
+        assert_eq!(v.order[..4], [4, 0, 10, 2]);
+        assert_eq!(v.reasons[4], "Arms outstretched mid-dance, face sharp, full figures, clean scene.");
+        assert_eq!(v.reasons[0], "Both faces visible, smiling, hands joined; static, less energy.");
+        assert_eq!(v.reasons[10], "Dynamic spin, faces turned toward each other; heavier blur.");
+        assert_eq!(v.reasons[2], "Back to the camera");
+        assert_eq!(v.note, "Frame 5 is the clear pick.");
+        assert!(v.reasons.iter().all(|r| !r.contains('"') && !r.contains('{')), "{:?}", v.reasons);
+    }
+
+    #[test]
+    fn a_note_written_inside_the_last_reason_is_the_note() {
+        let answer = json!({
+            "order": [2, 1],
+            "frames": [{"frame": 2, "reason": "eyes open\"}, {\"frame\": 1, \"reason\": \"eyes closed\"}], \"note\": \"An easy one."}],
+            "note": ""
+        });
+        let v = read(&answer, 2).unwrap();
+        assert_eq!(v.reasons, ["eyes closed", "eyes open"]);
+        assert_eq!(v.note, "An easy one.");
+        // Its own reason is kept over one found in another.
+        let answer = json!({
+            "order": [1, 2],
+            "frames": [{"frame": 1, "reason": "sharp\"},{\"frame\":2,\"reason\":\"from the leak"}, {"frame": 2, "reason": "its own"}],
+            "note": "x"
+        });
+        assert_eq!(read(&answer, 2).unwrap().reasons, ["sharp", "its own"]);
+    }
+
+    #[test]
+    fn a_reason_escaped_twice_or_all_json_is_mended_too() {
+        let mut reasons =
+            vec![r#"best gesture\"},{\"frame\":2,\"reason\":\"hand hides the face"#.to_owned(), String::new()];
+        let mut note = r#"{"note": "Clear."}"#.to_owned();
+        mend(&mut reasons, &mut note);
+        assert_eq!(reasons, ["best gesture", "hand hides the face"]);
+        assert_eq!(note, "Clear.");
+        let mut reasons = vec![r#"{"frame": 2, "reason": "only JSON"}"#.to_owned(), String::new()];
+        let mut note = String::new();
+        mend(&mut reasons, &mut note);
+        assert_eq!(reasons, ["", "only JSON"]);
+    }
+
+    #[test]
+    fn plain_words_stay_and_long_ones_are_cut_short() {
+        let mut reasons = vec![
+            r#"the "peace" sign, eyes open"#.to_owned(),
+            "  over\n two lines  ".to_owned(),
+            "word ".repeat(60),
+            "a".repeat(300),
+        ];
+        let mut note = String::new();
+        mend(&mut reasons, &mut note);
+        assert_eq!(reasons[0], r#"the "peace" sign, eyes open"#);
+        assert_eq!(reasons[1], "over two lines");
+        assert!(reasons[2].ends_with("word…") && reasons[2].chars().count() <= REASON_MAX + 1, "{}", reasons[2]);
+        assert_eq!(reasons[3].chars().count(), REASON_MAX + 1);
+        assert_eq!(note, "");
     }
 
     #[test]

@@ -1090,7 +1090,9 @@ impl Library {
     pub fn verdict(&self, rows: &[u64]) -> anyhow::Result<Option<(crate::cull::Verdict, crate::cull::Places)>> {
         let named = self.keys_of(rows);
         let keys: Vec<&str> = named.iter().map(|(_, key)| key.as_str()).collect();
-        let Some(verdict) = self.cull_book.verdict(&keys)? else { return Ok(None) };
+        let Some(mut verdict) = self.cull_book.verdict(&keys)? else { return Ok(None) };
+        // An answer kept before reasons were mended may hold JSON in a reason: shown mended.
+        c1ai::pick::mend(&mut verdict.reasons, &mut verdict.note);
         let row_of: HashMap<&str, u64> = named.iter().map(|(row, key)| (key.as_str(), *row)).collect();
         let mut places = HashMap::new();
         for (place, &frame) in verdict.order.iter().enumerate() {
