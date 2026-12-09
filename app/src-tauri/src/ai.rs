@@ -986,8 +986,11 @@ impl Asker {
         if self.sheet() { c1image::frames_cell(frames) } else { claude::FRAME_EDGE }
     }
 
-    /// Asks `message` about `pictures`. Returns the answer and the call's record; a call
-    /// made that gave no answer to use fails with its record.
+    /// Asks `message` about `pictures` (the question about frames, [`c1ai::pick`]). Returns
+    /// the answer and the call's record; a call made that gave no answer to use fails with
+    /// its record. An answer cut off is refused (`Truncated`), but for Gemini's when its
+    /// order is whole ([`c1ai::pick::salvage`]): Claude's are cut at 16,000 tokens, far
+    /// beyond an answer about 16 frames.
     pub(crate) fn ask(
         &self,
         message: &str,
@@ -997,7 +1000,7 @@ impl Asker {
         match self {
             Asker::Claude { claude, system, schema } => claude.ask_images(system, message, &jpegs(), schema),
             Asker::Code(cli) => cli.ask_images(message, &jpegs()),
-            Asker::Gemini(agy) => agy.ask_image(message, &c1image::encode_jpeg(&c1image::frames_sheet(pictures), 88)),
+            Asker::Gemini(agy) => agy.ask_frames(message, &c1image::encode_jpeg(&c1image::frames_sheet(pictures), 88)),
         }
     }
 }

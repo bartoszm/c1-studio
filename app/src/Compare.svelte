@@ -478,7 +478,7 @@
   .slider { display: flex; align-items: center; gap: 6px; color: var(--muted); }
   .slider input { width: 140px; accent-color: var(--accent); }
   .hint { margin-left: auto; color: var(--muted); font-size: 12px; }
-  .status { margin-left: auto; min-width: 0; font-size: 12px; color: var(--text); overflow-wrap: anywhere; }
+  .status { margin-left: auto; min-width: 0; font-size: 12px; color: var(--text); }
   .status.failed { color: var(--error); }
   .close { padding: 0 6px; font-size: 20px; line-height: 1; color: var(--muted); }
   .close:hover { color: var(--text); }
@@ -571,13 +571,15 @@
     align-items: center;
     gap: 2px 12px;
     min-width: 0;
-    overflow-wrap: anywhere;
     padding: 6px 10px;
     background: var(--panel);
     border-top: 2px solid transparent;
     cursor: pointer;
   }
   .caption.active { border-top-color: var(--queued); }
+  /* In Best of…, a model's words and the footer's word wrap anywhere rather than run past
+     the pane; the comparison on its own keeps words whole. */
+  .embedded .caption, .embedded .status { overflow-wrap: anywhere; }
   .caption .tag { font-weight: 700; color: var(--muted); }
   .caption.active .tag { color: var(--queued); }
   .caption strong { overflow-wrap: anywhere; }

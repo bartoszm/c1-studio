@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   CULL_DEFAULTS, afterPick, afterTurn, askCost, askPlanKey, askRecipient, cullKey, cullSettings, describePick, firstUnpicked, keeperMark, keepers,
-  isSelection, leftOutNote, lookedAt, modelWords, placeAfter, restAction, restLabel, restOf, runToggle, selectionId, shownRows, stepGroup, stepPhoto, stripScroll,
+  isSelection, leftOutNote, lookedAt, modelWords, NOTE_MAX, placeAfter, REASON_MAX, restAction, restLabel, restOf, runToggle, selectionId, shownRows, stepGroup, stepPhoto, stripScroll,
   suggestedKeep, unframedNote, unseenNote,
 } from "../src/lib/cull";
 
@@ -122,6 +122,7 @@ test("the keys keep, mark, and move between photos and groups", () => {
   assert.deepEqual(cullKey(key("k"), false), { kind: "mark" });
   assert.deepEqual(cullKey(key("K"), false), { kind: "mark" });
   assert.deepEqual(cullKey(key("g"), false), { kind: "best" });
+  assert.deepEqual(cullKey(key("i"), false), { kind: "words" });
   assert.deepEqual(cullKey(key("r"), false), { kind: "rank", all: false });
   assert.deepEqual(cullKey(key("R", { shiftKey: true }), false), { kind: "rank", all: true });
   assert.equal(cullKey(key("r", { repeat: true }), false), null);
@@ -263,8 +264,30 @@ test("a model's words are never shown as raw JSON, nor at any length", () => {
   assert.equal(modelWords(leaked), "Arms outstretched mid-dance, face sharp, full figures, clean scene.");
   assert.equal(modelWords('{"frame": 2, "reason": "x"}'), "");
   assert.equal(modelWords('sharp\\"}, {\\"frame\\": 2'), "sharp");
-  assert.equal(modelWords('the "peace" sign,\n eyes  open'), 'the "peace" sign, eyes open');
+  assert.equal(modelWords('Ręce w górze."},{"frame":2,"reason":"Oczy'), "Ręce w górze.");
+  assert.equal(modelWords('eyes "open""},{"x":1'), 'eyes "open"', "an object boundary, whatever its keys");
   const long = modelWords("word ".repeat(100));
-  assert.ok(long.endsWith("word…") && [...long].length <= 161, long);
-  assert.equal([...modelWords("a".repeat(500), 40)].length, 41);
+  assert.ok(long.endsWith("word…") && [...long].length <= REASON_MAX, long);
+  assert.equal([...modelWords("a".repeat(500), 40)].length, 40);
+  // A note keeps what Rust keeps of it.
+  const note = modelWords("A long note. ".repeat(40), NOTE_MAX);
+  assert.ok([...note].length <= NOTE_MAX && [...note].length > REASON_MAX, note);
 });
+
+test("quotes, colons and commas in a model's words stay, and what is shown is shown again as it is", () => {
+  const words = [
+    'labelled "keeper": sharp, eyes open',
+    'he said "hi", "bye"',
+    'tags "sharp", "open eyes"',
+    'the "peace"} sign, {braces} too',
+    'Ręce w górze, „ostro”: twarz "ostra": tak',
+    '眼睛睁开: "最好", 手势清晰',
+  ];
+  for (const w of words) assert.equal(modelWords(w), w);
+  assert.equal(modelWords('the "peace" sign,\n eyes  open'), 'the "peace" sign, eyes open');
+  for (const w of [...words, "word ".repeat(100), "ż ".repeat(300), 'x."},{"frame":2,"reason":"y']) {
+    assert.equal(modelWords(modelWords(w)), modelWords(w), w);
+    assert.equal(modelWords(modelWords(w, NOTE_MAX), NOTE_MAX), modelWords(w, NOTE_MAX), w);
+  }
+});
+

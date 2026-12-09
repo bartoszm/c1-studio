@@ -6,7 +6,7 @@
 // Expected: every step ok, and "ALL OK" at the end.
 //
 // usage: node tools/record/drive.mjs tools/record/checks/cull.mjs --port 9237
-import { layoutSteps } from "./cull-layout.mjs";
+import { compareSteps, layoutSteps } from "./cull-layout.mjs";
 
 const BAR = `document.querySelector(".cull .where strong")?.innerText ?? null`;
 const ACTIVE = `Number(document.querySelector(".cull .strip .frame.active")?.dataset.row ?? -1)`;
@@ -110,6 +110,9 @@ export default {
     await key("Escape");
     check("Esc closes it", !(await d.evaluate(OPEN)), await d.evaluate(OPEN));
     void second;
+
+    // The comparison on its own, in a narrow window (cull-layout.mjs).
+    await compareSteps(d, check);
 
     const failed = results.filter((r) => !r.ok);
     console.log(failed.length ? `FAILED ${failed.length} of ${results.length}` : `ALL OK (${results.length})`);

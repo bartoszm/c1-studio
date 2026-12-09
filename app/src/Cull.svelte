@@ -5,7 +5,7 @@
   import * as api from "./lib/api";
   import type { Filter } from "./lib/api";
   import Compare from "./Compare.svelte";
-  import { REST_CHOICES, SUGGEST_CHOICES, askCost, askPlanKey, askRecipient, cullKey, keepers, leftOutNote, lookedAt, modelWords, restLabel, stripScroll, restOf, runToggle, shownRows, stepGroup, stepPhoto, suggestLabel, suggestTitle, suggestedKeep, unframedNote, unseenNote, type RestChoice } from "./lib/cull";
+  import { REST_CHOICES, SUGGEST_CHOICES, askCost, askPlanKey, askRecipient, cullKey, keepers, leftOutNote, lookedAt, modelWords, NOTE_MAX, restLabel, stripScroll, restOf, runToggle, shownRows, stepGroup, stepPhoto, suggestLabel, suggestTitle, suggestedKeep, unframedNote, unseenNote, type RestChoice } from "./lib/cull";
   import { settings } from "./lib/settings.svelte";
 
   // Choosing the best of alike photos: the duplicate groups or series under the filter, one
@@ -356,6 +356,7 @@
       // Photos picked by hand are one group: all of them is this one.
       case "rank": if (action.all && !selection) rankAll(); else rankThis(); break;
       case "ask": if (action.all && !selection) askAll(); else askThis(); break;
+      case "words": wordsOpen = !wordsOpen; break;
     }
     return true;
   }
@@ -398,19 +399,23 @@
   /** How long a group is shown before the next one is read ahead. */
   const AHEAD_MS = 150;
   const kind = $derived(selection ? "selection" : series ? "series" : "duplicate group");
-  /** What sets photo `row` apart, as shown: a model's words never raw, nor at any length. */
-  const why = (row: number | undefined): string =>
-    (row === undefined ? undefined : byRow.get(row))?.reasons.map((r) => modelWords(r)).filter(Boolean).join(", ") ?? "";
+  /** What sets each photo apart, by row, as shown: a model's words never raw, nor at any
+   *  length. Made once for a group read, not on every render of a caption. */
+  const words = $derived(
+    new Map(view?.photos.map((p) => [p.row, p.reasons.map((r) => modelWords(r)).filter(Boolean).join(", ")]) ?? []),
+  );
+  /** The bar's line of what the suggestion rests on shown whole, not cut to one line (`i`). */
+  let wordsOpen = $state(false);
   const judged = $derived.by(() => {
     if (!view || best === undefined) return "";
     const p = byRow.get(best);
     if (!p) return "";
-    const reasons = why(best);
+    const reasons = words.get(best) ?? "";
     const said = reasons ? `: ${reasons}` : "";
     if (view.verdict) {
       const v = view.verdict;
       const of = v.sent < view.photos.length ? ` (${v.sent} of the ${view.photos.length} frames)` : "";
-      const note = modelWords(v.note);
+      const note = modelWords(v.note, NOTE_MAX);
       return `${PROVIDERS[v.provider] ?? v.provider} suggests ${p.name}${said}${of}${note ? ` · ${note}` : ""}`;
     }
     const more = suggestion.length > 1 ? ` (and ${suggestion.length - 1} more worth keeping)` : "";
@@ -451,7 +456,7 @@
 
 {#snippet badge(row: number)}
   {@const p = byRow.get(row)}
-  {@const reasons = why(row)}
+  {@const reasons = words.get(row) ?? ""}
   {#if row === best}<span class="badge best" title={reasons}>suggested</span>
   {:else if suggestion.includes(row)}<span class="badge best also" title={reasons}>suggested too</span>{/if}
   {#if marked.has(row)}<span class="badge keep">keep</span>{:else if p?.kept}<span class="badge keep was" title="Picked before as the one to keep">kept</span>{/if}
@@ -493,7 +498,21 @@
       <button title="Next group, leaving this one as it is (↓)" aria-label="Next group" disabled={at >= groups.length - 1} onclick={() => go(1)}>›</button>
       {/if}
     </span>
-    {#if view && current}<span class="judge" title={`${judged}\n\n${JUDGES[view.judge]}`}>{judged}</span>{/if}
+    {#if view && current}
+      <!-- One line, the rest cut with …: a click or `i` shows the whole of it (Tab and
+           Enter are this screen's own keys). Read out when it changes. -->
+      <button
+        type="button"
+        class="judge"
+        class:open={wordsOpen}
+        aria-expanded={wordsOpen}
+        aria-describedby="cull-judge-how"
+        title={`${judged}\n\n${JUDGES[view.judge]}\n\n${wordsOpen ? "Click or i: one line again" : "Click or i: the whole line"}`}
+        onclick={(e) => { wordsOpen = !wordsOpen; e.currentTarget.blur(); }}
+      >{judged}</button>
+      <span id="cull-judge-how" class="unseen-text">{JUDGES[view.judge]}</span>
+      <span class="unseen-text" aria-live="polite">{judged}</span>
+    {/if}
     <span class="end">
       <span class="model">
         {#if view && !view.model}
@@ -606,7 +625,7 @@
         {message}
         {failed}
         embedded
-        hint="Enter keep the marked · k keep too · ← → photo · ↑ ↓ group · g back to the suggestion · r look · a ask AI · 0–5 - + * Delete edit · z zoom · Esc"
+        hint="Enter keep the marked · k keep too · ← → photo · ↑ ↓ group · g back to the suggestion · r look · a ask AI · i whole line · 0–5 - + * Delete edit · z zoom · Esc"
         onkeyfirst={onkey}
         {badge}
         {onclose}
@@ -632,7 +651,7 @@
           class:active={p.row === active}
           class:shown={shown.includes(p.row)}
           data-row={p.row}
-          title="{p.name}{why(p.row) ? ` · ${why(p.row)}` : ''}"
+          title="{p.name}{words.get(p.row) ? ` · ${words.get(p.row)}` : ''}"
           onclick={(e) => { setActive(p.row); e.currentTarget.blur(); }}
           ondblclick={() => toggleMark(p.row)}
         >
@@ -695,7 +714,26 @@
   .muted { color: var(--muted); }
   .done { color: var(--queued); }
   /* `width: 0`: its one long line takes the room left, and asks for none of its own. */
-  .judge { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 0; min-width: 0; flex: 1 1 200px; }
+  .judge {
+    width: 0;
+    min-width: 0;
+    flex: 1 1 200px;
+    padding: 0;
+    overflow: hidden;
+    font: inherit;
+    color: var(--muted);
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .judge:hover { color: var(--text); }
+  /* The whole line, on a line of the bar's own, under its buttons. */
+  .judge.open { flex-basis: 100%; order: 1; white-space: normal; overflow-wrap: anywhere; }
+  /* For screen readers only. */
+  .unseen-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .end { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-left: auto; }
   .rest { display: flex; align-items: center; gap: 6px; color: var(--muted); }
   .suggest { display: flex; align-items: center; gap: 2px; color: var(--muted); }
