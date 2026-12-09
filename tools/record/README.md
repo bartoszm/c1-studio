@@ -82,6 +82,12 @@ A scenario is a module in `scenarios\` whose default export is `{ name, title, r
 | `open(spec)` | open another source, off camera: waits until it is read and shown, and draws the overlay again |
 | `evaluate(js)`, `send(method, params)`, `shot(file)` | anything else over CDP |
 
+The Projects clips (`projects`, `versions`, `compare-versions`, `book`, `book-story`, `layouts`,
+`export-album`) make their project, *Tokyo after dark*, off camera through the app's own
+calls (`project.mjs`: the 42 five-star photos of a "tokyo" search in three chapters), and
+delete it at the end. `export-album` queues an album and takes it back with the Write
+window's *Undo all*: start it with nothing queued.
+
 Scenarios that edit undo their edits at the end, so the copy stays as it was (`hidden`
 shows again what it hid). Only `history` writes, to the copy. `ai` really describes four
 photos, on the Claude plan through Claude Code: Claude Code must be signed in. `reset()` also puts the

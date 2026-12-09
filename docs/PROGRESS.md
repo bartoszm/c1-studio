@@ -2026,6 +2026,20 @@ copied the whole document for every batch, to keep each batch atomic. Replay now
 in place and reads again from the snapshot only when a batch fails, which only a newer
 build's op or a broken history makes happen.
 
+### P1b: the Projects tab (#147)
+
+- **Pools across versions.** `VersionMeta.receives_pool_updates` and the project's
+  `pool_scope` (*every version* or *this version*); `c1projects::pool` holds the rules as
+  pure functions, `ProjectBook::edit_many` writes one pool edit to several versions in one
+  transaction (one revision per version that changes). Adding reaches every version's
+  pool, never its sequence; removing skips a version whose sequence uses the photo; a note
+  replaces another version's note only where it was the same, otherwise it asks.
+- **The tab:** `ProjectsPane`, `Storyboard`, `PoolPanel`, `ProjectBar`, `AddToProject`,
+  logic in `lib/storyboard.ts` and `lib/projects.ts` with node tests. Drags with a drop
+  bar between the nearest tiles, stacking as alternates, keys and menus for every drag,
+  Missing photo and text slots, *unused only*, Ctrl+B / Ctrl+J / `f` for room, zoom from
+  the whole sequence to one tile.
+
 ### P2: versions (tree, history, diff and cherry-pick)
 
 - **Version tree.** A version forks from any revision of another (*Branch from here…*),
@@ -2068,6 +2082,22 @@ after the review of #148 (the machine busier than in P1a: compare the edit row).
 
 The history panel read the whole history after every edit at first (14.8 ms p95 at this
 size, growing with it); it now reads the newest page once and then only what is new.
+
+### P3: a version as a Capture One album (#149)
+
+- **Gate facts** (16.9.1, by hand on a catalog copy): `ZCOLLECTION.ZSORTORDER = '-'` is a
+  manual sort, ordered by `ZIMAGEINCOLLECTIONPROPERTIES.ZMANUALSORTINDEX` (one row per
+  image, not per variant); rows written by us are read.
+- **`CollectionChange::SetOrder`**, `Capabilities.ordered_albums`,
+  `PhotoSource::album_order` and a conformance check; `source-c1` writes it for 16.8 and
+  16.9 after the membership changes of the same write (checking the table at write time),
+  `source-folders` refuses it.
+- **Plan and queue** (`library/export.rs`): what goes in, is there already, or is in the
+  album and not in the version; what is skipped and why; variants sharing an image; slot
+  notes as captions. The target is remembered per source. The `ExportAlbum` dialog, and
+  `c1cat album order` / `album show --order`.
+- CDP check `tools/record/checks/export.mjs` on a catalog copy; what Capture One itself
+  shows for an exported album is still to be seen by hand.
 
 ### P4a: the book core (editions, flow, crop, preview cache), no UI yet
 
@@ -2196,3 +2226,62 @@ asks for hundreds of previews, so this is the cost P4b's spreads would have paid
 | *Spreads* clicked → spread, strip and its images drawn | 99–113 ms | 300 ms |
 | `project_edition_layout` | 30–33 ms | |
 | End → the last spread drawn | 40–54 ms | |
+
+### P4r-a: the story and a book's own changes (#152)
+
+- The story (a version's sequence) holds photos, *Missing photo*, texts and chapters; a
+  book (edition) follows it live and keeps changes of its own: left out, local moves,
+  inserted blank and text pages, breaks, *Chapter start* and *First page*
+  (`c1projects::overlay`: the effective order, `changes()`, `apply_to_story()`,
+  re-anchoring when an anchor slot leaves the story).
+- **Migration**, once per `projects.redb` (META flag `layout_moved`): Blank page and Pause
+  slots move into each book of their version as inserts, one revision *Layout moved to
+  editions* per version and per book; undo restores.
+- Tests: 5,000 random story edits interleaved with edition actions keep the invariants;
+  the migration round-trips across the Pairs settings.
+
+### P4r-b: tabs per book, the story strip, drag scope (#153)
+
+- `EditionTabs`: *Story* and a tab per book with its count of changes, *+ Book*, a tab
+  menu (duplicate, rename, lays out, delete), books of other versions one click away.
+- `StoryStrip` under the spreads (logic in `lib/strip.ts`): the book's order by chapter,
+  marks for moved, left out, own pages and missing photos. A drag changes the story, Alt
+  only this book (`dropHint`: blue story, amber book); the same for the pool.
+- *Book settings*: First page, Chapter start and **Pairs** (`Book.pairing`: facing pages
+  or one photo per spread). Ctrl+Z in a book tab undoes the tab's last change, story or
+  book. CDP checks: a 500-slot book tab opens with its strip in 84 ms, 1,000 slots in
+  162 ms.
+
+### P4c-1: page layouts (#154)
+
+- The layout bar (*Full (bleed)*, *Margin*, *Window*, *2 tall*, *2 wide*, *4 grid*,
+  *Text*, *Blank*, *Spread*): more frames pull in the next photos up to a chapter start,
+  break or inserted page. A page's own layout is kept by page number (`Book.pages`) and
+  dropped, and named, when a change moves the page off a photo.
+- **Default layout** (`Book.default_layout`): Margin for new books, Full bleed, Window,
+  Varied; books from before read as *Classic rhythm* and lay out as they did (160 random
+  legacy books recorded on the base commit lay out identically).
+- Several pages at once (Ctrl+click, Shift+click across spreads, the whole chapter or
+  book), one change for one Ctrl+Z.
+
+### History as sessions, versions as cards (#155)
+
+- `HistoryTimeline` (replaces the P2 panel): sessions newest first (a pause over 20 min,
+  a day or a named revision closes one), each with its net change and first photos;
+  checkpoints; undone edits in a row of their own; a past state previewed read-only and
+  marked against now, or within its session; *Restore this* as a new step. A tree from
+  the keyboard (`role="tree"`).
+- `VersionsPopover`: the versions as cards (cover, status, count, when edited, where from).
+
+| `c1cat bench projects`, release, 5,027 revisions in 235 sessions | budget | p50 / max |
+|---|---|---|
+| History open (newest 30 sessions) | < 150 ms | 51.5 / 62.8 ms |
+| 8 glances (thumbnails) | < 80 ms | 5.8 / 7.4 ms |
+| 10 version cards | < 100 ms | 7.9 / 11.4 ms |
+
+### 0.13.0 (2026-12-09)
+
+Projects released: P0 to P4c-1 and the History timeline. Clips for the feature page:
+`tools/record/scenarios/{projects,versions,compare-versions,book,book-story,layouts,export-album}.mjs`
+on one project made off camera (`tools/record/project.mjs`). Next: P4c-2 (template
+designer, covers, clips).

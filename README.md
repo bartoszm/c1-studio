@@ -4,6 +4,15 @@
 Browse, search and tidy 100,000 photos in milliseconds, then send your edits back to
 Capture One when you choose.
 
+**New in 0.13.0:** [Projects](docs/FEATURES.md#projects-photos-in-order) put photos in
+order for a book, an exhibition or a photo story: a storyboard of chapters, alternates
+stacked on a slot, a pool of candidates, and versions to try another order, each with
+[its history as sessions of work](docs/FEATURES.md#versions-and-their-history) and
+[compared side by side](docs/FEATURES.md#compare-versions). A version goes to Capture One
+as [an album in its order](docs/FEATURES.md#a-version-as-a-capture-one-album), or is laid
+out as [a book](docs/FEATURES.md#a-version-as-a-book) that follows the story, with spreads,
+page layouts, crops and captions of its own.
+
 **New in 0.12.0:** [*Best of…*](docs/FEATURES.md#choose-the-best-of-a-burst) chooses
 among the photos you picked, judges composition from the pixels first, and suggests
 several photos to keep when a burst holds more than one good picture. Capture One 16.9
@@ -128,6 +137,19 @@ folder under each root (so they travel with an external drive), beside each phot
 pattern of your own.
 
 ![A photo folders source on Google Drive, with a photo's details read from its file](docs/media/folders.jpg)
+
+### Projects: books, exhibitions, photo stories
+
+The **Projects** tab puts photos in order. A project has a pool of candidate photos and a
+sequence in chapters, laid out as a storyboard: drag photos in from the grid, drag tiles
+to move them, stack alternates on a slot, and every change is a step to undo. Versions
+try other orders, keep their history as sessions of work to look back at and restore, and
+compare side by side, bringing changes over one by one. A version is exported to Capture
+One as an album sorted by hand in its order, or laid out as a book of spreads that follows
+the story, with page layouts, crops and captions of its own. Projects are the app's own:
+nothing in them reaches the catalog until a version is exported as an album.
+
+![A book laid out from a project: a page layout, a frame moved and resized, a crop and a caption](docs/media/features/book.gif)
 
 ### On the map
 
@@ -291,6 +313,7 @@ crates/c1image/    display-ready pixels: thumbnails, white-balanced JPEG-XL prev
 crates/c1analysis/ what photos look like: colour, light, focus, duplicates, series
 crates/c1geo/      places offline: a GeoNames gazetteer (tools/gazetteer builds it), typed coordinates
 crates/c1ai/       photos described by a model: Claude, Gemini, or SigLIP 2 run on this computer
+crates/c1projects/ projects: versions, their history, pools, books and their layout
 crates/c1cat/      CLI over the library
 app/               the desktop app: Tauri 2 (app/src-tauri) + Svelte 5 (app/src)
 legacy/c1cat-py/   the original Python c1cat, kept as the oracle for differential tests

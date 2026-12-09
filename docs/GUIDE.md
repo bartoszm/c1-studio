@@ -1401,8 +1401,8 @@ click, ← →, Page Up, Page Down, Home and End go from one to another.
 *Book settings ▾* in the book bar holds what is this book's alone: *First page* (right, as
 a book opens, the inside cover facing it, or left), *Chapter start* (below) and *Pairs*:
 *Facing pages* (photos on both pages, as the template rhythm lays them) or *One photo per
-spread* (each photo on a right page of its own, the left one blank). A book from before
-0.14 lays out facing pages, as it did. *Default layout* is the layout of every photo page
+spread* (each photo on a right page of its own, the left one blank). A book made before
+this setting lays out facing pages, as it did. *Default layout* is the layout of every photo page
 that has none of its own (below): *Margin* (new books), *Full bleed*, *Window*, or
 *Varied* (Margin, Window, Margin, Full in turn). A book made before page layouts shows
 *Classic rhythm* there and looks exactly as it did: spread by spread, on the old rhythm of
