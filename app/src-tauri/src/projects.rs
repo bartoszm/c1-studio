@@ -12,7 +12,7 @@ use c1index::projects::{
     PoolEdit, PoolEdited, ProjectPhoto, ProjectUpdate, Scope,
 };
 use c1projects::book::Action;
-use c1projects::edition::{EditionId, Template};
+use c1projects::edition::{EditionId, PageDefault, Template};
 use c1projects::history::{Batch, Rev};
 use c1projects::overlay::Change;
 use c1projects::{Op, Project, ProjectId, SectionId, Slot, SlotId, SlotKind, Status, VersionId};
@@ -513,8 +513,13 @@ fn strict_actions(sent: Vec<Value>) -> anyhow::Result<Vec<Action>> {
         .map(|(i, value)| {
             let action: Action =
                 serde_json::from_value(value.clone()).with_context(|| format!("action {i} does not read"))?;
-            if let Action::SetTemplate { template: Template::Unknown, .. } = action {
+            if let Action::SetTemplate { template: Template::Unknown, .. }
+            | Action::SetLayout { template: Some(Template::Unknown), .. } = action
+            {
                 bail!("action {i}: not a template this build knows: {value}");
+            }
+            if let Action::SetDefaultLayout { layout: PageDefault::Unknown } = action {
+                bail!("action {i}: not a default layout this build knows: {value}");
             }
             if let Some(field) = unknown_field(&value, &serde_json::to_value(&action)?) {
                 bail!("action {i} has no field {field}: {value}");
@@ -618,6 +623,10 @@ mod tests {
         assert!(error(vec![deep]).contains("no field rect.z"));
         let wall = json!({"action": "set_template", "spread": SLOT, "side": "left", "template": "salon"});
         assert!(error(vec![wall]).contains("not a template"));
+        let page = json!({"action": "set_layout", "pages": [3], "template": "salon"});
+        assert!(error(vec![page]).contains("not a template"));
+        let default = json!({"action": "set_default_layout", "layout": "collage"});
+        assert!(error(vec![default]).contains("not a default layout"));
         let page = json!({"action": "insert_page", "near": {"type": "slot", "slot": SLOT}, "place": "after",
             "kind": "blank"});
         let out = json!({"action": "follow_story", "change": {"type": "left_out", "slot": SLOT}});

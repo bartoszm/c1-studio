@@ -327,7 +327,7 @@ impl ProjectBook {
             if let Some(why) = &after.read_only {
                 bail!("the story cannot be changed here: {why}");
             }
-            reanchor_in(&tx, view.project, laid.version, &laid.doc, &after.doc, &label, at, Some((id, own)))?;
+            reanchor_in(&tx, view.project, laid.version, Some(&laid.doc), &after.doc, &label, at, Some((id, own)), true)?;
             edition_in(&tx, id)?
         };
         tx.commit()?;
@@ -530,35 +530,53 @@ fn laying(
     Ok((out, blocked))
 }
 
-/// Anchors the pages and breaks of every edition of `version` whose slots the story lost
-/// (from `before` to `after`) to their neighbours, one revision in each that changes, and
-/// makes `then`'s ops in its edition too (in the same revision). Within `tx`.
+/// Follows a change of the story of `version` (from `before`, when it may have lost slots,
+/// to `after`) in every edition of it, one revision in each that changes: the pages and
+/// breaks anchored to slots the story lost go to their neighbours, and (`moved`: the change
+/// may have moved pages) the pages' own layouts whose numbers no longer hold a photo page
+/// go. Makes `then`'s ops in its edition too (in the same revision). Within `tx`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reanchor_in(
     tx: &redb::WriteTransaction,
     project: ProjectId,
     version: VersionId,
-    before: &Doc,
+    before: Option<&Doc>,
     after: &Doc,
     label: &str,
     at: i64,
     then: Option<(EditionId, Vec<EditionOp>)>,
+    moved: bool,
 ) -> anyhow::Result<()> {
     let mut then = then;
-    // No slot lost: nothing to anchor elsewhere.
     let now: std::collections::HashSet<SlotId> = after.sequence.slots().map(|s| s.id).collect();
-    let views =
-        if before.sequence.slots().all(|s| now.contains(&s.id)) { Vec::new() } else { laying(tx, project, version)?.0 };
+    let lost = before.filter(|b| b.sequence.slots().any(|s| !now.contains(&s.id)));
+    // No slot lost and no page moved: nothing to follow.
+    let views = if lost.is_some() || moved { laying(tx, project, version)?.0 } else { Vec::new() };
+    let pairs = if moved { Some(Pairs::of(&read_project(&tx.open_table(PROJECTS)?, project)?.meta)) } else { None };
     for view in views {
-        let mut ops = overlay::reanchor(&view.doc, before, after);
+        let mut ops = lost.map(|before| overlay::reanchor(&view.doc, before, after)).unwrap_or_default();
+        let kept = !ops.is_empty();
         let own = then.as_ref().is_some_and(|(id, _)| *id == view.edition);
         if own && let Some((_, more)) = then.take() {
             ops.extend(more);
         }
+        if let Some(pairs) = pairs
+            && view.doc.as_book().is_some_and(|b| !b.pages.is_empty())
+        {
+            let mut next = view.doc.clone();
+            c1projects::edition::apply(&mut next, &ops)?;
+            ops.extend(book::drop_stale(&next, after, pairs));
+        }
         if ops.is_empty() {
             continue;
         }
-        let label = if own { label.to_owned() } else { format!("Pages kept in place ({label})") };
+        let label = if own {
+            label.to_owned()
+        } else if kept {
+            format!("Pages kept in place ({label})")
+        } else {
+            format!("Page layouts dropped ({label})")
+        };
         edit_in(tx, view.edition, Batch { ops, label, coalesce: None, at })?;
     }
     if let Some((id, ops)) = then

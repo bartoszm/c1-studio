@@ -13,7 +13,8 @@
 //! and forward again. Then a book of the version (an edition): laid out from the sequence
 //! (`c1projects::book::layout`, and `ProjectBook::book_layout` as the window reads it), and
 //! changed as the book window changes it (`ProjectBook::act`: frames moved, templates set,
-//! crops), every slot laid out once after.
+//! layouts of pages, one or several at once, the default layout, crops), every slot laid
+//! out once after.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -23,7 +24,7 @@ use c1index::OpenControl;
 use c1index::projects::{DocView, EditionLayout, HistoryPage, ProjectBook};
 use c1projects::book::{self, Action, BookLayout, Near, Pairs, Side};
 use c1projects::crop::Crop;
-use c1projects::edition::{Content, EditionId, InsertKind, Place, Rect, Template};
+use c1projects::edition::{Content, EditionId, InsertKind, PageDefault, Place, Rect, Template};
 use c1projects::history::Batch;
 use c1projects::{Doc, Op, PhotoRef, SectionId, Slot, SlotId, SlotKind, VersionId, diff};
 use rand::rngs::SmallRng;
@@ -443,14 +444,35 @@ impl Acts {
     }
 }
 
-/// A change as the book window makes them: frames moved (most), templates set, crops.
+/// A change as the book window makes them: frames moved (most), templates set, layouts of
+/// pages (one, or several at once), the book's default layout, crops.
 fn random_action(rng: &mut SmallRng, laid: &BookLayout) -> Action {
     let spread = &laid.spreads[rng.random_range(0..laid.spreads.len())];
     let photos: Vec<_> = spread.frames.iter().filter(|f| matches!(f.content, Content::Slot { .. })).collect();
     let slots: Vec<SlotId> = laid.spreads.iter().flat_map(|s| s.slots.iter().copied()).collect();
     let any = |rng: &mut SmallRng| slots[rng.random_range(0..slots.len())];
     let place = |rng: &mut SmallRng| if rng.random_bool(0.5) { Place::Before } else { Place::After };
-    match rng.random_range(0..13) {
+    let keys: Vec<u32> = laid
+        .spreads
+        .iter()
+        .filter(|s| !s.pinned)
+        .flat_map(|s| s.sides.iter())
+        .filter_map(|p| p.key)
+        .collect();
+    let layouts = [Template::Full, Template::Margin, Template::Window, Template::TwoTall, Template::Four, Template::Text];
+    match rng.random_range(0..16) {
+        // A page's layout, or several pages' at once (a chapter's worth).
+        13 | 14 if !keys.is_empty() => {
+            let start = rng.random_range(0..keys.len());
+            let n = if rng.random_bool(0.5) { 1 } else { rng.random_range(2..=12) };
+            let pages = keys[start..(start + n).min(keys.len())].to_vec();
+            let template = rng.random_bool(0.85).then(|| layouts[rng.random_range(0..layouts.len())]);
+            Action::SetLayout { pages, template }
+        }
+        15 => {
+            let all = [PageDefault::Margin, PageDefault::Full, PageDefault::Window, PageDefault::Varied];
+            Action::SetDefaultLayout { layout: all[rng.random_range(0..all.len())] }
+        }
         // The book's own changes against the story: a page, a break, a slot elsewhere.
         10 if !slots.is_empty() => {
             let kind = if rng.random_bool(0.5) { InsertKind::Blank } else { InsertKind::Text };
