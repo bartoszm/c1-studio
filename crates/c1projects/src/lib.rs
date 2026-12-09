@@ -340,6 +340,10 @@ pub struct VersionMeta {
     pub note: String,
     /// The version and revision it was forked from; none for a project's first version.
     pub from: Option<(VersionId, history::Rev)>,
+    /// The name of the version it was forked from, kept once that version is deleted (the
+    /// name is read from the version itself while it is there).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_name: Option<String>,
     /// Whether changes to another version's pool made for every version reach this one's
     /// too. Each version keeps a pool of its own; this only says whether it follows the
     /// others'. On unless the user turns it off, for a version kept as it was.
@@ -385,6 +389,7 @@ impl Default for VersionMeta {
             status: Status::default(),
             note: String::new(),
             from: None,
+            from_name: None,
             receives_pool_updates: true,
             exports: Vec::new(),
         }
