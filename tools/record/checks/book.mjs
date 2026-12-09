@@ -198,10 +198,16 @@ export default {
 
       // Move: a frame of an unpinned spread dragged pins it, with no call while dragged and
       // one when let go.
+      // Its left page in Window first (a Margin photo is too big to move and resize on).
       book = await lay();
-      at = book.book.spreads.findIndex((x, i) => i > at && !x.pinned && photosOn(x).length >= 1 && !x.cover);
+      at = book.book.spreads.findIndex((x, i) => i > at && !x.pinned && !x.cover && x.template[0] === "margin" && x.sides[0].key != null && x.sides[0].slots.length === 1);
       await show(at);
       const msid = book.book.spreads[at].id;
+      await d.click(".book .templates .seg button", "left");
+      await d.click(".book .templates .tp", "Window");
+      await poll(async () => (await spreadOf(msid))?.template[0] === "window");
+      book = await lay();
+      at = book.book.spreads.findIndex((x) => x.id === msid);
       const mf = photosOn(book.book.spreads[at])[0];
       const box = await d.evaluate(FRAME(mf.id));
       await idle();

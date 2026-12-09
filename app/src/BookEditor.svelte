@@ -925,6 +925,11 @@
     side = s;
     menu = { x: e.clientX, y: e.clientY, page: s };
   }
+  /** A page menu's item done: the menu goes, and the keys are the spread's again. */
+  function closeMenu() {
+    menu = null;
+    spreadEl?.focus({ preventScroll: true });
+  }
   function insertPage(page: PageInfo, place: Place, kind: "blank" | "text") {
     const near = nearOf(page, place);
     if (!near || readOnly) return;
@@ -1656,11 +1661,11 @@
   {@const lead = p ? leadOf(p.info) : null}
   {@const chapter = lead ? sectionOf.get(lead) : undefined}
   <button role="menuitem" aria-haspopup="menu" onclick={() => (menu = menu && { x: menu.x, y: menu.y, layouts: s })}>Layout{p ? `: ${templateName(p.template)}${p.info.own ? " (own)" : ""}` : ""} ▸</button>
-  <button role="menuitem" onclick={() => { menu = null; pickPage(key, false); }}>{pickedSet.has(key) ? "Let go of this page" : picked.length ? "Add this page to the pick" : "Pick this page"}<span class="key">Ctrl+click</span></button>
+  <button role="menuitem" onclick={() => { pickPage(key, false); closeMenu(); }}>{pickedSet.has(key) ? "Let go of this page" : picked.length ? "Add this page to the pick" : "Pick this page"}<span class="key">Ctrl+click</span></button>
   {#if chapter}
-    <button role="menuitem" onclick={() => { menu = null; pickAll(chapterKeys(lpages, chapter, (x) => sectionOf.get(x)), `of “${titles.get(chapter) ?? ""}”`); }}>Pick all photo pages of this chapter</button>
+    <button role="menuitem" onclick={() => { pickAll(chapterKeys(lpages, chapter, (x) => sectionOf.get(x)), `of “${titles.get(chapter) ?? ""}”`); closeMenu(); }}>Pick all photo pages of this chapter</button>
   {/if}
-  <button role="menuitem" onclick={() => { menu = null; pickAll(lpages.map((x) => x.key), "of the book"); }}>Pick all photo pages of the book</button>
+  <button role="menuitem" onclick={() => { pickAll(lpages.map((x) => x.key), "of the book"); closeMenu(); }}>Pick all photo pages of the book</button>
 {/snippet}
 
 {#snippet pic(p: BookPhoto | undefined, key: string)}
@@ -1698,7 +1703,7 @@
   {@const isOwn = key != null && !!lpages.find((p) => p.key === key)?.info.own}
   <Menu x={menu.x} y={menu.y} title={key != null ? `Layout of p.${key}` : "Layout"} onclose={() => (menu = null)}>
     {#if key != null}
-      {@const close = (run: () => void) => () => { menu = null; run(); }}
+      {@const close = (run: () => void) => () => { run(); closeMenu(); }}
       {@const one = () => { picked = []; pickFrom = null; side = menu?.layouts ?? side; }}
       {#each [...PAGE_TEMPLATES, { id: "spread" as const, name: "Spread" }] as t (t.id)}
         <button role="menuitemradio" aria-checked={tpl === t.id} onclick={close(() => { one(); setLayout(t.id); })}>{t.name}{#if tpl === t.id}<span class="key">✓</span>{/if}</button>
@@ -1720,7 +1725,7 @@
         <div class="menu-note">A blank page the layout keeps (for the next page to start a spread): nothing to change on it.</div>
       {/if}
     {:else}
-      {@const close = (run: () => void) => () => { menu = null; run(); }}
+      {@const close = (run: () => void) => () => { run(); closeMenu(); }}
       {#if page.key != null}
         {@render layoutItems(page.key, menu.page)}
         <div class="menu-sep" role="separator"></div>
