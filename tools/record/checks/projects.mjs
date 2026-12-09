@@ -574,6 +574,55 @@ export default {
     l = await lay();
     check("Ctrl+Z pressed twice at once, then again: the story and the book back as they were", (await story()).join() === storyWas.join() && !l.changes.some((c) => c.type === "moved"), { story: await story(), changes: l.changes });
 
+    // Two tiles in the book's own order (swapped here only), moved in the story together:
+    // they keep the story's order there (the 3rd and 4th, both of the second chapter).
+    a = await d.evaluate(SBOX(2));
+    await d.clickAt(a.x, a.y);
+    await d.key("ArrowRight", { modifiers: 2 | 8 });
+    await d.sleep(900);
+    const swapped = await stripped();
+    a = await d.evaluate(SBOX(2));
+    b = await d.evaluate(SBOX(3));
+    await d.clickAt(a.x, a.y);
+    await d.clickAt(b.x, b.y, { modifiers: 2 });
+    await d.key("ArrowRight", { modifiers: 2 });
+    await d.sleep(1200);
+    const together = await story();
+    check(
+      "two tiles in this book's order moved in the story: the story's order of them kept",
+      swapped[2] === storyWas[3] && together.indexOf(storyWas[2]) + 1 === together.indexOf(storyWas[3]) && together.join() !== storyWas.join(),
+      { swapped, together },
+    );
+    for (let i = 0; i < 4 && ((await story()).join() !== storyWas.join() || (await lay()).changes.some((c) => c.type === "moved")); i++) {
+      await d.key("z", { modifiers: 2 });
+      await d.sleep(900);
+    }
+    check("and Ctrl+Z takes the story and the book back", (await story()).join() === storyWas.join() && !(await lay()).changes.some((c) => c.type === "moved"));
+
+    // The tabs' counts are the shown version's: a book of another version is counted once
+    // its version is opened (not left at none until the next change).
+    a = await d.evaluate(SBOX(0));
+    await d.clickAt(a.x, a.y);
+    await d.key("ArrowRight", { modifiers: 2 | 8 });
+    await d.sleep(900);
+    const firstVersion = await d.evaluate(`document.querySelectorAll(".projects .bar .pick")[1].innerText.split("·")[0].trim()`);
+    await d.click(".projects .edition-tabs .tab", "Story");
+    await d.click(".projects .bar .pick", firstVersion);
+    await menuItem("New version (copy of this one)…");
+    await answer();
+    await d.waitFor(".projects .bar .pick", "(copy)");
+    await d.click(".projects .bar .pick", "(copy)");
+    await menuItem(firstVersion);
+    await d.waitFor(".projects .edition-tabs .tab", "Zine", { timeout: 10000 }).catch(() => {});
+    await d.sleep(300);
+    const counted = await d.evaluate(`[...document.querySelectorAll(".projects .edition-tabs .tab")].find((t) => t.innerText.includes("Zine"))?.querySelector(".count")?.innerText ?? ""`);
+    check("back on the book's version from another: its tab counts its change at once", counted === "1", { counted, firstVersion });
+    await d.click(".projects .edition-tabs .tab", "Zine");
+    await d.waitFor(null, null, { fn: `${STRIP}.length === 5`, timeout: 10000 }).catch(() => {});
+    await d.key("z", { modifiers: 2 });
+    await d.sleep(900);
+    check("and Ctrl+Z there takes the change back", !(await lay()).changes.some((c) => c.type === "moved"));
+
     // Delete leaves it out of this book; the book bar's chip restores it.
     a = await d.evaluate(SBOX(2));
     await d.clickAt(a.x, a.y);
