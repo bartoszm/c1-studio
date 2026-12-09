@@ -327,7 +327,17 @@ impl ProjectBook {
             if let Some(why) = &after.read_only {
                 bail!("the story cannot be changed here: {why}");
             }
-            reanchor_in(&tx, view.project, laid.version, Some(&laid.doc), &after.doc, &label, at, Some((id, own)), true)?;
+            reanchor_in(
+                &tx,
+                view.project,
+                laid.version,
+                Some(&laid.doc),
+                &after.doc,
+                &label,
+                at,
+                Some((id, own)),
+                true,
+            )?;
             edition_in(&tx, id)?
         };
         tx.commit()?;

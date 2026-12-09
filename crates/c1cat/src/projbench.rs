@@ -452,14 +452,10 @@ fn random_action(rng: &mut SmallRng, laid: &BookLayout) -> Action {
     let slots: Vec<SlotId> = laid.spreads.iter().flat_map(|s| s.slots.iter().copied()).collect();
     let any = |rng: &mut SmallRng| slots[rng.random_range(0..slots.len())];
     let place = |rng: &mut SmallRng| if rng.random_bool(0.5) { Place::Before } else { Place::After };
-    let keys: Vec<u32> = laid
-        .spreads
-        .iter()
-        .filter(|s| !s.pinned)
-        .flat_map(|s| s.sides.iter())
-        .filter_map(|p| p.key)
-        .collect();
-    let layouts = [Template::Full, Template::Margin, Template::Window, Template::TwoTall, Template::Four, Template::Text];
+    let keys: Vec<u32> =
+        laid.spreads.iter().filter(|s| !s.pinned).flat_map(|s| s.sides.iter()).filter_map(|p| p.key).collect();
+    let layouts =
+        [Template::Full, Template::Margin, Template::Window, Template::TwoTall, Template::Four, Template::Text];
     match rng.random_range(0..16) {
         // A page's layout, or several pages' at once (a chapter's worth).
         13 | 14 if !keys.is_empty() => {

@@ -35,7 +35,9 @@ fn random_story(rng: &mut SmallRng, seed: u64, old: bool) -> Doc {
                     0..82 => SlotKind::photo(format!("k{}", id.0.as_u64_pair().1)),
                     82..90 => SlotKind::Text { text: "words".into() },
                     90..95 => SlotKind::Placeholder { kind: PlaceholderKind::Wanted, label: String::new() },
-                    _ if old && r % 2 == 0 => SlotKind::Placeholder { kind: PlaceholderKind::BlankPage, label: String::new() },
+                    _ if old && r % 2 == 0 => {
+                        SlotKind::Placeholder { kind: PlaceholderKind::BlankPage, label: String::new() }
+                    }
                     _ if old => SlotKind::Placeholder { kind: PlaceholderKind::Pause, label: String::new() },
                     _ => SlotKind::photo(format!("k{}", id.0.as_u64_pair().1)),
                 };
@@ -59,7 +61,9 @@ fn random_action(rng: &mut SmallRng, edition: &Edition, doc: &Doc, pairs: Pairs)
             start: [ChapterOpening::Continue, ChapterOpening::TitlePage, ChapterOpening::TitleSpread]
                 [rng.random_range(0..3)],
         },
-        1 => Action::SetFirstPage { page: if rng.random_range(0..2) == 0 { FirstPage::Left } else { FirstPage::Right } },
+        1 => {
+            Action::SetFirstPage { page: if rng.random_range(0..2) == 0 { FirstPage::Left } else { FirstPage::Right } }
+        }
         2 => Action::SetPairing {
             pairing: if rng.random_range(0..3) == 0 { Pairing::OnePerSpread } else { Pairing::Facing },
         },
@@ -98,15 +102,17 @@ fn random_action(rng: &mut SmallRng, edition: &Edition, doc: &Doc, pairs: Pairs)
 /// their places): what it shows, page by page and frame by frame.
 fn signature(l: &BookLayout, edition: &Edition, doc: &Doc) -> String {
     let slot: HashMap<SlotId, usize> = doc.sequence.slots().enumerate().map(|(i, s)| (s.id, i)).collect();
-    let section: HashMap<SectionId, usize> =
-        doc.sequence.sections.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
+    let section: HashMap<SectionId, usize> = doc.sequence.sections.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
     let insert: HashMap<InsertId, usize> =
         edition.as_book().unwrap().inserts.iter().enumerate().map(|(i, x)| (x.id, i)).collect();
     let s = |id: &SlotId| slot.get(id).map_or("?".to_owned(), |i| i.to_string());
     let x = |id: &InsertId| insert.get(id).map_or("?".to_owned(), |i| i.to_string());
     let mut out = format!("{:?} {:?} {:?}\n", l.first_page, l.chapter_start, l.pairing);
     for sp in &l.spreads {
-        out += &format!("{:?} pinned={} cover={} pages={:?} review={:?}\n", sp.template, sp.pinned, sp.cover, sp.pages, sp.review);
+        out += &format!(
+            "{:?} pinned={} cover={} pages={:?} review={:?}\n",
+            sp.template, sp.pinned, sp.cover, sp.pages, sp.review
+        );
         for p in &sp.sides {
             out += &format!(
                 "  side slots={:?} insert={:?} chapter={:?} auto={} breaks={:?}\n",
@@ -128,10 +134,7 @@ fn signature(l: &BookLayout, edition: &Edition, doc: &Doc) -> String {
                 Content::Unknown => "unknown".to_owned(),
             };
             let r = f.rect;
-            out += &format!(
-                "  {what} {:.6} {:.6} {:.6} {:.6} key={:?} n={:?}\n",
-                r.x, r.y, r.w, r.h, f.key, f.number
-            );
+            out += &format!("  {what} {:.6} {:.6} {:.6} {:.6} key={:?} n={:?}\n", r.x, r.y, r.w, r.h, f.key, f.number);
         }
     }
     out
@@ -194,7 +197,12 @@ fn story(chapters: &[(&str, usize)]) -> Doc {
         let slots = (0..*n)
             .map(|j| Slot { id: SlotId::new(), kind: SlotKind::photo(format!("c{c}p{j}")), note: String::new() })
             .collect();
-        doc.sequence.sections.push(Section { id: SectionId::new(), title: (*title).into(), note: String::new(), slots });
+        doc.sequence.sections.push(Section {
+            id: SectionId::new(),
+            title: (*title).into(),
+            note: String::new(),
+            slots,
+        });
     }
     doc
 }

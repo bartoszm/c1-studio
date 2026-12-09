@@ -401,7 +401,13 @@ impl Builder<'_> {
     /// still to lay (this page's too). `facing`: the page faces its chapter's title. A
     /// book's rhythm lays a spread at a time: on a left page it says the right page's too,
     /// into `due`; on a right page it lays `was`, the one due, if any.
-    fn auto_template(&mut self, left: usize, facing: bool, was: Option<Template>, due: &mut Option<Template>) -> Template {
+    fn auto_template(
+        &mut self,
+        left: usize,
+        facing: bool,
+        was: Option<Template>,
+        due: &mut Option<Template>,
+    ) -> Template {
         if self.default != PageDefault::Rhythm {
             let t = self.default.template().unwrap_or(VARIED[self.auto % VARIED.len()]);
             self.auto += 1;

@@ -505,3 +505,40 @@ fn a_book_this_build_cannot_change_keeps_the_storys_blank_pages_and_pauses() {
         "tried again next time"
     );
 }
+
+#[test]
+fn a_story_edit_drops_the_page_layouts_whose_page_holds_no_photo_page_then() {
+    use c1projects::edition::PageDefault;
+    let dir = tempfile::tempdir().unwrap();
+    let book = open(&dir);
+    let (id, version) = project(&book, 8);
+    let ed = book.create_edition(id, "Print", None, 10).unwrap().edition;
+    let laid = book.book_layout(ed).unwrap();
+    assert_eq!(laid.book.default_layout, PageDefault::Margin, "a new book: Margin");
+    let keys: Vec<u32> = laid.book.spreads.iter().flat_map(|s| s.sides.iter().filter_map(|p| p.key)).collect();
+    let (first, last) = (keys[0], *keys.last().unwrap());
+    let pages = vec![first, last];
+    book.act(ed, &[Action::SetLayout { pages, template: Some(Template::Window) }], "Layout".into(), 20).unwrap();
+    let own =
+        |book: &ProjectBook| book.edition(ed).unwrap().doc.as_book().unwrap().pages.keys().copied().collect::<Vec<_>>();
+    assert_eq!(own(&book), [first, last]);
+    // A note moves no page: the book stays as it is.
+    let rev = book.edition(ed).unwrap().rev;
+    let slots: Vec<SlotId> = book.doc(version).unwrap().doc.sequence.slots().map(|s| s.id).collect();
+    let note = vec![Op::NoteSlot { id: slots[0], note: "dawn".into() }];
+    book.edit(version, Batch { ops: note, label: "Note".into(), coalesce: None, at: 30 }).unwrap();
+    assert_eq!(book.edition(ed).unwrap().rev, rev);
+    // Two photos out of the story: the last page number holds no photo page now, and its
+    // layout goes, in a revision of the book's own.
+    let out = vec![Op::RemoveSlots { ids: slots[1..3].to_vec() }];
+    book.edit(version, Batch { ops: out, label: "Remove".into(), coalesce: None, at: 40 }).unwrap();
+    assert_eq!(own(&book), [first], "the first page's kept, the last one's dropped");
+    assert_eq!(book.edition(ed).unwrap().rev, rev + 1);
+    let laid = book.book_layout(ed).unwrap();
+    assert!(laid.book.spreads.iter().all(|s| s.sides.iter().all(|p| p.key != Some(last))));
+    // Undone in the story: the page is there again, its layout not (the book's step stays).
+    book.undo(version).unwrap();
+    assert_eq!(own(&book), [first]);
+    book.undo_edition(ed).unwrap();
+    assert_eq!(own(&book), [first, last], "the book's own undo brings it back");
+}
