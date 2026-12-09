@@ -1627,3 +1627,7 @@ impl Book {
 #[cfg(test)]
 #[path = "book_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "page_tests.rs"]
+mod page_tests;
