@@ -133,7 +133,8 @@
   const undoHere = () => travel(true);
   const redoHere = () => travel(false);
   async function travel(back: boolean) {
-    if (travelling) return;
+    // The story busy with another change: this undo waits for none, and says nothing.
+    if (travelling || busy) return;
     travelling = true;
     try {
       if (story || preview) {
@@ -333,6 +334,10 @@
     layout = null;
     // A book tab of a book not of this version: the Story (its tab comes back with its version).
     if (tab !== "story" && !editions.some((e) => e.id === tab && e.lays_out === v)) tab = "story";
+    // The books' tabs of this version: their changes counted against this story (those
+    // read before were counted for the version left, and these said none).
+    if (editions.length) await readEditions();
+    if (opened !== opening) return;
     // What the other versions use: the one left may have changed since it was read. Edits
     // here need not read it again, as the pool reads this version's own use from its doc.
     readUsage();
@@ -979,7 +984,9 @@
    *  it (one step for the tab's Ctrl+Z), so the book shows them where the story has them.
    *  The book's moves are dropped only once the story has them (or had them there already):
    *  a story move refused or failed leaves the book as it was. */
-  async function storyMove(moving: SlotId[], place: Place | null): Promise<boolean> {
+  async function storyMove(chosen: SlotId[], place: Place | null): Promise<boolean> {
+    // In the story's order, as a move in the Story tab: the book's own order of them is its own.
+    const moving = inOrder(ids, new Set(chosen));
     if (!doc || !place || !moving.length || busy) return false;
     const own = moving.flatMap((id) => {
       const c = movedHere.get(id);
@@ -1209,8 +1216,11 @@
     if (b.lays_out === v) return;
     try {
       await api.projectEditionAct(b.id, [{ action: "set_version", version: v }], "Lay out another version");
-      await readEditions();
+      // Its tab goes with it at once; the books are read (and counted) for the version it
+      // lays out now by the switch, or here.
+      editions = editions.map((e) => (e.id === b.id ? { ...e, lays_out: v } : e));
       if (v !== view?.version) await switchVersion(v);
+      else await readEditions();
       setTab(b.id);
       say(`“${b.meta.name}” lays out “${names.get(v) ?? ""}” now`);
     } catch (e) {
