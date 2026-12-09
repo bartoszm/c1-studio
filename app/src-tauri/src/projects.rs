@@ -8,8 +8,8 @@ use anyhow::{Context, bail};
 use c1index::edits::now_ms;
 use c1index::library::{AlbumPlan, AlbumQueued, AlbumTarget, BookPhoto};
 use c1index::projects::{
-    ComparedAt, Comparison, DocView, EditionInfo, EditionLayout, EditionView, HistoryPage, HistoryView, PhotoUsage,
-    PoolEdit, PoolEdited, ProjectPhoto, ProjectUpdate, Scope,
+    At, ComparedAt, Comparison, DocView, EditionInfo, EditionLayout, EditionView, Glance, HistoryPage, HistoryView,
+    PhotoUsage, PoolEdit, PoolEdited, ProjectPhoto, ProjectUpdate, Scope, Timeline, TimelineQuery, VersionCard,
 };
 use c1projects::book::Action;
 use c1projects::edition::{EditionId, PageDefault, Template};
@@ -302,11 +302,77 @@ pub(crate) async fn project_history(
     blocking(app, move |s| s.library.projects().history_page(version, &page.unwrap_or_default())).await
 }
 
-/// Moves a version's head to the revision `rev`: nothing is deleted, and undo and redo go
-/// on from there.
+/// Makes a version as it was at the revision `rev` the one shown, as a new revision called
+/// `label` on its head: nothing is deleted, and one undo goes back. Nothing is made when the
+/// version is like that already (the view's revision stays).
 #[tauri::command]
-pub(crate) async fn project_restore(app: State<'_, App>, version: VersionId, rev: Rev) -> Result<DocView, String> {
-    blocking(app, move |s| s.library.projects().restore(version, rev)).await
+pub(crate) async fn project_restore(
+    app: State<'_, App>,
+    version: VersionId,
+    rev: Rev,
+    label: String,
+) -> Result<DocView, String> {
+    blocking(app, move |s| s.library.projects().restore_to(version, rev, &label, now_ms())).await
+}
+
+/// A page of a version's History: its sessions of work, newest first, each with what it
+/// changed (see `c1index::projects::timeline`).
+#[tauri::command]
+pub(crate) async fn project_timeline(
+    app: State<'_, App>,
+    version: VersionId,
+    query: Option<TimelineQuery>,
+) -> Result<Timeline, String> {
+    blocking(app, move |s| s.library.projects().timeline(version, &query.unwrap_or_default())).await
+}
+
+/// The sequence at a revision at a glance, with its photos as the library has them.
+#[derive(serde::Serialize)]
+pub(crate) struct Glanced {
+    #[serde(flatten)]
+    glance: Glance,
+    shown: Vec<ProjectPhoto>,
+}
+
+/// A version's sequence at up to 8 revisions, at a glance: its first `tiles` photos (with
+/// their rows, for the thumbnails) and how many there are.
+#[tauri::command]
+pub(crate) async fn project_glances(
+    app: State<'_, App>,
+    version: VersionId,
+    revs: Vec<Rev>,
+    tiles: usize,
+) -> Result<Vec<Glanced>, String> {
+    blocking(app, move |s| {
+        let glances = s.library.projects().glances(version, &revs, tiles)?;
+        glances.into_iter().map(|glance| Ok(Glanced { shown: s.library.project_photos(&glance.keys)?, glance })).collect()
+    })
+    .await
+}
+
+/// Two versions, each at a revision (its head for none), and what `b` has that `a` has not.
+#[tauri::command]
+pub(crate) async fn project_compare_at(app: State<'_, App>, a: At, b: At) -> Result<Comparison, String> {
+    blocking(app, move |s| s.library.projects().compare_at(a, b)).await
+}
+
+/// A version as a card, with its first photos as the library has them.
+#[derive(serde::Serialize)]
+pub(crate) struct Card {
+    #[serde(flatten)]
+    card: VersionCard,
+    shown: Vec<ProjectPhoto>,
+}
+
+/// Every version of a project as a card: name, status, origin, when made and last changed,
+/// and its first `tiles` photos.
+#[tauri::command]
+pub(crate) async fn project_version_cards(app: State<'_, App>, id: ProjectId, tiles: usize) -> Result<Vec<Card>, String> {
+    blocking(app, move |s| {
+        let cards = s.library.projects().version_cards(id, tiles)?;
+        cards.into_iter().map(|card| Ok(Card { shown: s.library.project_photos(&card.glance.keys)?, card })).collect()
+    })
+    .await
 }
 
 /// A version as it was at the revision `rev`, to look at; its head stays.
