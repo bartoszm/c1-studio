@@ -154,40 +154,6 @@ export function nextUnused(doc: ProjectDoc): string | undefined {
   return doc.pool.find((e) => !used.has(e.photo.key))?.photo.key;
 }
 
-/** A page left blank: before the first page when it is on the right (the inside cover), or
- *  so that the next chapter starts on a spread of its own. */
-export const BLANK: unique symbol = Symbol("blank page");
-export type Page<T> = T | typeof BLANK | null;
-
-/**
- * The sequence as facing pages. The first page is on the right (`firstLeft` false, as a
- * book opens), the first spread's left page `BLANK`, or on the left. The last spread may
- * have no right page (null). With `chapterOf` (chapters start on a new spread), a chapter
- * that would start on a right-hand page starts on the next spread instead, the page before
- * it left `BLANK`; the first chapter starts on the first page, wherever that is. A chapter
- * with no slots has no pages, and nor does an empty sequence.
- */
-export function spreads<T>(items: readonly T[], o: { chapterOf?: (item: T) => unknown; firstLeft?: boolean } = {}): [Page<T>, Page<T>][] {
-  if (!items.length) return [];
-  const pages: Page<T>[] = o.firstLeft ? [] : [BLANK];
-  const { chapterOf } = o;
-  items.forEach((item, i) => {
-    // Odd: the next page is a right-hand one.
-    if (chapterOf && i > 0 && pages.length % 2 === 1 && chapterOf(item) !== chapterOf(items[i - 1])) pages.push(BLANK);
-    pages.push(item);
-  });
-  const out: [Page<T>, Page<T>][] = [];
-  for (let k = 0; k < pages.length; k += 2) out.push([pages[k], pages[k + 1] ?? null]);
-  return out;
-}
-
-/** The pages of the `k`th spread, as printed under it: "p. 1", "pp. 2–3" (`both`: it has a
- *  right-hand page). The blank before a first page on the right has no number. */
-export function pagesOf(k: number, both: boolean, firstLeft = false): string {
-  if (firstLeft) return both ? `pp. ${2 * k + 1}–${2 * k + 2}` : `p. ${2 * k + 1}`;
-  return k === 0 ? "p. 1" : both ? `pp. ${2 * k}–${2 * k + 1}` : `p. ${2 * k}`;
-}
-
 /** A new id for a slot or a chapter. */
 export const newId = (): string => crypto.randomUUID();
 

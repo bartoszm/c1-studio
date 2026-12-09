@@ -66,6 +66,28 @@ fn editions_are_made_renamed_listed_and_deleted_with_their_project() {
 }
 
 #[test]
+fn a_duplicated_edition_starts_where_the_other_is_and_goes_its_own_way() {
+    let dir = tempfile::tempdir().unwrap();
+    let book = open(&dir);
+    let (id, version) = project(&book, 6);
+    let ed = book.create_edition(id, "Zine", None, 10).unwrap().edition;
+    let slot = book.doc(version).unwrap().doc.sequence.sections[0].slots[1].id;
+    book.act(ed, &[Action::LeaveOut { slots: vec![slot] }], "Leave out".into(), 11).unwrap();
+    let copy = book.duplicate_edition(ed, " Hardcover ", 12).unwrap();
+    assert_eq!(copy.meta.name, "Hardcover");
+    assert_eq!((copy.rev, copy.can_undo), (0, false), "a history of its own, from here");
+    assert_eq!(copy.doc, book.edition(ed).unwrap().doc);
+    assert_eq!(book.book_layout(copy.edition).unwrap().changes, book.book_layout(ed).unwrap().changes);
+    let listed = book.editions(id).unwrap();
+    assert_eq!(listed.iter().map(|e| e.meta.name.as_str()).collect::<Vec<_>>(), ["Zine", "Hardcover"]);
+    // Each changes on its own.
+    book.act(copy.edition, &[Action::BringBack { slots: vec![slot] }], "Bring back".into(), 13).unwrap();
+    assert!(book.book_layout(copy.edition).unwrap().changes.is_empty());
+    assert_eq!(book.book_layout(ed).unwrap().changes.len(), 1);
+    assert!(book.duplicate_edition(EditionId::new(), "None", 14).is_err());
+}
+
+#[test]
 fn the_book_follows_the_sequence_and_the_projects_settings() {
     let dir = tempfile::tempdir().unwrap();
     let book = open(&dir);

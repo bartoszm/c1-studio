@@ -595,6 +595,16 @@ footer .edit-error { padding: 0; color: var(--error); text-align: left; }
 .menu button .key { float: right; margin-left: 16px; color: var(--muted); font-size: 11px; }
 .menu-note { padding: 4px 12px; color: var(--muted); font-size: 12px; }
 .menu-sep { margin: 4px 0; border-top: 1px solid var(--line); }
+/* Where a change of a menu's item goes: the story (every book), or this book only. */
+.menu .scope { float: right; margin-left: 12px; padding: 0 5px; border-radius: 3px; font-size: 10px; color: #7fb6ff; border: 1px solid #7fb6ff66; }
+.menu .scope.own { color: #ffc46b; border-color: #ffc46b66; }
+/* What a drop would do, beside the pointer while dragging (lib/drag.ts dropHint). */
+.drop-hint {
+  position: fixed; left: 0; top: 0; z-index: 60; pointer-events: none; max-width: 340px;
+  padding: 3px 8px; border-radius: 4px; font-size: 12px; color: #dbe9ff;
+  background: #16263d; border: 1px solid #4f8fe0; box-shadow: 0 4px 14px rgb(0 0 0 / 50%);
+}
+.drop-hint.local { color: #ffe3b3; background: #3a2c14; border-color: #ffc46b; }
 /* A row of small choices in a menu: the stars, the colour tags. */
 .menu .menu-row { display: flex; align-items: center; gap: 2px; padding: 0 8px; }
 .menu .menu-row button { padding: 3px 5px; font-size: 12px; color: var(--star); letter-spacing: -1px; }

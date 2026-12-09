@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ProjectDoc, Section, SlotId } from "../src/lib/api";
 import {
-  BLANK, cycled, edgeSpeed, endOf, fills, fitSize, flatten, isMissing, movedText, movesNothing, nextUnused, otherUses, pagesOf, photoSlot, placeAt,
-  placeBeside, positionOf, slotName, spreads, stackOp, stepPlace, tileSize, maxTile, unstackOp, usageOf, zoomKey, zoomStep, type Page, type Place,
+  cycled, edgeSpeed, endOf, fills, fitSize, flatten, isMissing, movedText, movesNothing, nextUnused, otherUses, photoSlot, placeAt,
+  placeBeside, positionOf, slotName, stackOp, stepPlace, tileSize, maxTile, unstackOp, usageOf, zoomKey, zoomStep, type Place,
 } from "../src/lib/storyboard";
 
 /** A document of chapters, each a list of photo keys; slot ids are the keys. */
@@ -165,61 +165,6 @@ test("usage: shown wins over alternate; the other versions by name", () => {
   const names = new Map([["v1", "One"], ["v2", "Two"], ["v3", "Three"]]);
   const others = otherUses([{ key: "a", uses: [["v1", "chosen"], ["v3", "alternate"]] }, { key: "y", uses: [["v1", "chosen"]] }], "v1", names);
   assert.deepEqual([...others], [["a", ["Three"]]]);
-});
-
-// Items named by chapter letter and number: "a1" is the first slot of chapter a.
-const ch = (x: string) => x[0];
-const N = BLANK;
-
-test("spreads: the first page on the right (a blank left page before it) or on the left", () => {
-  assert.deepEqual(spreads([1, 2, 3]), [[N, 1], [2, 3]]);
-  assert.deepEqual(spreads([1, 2]), [[N, 1], [2, null]]);
-  assert.deepEqual(spreads([1, 2, 3], { firstLeft: true }), [[1, 2], [3, null]]);
-  assert.deepEqual(spreads([1, 2], { firstLeft: true }), [[1, 2]]);
-  // An empty sequence has no spreads, either way.
-  assert.deepEqual(spreads([]), []);
-  assert.deepEqual(spreads([], { firstLeft: true, chapterOf: ch }), []);
-  assert.equal(pagesOf(0, true), "p. 1");
-  assert.equal(pagesOf(2, true), "pp. 4–5");
-  assert.equal(pagesOf(2, false), "p. 4");
-  assert.equal(pagesOf(0, true, true), "pp. 1–2");
-  assert.equal(pagesOf(2, false, true), "p. 5");
-});
-
-test("spreads: chapters on new spreads, first page on the right", () => {
-  const o = { chapterOf: ch };
-  // Odd then even: a fills p. 1–3, b starts on the left of the next spread.
-  assert.deepEqual(spreads(["a1", "a2", "a3", "b1", "b2"], o), [[N, "a1"], ["a2", "a3"], ["b1", "b2"]]);
-  // Even then odd: a ends on a left page, its facing page blank.
-  assert.deepEqual(spreads(["a1", "a2", "b1", "b2", "b3"], o), [[N, "a1"], ["a2", N], ["b1", "b2"], ["b3", null]]);
-  // A one-slot chapter between two others; the last chapter's end left open.
-  assert.deepEqual(spreads(["a1", "b1", "c1", "c2"], o), [[N, "a1"], ["b1", N], ["c1", "c2"]]);
-  assert.deepEqual(spreads(["a1"], o), [[N, "a1"]]);
-});
-
-test("spreads: chapters on new spreads, first page on the left", () => {
-  const o = { chapterOf: ch, firstLeft: true };
-  // Odd then even: a ends on p. 3 (left), its facing page blank.
-  assert.deepEqual(spreads(["a1", "a2", "a3", "b1", "b2"], o), [["a1", "a2"], ["a3", N], ["b1", "b2"]]);
-  // Even then odd: a fills its spread, b starts on the next.
-  assert.deepEqual(spreads(["a1", "a2", "b1", "b2", "b3"], o), [["a1", "a2"], ["b1", "b2"], ["b3", null]]);
-  assert.deepEqual(spreads(["a1", "b1", "c1", "c2"], o), [["a1", N], ["b1", N], ["c1", "c2"]]);
-  assert.deepEqual(spreads(["a1"], o), [["a1", null]]);
-});
-
-test("spreads: chapters run on, either first page", () => {
-  assert.deepEqual(spreads(["a1", "a2", "b1", "b2", "b3"]), [[N, "a1"], ["a2", "b1"], ["b2", "b3"]]);
-  assert.deepEqual(spreads(["a1", "b1", "c1", "c2"]), [[N, "a1"], ["b1", "c1"], ["c2", null]]);
-  assert.deepEqual(spreads(["a1", "a2", "b1", "b2", "b3"], { firstLeft: true }), [["a1", "a2"], ["b1", "b2"], ["b3", null]]);
-  assert.deepEqual(spreads(["a1", "b1", "c1"], { firstLeft: true }), [["a1", "b1"], ["c1", null]]);
-});
-
-test("spreads: an empty chapter has no pages, the first one included", () => {
-  const show = (pages: [Page<{ s: number }>, Page<{ s: number }>][]) => pages.map((sp) => sp.map((p) => (p === N ? "blank" : (p?.s ?? null))));
-  // Chapter 0 is empty: the sequence starts with chapter 1, on the first page.
-  const placed = [{ s: 1 }, { s: 1 }, { s: 3 }];
-  assert.deepEqual(show(spreads(placed, { chapterOf: (p) => p.s })), [["blank", 1], [1, "blank"], [3, null]]);
-  assert.deepEqual(show(spreads(placed, { chapterOf: (p) => p.s, firstLeft: true })), [[1, 1], [3, null]]);
 });
 
 test("stacks: S onto the first photo picked, unstack and the keys that cycle", () => {

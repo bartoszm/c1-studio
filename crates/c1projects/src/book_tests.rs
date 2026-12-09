@@ -1046,3 +1046,44 @@ fn a_book_from_before_chapter_pages_opens_chapters_with_title_and_photo() {
     let doc = story(&[("One", 2)]);
     assert!(plan(&e, &doc, LEFT, &[Action::SetChapterPages { mode: ChapterPages::Unknown }]).is_err());
 }
+
+#[test]
+fn one_photo_per_spread_puts_each_photo_on_a_right_page_of_its_own() {
+    use crate::edition::Pairing;
+    use Template::*;
+    let doc = story(&[("One", 4), ("", 3)]);
+    let mut edition = Edition::book(VersionId::new());
+    // A book from before the setting lays out facing pages.
+    assert_eq!(layout(&edition, &doc, RIGHT).pairing, Pairing::Facing);
+    act(&mut edition, &doc, RIGHT, Action::SetChapterStart { start: ChapterOpening::Continue });
+    let before = layout(&edition, &doc, RIGHT);
+    let ops = act(&mut edition, &doc, RIGHT, Action::SetPairing { pairing: Pairing::OnePerSpread });
+    assert_eq!(ops, vec![EditionOp::SetPairing { pairing: Pairing::OnePerSpread }]);
+    let l = layout(&edition, &doc, RIGHT);
+    assert_eq!(l.pairing, Pairing::OnePerSpread);
+    whole(&l, &doc);
+    assert!(l.spreads.len() > before.spreads.len(), "more spreads than facing pages take");
+    for s in &l.spreads {
+        let photos = photo_frames(s);
+        assert!(photos.len() <= 1, "one photo a spread at most: {:?}", s.template);
+        if !photos.is_empty() {
+            assert_eq!(s.template, [Blank, Margin], "the photo on the right, the left page blank");
+            assert!(s.sides[1].slots.len() == 1 && s.sides[0].slots.is_empty());
+        }
+    }
+    assert_eq!(l.spreads.iter().filter(|s| !photo_frames(s).is_empty()).count(), 7, "one spread per photo");
+    // Back to facing pages: the book as it was.
+    act(&mut edition, &doc, RIGHT, Action::SetPairing { pairing: Pairing::Facing });
+    assert_eq!(templates(&layout(&edition, &doc, RIGHT)), templates(&before));
+    // A way a newer build wrote is not one to set, and opens the book read-only.
+    assert!(plan(&edition, &doc, RIGHT, &[Action::SetPairing { pairing: Pairing::Unknown }]).is_err());
+    assert!(apply(&mut edition, &[EditionOp::SetPairing { pairing: Pairing::Unknown }]).is_err());
+    let newer: Edition = serde_json::from_str(r#"{"layout":{"type":"book","pairing":"three_up"}}"#).unwrap();
+    assert_eq!(newer.as_book().unwrap().pairing, Some(Pairing::Unknown));
+    assert!(history::Document::unreadable(&newer).is_some());
+    let old: Edition = serde_json::from_str(r#"{"layout":{"type":"book"}}"#).unwrap();
+    assert_eq!(old.as_book().unwrap().pairing, None, "a book from before the setting");
+    assert_eq!(old.as_book().unwrap().pairs(), Pairing::Facing);
+    let back: Edition = serde_json::from_str(&serde_json::to_string(&edition).unwrap()).unwrap();
+    assert_eq!(back, edition);
+}

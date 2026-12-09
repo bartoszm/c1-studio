@@ -179,6 +179,22 @@ pub enum ChapterOpening {
     Unknown,
 }
 
+/// How a book lays its photos on spreads (its *Pairs*): on facing pages, two pages a spread
+/// as its rhythm has them, or one photo to a spread, on the right page with the left one
+/// left blank.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pairing {
+    /// Facing pages: what every book laid out before the setting.
+    #[default]
+    Facing,
+    /// One photo on each spread, on its right page.
+    OnePerSpread,
+    /// A way a newer build wrote: the edition opens read-only.
+    #[serde(other)]
+    Unknown,
+}
+
 /// A crop kept for the photo it was set on.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -229,6 +245,10 @@ pub struct Book {
     /// Which page of its first spread it starts on; none for a book from before the
     /// setting: the project's.
     pub first_page: Option<FirstPage>,
+    /// How it lays its photos on spreads; none for a book from before the setting, which
+    /// keeps facing pages (the only way a book was laid out then: the project's old *Pairs*
+    /// was a way of showing the sequence, never a book's).
+    pub pairing: Option<Pairing>,
     /// It took the story's blank pages and pauses over as pages and breaks of its own
     /// ([`EditionOp::TakeLayout`]): it lays out none that come back to the story (an undo
     /// there), so they are never shown twice.
@@ -246,6 +266,7 @@ impl Default for Book {
             inserts: Vec::new(),
             chapter_start: None,
             first_page: None,
+            pairing: None,
             layout_taken: false,
         }
     }
@@ -256,6 +277,11 @@ impl Book {
     /// with the project's `legacy` setting.
     pub fn opening(&self, legacy: crate::ChapterStart) -> ChapterOpening {
         self.chapter_start.unwrap_or_else(|| ChapterOpening::from_legacy(legacy, self.chapter_pages))
+    }
+
+    /// How it lays its photos on spreads: its own setting, else facing pages.
+    pub fn pairs(&self) -> Pairing {
+        self.pairing.unwrap_or_default()
     }
 
     /// The insert `id`.
@@ -591,6 +617,8 @@ pub enum EditionOp {
     SetFirstPage { page: FirstPage },
     /// The book took the story's blank pages and pauses over (see [`Book::layout_taken`]).
     TakeLayout,
+    /// How the book lays its photos on spreads (*Pairs*).
+    SetPairing { pairing: Pairing },
     /// An op a newer build wrote: applying it fails, and the edition opens read-only.
     #[serde(other)]
     Unknown,
@@ -606,7 +634,8 @@ impl EditionOp {
         match self {
             EditionOp::Unknown
             | EditionOp::SetChapterPages { pages: ChapterPages::Unknown }
-            | EditionOp::SetChapterStart { start: ChapterOpening::Unknown } => false,
+            | EditionOp::SetChapterStart { start: ChapterOpening::Unknown }
+            | EditionOp::SetPairing { pairing: Pairing::Unknown } => false,
             EditionOp::Insert { insert, .. } => insert.kind != InsertKind::Unknown,
             EditionOp::PinSpread { spread } | EditionOp::SetSpread { spread } => spread_known(spread),
             _ => true,
@@ -640,6 +669,7 @@ impl EditionOp {
             EditionOp::SetChapterStart { .. } => "chapter start".to_owned(),
             EditionOp::SetFirstPage { .. } => "first page".to_owned(),
             EditionOp::TakeLayout => "layout taken".to_owned(),
+            EditionOp::SetPairing { .. } => "pairing".to_owned(),
             EditionOp::Unknown => String::new(),
         }
     }
@@ -662,6 +692,7 @@ impl Document for Edition {
         let unknown = book.rhythm.iter().flatten().any(|t| *t == Template::Unknown)
             || book.chapter_pages == ChapterPages::Unknown
             || book.chapter_start == Some(ChapterOpening::Unknown)
+            || book.pairing == Some(Pairing::Unknown)
             || book.inserts.iter().any(|i| i.kind == InsertKind::Unknown)
             || book.spreads.iter().any(|s| !EditionOp::PinSpread { spread: s.clone() }.is_known());
         unknown.then(|| "holds a template, frame or setting only a newer C1 Studio knows".to_owned())
@@ -886,6 +917,13 @@ fn apply_one(edition: &mut Edition, op: &EditionOp) -> Result<(), Error> {
         }
         EditionOp::TakeLayout => {
             edition.book_mut()?.layout_taken = true;
+            Ok(())
+        }
+        EditionOp::SetPairing { pairing } => {
+            if *pairing == Pairing::Unknown {
+                return Err(Error::Unknown);
+            }
+            edition.book_mut()?.pairing = Some(*pairing);
             Ok(())
         }
         EditionOp::Unknown => Err(Error::Unknown),

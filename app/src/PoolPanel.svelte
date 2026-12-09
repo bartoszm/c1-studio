@@ -2,18 +2,19 @@
   // The pool of a version, docked beside its sequence: every candidate photo, marked with
   // how this version uses it (in the sequence, as an alternate) and which other versions
   // do. Photos drag from here into the sequence; a tile dropped here leaves the sequence
-  // (its photo stays in the pool), and grid photos dropped here join the pool.
+  // (its photo stays in the pool), and grid photos dropped here join the pool. In a book's
+  // tab a tile dropped here with Alt held is left out of that book only (`hint` says so).
   import { untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import * as api from "./lib/api";
   import type { PoolScope, ProjectDoc, ProjectPhoto } from "./lib/api";
-  import { dropMarker, ghost } from "./lib/drag";
+  import { dropHint, dropMarker, ghost } from "./lib/drag";
   import { pickAt, inOrder } from "./lib/selection";
   import { stateText } from "./lib/projects";
   import type { Dragged } from "./lib/storyboard";
 
   let {
-    doc, photo, nameOf, used, others, readOnly, scope, dragged, ondrag, ondrop, onmenu, oninsert, onalternate, onremove, onscope, onfold,
+    doc, photo, nameOf, used, others, readOnly, scope, dragged, hint, ondrag, ondrop, onmenu, oninsert, onalternate, onremove, onscope, onfold,
   }: {
     doc: ProjectDoc;
     photo: (key: string) => ProjectPhoto | undefined;
@@ -26,9 +27,13 @@
     /** Where photos added go by default: the project's setting. */
     scope: PoolScope;
     dragged: () => Dragged | null;
+    /** What a drop of `what` here would do, said beside the pointer (Alt held: `alt`); none
+     *  says nothing. */
+    hint?: (what: Dragged, alt: boolean) => { text: string; local: boolean } | null;
     ondrag: (what: Dragged | null) => void;
-    /** Slots dropped here (out of the sequence), or grid photos (into the pool). */
-    ondrop: (what: Dragged) => void;
+    /** Slots dropped here (out of the sequence), or grid photos (into the pool); `alt`: with
+     *  Alt held. */
+    ondrop: (what: Dragged, alt: boolean) => void;
     onmenu: (keys: string[], e: MouseEvent) => void;
     /** Enter or a double click: into the sequence, after the slot focused there. */
     oninsert: (keys: string[]) => void;
@@ -75,16 +80,21 @@
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = what.type === "slots" ? "move" : "copy";
     mark.set(aside, "drop-pool");
+    const said = hint?.(what, e.altKey);
+    if (said) words.show(said.text, e.clientX, e.clientY, said.local);
+    else words.hide();
   }
+  const words = dropHint();
 
   function drop(e: DragEvent) {
     const what = dragged();
     const marked = !!mark.get();
     mark.set(null);
+    words.hide();
     ondrag(null);
     if (!what || !marked) return;
     e.preventDefault();
-    ondrop(what);
+    ondrop(what, e.altKey);
   }
 
   // A photo the filter hides, or one taken out, is no longer the focused one nor picked:
@@ -124,7 +134,8 @@
   bind:this={aside}
   aria-label="Pool: the candidate photos of this version"
   ondragover={over}
-  ondragleave={(e) => !aside.contains(e.relatedTarget as Node | null) && mark.set(null)}
+  ondragleave={(e) => { if (!aside.contains(e.relatedTarget as Node | null)) { mark.set(null); words.hide(); } }}
+  ondragend={() => words.hide()}
   ondrop={drop}
   onkeydown={key}
 >
