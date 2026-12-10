@@ -1085,7 +1085,11 @@ fn swap(edition: &Edition, doc: &Doc, laid: &WallsLayout, a: SlotId, b: SlotId) 
     };
     let mut pins = vec![(wa.id, traded(&sa))];
     if wb.id != wa.id {
-        pins.push((wb.id, traded(&sb)));
+        // Each print goes to the other's wall: `a` leaves its wall first, so that `b`'s wall
+        // may keep it (a pinned wall keeps no print another keeps).
+        let without: Vec<SlotId> = sa.iter().copied().filter(|s| *s != a).collect();
+        ops.push(EditionOp::PinWall { wall: wa.id, slots: without });
+        pins.insert(0, (wb.id, traded(&sb)));
     }
     for (wall, slots) in pins {
         // On another wall, a print's offset there goes with the pin; on the same wall, it
@@ -1194,7 +1198,7 @@ pub(crate) fn apply_op(walls: &mut Walls, op: &EditionOp) -> Result<(), Error> {
                 return Err(Error::Invalid("that print is not on this wall"));
             }
             match offset {
-                Some(o) if o[0].abs() > 50_000 || o[1].abs() > 50_000 => {
+                Some(o) if o[0].unsigned_abs() > 50_000 || o[1].unsigned_abs() > 50_000 => {
                     return Err(Error::Invalid("a print is moved at most 50 m"));
                 }
                 Some(o) => {

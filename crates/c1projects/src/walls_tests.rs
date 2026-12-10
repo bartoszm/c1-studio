@@ -370,6 +370,19 @@ fn prints_trade_places_in_the_order_and_on_their_walls_and_that_can_go_to_the_st
     apply(&mut mine, &own).unwrap();
     let was: Vec<SlotId> = overlay::effective(&e, &doc).into_iter().map(|p| p.0).collect();
     assert_eq!(overlay::effective(&mine, &after).into_iter().map(|p| p.0).collect::<Vec<_>>(), was);
+    // Both walls pinned already: traded all the same, and stepped across too.
+    assert!(laid.walls[0].pinned && laid.walls[1].pinned);
+    act(&mut e, &doc, &[Action::SwapPrints { a: s[0], b: s[7] }]);
+    let laid = layout(&e, &doc, &wide(&doc));
+    assert!(laid.walls[0].prints.iter().any(|p| p.slot == s[7]));
+    assert!(laid.walls[1].prints.iter().any(|p| p.slot == s[0]));
+    let last = laid.walls[0].prints.last().unwrap().slot;
+    act(&mut e, &doc, &[Action::Step { slot: last, by: 1 }]);
+    let laid = layout(&e, &doc, &wide(&doc));
+    assert!(laid.walls[1].prints.iter().any(|p| p.slot == last));
+    // An offset past any wall is refused, the least i32 too.
+    let far = [EditionOp::SetOffset { wall: w[0], slot: laid.walls[0].prints[0].slot, offset: Some([i32::MIN, 0]) }];
+    assert!(apply(&mut e.clone(), &far).is_err());
     // An offset of a print traded on its own wall goes.
     act(&mut e, &doc, &[Action::MovePrint { wall: w[0], slot: s[1], offset: [10, 10] }]);
     act(&mut e, &doc, &[Action::SwapPrints { a: s[1], b: s[3] }]);
