@@ -6,7 +6,7 @@
 
 import type {
   ChangeEntry, Glanced, RevisionInfo, SectionId, SessionRange, SessionRevisions, SlotId, TimelineOrigin, TimelinePage, TimelineQuery, TimelineSession,
-  TimelineSummary,
+  TimelineSummary, VersionId,
 } from "./api";
 import { TAGS } from "./versions";
 
@@ -119,6 +119,17 @@ export function summaryText(s: TimelineSummary | null): string {
  *  `Restored to 7 Dec 14:45`. */
 export const restoreLabel = (name: string | null, at: number, now = Date.now()) =>
   name ? `Restored to “${name}”` : `Restored to ${dateTime(at, now)}`;
+
+/** A version as it was at a past revision, to compare with now and pick changes from. */
+export type PastState = { version: VersionId; rev: number; at: number; name: string | null };
+
+/** When a past state was, on the screen: `“Print test”`, `Today 14:05`. */
+export const pastText = (p: Pick<PastState, "name" | "at">, now = Date.now()) => (p.name ? `“${p.name}”` : whenLong(p.at, now));
+
+/** What changes picked from a past state are called in the history (kept as its label):
+ *  `Bring 2 changes from “Main” at “Print test”`, `Bring 1 change from “Main” as of 7 Dec 14:05`. */
+export const bringLabel = (n: number, version: string, p: Pick<PastState, "name" | "at">, now = Date.now()) =>
+  `Bring ${n} change${n === 1 ? "" : "s"} from “${version}” ${p.name ? `at “${p.name}”` : `as of ${dateTime(p.at, now)}`}`;
 
 /** What a session's summary says: what it changed, or why that cannot be said. */
 export function sessionSays(s: Pick<TimelineSession, "summary" | "unreadable">): string {

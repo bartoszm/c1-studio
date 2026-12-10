@@ -7,7 +7,7 @@ use c1projects::{FirstPage, Op, PhotoRef, Slot, SlotId, SlotKind};
 
 use super::*;
 use crate::db::OpenControl;
-use crate::projects::ProjectUpdate;
+use crate::projects::{At, ProjectUpdate};
 
 fn open(dir: &tempfile::TempDir) -> ProjectBook {
     ProjectBook::open(&dir.path().join("projects.redb"), &OpenControl::default()).unwrap()
@@ -460,6 +460,39 @@ fn pages_stay_in_place_when_a_slot_leaves_by_a_change_brought_over_or_an_undo() 
     let moved = book.edition(ed).unwrap().doc.as_book().unwrap().insert(second).unwrap().anchor;
     assert_eq!(moved, s[4], "after the slot before it");
     assert!(shows(&book, ed, second));
+}
+
+#[test]
+fn pages_stay_in_place_when_a_slot_leaves_by_a_change_brought_from_a_past_state() {
+    use c1projects::book::Near;
+    use c1projects::edition::{InsertKind, Place};
+    let dir = tempfile::tempdir().unwrap();
+    let book = open(&dir);
+    let (id, version) = project(&book, 5);
+    let s = story(&book, version);
+    let ed = book.create_edition(id, "Print", None, 10).unwrap().edition;
+    let page = Action::InsertPage {
+        near: Near::Slot { slot: s[2] },
+        place: Place::After,
+        kind: InsertKind::Text,
+        text: "A".into(),
+    };
+    book.act(ed, &[page], "Insert".into(), 11).unwrap();
+    let first = book.edition(ed).unwrap().doc.as_book().unwrap().inserts[0].id;
+    // Another version took s2 out once, then put it back: that past state, brought here.
+    let (_, other) = book.fork(version, None, "B", 12).unwrap();
+    let out = Batch { ops: vec![Op::RemoveSlots { ids: vec![s[2]] }], label: "Out".into(), coalesce: None, at: 13 };
+    let gone = book.edit(other, out).unwrap().rev;
+    book.undo(other).unwrap();
+    let then = At { version: other, rev: Some(gone) };
+    let compared = book.compare_at(At { version, rev: None }, then).unwrap();
+    let keys: Vec<String> = compared.changes.iter().map(|e| e.key.clone()).collect();
+    assert_eq!(keys.len(), 1, "{keys:?}");
+    book.cherry_pick_at(version, then, &compared.heads, &keys, "Bring".into(), 14).unwrap();
+    assert!(!story(&book, version).contains(&s[2]));
+    let anchor = book.edition(ed).unwrap().doc.as_book().unwrap().inserts[0].anchor;
+    assert!(anchor == s[1] || anchor == s[3], "next to a neighbour");
+    assert!(shows(&book, ed, first), "still in the book");
 }
 
 #[test]

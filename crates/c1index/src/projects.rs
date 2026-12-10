@@ -868,15 +868,31 @@ impl ProjectBook {
         label: String,
         at: i64,
     ) -> anyhow::Result<DocView> {
+        self.cherry_pick_at(target, At { version: source, rev: None }, seen, keys, label, at)
+    }
+
+    /// [`Self::cherry_pick`] from any state: `source` at its head, or as it was at a past
+    /// revision (of `target` itself, too), for changes picked from a comparison made by
+    /// [`Self::compare_at`] with `target` at its head as `a`. A past revision never changes,
+    /// so only `target` moving since makes it [`CHANGED_SINCE`]; a revision `source` does
+    /// not have is an error.
+    pub fn cherry_pick_at(
+        &self,
+        target: VersionId,
+        source: At,
+        seen: &(ComparedAt, ComparedAt),
+        keys: &[String],
+        label: String,
+        at: i64,
+    ) -> anyhow::Result<DocView> {
         let tx = self.begin_write()?;
         let (view, changed) = {
             let (stored, a) = open_in(&tx, target)?;
-            let (theirs, b) = open_in(&tx, source)?;
+            let (theirs, rev, b) = open_at_in(&tx, source)?;
             if stored.project != theirs.project {
                 bail!("the two versions are of different projects");
             }
-            let now =
-                (ComparedAt::of(target, stored.head.rev, &a.doc)?, ComparedAt::of(source, theirs.head.rev, &b.doc)?);
+            let now = (ComparedAt::of(target, stored.head.rev, &a.doc)?, ComparedAt::of(source.version, rev, &b.doc)?);
             if &now != seen {
                 bail!("{CHANGED_SINCE}");
             }
@@ -1050,6 +1066,19 @@ fn open_in(tx: &redb::WriteTransaction, version: VersionId) -> anyhow::Result<(D
     let opened =
         history::materialise(&Stored { version: version.0.as_u128(), revs: &revs, snaps: &snaps }, stored.head.rev)?;
     Ok((stored, opened))
+}
+
+/// The version `at.version` at the revision `at.rev` (its head for none), as `tx` sees it,
+/// with where its head is and the revision read. A revision it does not have is an error.
+fn open_at_in(tx: &redb::WriteTransaction, at: At) -> anyhow::Result<(DocHead, Rev, history::Opened)> {
+    let stored = read_head(&tx.open_table(HEADS)?, at.version)?;
+    let rev = at.rev.unwrap_or(stored.head.rev);
+    if rev > stored.head.last {
+        bail!("version {} has no revision {rev}", at.version);
+    }
+    let (revs, snaps) = (tx.open_table(REVS)?, tx.open_table(SNAPS)?);
+    let opened = history::materialise(&Stored { version: at.version.0.as_u128(), revs: &revs, snaps: &snaps }, rev)?;
+    Ok((stored, rev, opened))
 }
 
 /// Moves the blank pages and pauses of every version's story (written before books had
@@ -1739,6 +1768,90 @@ mod tests {
         assert_eq!(revs(&named), [(3, true)]);
         assert_eq!(revs(&HistoryPage { after: Some(5), before: Some(5), ..HistoryPage::default() }), []);
         assert_eq!(book.history(version).unwrap().revisions.len(), 12, "every one");
+    }
+
+    #[test]
+    fn changes_picked_from_a_past_revision_come_back_as_one_revision() {
+        let (_dir, book) = book();
+        let v = book.create("Past", 1).unwrap().current;
+        let filled = fill(&book, v, &["a", "b", "c", "d"], 2);
+        let slots: Vec<SlotId> = filled.doc.sequence.slots().map(|s| s.id).collect();
+        let before = filled.rev;
+        // Since: b out, then a note on c.
+        book.edit(v, batch(vec![Op::RemoveSlots { ids: vec![slots[1]] }], 3)).unwrap();
+        book.edit(v, batch(vec![Op::NoteSlot { id: slots[2], note: "night".into() }], 4)).unwrap();
+        let then = At { version: v, rev: Some(before) };
+        let compared = book.compare_at(At { version: v, rev: None }, then).unwrap();
+        assert_eq!(compared.changes.len(), 2, "{:?}", compared.changes);
+        let added = compared.changes.iter().find(|e| e.key.starts_with("added:")).unwrap().key.clone();
+        let revs = book.history(v).unwrap().revisions.len();
+        let done = book
+            .cherry_pick_at(v, then, &compared.heads, std::slice::from_ref(&added), "Bring b back".into(), 5)
+            .unwrap();
+        assert_eq!(chosen(&done), ["a", "b", "c", "d"]);
+        let c = done.doc.sequence.slots().find(|s| s.id == slots[2]).unwrap();
+        assert_eq!(c.note, "night", "the note not picked stays");
+        assert_eq!(book.history(v).unwrap().revisions.len(), revs + 1, "one revision");
+        assert_eq!(chosen(&book.undo(v).unwrap()), ["a", "c", "d"], "one undo takes it back");
+        // The target changed since the comparison: refused, nothing changes.
+        book.edit(v, batch(vec![Op::NoteSlot { id: slots[3], note: "dawn".into() }], 6)).unwrap();
+        let err = book.cherry_pick_at(v, then, &compared.heads, &[added], "again".into(), 7).unwrap_err();
+        assert_eq!(err.to_string(), CHANGED_SINCE);
+        assert_eq!(chosen(&book.doc(v).unwrap()), ["a", "c", "d"]);
+        // A revision the version does not have.
+        let far = At { version: v, rev: Some(999) };
+        let err = book.cherry_pick_at(v, far, &compared.heads, &[], "far".into(), 7).unwrap_err();
+        assert!(err.to_string().contains("has no revision 999"), "{err}");
+    }
+
+    #[test]
+    fn changes_are_picked_from_undone_edits_and_from_another_versions_past() {
+        let (_dir, book) = book();
+        let a = book.create("Undone", 1).unwrap().current;
+        let filled = fill(&book, a, &["a", "b"], 2);
+        let section = filled.doc.sequence.sections[0].id;
+        let last = filled.doc.sequence.slots().last().unwrap().id;
+        let x = Slot { id: SlotId::new(), kind: SlotKind::photo("x"), note: String::new() };
+        let ops = vec![
+            Op::AddPhotos { photos: refs(&["x"]) },
+            Op::InsertSlots { section, after: Some(last), slots: vec![x] },
+        ];
+        let undone = book.edit(a, batch(ops, 3)).unwrap().rev;
+        book.undo(a).unwrap();
+        // A new edit after the undo: x is on a branch off the head's path now.
+        let first = filled.doc.sequence.slots().next().unwrap().id;
+        book.edit(a, batch(vec![Op::NoteSlot { id: first, note: "n".into() }], 4)).unwrap();
+        let then = At { version: a, rev: Some(undone) };
+        let compared = book.compare_at(At { version: a, rev: None }, then).unwrap();
+        let added: Vec<String> =
+            compared.changes.iter().filter(|e| e.key.starts_with("added:")).map(|e| e.key.clone()).collect();
+        assert_eq!(added.len(), 1, "{:?}", compared.changes);
+        let done = book.cherry_pick_at(a, then, &compared.heads, &added, "Bring x".into(), 5).unwrap();
+        assert_eq!(chosen(&done), ["a", "b", "x"]);
+        assert_eq!(done.doc.sequence.slots().next().unwrap().note, "n", "the newer note stays");
+
+        // Another version's past: its head moving since does not matter, a past state never
+        // changes.
+        let (_, b) = book.fork(a, None, "B", 6).unwrap();
+        let y = Slot { id: SlotId::new(), kind: SlotKind::photo("y"), note: String::new() };
+        let y_id = y.id;
+        let ops =
+            vec![Op::AddPhotos { photos: refs(&["y"]) }, Op::InsertSlots { section, after: None, slots: vec![y] }];
+        let with_y = book.edit(b, batch(ops, 7)).unwrap().rev;
+        book.edit(b, batch(vec![Op::RemoveSlots { ids: vec![y_id] }], 8)).unwrap();
+        let then = At { version: b, rev: Some(with_y) };
+        let compared = book.compare_at(At { version: a, rev: None }, then).unwrap();
+        let added: Vec<String> =
+            compared.changes.iter().filter(|e| e.key.starts_with("added:")).map(|e| e.key.clone()).collect();
+        assert_eq!(added.len(), 1, "{:?}", compared.changes);
+        book.edit(b, batch(vec![Op::NoteSlot { id: first, note: "b moved on".into() }], 9)).unwrap();
+        let done = book.cherry_pick_at(a, then, &compared.heads, &added, "Bring y".into(), 10).unwrap();
+        assert_eq!(chosen(&done), ["y", "a", "b", "x"]);
+        // B at its head (moved since) is still refused.
+        let heads = book.compare(a, b).unwrap();
+        book.edit(b, batch(vec![Op::NoteSlot { id: first, note: "again".into() }], 11)).unwrap();
+        let err = book.cherry_pick(a, b, &heads.heads, &[], "stale".into(), 12).unwrap_err();
+        assert_eq!(err.to_string(), CHANGED_SINCE);
     }
 
     #[test]

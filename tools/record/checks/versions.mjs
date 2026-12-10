@@ -17,7 +17,9 @@
 // Ctrl+Z takes both back; a chapter removal picked alone keeps its slots, and a pick from a
 // stale comparison is refused. The strips zoom to a size of their own (big tiles sharp),
 // scroll together, and open a tile in the viewer (Enter, a double-click; Esc back to it);
-// Ctrl+0 fits them. Last, 40 sessions more: the History shows 30, *Show older sessions* the
+// Ctrl+0 fits them. *Pick changes…* on a checkpoint looked at (and on its row's menu) compares
+// now with it, and a slot taken out since, ticked alone, comes back as one step. Last, 40
+// sessions more: the History shows 30, *Show older sessions* the
 // rest, none twice, down to *Made*. Only the test instance's library is written; the project
 // made is deleted at the end.
 // Expected: every step ok, and "ALL OK" at the end.
@@ -587,6 +589,74 @@ export default {
     await d.send("Emulation.setDeviceMetricsOverride", { width: d.WIDTH, height: d.HEIGHT, deviceScaleFactor: 1, mobile: false });
     await d.key("f");
     await d.sleep(300);
+    await d.key("Escape");
+    await d.sleep(300);
+
+    // Changes picked from a past state (H2). Version 1 named "Before pick", then its last
+    // slot taken out and a note put on its first, through the app's calls. The checkpoint
+    // looked at: *Pick changes…* compares now with it (B marked "as of “Before pick”"), and
+    // the slot ticked alone comes back as one step, named after the checkpoint, the note
+    // staying; one Ctrl+Z takes it out again. The row's menu has *Pick changes from here…* too.
+    const pickSetup = await d.evaluate(`(async () => {
+      const inv = window.__TAURI_INTERNALS__.invoke;
+      const v = ${JSON.stringify(made.version)};
+      const at = await inv("project_doc", { version: v });
+      await inv("project_name_revision", { version: v, rev: at.rev, name: "Before pick" });
+      const slots = at.doc.sequence.sections.flatMap((s) => s.slots);
+      const last = slots[slots.length - 1].id;
+      await inv("project_edit", { version: v, ops: [{ op: "remove_slots", ids: [last] }], label: "Check: take one out", coalesce: null });
+      await inv("project_edit", { version: v, ops: [{ op: "note_slot", id: slots[0].id, note: "kept" }], label: "Check: a note", coalesce: null });
+      return { n: slots.length, last, first: slots[0].id };
+    })()`);
+    await d.click("nav.tabs button", "Photos");
+    await d.sleep(300);
+    await d.click("nav.tabs button", "Projects");
+    await d.waitFor(".projects .bar .pick b", /^Version 1$/);
+    if (!(await d.evaluate(`!!document.querySelector(".history")`))) await d.click(".projects .bar .toggle", "History");
+    await d.waitFor(".history [role=treeitem].cp", "Before pick");
+    await clickRow("Before pick", ".cp");
+    await d.waitFor(".projects .past", null);
+    await d.click(".projects .past button", "Pick changes");
+    await d.waitFor(".compare .past-b", /Before pick/i);
+    await d.waitFor(".compare .count", /^2 differences$/i, { timeout: 8000 }).catch(() => {});
+    const pickSeen = await d.evaluate(`({ chip: document.querySelector(".compare .past-b")?.innerText ?? "", count: document.querySelector(".compare .count")?.innerText ?? "", keys: [...document.querySelectorAll(".compare li[data-key]")].map((l) => l.dataset.key), swapOff: document.querySelector(".compare [aria-label='Swap A and B']")?.disabled, past: !!document.querySelector(".projects .past") })`);
+    check(
+      "Pick changes… on a checkpoint looked at: Compare with B as of “Before pick”, the slot taken out and the note listed, no swap",
+      /as of “Before pick”/i.test(pickSeen.chip) && /^2 differences$/i.test(pickSeen.count) && pickSeen.keys.some((k) => k.startsWith("added:")) && pickSeen.swapOff && !pickSeen.past,
+      pickSeen,
+    );
+    p = await d.evaluate(BOX(".compare li[data-key^='added:'] input"));
+    await d.clickAt(p.x, p.y);
+    await d.sleep(200);
+    await d.click(".compare .apply .toggle", "Apply selected");
+    await d.waitFor(".compare .count", /^1 difference$/i, { timeout: 8000 }).catch(() => {});
+    const picked = await d.evaluate(`(async () => {
+      const inv = window.__TAURI_INTERNALS__.invoke;
+      const v = ${JSON.stringify(made.version)};
+      const doc = (await inv("project_doc", { version: v })).doc;
+      const h = await inv("project_history", { version: v });
+      const slots = doc.sequence.sections.flatMap((s) => s.slots);
+      return { n: slots.length, back: slots.some((s) => s.id === ${JSON.stringify(pickSetup.last)}), note: slots.find((s) => s.id === ${JSON.stringify(pickSetup.first)})?.note, label: h.revisions.find((x) => x.rev === h.head.rev)?.label };
+    })()`);
+    const pickSaid = await said();
+    check(
+      "the slot ticked alone comes back as one step named after the checkpoint, the note stays",
+      picked.n === pickSetup.n && picked.back && picked.note === "kept" && picked.label === "Bring 1 change from “Version 1” at “Before pick”" && /Brought 1 change/.test(pickSaid),
+      { picked, pickSaid },
+    );
+    await d.key("z", { modifiers: 2 });
+    await d.sleep(700);
+    const pickUndone = (await d.evaluate(chosen(made.version))).length;
+    check("one Ctrl+Z takes the slot brought back out again", pickUndone === pickSetup.n - 1, pickUndone);
+    await d.key("Escape");
+    await d.sleep(300);
+    // The row's menu: Pick changes from here… opens the same comparison.
+    await d.evaluate(`[...document.querySelectorAll(".history [role=treeitem].cp")].find((r) => r.innerText.includes("Before pick"))?.focus()`);
+    await d.key("F10", { modifiers: 8 });
+    await menuItem("Pick changes from here");
+    await d.waitFor(".compare .past-b", /Before pick/i, { timeout: 8000 }).catch(() => {});
+    const fromMenu = await d.evaluate(`document.querySelector(".compare .past-b")?.innerText ?? ""`);
+    check("the row's menu: Pick changes from here… compares now with that state", /Before pick/i.test(fromMenu), fromMenu);
     await d.key("Escape");
     await d.sleep(300);
 

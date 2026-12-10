@@ -28,7 +28,7 @@
   } from "./lib/timeline";
 
   let {
-    source, title, photos, looking, readOnly, onlook, onrestore, onname, onbranch, onsave, onclose, onerror,
+    source, title, photos, looking, readOnly, onlook, onrestore, onname, onbranch, onpick, onsave, onclose, onerror,
   }: {
     source: TimelineSource;
     /** What the history is of: the version's name. */
@@ -46,6 +46,8 @@
     onname: (rev: number, name: string | null, at: number) => void;
     /** A new version from the revision `rev`. */
     onbranch: (rev: number, at: number) => void;
+    /** Compare now with the state a row stands for, to bring back some of its changes. */
+    onpick: (target: Target) => void;
     /** Save the state now as a checkpoint (rename it when it has a name). */
     onsave: (name: string | null) => void;
     onclose: () => void;
@@ -715,6 +717,9 @@
     </button>
     <button role="menuitem" disabled={!!readOnly} title={readOnly ? `Read-only: ${readOnly}` : ""} onclick={act(() => onname(t.rev, t.name, t.at))}>
       {t.name ? "Rename checkpoint…" : "Name…"}{#if readOnly}<span class="key">read-only</span>{/if}
+    </button>
+    <button role="menuitem" disabled={!!readOnly || isHead} title={readOnly ? `Read-only: ${readOnly}` : isHead ? "This is the state now" : "Compare now with this state, and bring back only what you tick, as a new step"} onclick={act(() => onpick(t))}>
+      Pick changes from here…{#if readOnly}<span class="key">read-only</span>{:else if isHead}<span class="key">the state now</span>{/if}
     </button>
     <button role="menuitem" onclick={act(() => onbranch(t.rev, t.at))}>New version from here…</button>
   </Menu>

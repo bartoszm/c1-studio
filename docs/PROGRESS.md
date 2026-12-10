@@ -2285,3 +2285,17 @@ Projects released: P0 to P4c-1 and the History timeline. Clips for the feature p
 `tools/record/scenarios/{projects,versions,compare-versions,book,book-story,layouts,export-album}.mjs`
 on one project made off camera (`tools/record/project.mjs`). Next: P4c-2 (template
 designer, covers, clips).
+
+### H2: changes picked from a past state
+
+- `ProjectBook::cherry_pick_at(target, source: At, seen, keys, label, at)`: `source` at its
+  head or at a past revision (of `target` itself too); `cherry_pick` is the head case.
+  `seen.1` is checked against the past revision as read, so only `target` moving makes it
+  `CHANGED_SINCE`; a revision the version lacks is an error. One revision, books
+  re-anchored, as before.
+- `project_cherry_pick` takes `source: At` and an optional `label`; Compare takes B as a
+  past state (`past`, chip *as of …*, ✕ back to the head, no swap), opened from the History
+  banner (*Pick changes…*) and the row menu (*Pick changes from here…*).
+- Tests: Rust (a slot back from before its removal, from an undone branch, from another
+  version's past with its head moved on, a missing revision, books re-anchored),
+  `comparedAs` with B's revision, `bringLabel`, and `checks/versions.mjs` (banner and menu).
