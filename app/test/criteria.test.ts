@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  combinePicks, flipJoin, joinOf, keptCombine, modeOf, pick, pickPlace, placePick, ratingFor, tidyPlaces, ratingParts, ratingText, gradeKept, gradeFilterText,
+  combinePicks, flipJoin, joinOf, keptCombine, modeOf, pick, pickPlace, placePick, ratingFor, tidyPlaces, ratingParts, ratingText, gradeKept, gradeFilterText, gradeCount,
 } from "../src/lib/criteria.ts";
 
 test("cards set to all ask for every pick; any is left as it is", () => {
@@ -153,4 +153,11 @@ test("an album grade filter goes with its album", () => {
   assert.deepEqual(gradeKept(f, undefined), { collections: ["10"] });
   assert.equal(gradeFilterText({ Values: { min: 3 } }), "◆ ≥ 3");
   assert.equal(gradeFilterText("None"), "not graded");
+});
+
+test("a grade pick counts the grades it takes", () => {
+  const counts = [7, 1, 2, 3, 4, 5];
+  assert.equal(gradeCount(counts, "≥", 4), 9);
+  assert.equal(gradeCount(counts, "≤", 2), 3);
+  assert.equal(gradeCount(counts, "=", 3), 3);
 });

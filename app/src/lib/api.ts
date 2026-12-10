@@ -879,6 +879,9 @@ export const hiddenRows = (filter: Filter) => invoke<number[]>("hidden_rows", { 
  *  written. Returns each photo whose grade changed with the grade it had, for undo. */
 export const setAlbumGrades = (album: string, grades: [number, number | null][]) =>
   invoke<[number, number | null][]>("set_album_grades", { album, grades });
+/** Of the photos `filter` selects, how many are not graded in `album` and how many have
+ *  each grade there: [none, 1, 2, 3, 4, 5]. */
+export const albumGradeCounts = (filter: Filter, album: string) => invoke<number[]>("album_grade_counts", { filter, album });
 /** These photos' grades in `album`, in order (null: not graded there). */
 export const albumGrades = (album: string, rows: number[]) => invoke<(number | null)[]>("album_grades", { album, rows });
 export const hiddenOf = (rows: number[]) => invoke<number[]>("hidden_of", { rows });

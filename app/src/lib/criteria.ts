@@ -134,6 +134,13 @@ export function gradeFilterText(g: NonNullable<Filter["rating"]>): string {
   return ratingText(g).replace("★", "◆");
 }
 
+/** How many photos a grade pick of `n` under `op` shows, from the counts of each grade
+ *  (`[none, 1, 2, 3, 4, 5]`). */
+export function gradeCount(counts: number[], op: RatingOp, n: number): number {
+  const take = (g: number) => (op === "≥" ? g >= n : op === "≤" ? g <= n : g === n);
+  return [1, 2, 3, 4, 5].filter(take).reduce((sum, g) => sum + (counts[g] ?? 0), 0);
+}
+
 /** The filter without its album grade filter once the album it grades in is no longer the
  *  one shown (`shown`): a grade belongs to its album. */
 export function gradeKept(f: Filter, shown: string | undefined): Filter {

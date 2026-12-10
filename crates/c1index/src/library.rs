@@ -122,9 +122,10 @@ impl Sort {
             "color-rev" | "colour-rev" | "label-rev" => Sort::ColorLabelRev,
             "match" => Sort::Match,
             "match-worst" => Sort::MatchWorst,
-            "album-grade" if text.starts_with('-') => Sort::AlbumGradeWorst,
-            "album-grade" => Sort::AlbumGrade,
-            "album-grade-worst" => Sort::AlbumGradeWorst,
+            // As `rating`: lowest first, `-` or `-desc` the best first.
+            "album-grade" if text.starts_with('-') => Sort::AlbumGrade,
+            "album-grade" => Sort::AlbumGradeWorst,
+            "album-grade-desc" => Sort::AlbumGrade,
             "id" | "row" => Sort::Row,
             other => bail!("unknown sort {other:?}"),
         })
@@ -341,6 +342,9 @@ pub struct Library {
     /// Album grades, by photo key (also in `grade_book`): C1 Studio's own, never written.
     grade_book: GradeBook,
     grades: RwLock<Grades>,
+    /// Album → row → grade, worked out once for sorting by an album's grades and kept
+    /// until grades or rows change.
+    graded_rows: Mutex<HashMap<String, Arc<HashMap<u64, u8>>>>,
     /// Photos the user picked as the ones to keep of their group, by photo key (also in
     /// `cull_book`): they stand for the group when it is stacked.
     cull_book: CullBook,
@@ -572,6 +576,7 @@ impl Library {
             binned,
             grade_book,
             grades,
+            graded_rows: Mutex::default(),
             cull_book,
             kept,
             project_book,
@@ -1282,9 +1287,10 @@ impl Library {
         {
             let marked = marked.read().unwrap();
             let keys = self.keys.read().unwrap();
+            let mut seen = HashSet::new();
             for &row in rows {
                 let Some(Some(key)) = keys.get(row as usize) else { continue };
-                if marked.contains(key) != on && !changed.iter().any(|(r, _)| *r == row) {
+                if marked.contains(key) != on && seen.insert(row) {
                     changed.push((row, key.clone()));
                 }
             }
@@ -1341,10 +1347,11 @@ impl Library {
         {
             let all = self.grades.read().unwrap();
             let keys = self.keys.read().unwrap();
+            let mut seen = HashSet::new();
             for &(row, grade) in grades {
                 let Some(Some(key)) = keys.get(row as usize) else { continue };
                 let was = all.get(key).and_then(|g| grade_in(g, album));
-                if was != grade && !changed.iter().any(|(r, ..)| *r == row) {
+                if was != grade && seen.insert(row) {
                     changed.push((row, key.clone(), was, grade));
                 }
             }
@@ -1353,6 +1360,7 @@ impl Library {
             return Ok(Vec::new());
         }
         let put = |to_new: bool| {
+            self.graded_rows.lock().unwrap().remove(album);
             let mut all = self.grades.write().unwrap();
             for (_, key, was, now) in &changed {
                 let grade = if to_new { *now } else { *was };
@@ -1385,9 +1393,29 @@ impl Library {
     /// After a sync: grades of albums made here follow them to the ids the source gave
     /// them, and those of albums the source no longer has go. The caller holds `writing`.
     fn regrade(&self, renamed: &HashMap<CollectionId, CollectionId>, gone: &[String]) -> anyhow::Result<()> {
+        // Rows may have come and gone: sorting by a grade works them out again.
+        self.graded_rows.lock().unwrap().clear();
         let renamed: Vec<(String, String)> = renamed.iter().map(|(old, new)| (old.0.clone(), new.0.clone())).collect();
         let renamed: Vec<(String, String)> = renamed.into_iter().filter(|(old, new)| old != new).collect();
-        let mut keys = self.grade_book.rename_and_drop(&renamed, gone)?;
+        // An album id another source still has keeps its grades; so does an album made
+        // here that is still queued. One made here and gone (deleted before it was
+        // written) loses them.
+        let known: HashSet<String> = self.collections()?.into_iter().map(|c| c.id.0).collect();
+        let mut gone: Vec<String> = gone.iter().filter(|id| !known.contains(*id)).cloned().collect();
+        let renamed_from: HashSet<&String> = renamed.iter().map(|(old, _)| old).collect();
+        let local_gone: HashSet<String> = {
+            let grades = self.grades.read().unwrap();
+            grades
+                .values()
+                .flatten()
+                .map(|(album, _)| album)
+                .filter(|a| CollectionId((*a).clone()).local_uuid().is_some())
+                .filter(|a| !known.contains(*a) && !renamed_from.contains(a))
+                .cloned()
+                .collect()
+        };
+        gone.extend(local_gone);
+        let mut keys = self.grade_book.rename_and_drop(&renamed, &gone)?;
         if keys.is_empty() {
             return Ok(());
         }
@@ -1409,18 +1437,27 @@ impl Library {
             .collect()
     }
 
-    /// Row → grade of the photos graded in `album`.
-    fn graded_in(&self, album: &str) -> anyhow::Result<HashMap<u64, u8>> {
-        let all = self.grades.read().unwrap();
-        let graded: Vec<(&str, u8)> =
-            all.iter().filter_map(|(key, g)| Some((key.as_str(), grade_in(g, album)?))).collect();
-        let grade_of: HashMap<&str, u8> = graded.iter().copied().collect();
-        Ok(self
-            .store
-            .rows_of(graded.iter().map(|(k, _)| *k))?
-            .into_iter()
-            .filter_map(|(row, key)| Some((row, *grade_of.get(key)?)))
-            .collect())
+    /// Row → grade of the photos graded in `album`: worked out on the first sort by it,
+    /// then kept until its grades or the rows change.
+    fn graded_in(&self, album: &str) -> anyhow::Result<Arc<HashMap<u64, u8>>> {
+        if let Some(rows) = self.graded_rows.lock().unwrap().get(album) {
+            return Ok(rows.clone());
+        }
+        let rows = {
+            let all = self.grades.read().unwrap();
+            let graded: Vec<(&str, u8)> =
+                all.iter().filter_map(|(key, g)| Some((key.as_str(), grade_in(g, album)?))).collect();
+            let grade_of: HashMap<&str, u8> = graded.iter().copied().collect();
+            let rows: HashMap<u64, u8> = self
+                .store
+                .rows_of(graded.iter().map(|(k, _)| *k))?
+                .into_iter()
+                .filter_map(|(row, key)| Some((row, *grade_of.get(key)?)))
+                .collect();
+            Arc::new(rows)
+        };
+        self.graded_rows.lock().unwrap().insert(album.to_owned(), rows.clone());
+        Ok(rows)
     }
 
     /// Whether the user hid this photo.
@@ -2669,6 +2706,29 @@ impl Library {
         expand(filter, &smart)?.to_query(&self.index, &self.fields, &distinct)
     }
 
+    /// How many of the photos `filter` selects (its own grade pick set aside) are not
+    /// graded in `album`, and how many have each grade there: `[none, 1, 2, 3, 4, 5]`.
+    pub fn album_grade_counts(&self, filter: &Filter, album: &str) -> anyhow::Result<[u64; 6]> {
+        use tantivy::query::{BooleanQuery, Occur, TermQuery};
+        use tantivy::schema::IndexRecordOption;
+        let base = self.compile(&Filter { album_grade: None, ..filter.clone() })?;
+        let searcher = self.reader.searcher();
+        let term = |g: u8| Term::from_field_text(self.fields.album_grade, &crate::grades::term(album, g));
+        let mut out = [0; 6];
+        let mut graded = 0;
+        for g in 1..=5u8 {
+            let q = BooleanQuery::new(vec![
+                (Occur::Must, base.box_clone()),
+                (Occur::Must, Box::new(TermQuery::new(term(g), IndexRecordOption::Basic))),
+            ]);
+            out[g as usize] = searcher.search(&q, &Count)? as u64;
+            graded += out[g as usize];
+        }
+        let all = searcher.search(base.as_ref(), &Count)? as u64;
+        out[0] = all.saturating_sub(graded);
+        Ok(out)
+    }
+
     /// How many photos each smart album holds among those `filter` selects, setting
     /// aside the albums it picks. Albums whose rule cannot be evaluated are left out.
     pub fn smart_counts(&self, filter: &Filter) -> anyhow::Result<Vec<(String, u64)>> {
@@ -2714,7 +2774,7 @@ impl Library {
         };
         let (total, docs, facets) = match sort {
             Sort::AlbumGrade | Sort::AlbumGradeWorst => {
-                let graded = std::sync::Arc::new(graded.unwrap_or_default());
+                let graded = graded.unwrap_or_default();
                 let worst = sort == Sort::AlbumGradeWorst;
                 let scored = top.tweak_score(move |segment: &SegmentReader| {
                     let fast = segment.fast_fields();

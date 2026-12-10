@@ -1147,8 +1147,9 @@ fn an_album_group_shows_the_photos_of_its_albums() {
     lib.edit(&[(row_of(&lib, 5), add_to(&japan)), (row_of(&lib, 6), add_to(&alps)), (row_of(&lib, 7), add_to(&alps))])
         .unwrap();
     let group = |id: &CollectionId| in_album(&lib, id);
-    // Albums at any depth under it.
+    // Albums at any depth under it, also when named as the command line names it.
     assert_eq!(group(&trips), [5, 6, 7]);
+    assert_eq!(group(&CollectionId(lib.resolve_collection("trips").unwrap())), [5, 6, 7]);
     assert_eq!(group(&y2024), [5]);
     assert!(group(&empty).is_empty());
 
@@ -1215,6 +1216,9 @@ fn album_grades_belong_to_one_album_and_stay_here() {
         ..Filter::default()
     };
     assert_eq!(ids(&lib, &in_it_ungraded), [4]);
+    // Counted as the Grade row shows them: not graded, then each grade.
+    let counts = lib.album_grade_counts(&in_it_ungraded, "10").unwrap();
+    assert_eq!(counts, [1, 0, 1, 0, 1, 1]);
 
     // Sorted by the grade, the best first or the worst, those not graded last; the page
     // brings the grades.
@@ -1227,6 +1231,13 @@ fn album_grades_belong_to_one_album_and_stay_here() {
     };
     assert_eq!(sorted(Sort::AlbumGrade), (vec![1, 3, 2, 4], vec![(0, 5), (1, 4), (2, 2)]));
     assert_eq!(sorted(Sort::AlbumGradeWorst).0, [2, 3, 1, 4]);
+    // As `rating`: `-` puts the best first.
+    assert_eq!(Sort::parse("-album-grade").unwrap(), Sort::AlbumGrade);
+    assert_eq!(Sort::parse("album-grade").unwrap(), Sort::AlbumGradeWorst);
+    // The rows kept for sorting follow a new grade.
+    lib.set_album_grades("10", &[(row_of(&lib, 4), Some(3))]).unwrap();
+    assert_eq!(sorted(Sort::AlbumGrade).0, [1, 3, 4, 2]);
+    lib.set_album_grades("10", &[(row_of(&lib, 4), None)]).unwrap();
 
     // Undone by passing back what it returned.
     let back = lib.set_album_grades("10", &[(r1, None), (r2, Some(3))]).unwrap();
@@ -1279,6 +1290,18 @@ fn album_grades_outlive_a_restart_and_go_with_their_album() {
     assert!(graded(&lib, "11", Presence::Any).is_empty());
     assert_eq!(lib.album_grades("11", &[row_of(&lib, 2)]), [None]);
     assert_eq!(graded(&lib, "10", Presence::Any), [1]);
+
+    // An album made here, graded, and deleted before it was written: its grades go with
+    // the next sync. One still queued keeps them.
+    let (gone, kept) = (CollectionId::new_local("a-9"), CollectionId::new_local("a-8"));
+    lib.change_collection(new_album(&gone, "gone", CollectionKind::Album, None)).unwrap();
+    lib.change_collection(new_album(&kept, "kept", CollectionKind::Album, None)).unwrap();
+    lib.set_album_grades(&gone.0, &[(row_of(&lib, 3), Some(5))]).unwrap();
+    lib.set_album_grades(&kept.0, &[(row_of(&lib, 3), Some(2))]).unwrap();
+    lib.change_collection(CollectionChange::Delete { id: gone.clone() }).unwrap();
+    lib.sync(&source).unwrap();
+    assert_eq!(lib.album_grades(&gone.0, &[row_of(&lib, 3)]), [None]);
+    assert_eq!(lib.album_grades(&kept.0, &[row_of(&lib, 3)]), [Some(2)]);
 }
 
 #[test]

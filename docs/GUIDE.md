@@ -509,7 +509,8 @@ shows the photos of every album and smart album under it, at any depth; Ctrl+cli
 it to the other picks, and Alt+click leaves out the photos of its albums (smart albums
 in it are not left out, as no smart album can be). The filter bar names it *(group)*.
 The group is looked up as the albums under it when the grid is filled, so this is as
-fast as picking those albums, and it follows albums moved in or out of the group.
+fast as picking those albums, and it follows albums moved in or out of the group. Turning
+the setting off lets go of a group picked.
 
 *+ Album*, *+ Smart album* and *+ Group* under the Albums title make one at the top
 level (or choose a group in the dialog). In the tree:
@@ -557,13 +558,18 @@ While the grid shows one album:
   menu and the details panel (the ◆ beside the stars) do the same. Each is one Ctrl+Z.
 - The tiles show the grade in green ◆ beside the stars.
 - The **Grade** row under the Albums tree shows the photos by their grade in the album,
-  compared as the Rating section's *Stars* switch says (≥, =, ≤); *none* shows those not
-  graded, a second click those graded. The filter goes when another album is shown.
+  compared as the Rating section's *Stars* switch says (≥, =, ≤), each with how many photos
+  it would show; *none* shows those not graded, a second click those graded. The filter
+  goes when another album is shown.
 - **Sort › Album grade** puts the best graded first (or the worst), those not graded last.
+  It is offered only while an album is shown, and the next start sorts by date again.
 
-An album made here keeps its grades when it is written and Capture One gives it its own
-id; an album deleted in Capture One takes its grades with it. A smart album or a group has
-no grades of its own.
+A photo taken out of an album keeps its grade there, hidden, and shows it again when it is
+put back. An album made here keeps its grades when it is written and Capture One gives it
+its own id; an album deleted in Capture One takes its grades with it, and so does an album
+made here and deleted before it was written (at the next read of the catalog). A smart
+album or a group has no grades of its own. From the command line, `find --grade '>=4'
+--album NAME` and `--sort -album-grade` do the same (see [CLI](CLI.md)).
 
 ## Map
 

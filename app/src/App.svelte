@@ -13,7 +13,7 @@
   import { SECTION_DIMS, type SectionKey } from "./lib/sections";
   import { HELP, ORIENTATIONS, RANGES, parseSearch, rangeChip, withSearch, type Parsed } from "./lib/search";
   import {
-    LIGHT_PROBLEMS, RATING_OPS, allOfCards, flipJoin, joinOf, joined, keptCombine, modeOf, pick as pickIn, pickHint, pickOf, pickPlace, placePick, ratingFor, ratingParts, gradeKept, gradeFilterText,
+    LIGHT_PROBLEMS, RATING_OPS, allOfCards, flipJoin, joinOf, joined, keptCombine, modeOf, pick as pickIn, pickHint, pickOf, pickPlace, placePick, ratingFor, ratingParts, gradeKept, gradeFilterText, gradeCount,
     ratingText, sameRating,
     type Combine, type CombineKey, type Pick, type PickMode, type RatingOp,
   } from "./lib/criteria";
@@ -116,6 +116,8 @@
   /** The hidden rare keywords shown again, for now. */
   let showRare = $state(false);
   let smart = $state<Map<string, number> | null>(null);
+  /** The album shown's photos among the matches, not graded and by grade: [none, 1…5]. */
+  let gradeCounts = $state<number[] | null>(null);
   /** Position of the photo picked in the grid; the viewer and the panel show it. */
   let selected = $state<number | null>(null);
   /** The photo at `selected`. It stays while a refresh reads its page again, so the panel and
@@ -486,7 +488,8 @@
   let sortBy = $derived(toSort(sortShown, sortShown === sortField && sortReversed));
   const rememberSort = () => {
     // Best match depends on what is picked, and nothing is picked at the next start.
-    const stored = sortField === "match" ? { field: "date", reversed: false } : { field: sortField, reversed: sortReversed };
+    // Best match and Album grade depend on what is shown, which the next start does not show.
+    const stored = sortField === "match" || sortField === "grade" ? { field: "date", reversed: false } : { field: sortField, reversed: sortReversed };
     try { localStorage.setItem("sortBy", JSON.stringify(stored)); } catch { /* not remembered */ }
   };
   /** A new field starts in its usual direction. */
@@ -796,6 +799,10 @@
     else hiddenHere = new Set();
     // Smart albums are counted apart: one query each, so they never hold up the grid.
     if (albumsShown) api.smartCounts(asked).then((c) => { if (mine === generation) smart = new Map(c); }).catch(() => {});
+    // The Grade row's counts, the same way.
+    const grading = untrack(() => shownAlbum?.id);
+    if (albumsShown && grading) api.albumGradeCounts(asked, grading).then((c) => { if (mine === generation) gradeCounts = c; }).catch(() => {});
+    else gradeCounts = null;
     try {
       const first = api.query(asked, {
         sort: sortBy, limit: PAGE, offset: 0, facets: groups, facets_ignore_own: true,
@@ -1913,6 +1920,18 @@
   });
   /** What the rest of the app asks the index: the filter with each section's join applied. */
   let eff = $derived(compiled(filter));
+  // Groups stop standing for their albums when the setting goes off: a group picked then
+  // could no longer be let go in the tree, so it goes from the filter.
+  $effect(() => {
+    if (settings.groupPhotos) return;
+    untrack(() => {
+      const isGroup = (id: string) => byId.get(id)?.kind === "Group";
+      if (!filter.collections?.some(isGroup) && !filter.not_in_collections?.some(isGroup)) return;
+      const keep = (ids?: string[]) => ids?.filter((id) => !isGroup(id));
+      filter = { ...filter, collections: keep(filter.collections), not_in_collections: keep(filter.not_in_collections) };
+      run();
+    });
+  });
   /** The grade row under the Albums tree: photos of the album shown by their grade in it
    *  (`n`, compared as Stars are), or, with 0, those not graded there, then those graded. */
   function pickGrade(n: number) {
@@ -2831,17 +2850,39 @@
   /** The grade the photos an edit reaches have in the album shown, for the details panel:
    *  null when not graded there or not all the same. */
   let infoGrade = $state<number | null>(null);
-  $effect(() => {
+  // As the selection's summary is read: only with the panel open, one read at a time, the
+  // newest picks read once after it.
+  let gradeReading = false;
+  let gradeAgain = false;
+  function readGrade() {
+    if (gradeReading) {
+      gradeAgain = true;
+      return;
+    }
     const album = shownAlbum?.id;
-    const rows = aiTargets;
-    void version;
-    if (!album || !rows.length) {
+    const rows = targets();
+    if (!album || !rows.length || !showInfo) {
       infoGrade = null;
       return;
     }
-    let live = true;
-    api.albumGrades(album, rows).then((g) => { if (live) infoGrade = g.every((x) => x === g[0]) ? g[0] : null; }).catch(() => {});
-    return () => { live = false; };
+    gradeReading = true;
+    api.albumGrades(album, rows)
+      .then((g) => (infoGrade = g.every((x) => x === g[0]) ? g[0] : null))
+      .catch(() => (infoGrade = null))
+      .finally(() => {
+        gradeReading = false;
+        if (gradeAgain) {
+          gradeAgain = false;
+          readGrade();
+        }
+      });
+  }
+  $effect(() => {
+    void aiTargets;
+    void shownAlbum;
+    void version;
+    void showInfo;
+    untrack(readGrade);
   });
   /** How the grid is ordered, as every query asks: with the album shown, its grades come
    *  with each page and Album grade sorts by them. */
@@ -3263,8 +3304,8 @@
           fields={FIELDS.map((f) => ({
             key: f.key,
             label: f.label,
-            disabled: f.key === "match" && !matchAvailable(filter),
-            hint: f.key === "match" ? "pick a colour, light or focus filter" : undefined,
+            disabled: (f.key === "match" && !matchAvailable(filter)) || (f.key === "grade" && !shownAlbum),
+            hint: f.key === "match" ? "pick a colour, light or focus filter" : f.key === "grade" ? "show one album" : undefined,
           }))}
           field={sortShown}
           words={words(sortShown, sortShown === sortField && sortReversed)}
@@ -3418,9 +3459,20 @@
               <div class="grade-row" role="group" aria-label="Grade in {shownAlbum.name}" title="Photos by their grade in “{shownAlbum.name}” ({ratingOp} the grade clicked, as Stars compare): C1 Studio's own grades, given with Alt+1–5">
                 <span class="grade-label">Grade</span>
                 {#each [1, 2, 3, 4, 5] as n}
-                  <button class:on={!!g && sameRating(g, ratingFor(ratingOp, n))} onclick={() => pickGrade(n)}>{ratingOp === "=" ? "" : ratingOp}{"◆".repeat(n)}</button>
+                  {@const on = !!g && sameRating(g, ratingFor(ratingOp, n))}
+                  {@const words = ratingOp === "≥" ? "at least" : ratingOp === "≤" ? "at most" : "exactly"}
+                  <button class:on aria-pressed={on} aria-label="Grade {words} {n}" onclick={() => pickGrade(n)}
+                    >{ratingOp === "=" ? "" : ratingOp}{"◆".repeat(n)}{#if gradeCounts}<span class="n">{gradeCount(gradeCounts, ratingOp, n).toLocaleString()}</span>{/if}</button
+                  >
                 {/each}
-                <button class:on={g === "None"} class:out={g === "Any"} title="Not graded in it · click again for graded" onclick={() => pickGrade(0)}>none</button>
+                <button
+                  class:on={g === "None"}
+                  class:out={g === "Any"}
+                  aria-pressed={g === "None" ? true : g === "Any" ? "mixed" : false}
+                  aria-label={g === "None" ? "Not graded (picked); click for graded" : g === "Any" ? "Graded (picked); click to let go" : "Not graded"}
+                  title="Not graded in it · click again for graded"
+                  onclick={() => pickGrade(0)}
+                >none{#if gradeCounts}<span class="n">{gradeCounts[0].toLocaleString()}</span>{/if}</button>
               </div>
             {/if}
             <p class="tree-hint">
@@ -4026,7 +4078,7 @@ Pick those among the photos shown, then have ${source.word} build their previews
     {/if}
     {#if c?.kind === "Album" || c?.kind === "Smart"}
       {@const id = c.id}
-      <button role="menuitem" onclick={() => { albumMenu = null; addingToProject = { rows: async () => (await api.query({ collections: [id] }, { ...ordered })).rows, what: `the photos of “${c.name}”` }; }}>Add its photos to a project…</button>
+      <button role="menuitem" onclick={() => { albumMenu = null; addingToProject = { rows: async () => (await api.query({ collections: [id] }, { sort: sortBy, grade_album: id })).rows, what: `the photos of “${c.name}”` }; }}>Add its photos to a project…</button>
     {/if}
     {#if c?.kind === "Smart" && c.rule && ruleRows(c.rule)}
       <button role="menuitem" onclick={() => { albumDialog = { mode: "rule", collection: c }; albumMenu = null; }}>Edit rule…</button>

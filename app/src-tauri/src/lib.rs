@@ -1276,6 +1276,17 @@ async fn set_album_grades(
         .map_err(|e| format!("{e:#}"))
 }
 
+/// How many of the photos `filter` selects are not graded in `album`, and how many have
+/// each grade there: `[none, 1, 2, 3, 4, 5]`, for the Grade row's counts.
+#[tauri::command]
+async fn album_grade_counts(app: State<'_, App>, filter: Filter, album: String) -> Result<[u64; 6], String> {
+    let s = app.session()?;
+    tauri::async_runtime::spawn_blocking(move || s.library.album_grade_counts(&filter, &album))
+        .await
+        .map_err(text)?
+        .map_err(|e| format!("{e:#}"))
+}
+
 /// These photos' grades in `album`, in order (`null`: not graded there).
 #[tauri::command]
 async fn album_grades(app: State<'_, App>, album: String, rows: Vec<u64>) -> Result<Vec<Option<u8>>, String> {
@@ -3083,6 +3094,7 @@ pub fn run() {
             set_hidden,
             set_album_grades,
             album_grades,
+            album_grade_counts,
             hidden_rows,
             no_preview_count,
             rows_without_preview,

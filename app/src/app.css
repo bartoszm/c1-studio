@@ -632,6 +632,7 @@ footer .edit-error { padding: 0; color: var(--error); text-align: left; }
 .grade-row button { padding: 1px 5px; border-radius: 3px; color: var(--grade); letter-spacing: -1px; }
 .grade-row button:hover { background: var(--hover); }
 .grade-row button.on { background: var(--on); }
+.grade-row button .n { margin-left: 4px; color: var(--muted); letter-spacing: 0; }
 .grade-row button.out { background: color-mix(in srgb, var(--error) 14%, transparent); }
 .grade-item { color: var(--grade); }
 .albums-section.drop > .head { color: var(--queued); }

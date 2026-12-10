@@ -186,10 +186,27 @@ impl Vocab {
                     path: name.clone(),
                     name,
                     kind: CollectionKind::Group,
-                    parent: None,
+                    // Two levels: the last twenty groups are in the first ten (fixed, so
+                    // the random values drawn stay those of libraries built before).
+                    parent: (i >= 10).then(|| CollectionId(format!("g{}", i % 10))),
                     rule: None,
                     system: false,
                 }
+            })
+            .collect();
+        // Smart albums in groups, which a group pick turns into their rules.
+        let smart: Vec<Collection> = (0..15u8)
+            .map(|i| Collection {
+                id: CollectionId(format!("s{i}")),
+                name: format!("smart {i}"),
+                path: format!("smart {i}"),
+                kind: CollectionKind::Smart,
+                parent: Some(CollectionId(format!("g{}", i % 10))),
+                rule: Some(SmartRule {
+                    match_all: true,
+                    conditions: vec![Condition::Rating { min: 1 + i % 5, max: 5 }],
+                }),
+                system: false,
             })
             .collect();
         let albums = (0..270)
@@ -212,7 +229,7 @@ impl Vocab {
             keywords,
             lenses,
             cities,
-            groups,
+            groups: groups.into_iter().chain(smart).collect(),
             albums,
             styles: (0..12).map(|_| words.title(rng)).collect(),
             words: (0..3000).map(|_| words.next(rng)).collect(),
@@ -221,6 +238,15 @@ impl Vocab {
 
     fn collections(&self) -> Vec<Collection> {
         self.groups.iter().chain(&self.albums).cloned().collect()
+    }
+
+    /// The top-level group above `group`: a pick there takes both levels.
+    fn top_of(&self, group: &str) -> String {
+        let mut at = group.to_owned();
+        while let Some(parent) = self.groups.iter().find(|g| g.id.0 == at).and_then(|g| g.parent.clone()) {
+            at = parent.0;
+        }
+        at
     }
 
     /// The group one of `p`'s albums is in, if any.
@@ -533,6 +559,46 @@ fn filter_around(rng: &mut SmallRng, p: &Photo, count: usize) -> Filter {
     f
 }
 
+/// Queries on the biggest album, sorted by its grades (album grades given to half its
+/// photos first, the same each run): the album, narrowed down like `filters`.
+fn graded_queries(
+    rng: &mut SmallRng,
+    library: &Library,
+    v: &Vocab,
+    n: usize,
+    options: &QueryOptions,
+) -> anyhow::Result<(Vec<Filter>, QueryOptions)> {
+    let only = |id: &str| Filter { collections: vec![id.to_owned()], ..Filter::default() };
+    let count = |id: &str| library.query(&only(id), &QueryOptions { limit: Some(0), ..QueryOptions::default() });
+    let mut biggest = (String::new(), 0);
+    for album in &v.albums {
+        let total = count(&album.id.0)?.total;
+        if total > biggest.1 {
+            biggest = (album.id.0.clone(), total);
+        }
+    }
+    let album = biggest.0;
+    let rows = library.query(&only(&album), &QueryOptions { sort: Sort::Row, ..QueryOptions::default() })?.rows;
+    let grades: Vec<(u64, Option<u8>)> =
+        rows.iter().enumerate().filter(|(i, _)| i % 2 == 0).map(|(i, &r)| (r, Some((i % 5) as u8 + 1))).collect();
+    library.set_album_grades(&album, &grades)?;
+    let mut filters = Vec::with_capacity(n);
+    for _ in 0..n {
+        let row = rows[rng.random_range(0..rows.len())];
+        let mut f = match library.photo(row)? {
+            Some(p) => {
+                let constraints = rng.random_range(0..=2);
+                filter_around(rng, &p, constraints)
+            }
+            None => Filter::default(),
+        };
+        f.collections.push(album.clone());
+        filters.push(f);
+    }
+    let sorted = QueryOptions { sort: Sort::AlbumGrade, grade_album: Some(album), ..options.clone() };
+    Ok((filters, sorted))
+}
+
 /// Words the photo's text holds (caption, keyword, city); `OR` adds an arbitrary word.
 fn text_around(rng: &mut SmallRng, v: &Vocab, p: &Photo) -> String {
     let mut own: Vec<String> = p.keywords.iter().filter_map(|k| k.0.last().cloned()).collect();
@@ -710,6 +776,8 @@ pub fn bench(c: &Config) -> anyhow::Result<()> {
         .iter()
         .filter_map(|p| {
             let group = vocab.group_of(&mut rng, p)?;
+            // Half of them the group at the top: albums two levels down and smart albums.
+            let group = if rng.random_bool(0.5) { vocab.top_of(&group) } else { group };
             let constraints = rng.random_range(1..=3);
             let mut f = filter_around(&mut rng, p, constraints);
             f.collections.push(group);
@@ -732,6 +800,10 @@ pub fn bench(c: &Config) -> anyhow::Result<()> {
         run(&library, "filters", &filters, &options, Some(FILTERS_P95_MAX))?,
         run(&library, "text", &texts, &options, Some(TEXT_P95_MAX))?,
         run(&library, "groups", &in_groups, &options, Some(FILTERS_P95_MAX))?,
+        {
+            let (filters, sorted) = graded_queries(&mut rng, &library, &vocab, n, &options)?;
+            run(&library, "by grade", &filters, &sorted, Some(FILTERS_P95_MAX))?
+        },
     ];
 
     let dims: Vec<String> = c.dims.iter().map(|d| format!("{d:?}")).collect();
