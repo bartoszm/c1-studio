@@ -24,6 +24,7 @@
   } from "./lib/api";
   import Menu from "./Menu.svelte";
   import { appliesToStory, chapterName, changeText } from "./lib/bookView";
+  import { typingIn } from "./lib/keys";
   import { keepFlag, readFlag } from "./lib/stored";
   import { slotName } from "./lib/storyboard";
   import {
@@ -90,6 +91,16 @@
     return at >= 0 ? at : Math.min(curAt, walls.length - 1);
   });
   let wall = $derived<LaidWall | null>(cur >= 0 ? walls[cur] : null);
+  // The wall shown is kept by id and by place: one removed gives way to the wall now in its
+  // place, one moved is followed.
+  $effect(() => {
+    const at = cur;
+    if (at < 0) return;
+    untrack(() => {
+      curAt = at;
+      if (curId !== walls[at].id) curId = walls[at].id;
+    });
+  });
   /** The print picked, by its slot. */
   let sel = $state<SlotId | null>(null);
   let selPrint = $derived<LaidPrint | null>(wall?.prints.find((p) => p.slot === sel) ?? null);
@@ -528,6 +539,8 @@
       say("Drag cancelled");
       return true;
     }
+    // Keys typed in a field (a size, the arrangement's list) are the field's.
+    if (typingIn(e)) return false;
     const arrow = e.key.startsWith("Arrow");
     if (selPrint && wall && !readOnly && arrow && (e.altKey || e.ctrlKey || e.metaKey) && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
       const p = selPrint;

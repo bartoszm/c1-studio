@@ -105,7 +105,7 @@
     trail = EMPTY;
     if (project) keepChoice(`project-tab:${project.id}`, next);
     const b = next === "story" ? null : editions.find((e) => e.id === next);
-    say(b ? `Book “${b.meta.name}”: a drag in the strip changes the story, Alt+drag this book only` : "The story: the version's sequence, which every book follows");
+    say(b ? `${b.kind === "walls" ? "Walls" : "Book"} “${b.meta.name}”: a drag in the strip changes the story, Alt+drag ${b.kind === "walls" ? "these walls" : "this book"} only` : "The story: the version's sequence, which every book and exhibition follows");
   }
   /** Counts the reads of the books: an older one answering late is dropped. */
   let listing = 0;
@@ -1094,7 +1094,7 @@
     if (!own.length || !book) return true;
     joining = !nothing;
     try {
-      await book.perform(own.map((change) => ({ action: "follow_story" as const, change })), "Follow story", nothing ? "The book follows the story's order there again" : undefined);
+      await book.perform(own.map((change) => ({ action: "follow_story" as const, change })), "Follow story", nothing ? `${isWalls ? "The walls follow" : "The book follows"} the story's order there again` : undefined);
     } finally {
       joining = false;
     }
@@ -1112,9 +1112,9 @@
     try {
       if (local) {
         const to = stripStep(stripIds, moving, dir);
-        if (!to) return say(dir < 0 ? "At the start of the book" : "At the end of the book");
-        await book.perform([{ action: "move_local", slots: moving, anchor: to.anchor, place: to.place }], "Move in this book",
-          `${moving.length === 1 ? slotText(moving[0]) : plural(moving.length, "slot")} ${to.place} ${slotText(to.anchor)}, in this book only; the story stays`);
+        if (!to) return say(`At the ${dir < 0 ? "start" : "end"} of ${isWalls ? "the walls" : "the book"}`);
+        await book.perform([{ action: "move_local", slots: moving, anchor: to.anchor, place: to.place }], `Move in ${here1}`,
+          `${moving.length === 1 ? slotText(moving[0]) : plural(moving.length, "slot")} ${to.place} ${slotText(to.anchor)}, in ${here1} only; the story stays`);
       } else {
         const place = stepPlace(doc, moving, dir);
         if (!place) return say(dir < 0 ? "At the start of the story" : "At the end of the story");
@@ -1161,8 +1161,8 @@
       case "story-move":
         return void storyMove(d.ids, d.place);
       case "local-move":
-        return void book?.perform([{ action: "move_local", slots: d.ids, anchor: d.anchor, place: d.place }], "Move in this book",
-          `${d.ids.length === 1 ? slotText(d.ids[0]) : plural(d.ids.length, "slot")} ${d.place} ${slotText(d.anchor)}, in this book only; the story stays`);
+        return void book?.perform([{ action: "move_local", slots: d.ids, anchor: d.anchor, place: d.place }], `Move in ${here1}`,
+          `${d.ids.length === 1 ? slotText(d.ids[0]) : plural(d.ids.length, "slot")} ${d.place} ${slotText(d.anchor)}, in ${here1} only; the story stays`);
       case "story-add":
         if (d.what.type === "photos") return insert(d.what.keys.map(photoSlot), `Add ${plural(d.what.keys.length, "photo")} to the story`, d.place);
         return void addRows(d.what.rows, d.place);
@@ -1185,7 +1185,7 @@
   }
   const poolHint = (what: Dragged, alt: boolean) =>
     what.type !== "slots" ? null
-    : alt ? { text: "Leave out — this book only; the story stays", local: true }
+    : alt ? { text: `Leave out — ${here1} only; the story stays`, local: true }
     : { text: "Take out of the story — every book; the photos stay in the pool", local: false };
   /** The story was changed from the book (Apply to story): read again, one step with the
    *  book's change that comes with it. */
@@ -1278,7 +1278,7 @@
   }
   function renameBook(b: EditionInfo) {
     ask({
-      text: "New name of the book",
+      text: b.kind === "walls" ? "New name of the exhibition" : "New name of the book",
       value: b.meta.name,
       verb: "Rename",
       ok: async (name) => {
