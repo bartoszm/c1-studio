@@ -1863,12 +1863,86 @@ export type Edition = {
         /** Its pages' own layouts, by page number (as text: JSON's keys). */
         pages?: Record<string, PageLayout>;
       }
+    | ({ type: "walls" } & Walls)
     | { type: "unknown" };
 };
 export type EditionMeta = { name: string };
+/** What an edition lays its story out as. */
+export type EditionKind = "book" | "walls" | "unknown";
+export type WallId = string;
+/** A frame: `standard` turns with the photo, `custom` is as given (the glass, in mm). */
+export type PrintSize = { type: "standard"; w_mm: number; h_mm: number } | { type: "custom"; w_mm: number; h_mm: number } | { type: "unknown" };
+export type WallStart = "new_wall" | "continue" | "unknown";
+/** How an exhibition is hung, in mm: the line prints centre on (from the floor), the show's
+ *  frame, the least mat, the frame's face, and the room kept clear at a wall's sides, top
+ *  and floor. */
+export type Hang = {
+  centre_mm: number;
+  frame: PrintSize;
+  mat_mm: number;
+  face_mm: number;
+  side_mm: number;
+  top_mm: number;
+  floor_mm: number;
+  chapter_start: WallStart;
+};
+export type ArrangeKind = { type: "row" } | { type: "rows"; n: number } | { type: "grid"; cols: number } | { type: "symmetric" } | { type: "unknown" };
+export type Align = "centre" | "top" | "bottom" | "unknown";
+export type Arrange = { kind: ArrangeKind; align: Align; gap_mm: number };
+/** What a wall keeps from now on, in order, and how far a print was moved by hand (x right, y down). */
+export type WallPin = { slots: SlotId[]; offsets: Record<SlotId, [number, number]> };
+export type Wall = { id: WallId; name: string; width_mm: number; height_mm: number; arrange: Arrange; pin?: WallPin };
+export type Walls = { hang: Hang; walls: Wall[]; inserts?: BookInsert[]; sizes?: Record<SlotId, PrintSize> };
+/** mm from a wall's top-left corner. */
+export type MmRect = { x: number; y: number; w: number; h: number };
+/** A print as hung: `base` where its wall's arrangement puts the frame, `frame` with the hand's
+ *  `offset`; `opening` the mat's window, `glass` the frame's size inside its face. `key` null: a
+ *  wanted photo's place. */
+export type LaidPrint = {
+  slot: SlotId;
+  key: string | null;
+  number: number;
+  base: MmRect;
+  offset: [number, number];
+  frame: MmRect;
+  opening: MmRect;
+  glass: [number, number];
+  own_size: PrintSize | null;
+  shape_known: boolean;
+  off_wall: boolean;
+  too_small: boolean;
+};
+/** A wall as hung; `over_w`/`over_h` how far its prints reach past its clear room (≤ 0: they fit). */
+export type LaidWall = {
+  id: WallId;
+  name: string;
+  width_mm: number;
+  height_mm: number;
+  arrange: Arrange;
+  pinned: boolean;
+  review: ReviewWhy[];
+  prints: LaidPrint[];
+  over_w: number;
+  over_h: number;
+};
+export type WallsLayout = {
+  hang: Hang;
+  walls: LaidWall[];
+  /** Prints no wall has room for: past the last wall, or before a pinned wall. */
+  unplaced: { slot: SlotId; key: string | null; why: "no_room" | "before_pinned" }[];
+};
 /** An edition as a project lists it. `version`: the one its head names; `lays_out`: the one it lays out now (the project's current
  *  one when that is gone); `changes`: how many ways it differs from that story. */
-export type EditionInfo = { id: EditionId; project: ProjectId; meta: EditionMeta; created: number; version: VersionId; lays_out: VersionId; changes: number };
+export type EditionInfo = {
+  id: EditionId;
+  project: ProjectId;
+  meta: EditionMeta;
+  created: number;
+  kind: EditionKind;
+  version: VersionId;
+  lays_out: VersionId;
+  changes: number;
+};
 /** An edition at its head. `read_only`: why this build cannot change it. */
 export type EditionView = {
   project: ProjectId;
@@ -1936,6 +2010,8 @@ export type EditionLayout = {
   view: EditionView;
   version: VersionId;
   version_gone: boolean;
+  kind: EditionKind;
+  /** Empty for walls. */
   book: {
     format: BookFormat;
     spreads: LaidSpread[];
@@ -1944,6 +2020,8 @@ export type EditionLayout = {
     pairing: Pairing;
     default_layout: PageDefault;
   };
+  /** The walls hung; null for a book. */
+  walls: WallsLayout | null;
   changes: StoryChange[];
   /** The story's slots in the book's order (those it leaves out too), each with the index of
    *  the chapter it is in there. */
@@ -1985,6 +2063,31 @@ export type BookAction =
   | { action: "set_default_layout"; layout: Exclude<PageDefault, "unknown"> }
   /** The change dropped: the book follows the story there again. */
   | { action: "follow_story"; change: StoryChange };
+/** A change made in an exhibition's window. The ones a book has too have the same shape. A
+ *  print moved by hand, or traded, pins its wall. */
+export type WallsAction =
+  | { action: "set_version"; version: VersionId }
+  | { action: "choose"; slot: SlotId; key: string | null }
+  | { action: "leave_out"; slots: SlotId[] }
+  | { action: "bring_back"; slots: SlotId[] }
+  | { action: "move_local"; slots: SlotId[]; anchor: SlotId; place: Place }
+  | { action: "follow_story"; change: StoryChange }
+  /** How far from where its wall puts it, in mm. */
+  | { action: "move_print"; wall: WallId; slot: SlotId; offset: [number, number] }
+  | { action: "reset_print"; wall: WallId; slot: SlotId }
+  | { action: "swap_prints"; a: SlotId; b: SlotId }
+  /** One place on in the order (-1: back). */
+  | { action: "step"; slot: SlotId; by: number }
+  | { action: "reset_wall"; wall: WallId }
+  | { action: "break_after"; slot: SlotId }
+  | { action: "remove_break"; insert: InsertId }
+  /** null: the show's frame again. */
+  | { action: "set_print_size"; slots: SlotId[]; size: PrintSize | null }
+  | { action: "set_hang"; hang: Hang }
+  | { action: "add_wall"; before: WallId | null; name: string; width_mm: number; height_mm: number }
+  | { action: "remove_wall"; wall: WallId }
+  | { action: "move_wall"; wall: WallId; before: WallId | null }
+  | { action: "set_wall"; wall: WallId; name: string; width_mm: number; height_mm: number; arrange: Arrange };
 /** A photo as a book needs it: `shown` its size in pixels as shown (shape, and print
  *  sharpness), `caption` the catalog's, `subject` where a crop starts centred. */
 export type BookPhoto = {
@@ -1998,9 +2101,9 @@ export type BookPhoto = {
 
 /** A project's books; their changes against the story counted for those laying out `count` (every one for none). */
 export const projectEditions = (id: ProjectId, count?: VersionId) => invoke<EditionInfo[]>("project_editions", { id, count: count ?? null });
-/** A new book laying out `version` (the project's current one for none). */
-export const projectEditionCreate = (id: ProjectId, name: string, version?: VersionId) =>
-  invoke<EditionView>("project_edition_create", { id, name, version: version ?? null });
+/** A new book (or walls) laying out `version` (the project's current one for none). */
+export const projectEditionCreate = (id: ProjectId, name: string, version?: VersionId, kind: EditionKind = "book") =>
+  invoke<EditionView>("project_edition_create", { id, name, version: version ?? null, kind });
 /** A copy of a book as it is now, with a history of its own from there. */
 export const projectEditionDuplicate = (edition: EditionId, name: string) =>
   invoke<EditionView>("project_edition_duplicate", { edition, name });
@@ -2011,7 +2114,7 @@ export const projectEditionLayout = (edition: EditionId) => invoke<EditionLayout
 /** One revision called `label`, all or nothing. A run of one kind of small change (frames
  *  moved, a crop, a caption, a text), each within 2 s of the last, joins into one; a pin and
  *  the drag that made it are one step. A caption equal to the catalog's follows it again. */
-export const projectEditionAct = (edition: EditionId, actions: BookAction[], label: string) =>
+export const projectEditionAct = (edition: EditionId, actions: BookAction[] | WallsAction[], label: string) =>
   invoke<EditionView>("project_edition_act", { edition, actions, label });
 /** An order or a slot left out made in the story instead (one revision in the version, and
  *  one in each book whose pages move along), and dropped from the edition. */

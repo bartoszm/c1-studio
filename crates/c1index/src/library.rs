@@ -287,6 +287,10 @@ impl SyncReport {
     }
 }
 
+/// Photos' shapes as shown, by key (none: not known), and the index generation they were
+/// read on.
+type ShapeCache = (u64, HashMap<String, Option<(u32, u32)>>);
+
 pub struct Library {
     dir: PathBuf,
     store: Store,
@@ -319,6 +323,9 @@ pub struct Library {
     trip_book: TripBook,
     /// Trips as last worked out, for the index generation they were worked out on.
     trip_cache: Mutex<Option<TripCache>>,
+    /// Photos' shapes as shown, by key (none: not known), for the index generation they
+    /// were read on: what walls hang prints by, asked for on every change to them.
+    shape_cache: Mutex<ShapeCache>,
     /// The catalog's own positions by time ([`Library::fixes`]), as of an index
     /// generation; cleared when guesses change.
     fix_cache: Mutex<Option<(u64, Arc<Vec<crate::gpx::Fix>>)>>,
@@ -565,6 +572,7 @@ impl Library {
             syncing: Mutex::new(()),
             trip_book,
             trip_cache: Mutex::new(None),
+            shape_cache: Mutex::default(),
             fix_cache: Mutex::new(None),
             place_book,
             place_cache: Mutex::default(),

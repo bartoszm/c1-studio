@@ -56,6 +56,31 @@ impl Library {
             .collect())
     }
 
+    /// The shapes of the photos `keys` as shown (turned and cropped in the source), width by
+    /// height, by key; one the library does not have, or whose shape it does not know, is
+    /// left out. Read once for each generation of the index.
+    pub fn shapes(&self, keys: &[String]) -> anyhow::Result<HashMap<String, (u32, u32)>> {
+        let generation = self.reader.searcher().generation().generation_id();
+        let mut cache = self.shape_cache.lock().unwrap();
+        if cache.0 != generation {
+            *cache = (generation, HashMap::new());
+        }
+        let missing: Vec<&str> = keys.iter().map(String::as_str).filter(|k| !cache.1.contains_key(*k)).collect();
+        if !missing.is_empty() {
+            let rows = self.store.rows_of(missing.iter().copied())?;
+            let keyed: HashMap<u64, &str> = rows.iter().copied().collect();
+            let found: Vec<u64> = rows.iter().map(|(row, _)| *row).collect();
+            let mut shown: HashMap<&str, Option<(u32, u32)>> = missing.iter().map(|k| (*k, None)).collect();
+            self.store.photos(&found, |row, photo| {
+                if let Some(key) = keyed.get(&row) {
+                    shown.insert(key, photo.edit.shown);
+                }
+            })?;
+            cache.1.extend(shown.into_iter().map(|(k, s)| (k.to_owned(), s)));
+        }
+        Ok(keys.iter().filter_map(|k| Some((k.clone(), cache.1.get(k).copied().flatten()?))).collect())
+    }
+
     /// The photo the slot `slot` shows in the edition `edition`, and its row.
     fn shown_in(&self, edition: EditionId, slot: SlotId) -> anyhow::Result<(String, u64)> {
         let laid = self.projects().book_layout(edition)?;

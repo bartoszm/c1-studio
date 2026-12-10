@@ -143,16 +143,16 @@ pub fn changes(edition: &Edition, doc: &Doc) -> Vec<Change> {
             .filter(|(slot, _)| edition.left_out.contains(slot))
             .map(|(slot, _)| Change::LeftOut { slot: *slot }),
     );
+    let at: std::collections::HashMap<SlotId, usize> = order.iter().enumerate().map(|(i, p)| (p.0, i)).collect();
+    let mut inserts: Vec<&Insert> = edition.inserts().iter().filter(|i| at.contains_key(&i.anchor)).collect();
+    inserts.sort_by_key(|i| at[&i.anchor]);
+    out.extend(inserts.into_iter().map(|i| Change::Insert {
+        insert: i.id,
+        kind: i.kind,
+        anchor: i.anchor,
+        place: i.place,
+    }));
     if let Some(book) = edition.as_book() {
-        let at: std::collections::HashMap<SlotId, usize> = order.iter().enumerate().map(|(i, p)| (p.0, i)).collect();
-        let mut inserts: Vec<&Insert> = book.inserts.iter().filter(|i| at.contains_key(&i.anchor)).collect();
-        inserts.sort_by_key(|i| at[&i.anchor]);
-        out.extend(inserts.into_iter().map(|i| Change::Insert {
-            insert: i.id,
-            kind: i.kind,
-            anchor: i.anchor,
-            place: i.place,
-        }));
         out.extend(
             doc.sequence
                 .sections
@@ -285,11 +285,10 @@ fn nearest(order: &[Placed], slot: SlotId, place: Place, keeps: impl Fn(SlotId) 
 /// counting those of `skip`: after those anchored there already, or before them when
 /// before the slot (so it stays nearest where it was).
 fn slot_in(edition: &Edition, anchor: SlotId, place: Place, skip: &HashSet<InsertId>) -> Option<InsertId> {
-    let book = edition.as_book()?;
     match place {
         Place::After => None,
-        Place::Before => book
-            .inserts
+        Place::Before => edition
+            .inserts()
             .iter()
             .find(|i| i.anchor == anchor && i.place == Place::Before && !skip.contains(&i.id))
             .map(|i| i.id),
@@ -300,9 +299,8 @@ fn slot_in(edition: &Edition, anchor: SlotId, place: Place, skip: &HashSet<Inser
 /// `before` to `after`) to their nearest neighbour that stayed, in the order the edition
 /// laid them out, so they keep their places.
 pub fn reanchor(edition: &Edition, before: &Doc, after: &Doc) -> Vec<EditionOp> {
-    let Some(book) = edition.as_book() else { return Vec::new() };
     let now: HashSet<SlotId> = after.sequence.slots().map(|s| s.id).collect();
-    let lost: Vec<&Insert> = book.inserts.iter().filter(|i| !now.contains(&i.anchor)).collect();
+    let lost: Vec<&Insert> = edition.inserts().iter().filter(|i| !now.contains(&i.anchor)).collect();
     if lost.is_empty() {
         return Vec::new();
     }
@@ -315,6 +313,42 @@ pub fn reanchor(edition: &Edition, before: &Doc, after: &Doc) -> Vec<EditionOp> 
         ops.push(EditionOp::Reanchor { insert: insert.id, anchor, place, before });
     }
     ops
+}
+
+/// The ops that put `slots` right before or after `anchor` in `edition`, one after the
+/// other, and drop the moves that no longer change its order.
+pub fn move_local(
+    edition: &Edition,
+    doc: &Doc,
+    slots: &[SlotId],
+    anchor: SlotId,
+    place: Place,
+) -> Result<Vec<EditionOp>, Error> {
+    if slots.is_empty() {
+        return Err(Error::Invalid("nothing to move"));
+    }
+    if slots.contains(&anchor) {
+        return Err(Error::Invalid("a slot cannot be put next to itself"));
+    }
+    let mut seen = HashSet::new();
+    for slot in slots.iter().chain([&anchor]) {
+        doc.sequence.find(*slot).ok_or(Error::NoSlot(*slot))?;
+        if !seen.insert(*slot) {
+            return Err(Error::Taken(slot.to_string()));
+        }
+    }
+    let mut ops: Vec<EditionOp> = slots
+        .iter()
+        .enumerate()
+        .map(|(i, slot)| {
+            let (anchor, place) = if i == 0 { (anchor, place) } else { (slots[i - 1], Place::After) };
+            EditionOp::MoveLocal { slot: *slot, anchor, place }
+        })
+        .collect();
+    let mut next = edition.clone();
+    crate::edition::apply(&mut next, &ops)?;
+    ops.extend(idle_moves(&next, doc).into_iter().map(|slot| EditionOp::FollowOrder { slot }));
+    Ok(ops)
 }
 
 /// Whether `kind` is a blank page or a pause: what a book lays out now, not the story.

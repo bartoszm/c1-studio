@@ -1527,7 +1527,7 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
             }
             vec![EditionOp::BringBack { slots: back }]
         }
-        Action::MoveLocal { slots, anchor, place } => move_local(edition, doc, slots, *anchor, *place)?,
+        Action::MoveLocal { slots, anchor, place } => overlay::move_local(edition, doc, slots, *anchor, *place)?,
         Action::InsertPage { near, place, kind, text } => {
             if !matches!(kind, InsertKind::Blank | InsertKind::Text) {
                 return Err(Error::Invalid("a page of the book's own is blank or of words"));
@@ -1585,42 +1585,6 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
             }
         },
     })
-}
-
-/// The ops that put `slots` right before or after `anchor` in `edition`, one after the
-/// other, and drop the moves that no longer change its order.
-fn move_local(
-    edition: &Edition,
-    doc: &Doc,
-    slots: &[SlotId],
-    anchor: SlotId,
-    place: Place,
-) -> Result<Vec<EditionOp>, Error> {
-    if slots.is_empty() {
-        return Err(Error::Invalid("nothing to move"));
-    }
-    if slots.contains(&anchor) {
-        return Err(Error::Invalid("a slot cannot be put next to itself"));
-    }
-    let mut seen = HashSet::new();
-    for slot in slots.iter().chain([&anchor]) {
-        doc.sequence.find(*slot).ok_or(Error::NoSlot(*slot))?;
-        if !seen.insert(*slot) {
-            return Err(Error::Taken(slot.to_string()));
-        }
-    }
-    let mut ops: Vec<EditionOp> = slots
-        .iter()
-        .enumerate()
-        .map(|(i, slot)| {
-            let (anchor, place) = if i == 0 { (anchor, place) } else { (slots[i - 1], Place::After) };
-            EditionOp::MoveLocal { slot: *slot, anchor, place }
-        })
-        .collect();
-    let mut next = edition.clone();
-    crate::edition::apply(&mut next, &ops)?;
-    ops.extend(overlay::idle_moves(&next, doc).into_iter().map(|slot| EditionOp::FollowOrder { slot }));
-    Ok(ops)
 }
 
 /// Where a page of the book's own put `place` `near` goes: its anchor, its side of it, and
