@@ -101,6 +101,11 @@ test("comparedAs: a pick only from the comparison of A and B as they are now", (
   assert.equal(comparedAs(cmp, "b", 7, "a"), false, "swapped");
   assert.equal(comparedAs(cmp, "a", 8, "b"), false, "A edited since");
   assert.equal(comparedAs(null, "a", 7, "b"), false);
+  // B as it was at a past revision: of A itself, too.
+  const past = { a: at("a", 9), b: at("a", 4) };
+  assert.equal(comparedAs(past, "a", 9, "a", 4), true);
+  assert.equal(comparedAs(past, "a", 9, "a", 5), false, "another past state");
+  assert.equal(comparedAs(past, "a", 10, "a", 4), false, "A edited since");
 });
 
 test("changeSig and keptPicks: a tick stays only on the change as it was seen", () => {

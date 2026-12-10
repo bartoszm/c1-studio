@@ -236,11 +236,12 @@ export function changeText(c: ChangeEntry, cmp: Pick<Comparison, "a" | "b">, nam
   }
 }
 
-/** Whether the comparison shown is of `a` and `b` at their heads now (`rev`: A's), so that
- *  what is ticked on it may be brought over: not while it is of the two before another B
- *  was chosen, a swap or an edit, until they are compared again. */
-export function comparedAs(cmp: Pick<Comparison, "a" | "b"> | null, a: VersionId, rev: number, b: VersionId | null): boolean {
-  return !!cmp && cmp.a.version === a && cmp.a.rev === rev && cmp.b.version === b;
+/** Whether the comparison shown is of `a` at its head now (`rev`: A's) and `b`, at its head
+ *  or, given `bRev`, as it was at that past revision, so that what is ticked on it may be
+ *  brought over: not while it is of the two before another B was chosen, a swap or an edit,
+ *  until they are compared again. */
+export function comparedAs(cmp: Pick<Comparison, "a" | "b"> | null, a: VersionId, rev: number, b: VersionId | null, bRev?: number | null): boolean {
+  return !!cmp && cmp.a.version === a && cmp.a.rev === rev && cmp.b.version === b && (bRev == null || cmp.b.rev === bRev);
 }
 
 /** The comparison's tiles: the size they have at first, and the smallest, at which a mark

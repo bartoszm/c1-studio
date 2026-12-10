@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **Bring back part of a past state.** *Pick changes…* on a state looked at in a version's History (or *Pick changes from here…* in a row's ⋯ menu, undone edits too) opens *Compare* with that state as B, marked *as of “checkpoint”* or its time: what it had that the version has not now is listed and marked on both strips, and the changes ticked come back as one step (*Bring 1 change from “Version 1” at “Before the printer”*), which one Ctrl+Z takes back; the rest of the version stays as it is now. ✕ by the mark compares with the version as it is now. Picks from another version's past work the same way; a past state never changes, so only an edit of the open version makes the comparison read again.
+
 ## 0.13.0 — 2026-12-09
 
 ### New
