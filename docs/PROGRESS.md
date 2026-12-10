@@ -2322,3 +2322,25 @@ designer, covers, clips).
 
 The book's act gate (p95 < 20 ms) fails on this machine today on the base build as well
 (the 2026-12-09 build: p95 15.2 ms, every spread pinned 22.4 ms): not from P5a.
+
+### P5b: the walls' window
+
+- `WallsEditor.svelte`: the room's strip over the wall drawn big (or *One wall* with tabs),
+  the wall bar (name, size, arrangement, align, gap, move, remove, Reset wall), the print
+  bar (frames standard or custom, Reset print, Break after, Leave out), *Hang ▾*, *Print
+  list ▾* with Copy, chips for the changes vs story, slots left out and prints without a
+  wall. The book's pointer machine: one action on release, no call while dragging, nudges
+  sent once they stop. The print bar is always there, so picking a print does not rescale
+  the wall under the pointer.
+- `lib/walls.ts`: snapping in mm (the centre line first, the wall's middle, other prints'
+  edges and centres, else a 1 cm grid), cm entry, the print list and frame counts.
+- `ProjectsPane`: the tab picks the book's or the walls' editor by the edition's kind; menus
+  say *these walls*; `EditionTabs`: *+ Walls*, *Walls:* tabs; `strip.ts`: `editionInserts`.
+- Checks: `test/walls.test.ts`; `tools/record/checks/walls.mjs` (ALL OK on a release
+  build: + Walls, + Wall, rows, a drag with no call mid-drag snapped to the centre line and
+  pinning the wall, nudges and one Ctrl+Z, Alt+drag trade and Apply to story, standard and
+  custom frames in the print list, a break, One wall and End); `book.mjs` ALL OK.
+
+| `checks/walls.mjs`, release, the fuji copy | budget | measured |
+|---|---|---|
+| a walls tab of 500 slots (14 walls, 286 hung) opened | < 300 ms | 168 to 192 ms |

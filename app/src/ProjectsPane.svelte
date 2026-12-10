@@ -22,6 +22,7 @@
   import CompareView from "./CompareView.svelte";
   import PromotePanel from "./PromotePanel.svelte";
   import BookEditor from "./BookEditor.svelte";
+  import WallsEditor from "./WallsEditor.svelte";
   import EditionTabs from "./EditionTabs.svelte";
   import StoryStrip from "./StoryStrip.svelte";
   import Viewer from "./Viewer.svelte";
@@ -36,7 +37,7 @@
     PLACEHOLDERS, cycled, fills, fitSize, flatten, isMissing, movedText, movesNothing, newId, nextUnused, otherUses, placeAt, placeholderSlot, positionOf,
     photoSlot, pos, slotName, stackOp, stepPlace, textSlot, maxTile, unstackOp, usageOf, type Dragged, type Place, type Target,
   } from "./lib/storyboard";
-  import { stripStep, type StripDrop } from "./lib/strip";
+  import { editionInserts, stripStep, type StripDrop } from "./lib/strip";
   import { EMPTY, moved, record, replay, type Kind, type Trail } from "./lib/trail";
 
   let { dragRows, version: libVersion, changed, blocked, onerror, onhide, onqueued, onwrite }: {
@@ -77,7 +78,14 @@
   let bookInfo = $derived(tab === "story" ? null : (here.find((e) => e.id === tab) ?? null));
   /** The Story tab is shown (a book's tab whose book is gone shows the story). */
   let story = $derived(!bookInfo);
-  let book = $state<BookEditor>();
+  let bookEd = $state<BookEditor>();
+  let wallsEd = $state<WallsEditor>();
+  /** The edition open is walls (an exhibition), not a book. */
+  let isWalls = $derived(bookInfo?.kind === "walls");
+  /** The editor of the edition open: a book's or the walls'; the tab reaches either the same way. */
+  let book = $derived<BookEditor | WallsEditor | undefined>(isWalls ? wallsEd : bookEd);
+  /** "this book" or "these walls", for the tab's words about the edition open. */
+  let here1 = $derived(isWalls ? "these walls" : "this book");
   let strip = $state<StoryStrip>();
   /** The book open, as laid out last: the strip draws its order and changes. */
   let layout = $state.raw<EditionLayout | null>(null);
@@ -1233,20 +1241,23 @@
   }
 
   // Books: a tab each; made, duplicated, renamed, deleted from the tabs.
-  function newBook() {
+  function newBook(kind: "book" | "walls" = "book") {
     const v = view?.version;
     if (!project || !v) return;
+    const walls = kind === "walls";
     ask({
-      text: "Name of the new book",
-      note: `It lays out “${names.get(v) ?? ""}” as spreads, following its story: what you change in the book alone stays the book's.`,
+      text: walls ? "Name of the new exhibition" : "Name of the new book",
+      note: walls
+        ? `It hangs “${names.get(v) ?? ""}” on the walls of a room, following its story: what you change on the walls alone stays theirs.`
+        : `It lays out “${names.get(v) ?? ""}” as spreads, following its story: what you change in the book alone stays the book's.`,
       value: "",
       verb: "Create",
       ok: async (name) => {
         try {
-          const made = await api.projectEditionCreate(project!.id, name.trim() || "Book", v);
+          const made = await api.projectEditionCreate(project!.id, name.trim() || (walls ? "Exhibition" : "Book"), v, kind);
           await readEditions();
           setTab(made.edition);
-          say(`Made the book “${made.meta.name}”, laying out “${names.get(v) ?? ""}”`);
+          say(`Made ${walls ? "the exhibition" : "the book"} “${made.meta.name}”, ${walls ? "hanging" : "laying out"} “${names.get(v) ?? ""}”`);
         } catch (e) {
           fail(e);
         }
@@ -1519,7 +1530,7 @@
       others={editions.length - here.length}
       onselect={setTab}
       onmenu={(id, at) => (menu = { kind: "tab", ...at, id })}
-      onnew={newBook}
+      onnew={(kind) => newBook(kind)}
       onothers={(at) => (menu = { kind: "others", ...at })}
     />
   {/if}
@@ -1554,8 +1565,35 @@
       {#if bookInfo && view}
         <div class="main book-tab">
           {#key bookInfo.id}
+            {#if bookInfo.kind === "walls"}
+            <WallsEditor
+              bind:this={wallsEd}
+              bind:canUndo={bookUndo}
+              bind:canRedo={bookRedo}
+              bind:layout
+              {project}
+              info={bookInfo}
+              doc={view.doc}
+              docVersion={view.version}
+              {names}
+              {libVersion}
+              {say}
+              {onerror}
+              onstory={storyChanged}
+              onchanged={(undone, withStory) => {
+                if (!undone && withStory) {
+                  did("story");
+                  did("book", true);
+                } else if (!undone) did("book", joining);
+                joining = false;
+                recount();
+                if (fromStrip) void refocus();
+              }}
+              onslot={framePicked}
+            />
+            {:else}
             <BookEditor
-              bind:this={book}
+              bind:this={bookEd}
               bind:canUndo={bookUndo}
               bind:canRedo={bookRedo}
               bind:layout
@@ -1581,6 +1619,7 @@
               }}
               onslot={framePicked}
             />
+            {/if}
           {/key}
           {#if layout && layout.version === view.version}
             <StoryStrip
@@ -1901,25 +1940,27 @@
         <button role="menuitem" onclick={closeAnd(() => openViewer(p.slot.id))}>Open in the viewer<span class="key">Enter</span></button>
       {/if}
       {#if bookRO}
-        <div class="menu-note">This book cannot be changed here.</div>
+        <div class="menu-note">{isWalls ? "These walls" : "This book"} cannot be changed here.</div>
       {:else}
         <div class="menu-sep" role="separator"></div>
         {#if ins.length}
-          <button role="menuitem" title="Out of this book only: the story and the other books keep {ins.length === 1 ? 'it' : 'them'}" onclick={closeAnd(() => book?.leaveOut(ins))}>Leave out of this book{ins.length > 1 ? ` (${ins.length})` : ""}<span class="scope own">this book</span></button>
+          <button role="menuitem" title="Out of {here1} only: the story and the other books keep {ins.length === 1 ? 'it' : 'them'}" onclick={closeAnd(() => book?.leaveOut(ins))}>Leave out of {here1}{ins.length > 1 ? ` (${ins.length})` : ""}<span class="scope own">{here1}</span></button>
         {/if}
         {#if outs.length}
-          <button role="menuitem" onclick={closeAnd(() => book?.bringBack(outs))}>Restore in this book{outs.length > 1 ? ` (${outs.length})` : ""}<span class="scope own">this book</span></button>
+          <button role="menuitem" onclick={closeAnd(() => book?.bringBack(outs))}>Restore in {here1}{outs.length > 1 ? ` (${outs.length})` : ""}<span class="scope own">{here1}</span></button>
         {/if}
         {#if moves.length}
-          <button role="menuitem" title="Drop this book's own order here: it shows the story's" onclick={closeAnd(() => book?.followStory(moves))}>Follow story order<span class="scope own">this book</span></button>
+          <button role="menuitem" title="Drop {isWalls ? "the walls'" : "this book's"} own order here: {isWalls ? "they show" : "it shows"} the story's" onclick={closeAnd(() => book?.followStory(moves))}>Follow story order<span class="scope own">{here1}</span></button>
           {#if moves.length === 1 && !readOnly}
-            <button role="menuitem" title="Make the book's order the story's: every book that follows the story gets it" onclick={closeAnd(() => book?.applyToStory(moves[0]))}>Apply order to story<span class="scope">story</span></button>
+            <button role="menuitem" title="Make {isWalls ? "the walls'" : "the book's"} order the story's: every book and exhibition that follows the story gets it" onclick={closeAnd(() => book?.applyToStory(moves[0]))}>Apply order to story<span class="scope">story</span></button>
           {/if}
         {/if}
-        {#if !leftOut.has(m.id)}
-          <button role="menuitem" onclick={closeAnd(() => book?.perform([{ action: "insert_page", near, place: "after", kind: "blank" }], "Insert a blank page", "Blank page after it, in this book only"))}>Insert blank page after<span class="scope own">this book</span></button>
-          <button role="menuitem" onclick={closeAnd(() => book?.perform([{ action: "insert_page", near, place: "after", kind: "text" }], "Insert a text page", "Text page after it, in this book only: double-click it on its spread to type"))}>Insert text page after<span class="scope own">this book</span></button>
-          <button role="menuitem" title="The next page starts a new spread, in this book only" onclick={closeAnd(() => book?.perform([{ action: "break_after", near }], "Break", "Break: the next page starts a new spread, in this book only"))}>Break after<span class="scope own">this book</span></button>
+        {#if !leftOut.has(m.id) && isWalls}
+          <button role="menuitem" title="The next print starts a new wall, on these walls only" onclick={closeAnd(() => book?.perform([{ action: "break_after", near }], "Break", "Break: the next print starts a new wall, on these walls only"))}>Break after<span class="scope own">{here1}</span></button>
+        {:else if !leftOut.has(m.id)}
+          <button role="menuitem" onclick={closeAnd(() => book?.perform([{ action: "insert_page", near, place: "after", kind: "blank" }], "Insert a blank page", "Blank page after it, in this book only"))}>Insert blank page after<span class="scope own">{here1}</span></button>
+          <button role="menuitem" onclick={closeAnd(() => book?.perform([{ action: "insert_page", near, place: "after", kind: "text" }], "Insert a text page", "Text page after it, in this book only: double-click it on its spread to type"))}>Insert text page after<span class="scope own">{here1}</span></button>
+          <button role="menuitem" title="The next page starts a new spread, in this book only" onclick={closeAnd(() => book?.perform([{ action: "break_after", near }], "Break", "Break: the next page starts a new spread, in this book only"))}>Break after<span class="scope own">{here1}</span></button>
         {/if}
       {/if}
       {#if !readOnly}
@@ -1936,13 +1977,13 @@
   {/if}
 {:else if menu?.kind === "insert" && layout}
   {@const m = menu}
-  {@const own = layout.view.doc.layout.type === "book" ? (layout.view.doc.layout.inserts ?? []).find((i) => i.id === m.id) : undefined}
+  {@const own = editionInserts(layout.view.doc).find((i) => i.id === m.id)}
   {#if own}
     <Menu x={m.x} y={m.y} title={own.kind === "break" ? "Break" : own.kind === "text" ? "Text page" : "Blank page"} onclose={() => (menu = null)}>
-      <button role="menuitem" onclick={closeAnd(() => book?.showInsert(own.id))}>Show it in the spreads</button>
+      <button role="menuitem" onclick={closeAnd(() => book?.showInsert(own.id))}>{isWalls ? "Show its wall" : "Show it in the spreads"}</button>
       {#if !layout.view.read_only}
         {#if own.kind === "break"}
-          <button role="menuitem" class="danger" onclick={closeAnd(() => book?.removeBreaks([own.id]))}>Remove break<span class="scope own">this book</span></button>
+          <button role="menuitem" class="danger" onclick={closeAnd(() => book?.removeBreaks([own.id]))}>Remove break<span class="scope own">{here1}</span></button>
         {:else}
           <button role="menuitem" class="danger" onclick={closeAnd(() => book?.deletePage(own.id))}>Delete page<span class="scope own">this book</span></button>
         {/if}
@@ -1953,7 +1994,7 @@
   {@const m = menu}
   {@const b = editions.find((e) => e.id === m.id)}
   {#if b}
-    <Menu x={m.x} y={m.y} title="Book “{b.meta.name}”" onclose={() => (menu = null)}>
+    <Menu x={m.x} y={m.y} title="{b.kind === 'walls' ? 'Walls' : 'Book'} “{b.meta.name}”" onclose={() => (menu = null)}>
       {#if m.page === "versions"}
         {#each project.versions as v (v.id)}
           <button role="menuitemradio" aria-checked={b.lays_out === v.id} onclick={closeAnd(() => layOut(b, v.id))}>

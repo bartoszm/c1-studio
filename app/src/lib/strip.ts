@@ -32,6 +32,9 @@ export type Marks = {
 
 /** The marks of `edition` from its `changes` (the layout's): only moves that still count are
  *  marked, and only pages whose anchor the story has. */
+/** An edition's own pages and breaks (an exhibition's are breaks), whatever it lays out. */
+export const editionInserts = (e: Edition): BookInsert[] => (e.layout.type === "book" || e.layout.type === "walls" ? (e.layout.inserts ?? []) : []);
+
 export function marksOf(edition: Edition, changes: readonly StoryChange[]): Marks {
   const moved = new Map<SlotId, { anchor: SlotId; place: Side }>();
   const out = new Set<SlotId>();
@@ -42,7 +45,7 @@ export function marksOf(edition: Edition, changes: readonly StoryChange[]): Mark
   const before = new Map<SlotId, BookInsert[]>();
   const after = new Map<SlotId, BookInsert[]>();
   const shown = new Set(changes.flatMap((c) => (c.type === "insert" ? [c.insert] : [])));
-  const inserts = edition.layout.type === "book" ? (edition.layout.inserts ?? []) : [];
+  const inserts = editionInserts(edition);
   for (const i of inserts) {
     if (!shown.has(i.id)) continue;
     const side = i.place === "before" ? before : after;
