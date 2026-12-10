@@ -368,7 +368,7 @@
     {#if pastB && bRev !== null}
       <span class="past-b" title="B is “{versionB}” as it was then, read-only: what it had that A has not comes back as one step">
         as of {pastText(pastB)}
-        <button class="clear" aria-label="Compare with “{versionB}” as it is now" title="Compare with “{versionB}” as it is now" onclick={() => (pastB = null)}>✕</button>
+        {#if pastB.version !== view.version}<button class="clear" aria-label="Compare with “{versionB}” as it is now" title="Compare with “{versionB}” as it is now" onclick={() => (pastB = null)}>✕</button>{/if}
       </span>
     {/if}
     {#if cmp}

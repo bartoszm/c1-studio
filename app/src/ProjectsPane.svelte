@@ -175,6 +175,8 @@
   let compareWith = $state<VersionId | null>(null);
   /** B at first as it was at a past revision: changes picked from the History. */
   let comparePast = $state<PastState | null>(null);
+  /** Bumped each time the comparison is opened: asked again for the same B, it starts afresh. */
+  let compareOpened = $state(0);
   /** A photo of the comparison is open in the viewer: the keys are the viewer's. */
   let compareViewing = $state(false);
   let promoting = $state(false);
@@ -801,6 +803,7 @@
     promoting = false;
     compareWith = with_;
     comparePast = past;
+    compareOpened++;
     comparing = true;
   }
   /** Compares now with the state a History row stands for, to bring some of it back. */
@@ -1606,7 +1609,7 @@
           {/if}
         </div>
       {:else if comparing && view}
-        {#key `${compareWith}:${comparePast?.version}:${comparePast?.rev}`}
+        {#key compareOpened}
           <CompareView
             {project}
             {view}
