@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ChangeEntry, RevisionInfo, TimelineSession, TimelineSummary } from "../src/lib/api";
 import {
-  agoText, dateTime, dayGroups, dayLabel, editsOf, editsText, glanceRevs, joinPages, legend, lookMarks, madeText, originText, rangeText,
+  agoText, bringLabel, dateTime, dayGroups, dayLabel, editsOf, editsText, glanceRevs, joinPages, legend, lookMarks, madeText, originText, pastText, rangeText,
   refreshPages, restoreLabel, sessionSays, summaryParts, summaryText, targetOf, timelineRows, undoneText, whenLong, withOlder, type SessionEdits,
 } from "../src/lib/timeline";
 
@@ -71,6 +71,11 @@ test("restores, origins and the version as made, in words", () => {
   assert.equal(restoreLabel(null, at(9, 14, 45), NOW), "Restored to 9 Dec 14:45");
   assert.equal(restoreLabel(null, at(7, 14, 45), NOW), "Restored to 7 Dec 14:45");
   assert.equal(dateTime(new Date(2025, 11, 7, 14, 45).getTime(), NOW), "7 Dec 2025 14:45");
+  // Changes picked from a past state: on the screen with its day, kept with its date.
+  assert.equal(pastText({ name: null, at: at(9, 14, 5) }, NOW), "Today 14:05");
+  assert.equal(pastText({ name: "Print test", at: at(7, 14) }, NOW), "“Print test”");
+  assert.equal(bringLabel(1, "Main", { name: null, at: at(9, 14, 5) }, NOW), "Bring 1 change from “Main” as of 9 Dec 14:05");
+  assert.equal(bringLabel(2, "Main", { name: "Print test", at: at(7, 14) }, NOW), "Bring 2 changes from “Main” at “Print test”");
   const from = { version: "a", rev: 4, name: "Main", deleted: false, at: at(3, 12) };
   assert.equal(originText(null, at(3, 10), NOW), "original · made 3 Dec");
   assert.equal(originText(from, at(3, 12, 5), NOW), "from Main · 3 Dec");

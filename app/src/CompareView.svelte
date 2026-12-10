@@ -10,6 +10,10 @@
   // big ones take the preview. The two strips scroll together, so a position in one is
   // under the same position in the other. Enter or a double-click opens a tile's photo in
   // the viewer; Esc comes back to it.
+  //
+  // B may also be a version as it was at a past revision (`past`, from the History; the open
+  // version's own past too): its changes come back into A the same way. A past state never
+  // changes, so only an edit of A makes a pick wait for the comparison again.
   import { onMount, tick } from "svelte";
   import * as api from "./lib/api";
   import type { Comparison, DocView, Project, ProjectPhoto, SlotId, VersionId } from "./lib/api";
@@ -19,13 +23,16 @@
   import { flatten, maxTile, pos, slotName, type Placed } from "./lib/storyboard";
   import { sharpTiles, tileZoom } from "./lib/tiles.svelte";
   import { STRIP_MIN, STRIP_TILE, TAGS, changeOf, comparedAs, changeSig, changeText, keptPicks, marks, otherVersion, stripFit, type Mark } from "./lib/versions";
+  import { bringLabel, pastText, whenLong, type PastState } from "./lib/timeline";
 
-  let { project, view, first, photo, nameOf, readOnly, version, viewing = $bindable(false), onopen, onapplied, say, onerror }: {
+  let { project, view, first, past = null, photo, nameOf, readOnly, version, viewing = $bindable(false), onopen, onapplied, say, onerror }: {
     project: Project;
     /** A: the open version at its head. */
     view: DocView;
     /** B at first; null: the version A was made from, or else another. */
     first: VersionId | null;
+    /** B at first as it was at a past revision (`first` is not read then). */
+    past?: PastState | null;
     photo: (key: string) => ProjectPhoto | undefined;
     nameOf: (key: string) => string;
     readOnly: boolean;
@@ -42,7 +49,11 @@
   } = $props();
 
   // svelte-ignore state_referenced_locally (B at first; picked by the user from then on)
-  let b = $state<VersionId | null>(first && first !== view.version ? first : otherVersion(project, view.version));
+  let pastB = $state<PastState | null>(past);
+  // svelte-ignore state_referenced_locally (B at first; picked by the user from then on)
+  let b = $state<VersionId | null>(past ? past.version : first && first !== view.version ? first : otherVersion(project, view.version));
+  /** B's past revision, while B is the past state given; null: B at its head. */
+  let bRev = $derived(pastB && pastB.version === b ? pastB.rev : null);
   let cmp = $state.raw<Comparison | null>(null);
   /** The changes ticked: key → the change as it was seen (`changeSig`). */
   let picked = $state.raw(new Map<string, string>());
@@ -64,9 +75,12 @@
   }
   onMount(keepKeys);
 
-  // B must be another version of the project, and be there still.
+  // B must be another version of the project (or a past state of any, A's too), and be
+  // there still.
   $effect(() => {
-    if (!b || b === view.version || !project.versions.some((v) => v.id === b)) b = otherVersion(project, view.version);
+    const there = !!b && project.versions.some((v) => v.id === b);
+    if (there && bRev !== null) return;
+    if (!there || b === view.version) b = otherVersion(project, view.version);
   });
   // Compared again on every new view of A (an edit, undo, a cherry-pick), another B, and
   // when a pick was refused.
@@ -74,25 +88,24 @@
   /** The two versions the ticks were made on: other versions, other changes. */
   let pickedFor = "";
   $effect(() => {
-    const [x, y] = [view.version, b];
+    const [x, y, r] = [view.version, b, bRev];
     void view.rev;
     void view;
     void again;
-    if (!y || x === y) {
+    if (!y || (x === y && r === null)) {
       cmp = null;
       return;
     }
     const n = ++comparing;
     pending = true;
-    api
-      .projectCompare(x, y)
+    (r === null ? api.projectCompare(x, y) : api.projectCompareAt({ version: x }, { version: y, rev: r }))
       .then(async (c) => {
         if (n !== comparing) return;
         cmp = c;
         pending = false;
         // Ticks stay only on the same two versions, and only where the change is still
         // exactly the one ticked; another B (or A) starts with none.
-        const pair = `${x} ${y}`;
+        const pair = `${x} ${y} ${r ?? ""}`;
         picked = pair === pickedFor ? keptPicks(picked, c) : new Map();
         pickedFor = pair;
         const missing = c.b.doc.pool.map((e) => e.photo.key).filter((k) => !photo(k) && !theirs.has(k));
@@ -109,13 +122,15 @@
       });
   });
   /** What is ticked may be brought over: the comparison shown is of A and B as they are. */
-  let current = $derived(!pending && comparedAs(cmp, view.version, view.rev, b));
+  let current = $derived(!pending && comparedAs(cmp, view.version, view.rev, b, bRev));
 
   const photoOf = (key: string) => photo(key) ?? theirs.get(key);
   const bNames = $derived(new Map(cmp?.b.doc.pool.map((e) => [e.photo.key, e.photo.name]) ?? []));
   const nameAny = (key: string) => photoOf(key)?.name ?? bNames.get(key) ?? nameOf(key);
   let nameA = $derived(project.versions.find((v) => v.id === view.version)?.meta.name ?? "A");
-  let nameB = $derived(project.versions.find((v) => v.id === b)?.meta.name ?? "B");
+  /** B's version's name; with its past revision, B's name on the screen. */
+  let versionB = $derived(project.versions.find((v) => v.id === b)?.meta.name ?? "B");
+  let nameB = $derived(pastB && bRev !== null ? `${versionB} · ${pastB.name ?? whenLong(pastB.at)}` : versionB);
   let m = $derived(cmp ? marks(cmp.changes) : { a: new Map<SlotId, Mark>(), b: new Map<SlotId, Mark>() });
   let stripA = $derived(cmp ? flatten(cmp.a.doc) : []);
   let stripB = $derived(cmp ? flatten(cmp.b.doc) : []);
@@ -143,7 +158,7 @@
     listEl?.querySelector<HTMLElement>(`[data-key="${CSS.escape(c.key)}"]`)?.scrollIntoView({ block: "nearest" });
   }
   async function swap() {
-    if (!b) return;
+    if (!b || bRev !== null) return;
     const was = view.version;
     const to = b;
     await onopen(to);
@@ -153,8 +168,10 @@
     if (!cmp || !b || !current || busy || readOnly || !picked.size) return;
     const keys = cmp.changes.filter((c) => picked.has(c.key)).map((c) => c.key);
     busy = true;
+    const from = pastB && bRev !== null ? pastB : null;
     try {
-      const next = await api.projectCherryPick(view.version, b, cmp.heads, keys);
+      const label = from ? bringLabel(keys.length, versionB, from) : undefined;
+      const next = await api.projectCherryPick(view.version, { version: b, rev: bRev }, cmp.heads, keys, label);
       picked = new Map();
       await onapplied(next);
       await tick();
@@ -165,7 +182,8 @@
         // Compared again: the ticks stay where the change is still the one ticked.
         const ticked = keys.length;
         again++;
-        say(`“${nameA}” or “${nameB}” changed since they were compared: nothing was brought over. Compared again; check the ticks (${ticked} before) and apply again`);
+        const who = from ? `“${nameA}”` : `“${nameA}” or “${nameB}”`;
+        say(`${who} changed since they were compared: nothing was brought over. Compared again; check the ticks (${ticked} before) and apply again`);
       } else onerror(String(e));
     } finally {
       busy = false;
@@ -336,10 +354,23 @@
     <label>A <select aria-label="Version A, the open one" value={view.version} onchange={(e) => onopen(e.currentTarget.value)}>
       {#each project.versions as v (v.id)}<option value={v.id}>{v.meta.name}</option>{/each}
     </select></label>
-    <button class="toggle" title="Open B, and compare A with it" aria-label="Swap A and B" disabled={!b} onclick={swap}>⇄</button>
-    <label>B <select aria-label="Version B" value={b} onchange={(e) => (b = e.currentTarget.value)}>
-      {#each project.versions.filter((v) => v.id !== view.version) as v (v.id)}<option value={v.id}>{v.meta.name}</option>{/each}
+    <button class="toggle" title={bRev !== null ? "B is a past state: it cannot be opened" : "Open B, and compare A with it"} aria-label="Swap A and B" disabled={!b || bRev !== null} onclick={swap}>⇄</button>
+    <label>B <select
+      aria-label="Version B"
+      value={b}
+      onchange={(e) => {
+        pastB = null;
+        b = e.currentTarget.value;
+      }}
+    >
+      {#each project.versions.filter((v) => v.id !== view.version || (bRev !== null && v.id === b)) as v (v.id)}<option value={v.id}>{v.meta.name}</option>{/each}
     </select></label>
+    {#if pastB && bRev !== null}
+      <span class="past-b" title="B is “{versionB}” as it was then, read-only: what it had that A has not comes back as one step">
+        as of {pastText(pastB)}
+        <button class="clear" aria-label="Compare with “{versionB}” as it is now" title="Compare with “{versionB}” as it is now" onclick={() => (pastB = null)}>✕</button>
+      </span>
+    {/if}
     {#if cmp}
       <span class="count" aria-live="polite">{cmp.changes.length === 0 ? "No differences" : `${cmp.changes.length} difference${cmp.changes.length === 1 ? "" : "s"}`}</span>
       {#if cmp.matching === "photos"}<span class="muted" title="Neither was made from the other: slots are matched by their photos">matched by photo</span>{/if}
@@ -403,7 +434,7 @@
       {#if cmp.changes.length}
         <div class="apply">
           <button class="toggle on" disabled={!picked.size || !current || busy || readOnly} title={current ? "" : "Comparing again…"} onclick={apply}>Apply selected to “{nameA}” ({picked.size})</button>
-          <span class="muted">One change in “{nameA}”'s history: Ctrl+Z takes it back. “{nameB}” stays as it is.</span>
+          <span class="muted">One change in “{nameA}”'s history: Ctrl+Z takes it back. {bRev !== null ? "The History keeps that state as it was." : `“${nameB}” stays as it is.`}</span>
         </div>
       {/if}
     </div>
@@ -441,6 +472,9 @@
   .head { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .head select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; max-width: 220px; }
   .zoom { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; }
+  .past-b { display: inline-flex; align-items: center; gap: 4px; padding: 1px 2px 1px 8px; border-radius: 10px; background: #2a3550; color: #c8d8ff; white-space: nowrap; }
+  .past-b .clear { font: inherit; line-height: 1; padding: 2px 5px; border: 0; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; }
+  .past-b .clear:hover { background: rgb(255 255 255 / 12%); }
   .count { font-weight: 600; }
   .muted { color: var(--muted); }
   .pad { padding: 12px 0; }

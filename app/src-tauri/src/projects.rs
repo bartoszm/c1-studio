@@ -426,24 +426,38 @@ pub(crate) async fn project_compare(app: State<'_, App>, a: VersionId, b: Versio
     blocking(app, move |s| s.library.projects().compare(a, b)).await
 }
 
-/// Makes in `target` the changes `keys` (from `project_compare`) that `source` has, as one
-/// revision: one undo takes them back. `seen`: the comparison's `heads`. An error
-/// (`CHANGED_SINCE`) when either version changed since: the window compares again.
+/// Makes in `target` the changes `keys` (from `project_compare`, or `project_compare_at`
+/// with `target` at its head as `a`) that `source` has, as one revision: one undo takes them
+/// back. `source` is a version at its head, or as it was at a past revision (of `target`
+/// itself, too). `seen`: the comparison's `heads`. An error (`CHANGED_SINCE`) when a version
+/// at its head changed since: the window compares again. `label` names the revision; for
+/// none, "Bring N changes from “<version>”".
 #[tauri::command]
 pub(crate) async fn project_cherry_pick(
     app: State<'_, App>,
     target: VersionId,
-    source: VersionId,
+    source: At,
     seen: (ComparedAt, ComparedAt),
     keys: Vec<String>,
+    label: Option<String>,
 ) -> Result<DocView, String> {
     blocking(app, move |s| {
         let book = s.library.projects();
-        let project = book.project(book.doc(source)?.project)?;
-        let name = project.versions.iter().find(|v| v.id == source).map(|v| v.meta.name.clone()).unwrap_or_default();
-        let n = keys.len();
-        let label = format!("Bring {n} change{} from “{name}”", if n == 1 { "" } else { "s" });
-        book.cherry_pick(target, source, &seen, &keys, label, now_ms())
+        let label = match label.filter(|l| !l.trim().is_empty()) {
+            Some(label) => label,
+            None => {
+                let project = book.project(book.doc(source.version)?.project)?;
+                let name = project
+                    .versions
+                    .iter()
+                    .find(|v| v.id == source.version)
+                    .map(|v| v.meta.name.clone())
+                    .unwrap_or_default();
+                let n = keys.len();
+                format!("Bring {n} change{} from “{name}”", if n == 1 { "" } else { "s" })
+            }
+        };
+        book.cherry_pick_at(target, source, &seen, &keys, label, now_ms())
     })
     .await
 }

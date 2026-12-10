@@ -1673,10 +1673,12 @@ export const projectNameRevision = (version: VersionId, rev: number, name: strin
   invoke<HistoryView>("project_name_revision", { version, rev, name });
 /** What version `b` has that `a` has not. */
 export const projectCompare = (a: VersionId, b: VersionId) => invoke<Comparison>("project_compare", { a, b });
-/** Makes the changes `keys` of `source` in `target`, as one revision (one undo). `seen`: the
- *  comparison's `heads`; an error (`CHANGED_SINCE`) when either version changed since. */
-export const projectCherryPick = (target: VersionId, source: VersionId, seen: [ComparedAt, ComparedAt], keys: string[]) =>
-  invoke<DocView>("project_cherry_pick", { target, source, seen, keys });
+/** Makes the changes `keys` of `source` in `target`, as one revision (one undo). `source` is a
+ *  version at its head, or as it was at a past revision (`rev`; of `target` too). `seen`: the
+ *  comparison's `heads`; an error (`CHANGED_SINCE`) when a head compared changed since.
+ *  `label` names the revision ("Bring N changes from …" for none). */
+export const projectCherryPick = (target: VersionId, source: At, seen: [ComparedAt, ComparedAt], keys: string[], label?: string) =>
+  invoke<DocView>("project_cherry_pick", { target, source, seen, keys, label: label ?? null });
 
 /** Where a version is exported to: a new album (at the top level for no parent, or in a
  *  group or Capture One project), or an album there already. */

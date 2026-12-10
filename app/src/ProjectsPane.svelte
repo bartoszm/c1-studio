@@ -29,7 +29,7 @@
   import { leftToControl, typingIn } from "./lib/keys";
   import { inOrder, pickAt, type PickHow } from "./lib/selection";
   import { keepChoice, keepFlag, readChoice, readFlag, readKept } from "./lib/stored";
-  import { MARK_SIGN, dateTime, legend, lookMarks, restoreLabel, whenLong, type LookMode, type Target as Looked, type TimelineSource } from "./lib/timeline";
+  import { MARK_SIGN, dateTime, legend, lookMarks, restoreLabel, whenLong, type LookMode, type PastState, type Target as Looked, type TimelineSource } from "./lib/timeline";
   import { tileZoom } from "./lib/tiles.svelte";
   import { conflicted, copyName, outcomeText, reachedCount, scopeText, statusLabel, versionNames } from "./lib/projects";
   import {
@@ -173,6 +173,8 @@
   let versionsAt = $state<{ x: number; y: number } | null>(null);
   let comparing = $state(false);
   let compareWith = $state<VersionId | null>(null);
+  /** B at first as it was at a past revision: changes picked from the History. */
+  let comparePast = $state<PastState | null>(null);
   /** A photo of the comparison is open in the viewer: the keys are the viewer's. */
   let compareViewing = $state(false);
   let promoting = $state(false);
@@ -787,17 +789,25 @@
     keepFlag("project-versions", (historyOn = !historyOn));
     if (!historyOn && look) lookAt(null);
   }
-  function toggleCompare(with_: VersionId | null = null) {
-    if (comparing && !with_) {
+  function toggleCompare(with_: VersionId | null = null, past: PastState | null = null) {
+    if (comparing && !with_ && !past) {
       comparing = false;
       void keepKeys();
       return;
     }
     setTab("story");
+    if (look) looking.drop();
     look = null;
     promoting = false;
     compareWith = with_;
+    comparePast = past;
     comparing = true;
+  }
+  /** Compares now with the state a History row stands for, to bring some of it back. */
+  function pickFrom(t: Looked) {
+    if (!view) return;
+    toggleCompare(null, { version: view.version, rev: t.rev, at: t.at, name: t.name });
+    say(`Comparing with ${t.what}: tick what to bring back, then Apply`);
   }
 
   // The sequence.
@@ -1532,6 +1542,7 @@
           onrestore={(t) => restore(t)}
           onname={(rev, name) => nameRevision(rev, name)}
           onbranch={branchFrom}
+          onpick={(t) => pickFrom(t)}
           onsave={(name) => view && nameRevision(view.rev, name)}
           onclose={toggleHistory}
           {onerror}
@@ -1595,11 +1606,12 @@
           {/if}
         </div>
       {:else if comparing && view}
-        {#key compareWith}
+        {#key `${compareWith}:${comparePast?.version}:${comparePast?.rev}`}
           <CompareView
             {project}
             {view}
             first={compareWith}
+            past={comparePast}
             {photo}
             {nameOf}
             readOnly={!!view.read_only}
@@ -1642,6 +1654,7 @@
           {/if}
           <div class="past-row">
             <button class="toggle on" disabled={!!view.read_only || head} title={view.read_only ? `Read-only: it ${view.read_only}` : head ? "This is the state now" : "Make it the version's state, as a new step: Ctrl+Z goes back"} onclick={() => look && restore(look.target)}>Restore this</button>
+            <button class="toggle" disabled={!!view.read_only || head} title={view.read_only ? `Read-only: it ${view.read_only}` : head ? "This is the state now" : "Compare now with this state, and bring back only what you tick, as a new step"} onclick={() => look && pickFrom(look.target)}>Pick changes…</button>
             <button class="toggle" title="A new version starting from this state; this one stays as it is" onclick={() => look && branchFrom(look.target.rev, look.target.at)}>Save as new version…</button>
             <button class="toggle" disabled={!!view.read_only} title={view.read_only ? `Read-only: it ${view.read_only}` : "Name this state, to find it again"} onclick={() => look && nameRevision(look.target.rev, look.target.name)}>{t.name ? "Rename…" : "Name…"}</button>
             <button class="toggle back" onclick={() => lookAt(null)}>Back to now (Esc)</button>
