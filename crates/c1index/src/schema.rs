@@ -17,7 +17,7 @@ use tantivy::tokenizer::{AsciiFoldingFilter, LowerCaser, SimpleTokenizer, TextAn
 use tantivy::{Index, TantivyDocument};
 
 /// Bump when fields change; the library rebuilds the index from its store.
-pub const SCHEMA_VERSION: u32 = 13;
+pub const SCHEMA_VERSION: u32 = 14;
 
 /// Tokenizer for free text: split on non-alphanumerics, lower-case, strip diacritics,
 /// so `wroclaw` finds `Wrocław` (as FTS5's `remove_diacritics 2` did in the Python index).
@@ -194,6 +194,8 @@ pub struct Fields {
     pub text: Field,
     pub filename: Field,
     pub folder: Field,
+    /// The photo's album grades, `<album id>#<grade>` (see [`crate::grades::term`]).
+    pub album_grade: Field,
     pub captured: Field,
     /// Sort keys: the value, then the row, so photos that tie keep their order when one
     /// of them is edited (an edit re-adds its document at the end of the index).
@@ -265,6 +267,7 @@ pub fn build_schema() -> (Schema, Fields) {
         asset: b.add_text_field("asset", STRING),
         text: b.add_text_field("text", text),
         filename: b.add_text_field("filename", STRING | FAST),
+        album_grade: b.add_text_field("album_grade", STRING),
         folder: b.add_text_field("folder", STRING),
         captured: b.add_i64_field("captured", INDEXED),
         captured_sort: b.add_i64_field("captured_sort", FAST),
@@ -399,13 +402,15 @@ fn sort_key(ms: Option<i64>, row: u64) -> i64 {
 
 /// What the app knows of a photo besides the photo itself, for its document.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Marks {
+pub struct Marks<'a> {
     /// Its position was given from its place's name (see [`flag::COARSE_GPS`]).
     pub coarse: bool,
     /// The user hid it (see [`flag::HIDDEN`]).
     pub hidden: bool,
     /// The user deleted it (see [`flag::BINNED`]).
     pub binned: bool,
+    /// Its grades in albums: (album id, grade).
+    pub grades: &'a [(String, u8)],
 }
 
 /// The values of [`Dim::Orientation`], as [`orientation`] gives them.
@@ -460,8 +465,11 @@ pub fn document(
     marks: Marks,
     classes: &ClassSettings,
 ) -> TantivyDocument {
-    let Marks { coarse, hidden, binned } = marks;
+    let Marks { coarse, hidden, binned, grades } = marks;
     let mut doc = TantivyDocument::default();
+    for (album, grade) in grades {
+        doc.add_text(f.album_grade, crate::grades::term(album, *grade));
+    }
     let mut dim = |d: Dim, value: &str| doc_add_str(&mut doc, f.dim(d), value);
     dim(Dim::Source, &photo.id.source.0);
     for kw in &photo.keywords {

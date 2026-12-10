@@ -1260,6 +1260,28 @@ async fn set_hidden(app: State<'_, App>, rows: Vec<u64>, hidden: bool) -> Result
         .map_err(|e| format!("{e:#}"))
 }
 
+/// Grades photos in an album (1–5), or takes the grade away (`null`), each photo its own:
+/// C1 Studio's own, never written to the source. Returns each photo whose grade changed
+/// with the grade it had, which passed back here undoes it.
+#[tauri::command]
+async fn set_album_grades(
+    app: State<'_, App>,
+    album: String,
+    grades: Vec<(u64, Option<u8>)>,
+) -> Result<Vec<(u64, Option<u8>)>, String> {
+    let s = app.session()?;
+    tauri::async_runtime::spawn_blocking(move || s.library.set_album_grades(&album, &grades))
+        .await
+        .map_err(text)?
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// These photos' grades in `album`, in order (`null`: not graded there).
+#[tauri::command]
+async fn album_grades(app: State<'_, App>, album: String, rows: Vec<u64>) -> Result<Vec<Option<u8>>, String> {
+    Ok(app.session()?.library.album_grades(&album, &rows))
+}
+
 /// Of these photos, the ones that are hidden: what `h` and the Hide button go by.
 #[tauri::command]
 async fn hidden_of(app: State<'_, App>, rows: Vec<u64>) -> Result<Vec<u64>, String> {
@@ -3059,6 +3081,8 @@ pub fn run() {
             projects::project_compare,
             projects::project_cherry_pick,
             set_hidden,
+            set_album_grades,
+            album_grades,
             hidden_rows,
             no_preview_count,
             rows_without_preview,

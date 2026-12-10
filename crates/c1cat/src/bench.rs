@@ -724,6 +724,7 @@ pub fn bench(c: &Config) -> anyhow::Result<()> {
         offset: 0,
         facets: c.dims.clone(),
         facets_ignore_own: true,
+        grade_album: None,
     };
     let classes = [
         run(&library, "browse", &browse, &options, None)?,

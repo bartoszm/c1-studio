@@ -127,6 +127,21 @@ export function ratingText(r: NonNullable<Filter["rating"]>): string {
   return min !== undefined ? `★ ≥ ${min}` : `★ ≤ ${max}`;
 }
 
+/** What an album grade filter reads as. */
+export function gradeFilterText(g: NonNullable<Filter["rating"]>): string {
+  if (g === "None") return "not graded";
+  if (g === "Any") return "graded";
+  return ratingText(g).replace("★", "◆");
+}
+
+/** The filter without its album grade filter once the album it grades in is no longer the
+ *  one shown (`shown`): a grade belongs to its album. */
+export function gradeKept(f: Filter, shown: string | undefined): Filter {
+  if (!f.album_grade || f.album_grade.album === shown) return f;
+  const { album_grade: _, ...rest } = f;
+  return rest;
+}
+
 /** Light classes a photo can have several of (the rest, dark/medium/bright, are one each). */
 export const LIGHT_PROBLEMS = ["clipped highlights", "blocked shadows", "low contrast"];
 

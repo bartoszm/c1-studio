@@ -30,6 +30,7 @@ use crate::edits::{
 };
 use crate::facets::{Counts, FacetCollector};
 use crate::filter::{Bin, Distinct, Filter, Hidden, Presence, Range, TimeRange, Trashed};
+use crate::grades::{GradeBook, Grades, grade_in};
 use crate::looks::{Look, Looks, Record};
 use crate::marks::MarkBook;
 use crate::matching::{self, MatchSpec, Measures};
@@ -89,6 +90,10 @@ pub enum Sort {
     /// [`crate::matching`]); the newest first when it picks none. Photos not measured last.
     Match,
     MatchWorst,
+    /// By the grade in [`QueryOptions::grade_album`]: the best first, or the worst;
+    /// photos not graded there last either way, the newest first. By date without an album.
+    AlbumGrade,
+    AlbumGradeWorst,
     Row,
 }
 
@@ -117,6 +122,9 @@ impl Sort {
             "color-rev" | "colour-rev" | "label-rev" => Sort::ColorLabelRev,
             "match" => Sort::Match,
             "match-worst" => Sort::MatchWorst,
+            "album-grade" if text.starts_with('-') => Sort::AlbumGradeWorst,
+            "album-grade" => Sort::AlbumGrade,
+            "album-grade-worst" => Sort::AlbumGradeWorst,
             "id" | "row" => Sort::Row,
             other => bail!("unknown sort {other:?}"),
         })
@@ -135,6 +143,9 @@ pub struct QueryOptions {
     /// Count each dimension as if the filter did not pick values of it (see
     /// [`Filter::without`]), so a sidebar group keeps showing its alternatives.
     pub facets_ignore_own: bool,
+    /// The album whose grades come back with the page ([`QueryResult::grades`]) and which
+    /// [`Sort::AlbumGrade`] sorts by.
+    pub grade_album: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -151,6 +162,8 @@ pub struct QueryResult {
     /// (position in `rows`, stars, colour label's place in [`c1model::ColorLabel::ALL`]
     /// plus one) for the photos rated or labelled, so a page marks its tiles. 0: none.
     pub marks: Vec<(u32, u8, u8)>,
+    /// (position in `rows`, grade) for the photos graded in [`QueryOptions::grade_album`].
+    pub grades: Vec<(u32, u8)>,
     pub facets: Counts,
     pub micros: u128,
 }
@@ -325,6 +338,9 @@ pub struct Library {
     /// Photos the user deleted, in the app's trash, by photo key (also in `bin_book`).
     bin_book: MarkBook,
     binned: RwLock<HashSet<String>>,
+    /// Album grades, by photo key (also in `grade_book`): C1 Studio's own, never written.
+    grade_book: GradeBook,
+    grades: RwLock<Grades>,
     /// Photos the user picked as the ones to keep of their group, by photo key (also in
     /// `cull_book`): they stand for the group when it is stacked.
     cull_book: CullBook,
@@ -457,6 +473,8 @@ impl Library {
         let hidden = RwLock::new(hidden_book.all()?);
         let bin_book = MarkBook::bin(&dir.join("bin.redb"), ctl)?;
         let binned = RwLock::new(bin_book.all()?);
+        let grade_book = GradeBook::open(&dir.join("grades.redb"), ctl)?;
+        let grades = RwLock::new(grade_book.all()?);
         let cull_book = CullBook::open(&dir.join("cull.redb"), ctl)?;
         let kept = RwLock::new(cull_book.keepers()?);
         let project_book = ProjectBook::open(&dir.join("projects.redb"), ctl)?;
@@ -552,6 +570,8 @@ impl Library {
             hidden,
             bin_book,
             binned,
+            grade_book,
+            grades,
             cull_book,
             kept,
             project_book,
@@ -606,10 +626,12 @@ impl Library {
         let key = photo.id.key();
         let coarse =
             photo.geo.is_some_and(|g| self.coarse.read().unwrap().get(&key).is_some_and(|c| c.holds(g.lat, g.lon)));
+        let grades = self.grades.read().unwrap();
         let marks = schema::Marks {
             coarse,
             hidden: self.hidden.read().unwrap().contains(&key),
             binned: self.binned.read().unwrap().contains(&key),
+            grades: grades.get(&key).map_or(&[], Vec::as_slice),
         };
         schema::document(&self.fields, row, photo, seen.get(&key), marks, &self.classes.read().unwrap())
     }
@@ -1297,6 +1319,110 @@ impl Library {
         Ok(changed.into_iter().map(|(row, _)| row).collect())
     }
 
+    /// Grades photos in an album (`Some(1..=5)`), or takes their grade away (`None`): C1
+    /// Studio's own, beside the rating, and never queued for the source. Only an album
+    /// (not a smart album or group) grades its photos. Returns each photo whose grade
+    /// changed with the grade it had, for undo (which passes those back here).
+    pub fn set_album_grades(
+        &self,
+        album: &str,
+        grades: &[(u64, Option<u8>)],
+    ) -> anyhow::Result<Vec<(u64, Option<u8>)>> {
+        if let Some(bad) = grades.iter().find_map(|&(_, g)| g.filter(|g| !(1..=5).contains(g))) {
+            bail!("an album grade is 1 to 5 stars, not {bad}");
+        }
+        match self.collections()?.iter().find(|c| c.id.0 == album) {
+            Some(c) if c.kind == CollectionKind::Album => {}
+            Some(c) => bail!("only an album grades its photos, not “{}”", c.name),
+            None => bail!("no album {album}"),
+        }
+        let _writing = self.writing.lock().unwrap();
+        let mut changed: Vec<(u64, String, Option<u8>, Option<u8>)> = Vec::new();
+        {
+            let all = self.grades.read().unwrap();
+            let keys = self.keys.read().unwrap();
+            for &(row, grade) in grades {
+                let Some(Some(key)) = keys.get(row as usize) else { continue };
+                let was = all.get(key).and_then(|g| grade_in(g, album));
+                if was != grade && !changed.iter().any(|(r, ..)| *r == row) {
+                    changed.push((row, key.clone(), was, grade));
+                }
+            }
+        }
+        if changed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let put = |to_new: bool| {
+            let mut all = self.grades.write().unwrap();
+            for (_, key, was, now) in &changed {
+                let grade = if to_new { *now } else { *was };
+                let list = all.entry(key.clone()).or_default();
+                list.retain(|(a, _)| a != album);
+                if let Some(g) = grade {
+                    list.push((album.to_owned(), g));
+                }
+                if list.is_empty() {
+                    all.remove(key);
+                }
+            }
+        };
+        let keys: Vec<String> = changed.iter().map(|(_, k, ..)| k.clone()).collect();
+        // Stored only once the index follows, as marks are (see `set_mark`).
+        put(true);
+        if let Err(e) = self.reindex_keys(&keys) {
+            put(false);
+            return Err(e);
+        }
+        let stored: Vec<(String, Option<u8>)> = changed.iter().map(|(_, k, _, g)| (k.clone(), *g)).collect();
+        if let Err(e) = self.grade_book.set(album, &stored) {
+            put(false);
+            let _ = self.reindex_keys(&keys);
+            return Err(e);
+        }
+        Ok(changed.into_iter().map(|(row, _, was, _)| (row, was)).collect())
+    }
+
+    /// After a sync: grades of albums made here follow them to the ids the source gave
+    /// them, and those of albums the source no longer has go. The caller holds `writing`.
+    fn regrade(&self, renamed: &HashMap<CollectionId, CollectionId>, gone: &[String]) -> anyhow::Result<()> {
+        let renamed: Vec<(String, String)> = renamed.iter().map(|(old, new)| (old.0.clone(), new.0.clone())).collect();
+        let renamed: Vec<(String, String)> = renamed.into_iter().filter(|(old, new)| old != new).collect();
+        let mut keys = self.grade_book.rename_and_drop(&renamed, gone)?;
+        if keys.is_empty() {
+            return Ok(());
+        }
+        *self.grades.write().unwrap() = self.grade_book.all()?;
+        keys.sort();
+        keys.dedup();
+        self.reindex_keys(&keys)
+    }
+
+    /// These photos' grades in `album`, in order: `None` for one not graded there.
+    pub fn album_grades(&self, album: &str, rows: &[u64]) -> Vec<Option<u8>> {
+        let all = self.grades.read().unwrap();
+        let keys = self.keys.read().unwrap();
+        rows.iter()
+            .map(|&row| {
+                let key = keys.get(row as usize)?.as_ref()?;
+                grade_in(all.get(key)?, album)
+            })
+            .collect()
+    }
+
+    /// Row → grade of the photos graded in `album`.
+    fn graded_in(&self, album: &str) -> anyhow::Result<HashMap<u64, u8>> {
+        let all = self.grades.read().unwrap();
+        let graded: Vec<(&str, u8)> =
+            all.iter().filter_map(|(key, g)| Some((key.as_str(), grade_in(g, album)?))).collect();
+        let grade_of: HashMap<&str, u8> = graded.iter().copied().collect();
+        Ok(self
+            .store
+            .rows_of(graded.iter().map(|(k, _)| *k))?
+            .into_iter()
+            .filter_map(|(row, key)| Some((row, *grade_of.get(key)?)))
+            .collect())
+    }
+
     /// Whether the user hid this photo.
     pub fn is_hidden(&self, row: u64) -> bool {
         let keys = self.keys.read().unwrap();
@@ -1591,6 +1717,8 @@ impl Library {
         // Albums the app deleted, and those in them: photos the store still has in them
         // are not news when they no longer are.
         let mut deleted: HashSet<CollectionId> = HashSet::new();
+        // Albums the source no longer has: their grades go.
+        let mut gone: Vec<String> = Vec::new();
 
         let mut batch = self.store.batch()?;
         let writer = self.writer()?;
@@ -1715,6 +1843,9 @@ impl Library {
                     saw_albums = true;
                     let old = batch.collections_of(&source_id)?;
                     report.albums = old != collections;
+                    gone.extend(
+                        old.iter().filter(|c| !collections.iter().any(|n| n.id == c.id)).map(|c| c.id.0.clone()),
+                    );
                     if !first_fill {
                         let (news, known) =
                             sort_out_written(&mut written, collection_diff(&old, &collections), &mut renamed);
@@ -1795,6 +1926,7 @@ impl Library {
         self.forget_picks();
         self.refresh()?;
         self.unbin(&unbin)?;
+        self.regrade(&renamed, &gone)?;
         if report.added + report.updated + report.deleted > 0 {
             self.refresh_variants()?;
             self.places_changed();
@@ -2572,7 +2704,33 @@ impl Library {
         fn addrs<T>(hits: Vec<(T, DocAddress)>) -> Vec<DocAddress> {
             hits.into_iter().map(|(_, a)| a).collect()
         }
-        let (total, docs, facets) = match options.sort {
+        let graded = match (options.sort, &options.grade_album) {
+            (Sort::AlbumGrade | Sort::AlbumGradeWorst, Some(album)) => Some(self.graded_in(album)?),
+            _ => None,
+        };
+        let sort = match (options.sort, &graded) {
+            (Sort::AlbumGrade | Sort::AlbumGradeWorst, None) => Sort::DateDesc,
+            (sort, _) => sort,
+        };
+        let (total, docs, facets) = match sort {
+            Sort::AlbumGrade | Sort::AlbumGradeWorst => {
+                let graded = std::sync::Arc::new(graded.unwrap_or_default());
+                let worst = sort == Sort::AlbumGradeWorst;
+                let scored = top.tweak_score(move |segment: &SegmentReader| {
+                    let fast = segment.fast_fields();
+                    let row = fast.u64("row").expect("row").first_or_default_col(0);
+                    let captured = fast.i64("captured_sort").expect("captured_sort").first_or_default_col(i64::MIN);
+                    let graded = graded.clone();
+                    move |doc: DocId, _: Score| {
+                        // Grade first (ungraded lowest), then the newest: a capture time
+                        // kept as its order among i64s.
+                        let grade = graded.get(&row.get_val(doc)).map_or(0, |&g| if worst { 6 - g } else { g });
+                        (grade, captured.get_val(doc))
+                    }
+                });
+                let (n, hits, f) = searcher.search(query, &(Count, scored, facets))?;
+                (n, addrs(hits), f)
+            }
             Sort::Date | Sort::DateDesc => {
                 let order = if options.sort == Sort::Date { Order::Asc } else { Order::Desc };
                 let (n, hits, f) =
@@ -2672,6 +2830,15 @@ impl Library {
             }
         };
         let (rows, offline, marks) = self.rows_of(searcher, &docs)?;
+        let grades = match &options.grade_album {
+            Some(album) => self
+                .album_grades(album, &rows)
+                .into_iter()
+                .enumerate()
+                .filter_map(|(at, g)| Some((at as u32, g?)))
+                .collect(),
+            None => Vec::new(),
+        };
         let variants = {
             let v = self.variants.read().unwrap();
             if v.is_empty() {
@@ -2683,7 +2850,7 @@ impl Library {
                     .collect()
             }
         };
-        Ok(QueryResult { total, rows, offline, variants, marks, facets, micros: 0 })
+        Ok(QueryResult { total, rows, offline, variants, marks, grades, facets, micros: 0 })
     }
 
     /// The rows of `docs`, and the positions among them of the photos flagged offline.

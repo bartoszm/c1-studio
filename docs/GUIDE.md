@@ -543,6 +543,28 @@ project in it.
 Every album change shows at once (in blue until written), is queued like any edit,
 written before the photo edits, and undone with Ctrl+Z.
 
+### Album grades
+
+A rating is the photo's own: the same in every album. An **album grade** (1 to 5 ◆) is
+given within one album, so a photo can be a 5 in *Portfolio* and a 2 in *Japan*. Album
+grades are C1 Studio's own: they are never queued, never in *Write to Capture One…*, and
+never written to the catalog. They are kept beside the library (`grades.redb`), so a
+rebuilt index keeps them.
+
+While the grid shows one album:
+
+- **Alt+1**–**Alt+5** grade the picked photos in it, **Alt+0** clears their grade; the photo
+  menu and the details panel (the ◆ beside the stars) do the same. Each is one Ctrl+Z.
+- The tiles show the grade in green ◆ beside the stars.
+- The **Grade** row under the Albums tree shows the photos by their grade in the album,
+  compared as the Rating section's *Stars* switch says (≥, =, ≤); *none* shows those not
+  graded, a second click those graded. The filter goes when another album is shown.
+- **Sort › Album grade** puts the best graded first (or the worst), those not graded last.
+
+An album made here keeps its grades when it is written and Capture One gives it its own
+id; an album deleted in Capture One takes its grades with it. A smart album or a group has
+no grades of its own.
+
 ## Map
 
 The **Map** tab fills the area with a map and keeps a strip of the photos below it (OpenFreeMap tiles, so it needs a
@@ -1566,6 +1588,7 @@ caption sent with *Save to C1*.
 | Ctrl+B | Show or hide the sidebar, for more room (the Sidebar button in the top bar too) |
 | `h` | Hide the picked photos from every view; with hidden photos shown, unhide them |
 | `0`–`5` | Rating (0 clears) |
+| Alt+0–5 | [Grade in the album shown](#album-grades) (0 clears) |
 | `-` `+` `*` | Red, green, yellow tag |
 | Ctrl+K | Add keywords (opens the details panel) |
 | Ctrl+F | Go to the search box |

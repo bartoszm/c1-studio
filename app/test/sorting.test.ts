@@ -35,6 +35,10 @@ test("best match needs a colour, light or focus pick", () => {
 test("without a pick, best match shows as the date; other fields stay", () => {
   assert.equal(effectiveField("match", {}), "date");
   assert.equal(effectiveField("match", { hues: ["red"] }), "match");
+  // Album grade sorts only while an album is shown.
+  assert.equal(effectiveField("grade", {}), "date");
+  assert.equal(effectiveField("grade", {}, true), "grade");
+  assert.equal(toSort("grade", true), "AlbumGradeWorst");
   assert.equal(effectiveField("rating", {}), "rating");
 });
 

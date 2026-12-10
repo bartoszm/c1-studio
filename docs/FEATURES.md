@@ -219,6 +219,8 @@ A smart album is a rule (keyword, rating, year), so it holds whatever matches it
 later, and is counted by it.
 With *Clicking an album group shows the photos of all its albums* on in Settings, a
 click on a group shows every photo in the albums under it.
+*Album grades* (Alt+1–5) rate a photo within one album only, so the same photo can be a 5
+in one album and a 2 in another; they are C1 Studio's own and never written to the catalog.
 
 ![A smart album: keyword "tokyo" and at least four stars](media/features/albums.gif)
 
