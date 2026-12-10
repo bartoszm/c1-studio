@@ -70,9 +70,11 @@ first; that is quick when nothing changed. Pass `--no-sync` to skip it.
 
 **find**
 
-- `--sort`: `date`, `date-desc` (default), `rating`, `rating-desc`, `imported`,
-  `imported-desc`, `filename`, `filename-desc`, `id`. A leading `-` also means
-  descending (`-rating`).
+- `--sort`: `date`, `date-desc` (default), `rating`, `rating-desc`, `album-grade`,
+  `album-grade-desc`, `imported`, `imported-desc`, `filename`, `filename-desc`, `id`. A
+  leading `-` also means descending (`-rating`). `album-grade` goes by the grades in the
+  album `--grade-in` names, or else the one `--album` names; photos not graded there come
+  last either way.
 - `--limit N`, `--offset N`: page through the matches; no limit lists them all.
 - `--ids`: variant ids only, one per line (to feed `--id` of another command).
 - `--json`: full photo records.
@@ -151,6 +153,8 @@ flag given narrows the selection (AND). Trashed photos are left out unless asked
 | `--imported-from DATE`, `--imported-to DATE` | Import date, as `--from` / `--to`. |
 | `--album NAME` | In this album, smart album or folder collection; repeatable (in each). |
 | `--not-in-album NAME` | Not in this collection; repeatable. |
+| `--grade R` | C1 Studio's own [album grade](GUIDE.md#album-grades) in the album `--grade-in` names (or the one `--album` names): `'>=4'`, `'3'`, `'2-4'`, `none` or `any`. |
+| `--grade-in NAME` | The album `--grade` and `--sort album-grade` read grades in. |
 | `--gps has\|none` | With or without coordinates. |
 | `--near LAT,LON,KM` | Within a square of ±KM around the point (not a true radius). |
 | `--city`, `--state`, `--country TEXT` | Substring of the IPTC place, case-insensitive. |
@@ -162,7 +166,10 @@ flag given narrows the selection (AND). Trashed photos are left out unless asked
 
 `--album` takes `#875` (the collection id), an exact name, a name in any case, or the
 end of a unique path. When a name matches several, the error lists them with their
-ids. Smart albums select by their own rules.
+ids. Smart albums select by their own rules. An album group selects the photos of every
+album and smart album under it, at any depth (whatever the app's setting for clicks on a
+group): `rate --album trips --set 3` rates every photo in the albums under *trips*, and
+`--not-in-album trips` leaves out the photos of its albums (not those of its smart albums).
 
 In PowerShell, quote values with `>`, `<`, `|`, `*` or spaces: `--rating '>=4'`,
 `--keyword 'transport|taxi'`.

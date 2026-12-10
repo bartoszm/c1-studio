@@ -12,6 +12,7 @@ pub mod filter;
 mod gate;
 pub mod geo;
 pub mod gpx;
+pub mod grades;
 pub mod history;
 pub mod library;
 pub mod looks;
@@ -31,7 +32,7 @@ pub use db::{OpenControl, OpenStep, Stopped};
 pub use edits::{Before, Event, Origin, Pending, QueuedCollection, QueuedRemap, What};
 pub use facets::Counts;
 pub use filter::{
-    BBox, Bin, Filter, Hidden, HistoryPick, Presence, Range, TimeRange, Trashed, parse_color, parse_rating,
+    AlbumGrade, BBox, Bin, Filter, Hidden, HistoryPick, Presence, Range, TimeRange, Trashed, parse_color, parse_rating,
 };
 pub use geo::{Area, Cluster, MapResult, MapView, PlaceCluster};
 pub use history::{Compare, EventView, LogGroup, LogKind, LogQuery, NetWhat};

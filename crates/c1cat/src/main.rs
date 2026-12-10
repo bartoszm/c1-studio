@@ -95,7 +95,7 @@ enum Command {
     Find {
         #[command(flatten)]
         select: Selector,
-        /// date, date-desc, rating, rating-desc, imported, imported-desc, filename, filename-desc, id.
+        /// date, date-desc, rating, rating-desc, album-grade, album-grade-desc (see --grade-in), imported, imported-desc, filename, filename-desc, id.
         #[arg(long, default_value = "date-desc")]
         sort: String,
         #[arg(long)]
@@ -1306,7 +1306,13 @@ fn main() -> anyhow::Result<()> {
                 sync(&session, print_ids || json)?;
             }
             let filter = select.to_filter(&session.library)?;
-            let options = QueryOptions { sort: Sort::parse(&sort)?, limit, offset, ..QueryOptions::default() };
+            let options = QueryOptions {
+                sort: Sort::parse(&sort)?,
+                limit,
+                offset,
+                grade_album: select.grade_album(&session.library)?,
+                ..QueryOptions::default()
+            };
             let result = session.library.query(&filter, &options)?;
             if print_ids {
                 for row in &result.rows {

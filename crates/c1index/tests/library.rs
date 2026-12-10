@@ -1,6 +1,7 @@
 use c1index::{
-    Before, Bin, Dim, Filter, Hidden, HistoryPick, Library, LogKind, LogQuery, Merged, NetWhat, OpenControl, OpenStep,
-    Origin, Presence, QueryOptions, Range, Sort, Stopped, SyncStep, TimeRange, Trashed, What, parse_rating,
+    AlbumGrade, Before, Bin, Dim, Filter, Hidden, HistoryPick, Library, LogKind, LogQuery, Merged, NetWhat,
+    OpenControl, OpenStep, Origin, Presence, QueryOptions, Range, Sort, Stopped, SyncStep, TimeRange, Trashed, What,
+    parse_rating,
 };
 use c1model::KeywordRemap;
 use c1model::memory::MemorySource;
@@ -1126,6 +1127,181 @@ fn albums_made_here_fill_show_and_write() {
     assert_eq!(in_album(&lib, &japan.id), [5, 6]);
     let good = all.iter().find(|c| c.name == "good").unwrap();
     assert_eq!(in_album(&lib, &good.id), [3, 4, 8]);
+}
+
+#[test]
+fn an_album_group_shows_the_photos_of_its_albums() {
+    let (_d, lib, _source) = setup();
+    let trips = CollectionId::new_local("g-1");
+    let y2024 = CollectionId::new_local("g-2");
+    let empty = CollectionId::new_local("g-3");
+    let japan = CollectionId::new_local("a-1");
+    let alps = CollectionId::new_local("a-2");
+    let good = CollectionId::new_local("s-1");
+    let odd = CollectionId::new_local("s-2");
+    lib.change_collection(new_album(&trips, "trips", CollectionKind::Group, None)).unwrap();
+    lib.change_collection(new_album(&y2024, "2024", CollectionKind::Group, Some(&trips))).unwrap();
+    lib.change_collection(new_album(&empty, "empty", CollectionKind::Group, None)).unwrap();
+    lib.change_collection(new_album(&japan, "japan", CollectionKind::Album, Some(&y2024))).unwrap();
+    lib.change_collection(new_album(&alps, "alps", CollectionKind::Album, Some(&trips))).unwrap();
+    lib.edit(&[(row_of(&lib, 5), add_to(&japan)), (row_of(&lib, 6), add_to(&alps)), (row_of(&lib, 7), add_to(&alps))])
+        .unwrap();
+    let group = |id: &CollectionId| in_album(&lib, id);
+    // Albums at any depth under it, also when named as the command line names it.
+    assert_eq!(group(&trips), [5, 6, 7]);
+    assert_eq!(group(&CollectionId(lib.resolve_collection("trips").unwrap())), [5, 6, 7]);
+    assert_eq!(group(&y2024), [5]);
+    assert!(group(&empty).is_empty());
+
+    // A smart album under it adds the photos its rule finds (3 and 8 are rated 3, 4 is
+    // rated 4); one whose rule cannot be evaluated adds nothing and breaks nothing.
+    let rule = SmartRule { match_all: true, conditions: vec![Condition::Rating { min: 3, max: 5 }] };
+    let create = |id: &CollectionId, name: &str, rule| CollectionChange::Create {
+        id: id.clone(),
+        name: name.into(),
+        kind: CollectionKind::Smart,
+        parent: Some(y2024.clone()),
+        rule: Some(rule),
+    };
+    lib.change_collection(create(&good, "good", rule)).unwrap();
+    let unsupported = SmartRule { match_all: true, conditions: vec![Condition::Unsupported("colour".into())] };
+    lib.change_collection(create(&odd, "odd", unsupported)).unwrap();
+    assert_eq!(group(&trips), [3, 4, 5, 6, 7, 8]);
+
+    // Left out, it leaves out its plain albums.
+    let except = Filter { not_in_collections: vec![trips.0.clone()], ..Filter::default() };
+    assert!(ids(&lib, &except).iter().all(|n| ![5, 6, 7].contains(n)));
+    assert!(ids(&lib, &except).contains(&1));
+    // Next to an album, as alternatives.
+    let either = Filter {
+        any_of: vec![
+            Filter { collections: vec![y2024.0.clone()], ..Filter::default() },
+            Filter { collections: vec!["10".into()], ..Filter::default() },
+        ],
+        ..Filter::default()
+    };
+    assert_eq!(ids(&lib, &either), [1, 2, 3, 4, 5, 8]);
+}
+
+fn graded(lib: &Library, album: &str, grade: Presence<Range>) -> Vec<u32> {
+    ids(lib, &Filter { album_grade: Some(AlbumGrade { album: album.into(), grade }), ..Filter::default() })
+}
+
+fn stars(min: f64, max: f64) -> Presence<Range> {
+    Presence::Values(Range { min: Some(min), max: Some(max), ..Range::default() })
+}
+
+#[test]
+fn album_grades_belong_to_one_album_and_stay_here() {
+    let (_d, lib, source) = setup();
+    let other = CollectionId::new_local("a-1");
+    lib.change_collection(new_album(&other, "other", CollectionKind::Album, None)).unwrap();
+    let (r1, r2, r3) = (row_of(&lib, 1), row_of(&lib, 2), row_of(&lib, 3));
+    let back = lib.set_album_grades("10", &[(r1, Some(5)), (r2, Some(2)), (r3, Some(4))]).unwrap();
+    assert_eq!(back, [(r1, None), (r2, None), (r3, None)]);
+    lib.set_album_grades(&other.0, &[(r1, Some(1))]).unwrap();
+    // The same photo, graded differently in each album; the rating is untouched and
+    // nothing is queued for the source.
+    assert_eq!(lib.album_grades("10", &[r1, r2, row_of(&lib, 4)]), [Some(5), Some(2), None]);
+    assert_eq!(lib.album_grades(&other.0, &[r1]), [Some(1)]);
+    assert_eq!(lib.photo(r1).unwrap().unwrap().rating, Some(1));
+    assert!(lib.pending().unwrap().is_empty());
+
+    assert_eq!(graded(&lib, "10", stars(4.0, 5.0)), [1, 3]);
+    assert_eq!(graded(&lib, "10", Presence::Any), [1, 2, 3]);
+    assert_eq!(graded(&lib, &other.0, stars(4.0, 5.0)), Vec::<u32>::new());
+    let in_it_ungraded = Filter {
+        collections: vec!["10".into()],
+        album_grade: Some(AlbumGrade { album: "10".into(), grade: Presence::None }),
+        ..Filter::default()
+    };
+    assert_eq!(ids(&lib, &in_it_ungraded), [4]);
+    // Counted as the Grade row shows them: not graded, then each grade.
+    let counts = lib.album_grade_counts(&in_it_ungraded, "10").unwrap();
+    assert_eq!(counts, [1, 0, 1, 0, 1, 1]);
+
+    // Sorted by the grade, the best first or the worst, those not graded last; the page
+    // brings the grades.
+    let in_album = Filter { collections: vec!["10".into()], ..Filter::default() };
+    let sorted = |sort| {
+        let options = QueryOptions { sort, grade_album: Some("10".into()), ..QueryOptions::default() };
+        let result = lib.query(&in_album, &options).unwrap();
+        let order: Vec<u32> = result.rows.iter().map(|r| lib.photo_id(*r).unwrap().ext.parse().unwrap()).collect();
+        (order, result.grades)
+    };
+    assert_eq!(sorted(Sort::AlbumGrade), (vec![1, 3, 2, 4], vec![(0, 5), (1, 4), (2, 2)]));
+    assert_eq!(sorted(Sort::AlbumGradeWorst).0, [2, 3, 1, 4]);
+    // As `rating`: `-` puts the best first.
+    assert_eq!(Sort::parse("-album-grade").unwrap(), Sort::AlbumGrade);
+    assert_eq!(Sort::parse("album-grade").unwrap(), Sort::AlbumGradeWorst);
+    // The rows kept for sorting follow a new grade.
+    lib.set_album_grades("10", &[(row_of(&lib, 4), Some(3))]).unwrap();
+    assert_eq!(sorted(Sort::AlbumGrade).0, [1, 3, 4, 2]);
+    lib.set_album_grades("10", &[(row_of(&lib, 4), None)]).unwrap();
+
+    // Undone by passing back what it returned.
+    let back = lib.set_album_grades("10", &[(r1, None), (r2, Some(3))]).unwrap();
+    assert_eq!(back, [(r1, Some(5)), (r2, Some(2))]);
+    lib.set_album_grades("10", &back).unwrap();
+    assert_eq!(lib.album_grades("10", &[r1, r2]), [Some(5), Some(2)]);
+
+    // Only an album grades, from one to five stars.
+    assert!(lib.set_album_grades("10", &[(r1, Some(6))]).is_err());
+    let group = CollectionId::new_local("g-1");
+    lib.change_collection(new_album(&group, "group", CollectionKind::Group, None)).unwrap();
+    assert!(lib.set_album_grades(&group.0, &[(r1, Some(3))]).is_err());
+
+    // Written, the album made here comes back under the source's id, its grades with it.
+    lib.edit(&[(r1, add_to(&other))]).unwrap();
+    write_all(&lib, &source);
+    lib.sync(&source).unwrap();
+    let other = lib.collections().unwrap().into_iter().find(|c| c.name == "other").unwrap().id;
+    assert!(other.local_uuid().is_none());
+    assert_eq!(lib.album_grades(&other.0, &[r1]), [Some(1)]);
+    assert_eq!(graded(&lib, &other.0, Presence::Any), [1]);
+    assert_eq!(graded(&lib, "10", stars(4.0, 5.0)), [1, 3]);
+}
+
+#[test]
+fn album_grades_outlive_a_restart_and_go_with_their_album() {
+    let dir = tempfile::tempdir().unwrap();
+    let album = |id: &str| Collection {
+        id: CollectionId(id.into()),
+        name: format!("album {id}"),
+        kind: CollectionKind::Album,
+        parent: None,
+        path: format!("album {id}"),
+        rule: None,
+        system: false,
+    };
+    let source = MemorySource::new("mem", (1..=3).map(photo).collect(), vec![album("10"), album("11")]);
+    {
+        let lib = Library::open(dir.path()).unwrap();
+        lib.sync(&source).unwrap();
+        lib.set_album_grades("10", &[(row_of(&lib, 1), Some(4))]).unwrap();
+        lib.set_album_grades("11", &[(row_of(&lib, 2), Some(2))]).unwrap();
+    }
+    let lib = Library::open(dir.path()).unwrap();
+    assert_eq!(graded(&lib, "10", Presence::Any), [1]);
+    // Deleted in the source: its grades go.
+    lib.change_collection(CollectionChange::Delete { id: CollectionId("11".into()) }).unwrap();
+    write_all(&lib, &source);
+    lib.sync(&source).unwrap();
+    assert!(graded(&lib, "11", Presence::Any).is_empty());
+    assert_eq!(lib.album_grades("11", &[row_of(&lib, 2)]), [None]);
+    assert_eq!(graded(&lib, "10", Presence::Any), [1]);
+
+    // An album made here, graded, and deleted before it was written: its grades go with
+    // the next sync. One still queued keeps them.
+    let (gone, kept) = (CollectionId::new_local("a-9"), CollectionId::new_local("a-8"));
+    lib.change_collection(new_album(&gone, "gone", CollectionKind::Album, None)).unwrap();
+    lib.change_collection(new_album(&kept, "kept", CollectionKind::Album, None)).unwrap();
+    lib.set_album_grades(&gone.0, &[(row_of(&lib, 3), Some(5))]).unwrap();
+    lib.set_album_grades(&kept.0, &[(row_of(&lib, 3), Some(2))]).unwrap();
+    lib.change_collection(CollectionChange::Delete { id: gone.clone() }).unwrap();
+    lib.sync(&source).unwrap();
+    assert_eq!(lib.album_grades(&gone.0, &[row_of(&lib, 3)]), [None]);
+    assert_eq!(lib.album_grades(&kept.0, &[row_of(&lib, 3)]), [Some(2)]);
 }
 
 #[test]

@@ -58,11 +58,18 @@ export function stars(n: number | null | undefined): string {
 }
 
 /** A tile's stars and colour tag read out: `3 stars, red tag`, `1 star`, `red tag`. */
-export function markText(stars: number, tag: string | null): string {
+export function markText(stars: number, tag: string | null, grade = 0): string {
   const parts = [];
   if (stars) parts.push(`${stars} star${stars === 1 ? "" : "s"}`);
   if (tag) parts.push(`${tag} tag`);
+  if (grade) parts.push(`album grade ${grade}`);
   return parts.join(", ");
+}
+
+/** An album grade edit, as words: "Graded 3 photos ◆◆◆ in “Japan”". */
+export function gradeText(grade: number, n: number, album: string): string {
+  const photos = n === 1 ? "1 photo" : `${n.toLocaleString()} photos`;
+  return grade ? `Graded ${photos} ${"◆".repeat(grade)} in “${album}”` : `Cleared the grade of ${photos} in “${album}”`;
 }
 
 /** What a field edit sets, as words: `{ field: "rating", from: "★★", to: "★★★★★" }`. */

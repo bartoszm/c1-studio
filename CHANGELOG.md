@@ -5,6 +5,12 @@
 ### New
 
 - **Bring back part of a past state.** *Pick changes…* on a state looked at in a version's History (or *Pick changes from here…* in a row's ⋯ menu, undone edits too) opens *Compare* with that state as B, marked *as of “checkpoint”* or its time: what it had that the version has not now is listed and marked on both strips, and the changes ticked come back as one step (*Bring 1 change from “Version 1” at “Before the printer”*), which one Ctrl+Z takes back; the rest of the version stays as it is now. ✕ by the mark compares with the version as it is now. Picks from another version's past work the same way; a past state never changes, so only an edit of the open version makes the comparison read again.
+- **An album group shows the photos of all its albums.** With *Settings › Sidebar › Clicking an album group shows the photos of all its albums* on, a click on a group in the Albums tree shows the photos of every album and smart album under it, at any depth, as one pick (Ctrl+click adds it, Alt+click leaves its albums out). Off, which it is unless turned on, a click only opens the group, as before. The group is turned into its albums when the query runs, a single lookup in the index, so search is as fast as before and the index is not rebuilt (#160).
+- **Album grades.** Besides the rating, which is the same in every album, a photo can have a grade of 1 to 5 ◆ within one album: Alt+1–5 (Alt+0 clears), the photo menu or the details panel grade the picked photos in the album shown. The tiles show it in green beside the stars, the *Grade* row under the Albums tree filters by it (≥ / = / ≤, or not graded), *Sort › Album grade* orders by it, and Ctrl+Z undoes it. Album grades are C1 Studio's own: never queued nor written to Capture One, kept in `library\grades.redb`. They follow an album made here to the id Capture One gives it, and go with an album deleted there (#159).
+
+### Install
+
+The search index is rebuilt once, the first time this version opens a library, to hold album grades.
 
 ## 0.13.0 — 2026-12-09
 

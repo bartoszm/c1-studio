@@ -23,7 +23,13 @@
     onaddalbum, onremovealbum, ongroup, onaround,
     onplace, ongeo, onfillplace, ongeofromplace, oniptc, oncopy, onpaste, onpastechoose, onsync,
     allHidden = false, onhide, inBin = false, ondelete, variants = 1, onvariants,
+    gradeAlbum, grade = null, ongrade,
   }: {
+    /** The album shown, whose grades (C1 Studio's own) show and edit here. */
+    gradeAlbum?: string;
+    /** The photos' grade in it: null when not graded there, or not the same for all. */
+    grade?: number | null;
+    ongrade?: (grade: number | null) => void;
     row: number | undefined;
     /** How many variants the photo's image has. */
     variants?: number;
@@ -428,6 +434,18 @@
         >
       {/each}
     </span>
+    {#if gradeAlbum && ongrade}
+      <span class="rate grade" role="group" aria-label="Grade in {gradeAlbum}" title="Grade in “{gradeAlbum}”: C1 Studio's own, not written to {source.name}">
+        {#each [1, 2, 3, 4, 5] as n}
+          <button
+            class="star"
+            class:on={(grade ?? 0) >= n}
+            title={grade === n ? "Clear the album grade (Alt+0)" : `Album grade ${n} (Alt+${n})`}
+            onclick={() => ongrade(grade === n ? null : n)}>◆</button
+          >
+        {/each}
+      </span>
+    {/if}
     {#if !batch}
       {#if p.trashed}<span class="tag" title="In {source.name}'s own Trash: left out of every view">in {source.name}'s trash</span>{/if}
       {#if p.binned}<span class="tag hidden-tag" title="In C1 Studio's trash: restore it, or empty the trash to delete it for good">in Trash</span>{/if}

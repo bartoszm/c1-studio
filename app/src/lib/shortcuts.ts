@@ -26,6 +26,7 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: "b", what: "Choose the best of: of the picked photos when two or more are picked, else of each series or duplicate group among the photos shown", where: "Photos" },
   { keys: "Ctrl+wheel · Ctrl+plus · Ctrl+minus · Ctrl+0", what: "Bigger, smaller, default tiles", where: "Photos" },
   { keys: "0–5", what: "Rating (0 clears)", where: "Anywhere" },
+  { keys: "Alt+0–5", what: "Grade in the album shown, C1 Studio's own (0 clears)", where: "Anywhere" },
   { keys: "- · + · *", what: "Red, green, yellow tag", where: "Anywhere" },
   { keys: "h", what: "Hide the picked photos; with hidden photos shown, unhide them", where: "Anywhere" },
   { keys: "Delete", what: "Move to the trash; in an album, take out of it", where: "Anywhere" },

@@ -3,7 +3,7 @@
 
 use anyhow::{Context, bail};
 use c1index::schema::ORIENTATIONS;
-use c1index::{BBox, Filter, Library, Range, TimeRange, Trashed, parse_color, parse_rating};
+use c1index::{AlbumGrade, BBox, Filter, Library, Range, TimeRange, Trashed, parse_color, parse_rating};
 use chrono::{Datelike, Local, NaiveDate, TimeZone};
 use clap::Args;
 
@@ -99,6 +99,12 @@ pub struct Selector {
     /// Album name or #id (repeatable).
     #[arg(long)]
     pub album: Vec<String>,
+    /// C1 Studio's own grade in an album (see --grade-in): '>=4', '3', '2-4', 'none' or 'any'.
+    #[arg(long)]
+    pub grade: Option<String>,
+    /// The album --grade and `--sort album-grade` go by; by default the one --album names.
+    #[arg(long)]
+    pub grade_in: Option<String>,
     #[arg(long)]
     pub not_in_album: Vec<String>,
     /// has | none.
@@ -190,6 +196,14 @@ pub fn local_bound(text: &str, end: bool) -> anyhow::Result<i64> {
 }
 
 impl Selector {
+    /// The album grades are read in: --grade-in, or the one album --album names.
+    pub fn grade_album(&self, library: &Library) -> anyhow::Result<Option<String>> {
+        match (&self.grade_in, self.album.as_slice()) {
+            (Some(name), _) | (None, [name]) => library.resolve_collection(name).map(Some),
+            _ => Ok(None),
+        }
+    }
+
     pub fn to_filter(&self, library: &Library) -> anyhow::Result<Filter> {
         let mut f = Filter {
             ids: self.ids.clone(),
@@ -248,6 +262,12 @@ impl Selector {
         }
         for name in &self.not_in_album {
             f.not_in_collections.push(library.resolve_collection(name)?);
+        }
+        if let Some(grade) = &self.grade {
+            let Some(album) = self.grade_album(library)? else {
+                bail!("--grade needs the album it is given in: --grade-in, or a single --album")
+            };
+            f.album_grade = Some(AlbumGrade { album, grade: parse_rating(grade)? });
         }
         f.gps = match self.gps.as_deref() {
             None => None,

@@ -8,6 +8,8 @@
   --hover: #2f2f2f;
   --on: #3d3d3d;
   --star: #e8b03a;
+  /* Album grades: C1 Studio's own, apart from the stars. */
+  --grade: #5fc9a8;
   --accent: #d8d8d8;
   --error: #e06c6c;
   --queued: #4fa3e0;
@@ -386,6 +388,8 @@ main { grid-area: main; overflow: hidden scroll; } /* a steady scrollbar keeps t
   pointer-events: none;
 }
 .cell .tile-mark i { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 1px rgb(255 255 255 / 60%); }
+/* The grade in the album shown: C1 Studio's own, apart from the stars. */
+.cell .tile-mark .grade { font-weight: normal; color: var(--grade); letter-spacing: 0; }
 .cell .variants-mark.collapsed { box-shadow: 2px 2px 0 -1px var(--panel), 3px 3px 0 -1px rgb(255 255 255 / 45%); }
 .cell .variants-mark:hover { border-color: var(--accent); }
 .cell img { width: 100%; height: 100%; object-fit: contain; display: block; }
@@ -473,6 +477,9 @@ footer {
 .info-panel .star { padding: 0 1px; font-size: 16px; line-height: 1; color: #555; }
 .info-panel .star.on { color: var(--star); }
 .info-panel .star:hover { color: #f3cf7a; }
+.info-panel .grade .star { font-size: 13px; }
+.info-panel .grade .star.on { color: var(--grade); }
+.info-panel .grade .star:hover { color: #9be3cc; }
 .info-panel .colors { display: flex; gap: 7px; margin-top: 8px; }
 .info-panel .colors .dot { width: 14px; height: 14px; padding: 0; opacity: 0.45; }
 .info-panel .colors .dot:hover { opacity: 0.8; }
@@ -619,6 +626,15 @@ footer .edit-error { padding: 0; color: var(--error); text-align: left; }
 .album-actions button { padding: 1px 7px; font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 3px; }
 .album-actions button:hover { color: var(--text); background: var(--hover); }
 .tree-hint { margin: 4px 8px 0 26px; font-size: 11px; color: #777; }
+/* The album shown's grade row: C1 Studio's own grades. */
+.grade-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 6px 8px 0 26px; font-size: 11px; }
+.grade-row .grade-label { color: var(--muted); margin-right: 4px; }
+.grade-row button { padding: 1px 5px; border-radius: 3px; color: var(--grade); letter-spacing: -1px; }
+.grade-row button:hover { background: var(--hover); }
+.grade-row button.on { background: var(--on); }
+.grade-row button .n { margin-left: 4px; color: var(--muted); letter-spacing: 0; }
+.grade-row button.out { background: color-mix(in srgb, var(--error) 14%, transparent); }
+.grade-item { color: var(--grade); }
 .albums-section.drop > .head { color: var(--queued); }
 .node.drop { background: var(--queued); }
 .node.drop .name, .node.drop .n, .node.drop .icon { color: #fff; }

@@ -19,6 +19,8 @@ export type Color = "Red" | "Orange" | "Yellow" | "Green" | "Blue" | "Pink" | "P
 export type Filter = {
   text?: string;
   rating?: Presence<Range>;
+  /** The grade photos have in one album (C1 Studio's own); None: not graded there. */
+  album_grade?: { album: string; grade: Presence<Range> };
   color?: Presence<Color[]>;
   year?: number;
   /** `YYYY-MM`, a local month. */
@@ -206,7 +208,7 @@ export type ThumbsState = {
 export type Sort =
   | "DateDesc" | "Date" | "RatingDesc" | "Rating" | "ImportedDesc" | "Imported" | "Filename" | "FilenameDesc"
   | "SharpnessDesc" | "Sharpness" | "BrightnessDesc" | "Brightness"
-  | "ColorLabel" | "ColorLabelRev" | "Match" | "MatchWorst";
+  | "ColorLabel" | "ColorLabelRev" | "Match" | "MatchWorst" | "AlbumGrade" | "AlbumGradeWorst";
 
 export type QueryOptions = {
   sort?: Sort;
@@ -215,6 +217,8 @@ export type QueryOptions = {
   facets?: Dim[];
   /** Count each group as if its own value weren't picked, so the alternatives stay visible. */
   facets_ignore_own?: boolean;
+  /** The album whose grades come back with the page (`grades`), and that AlbumGrade sorts by. */
+  grade_album?: string;
 };
 
 export type QueryResult = {
@@ -227,6 +231,8 @@ export type QueryResult = {
   /** [position in `rows`, stars, colour label's place in Red…Purple plus one] for the
    *  photos rated or labelled (0: none). */
   marks: [number, number, number][];
+  /** [position in `rows`, grade] for the photos graded in `grade_album`. */
+  grades: [number, number][];
   facets: Partial<Record<Dim, [string, number][]>>;
   micros: number;
 };
@@ -600,11 +606,11 @@ export const forgetSource = (spec: SourceSpec) => invoke<void>("forget_source", 
 export const setProviders = (ids: string[]) => invoke<void>("set_providers", { ids });
 export const query = (filter: Filter, options: QueryOptions) => invoke<QueryResult>("query", { filter, options });
 /** Where a photo is among those the filter selects, in that order (null: not among them). */
-export const position = (filter: Filter, options: { sort: Sort }, row: number) =>
+export const position = (filter: Filter, options: { sort: Sort; grade_album?: string }, row: number) =>
   invoke<number | null>("position", { filter, options, row });
 /** Where each of `rows` is among the photos the filter selects: [row, position] for those
  *  it selects, in that order. */
-export const positions = (filter: Filter, options: { sort: Sort }, rows: number[]) =>
+export const positions = (filter: Filter, options: { sort: Sort; grade_album?: string }, rows: number[]) =>
   invoke<[number, number][]>("positions", { filter, options, rows });
 /** The photos the filter selects that have a position, clustered for the map's view. */
 export const map = (filter: Filter, view: { bounds: BBox; zoom: number }) => invoke<MapResult>("map", { filter, view });
@@ -869,6 +875,15 @@ export const setHidden = (rows: number[], hidden: boolean) => invoke<number[]>("
 /** Of the photos the filter selects, those that are hidden. */
 export const hiddenRows = (filter: Filter) => invoke<number[]>("hidden_rows", { filter });
 /** Of these photos, the ones that are hidden (whether or not hidden photos are shown). */
+/** Grades photos in an album (1–5; null takes the grade away): C1 Studio's own, never
+ *  written. Returns each photo whose grade changed with the grade it had, for undo. */
+export const setAlbumGrades = (album: string, grades: [number, number | null][]) =>
+  invoke<[number, number | null][]>("set_album_grades", { album, grades });
+/** Of the photos `filter` selects, how many are not graded in `album` and how many have
+ *  each grade there: [none, 1, 2, 3, 4, 5]. */
+export const albumGradeCounts = (filter: Filter, album: string) => invoke<number[]>("album_grade_counts", { filter, album });
+/** These photos' grades in `album`, in order (null: not graded there). */
+export const albumGrades = (album: string, rows: number[]) => invoke<(number | null)[]>("album_grades", { album, rows });
 export const hiddenOf = (rows: number[]) => invoke<number[]>("hidden_of", { rows });
 /** Moves photos to the app's trash, or restores them; returns the rows whose mark changed. */
 export const setBinned = (rows: number[], binned: boolean) => invoke<number[]>("set_binned", { rows, binned });

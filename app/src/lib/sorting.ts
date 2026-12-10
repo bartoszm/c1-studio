@@ -2,7 +2,7 @@
 // says in words what it does for that field ("Newest first", "Sharpest first", "A to Z").
 import type { Filter, Sort } from "./api";
 
-export type SortField = "date" | "rating" | "label" | "imported" | "name" | "sharpness" | "brightness" | "match";
+export type SortField = "date" | "rating" | "label" | "imported" | "name" | "sharpness" | "brightness" | "match" | "grade";
 
 export type FieldInfo = {
   key: SortField;
@@ -23,6 +23,7 @@ export const FIELDS: FieldInfo[] = [
   { key: "sharpness", label: "Sharpness", first: "Sharpest first", second: "Softest first", sorts: ["SharpnessDesc", "Sharpness"] },
   { key: "brightness", label: "Brightness", first: "Brightest first", second: "Darkest first", sorts: ["BrightnessDesc", "Brightness"] },
   { key: "match", label: "Best match", first: "Best match first", second: "Worst match first", sorts: ["Match", "MatchWorst"] },
+  { key: "grade", label: "Album grade", first: "Best first", second: "Worst first", sorts: ["AlbumGrade", "AlbumGradeWorst"] },
 ];
 
 export const DEFAULT_FIELD: SortField = "date";
@@ -40,9 +41,10 @@ export function matchAvailable(f: Filter): boolean {
   return !!f.hues?.some((h) => h !== "muted") || !!f.light?.length || !!f.focus?.length;
 }
 
-/** The field the grid is sorted by: Best match has nothing to match without a pick, so the date stands in. */
-export const effectiveField = (field: SortField, f: Filter): SortField =>
-  field === "match" && !matchAvailable(f) ? DEFAULT_FIELD : field;
+/** The field the grid is sorted by: Best match has nothing to match without a pick, and
+ *  Album grade nothing to sort by while no album is shown (`album`), so the date stands in. */
+export const effectiveField = (field: SortField, f: Filter, album = false): SortField =>
+  (field === "match" && !matchAvailable(f)) || (field === "grade" && !album) ? DEFAULT_FIELD : field;
 
 export type Stored = { field: SortField; reversed: boolean };
 

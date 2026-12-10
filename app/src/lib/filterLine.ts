@@ -41,7 +41,7 @@ export type Pill = {
 /** The sidebar section a field's pill sits with. Fields not listed have a pill of their own. */
 const SECTION: Partial<Record<keyof Filter, SectionKey | "search">> = {
   text: "search",
-  collections: "albums", not_in_collections: "albums", uncollected: "albums",
+  collections: "albums", not_in_collections: "albums", uncollected: "albums", album_grade: "albums",
   // A trip and a range of days in it narrow together: one pill for when.
   year: "date", month: "date", week: "date", captured: "date", trip: "date",
   places_under: "places", places_under_not: "places", placed: "places", located: "places",

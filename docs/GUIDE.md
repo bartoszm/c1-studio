@@ -503,6 +503,15 @@ Capture One has two kinds of album, and so does the app:
 **Groups** hold albums, smart albums and other groups; **projects** (made in Capture One)
 hold them too.
 
+A click on a group only opens it, unless **Settings › Sidebar › Clicking an album group
+shows the photos of all its albums** is on. Then a group is picked like an album: a click
+shows the photos of every album and smart album under it, at any depth; Ctrl+click adds
+it to the other picks, and Alt+click leaves out the photos of its albums (smart albums
+in it are not left out, as no smart album can be). The filter bar names it *(group)*.
+The group is looked up as the albums under it when the grid is filled, so this is as
+fast as picking those albums, and it follows albums moved in or out of the group. Turning
+the setting off lets go of a group picked.
+
 *+ Album*, *+ Smart album* and *+ Group* under the Albums title make one at the top
 level (or choose a group in the dialog). In the tree:
 
@@ -534,6 +543,33 @@ project in it.
 
 Every album change shows at once (in blue until written), is queued like any edit,
 written before the photo edits, and undone with Ctrl+Z.
+
+### Album grades
+
+A rating is the photo's own: the same in every album. An **album grade** (1 to 5 ◆) is
+given within one album, so a photo can be a 5 in *Portfolio* and a 2 in *Japan*. Album
+grades are C1 Studio's own: they are never queued, never in *Write to Capture One…*, and
+never written to the catalog. They are kept beside the library (`grades.redb`), so a
+rebuilt index keeps them.
+
+While the grid shows one album:
+
+- **Alt+1**–**Alt+5** grade the picked photos in it, **Alt+0** clears their grade; the photo
+  menu and the details panel (the ◆ beside the stars) do the same. Each is one Ctrl+Z.
+- The tiles show the grade in green ◆ beside the stars.
+- The **Grade** row under the Albums tree shows the photos by their grade in the album,
+  compared as the Rating section's *Stars* switch says (≥, =, ≤), each with how many photos
+  it would show; *none* shows those not graded, a second click those graded. The filter
+  goes when another album is shown.
+- **Sort › Album grade** puts the best graded first (or the worst), those not graded last.
+  It is offered only while an album is shown, and the next start sorts by date again.
+
+A photo taken out of an album keeps its grade there, hidden, and shows it again when it is
+put back. An album made here keeps its grades when it is written and Capture One gives it
+its own id; an album deleted in Capture One takes its grades with it, and so does an album
+made here and deleted before it was written (at the next read of the catalog). A smart
+album or a group has no grades of its own. From the command line, `find --grade '>=4'
+--album NAME` and `--sort -album-grade` do the same (see [CLI](CLI.md)).
 
 ## Map
 
@@ -1558,6 +1594,7 @@ caption sent with *Save to C1*.
 | Ctrl+B | Show or hide the sidebar, for more room (the Sidebar button in the top bar too) |
 | `h` | Hide the picked photos from every view; with hidden photos shown, unhide them |
 | `0`–`5` | Rating (0 clears) |
+| Alt+0–5 | [Grade in the album shown](#album-grades) (0 clears) |
 | `-` `+` `*` | Red, green, yellow tag |
 | Ctrl+K | Add keywords (opens the details panel) |
 | Ctrl+F | Go to the search box |

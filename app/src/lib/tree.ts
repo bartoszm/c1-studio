@@ -13,7 +13,7 @@ export type Node = {
   name: string;
   icon: Icon;
   count?: number;
-  /** Only expands; picking it filters nothing (album groups). */
+  /** Only expands; picking it filters nothing (album groups, unless groups pick their albums). */
   container?: boolean;
   /** Why it cannot be picked. */
   disabled?: string;
@@ -144,6 +144,8 @@ export function albumTree(
   counts: Map<string, number>,
   smart: Map<string, number> | null,
   queued: Set<string> = new Set(),
+  /** Groups pick the photos of every album under them (an opt-in setting). */
+  pickGroups = false,
 ): Node[] {
   const nodes = new Map<string, Node>();
   for (const c of collections) {
@@ -156,7 +158,7 @@ export function albumTree(
       name: c.name || "(unnamed)",
       icon,
       count: c.kind === "Group" ? undefined : c.kind === "Smart" ? smart?.get(c.id) : (counts.get(c.id) ?? 0),
-      container: c.kind === "Group",
+      container: c.kind === "Group" && !pickGroups,
       disabled: unsupported && "Unsupported" in unsupported ? `Rule not supported: ${unsupported.Unsupported}` : undefined,
       queued: queued.has(c.id),
       children: [],
@@ -170,7 +172,8 @@ export function albumTree(
     (parent ? parent.children : roots).push(node);
   }
   // Groups first, as folders come before files.
-  return sortDeep(roots, (a, b) => Number(!!b.container) - Number(!!a.container) || byName(a, b));
+  const group = (n: Node) => Number(n.icon === "group");
+  return sortDeep(roots, (a, b) => group(b) - group(a) || byName(a, b));
 }
 
 /**

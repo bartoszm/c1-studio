@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  combinePicks, flipJoin, joinOf, keptCombine, modeOf, pick, pickPlace, placePick, ratingFor, tidyPlaces, ratingParts, ratingText,
+  combinePicks, flipJoin, joinOf, keptCombine, modeOf, pick, pickPlace, placePick, ratingFor, tidyPlaces, ratingParts, ratingText, gradeKept, gradeFilterText, gradeCount,
 } from "../src/lib/criteria.ts";
 
 test("cards set to all ask for every pick; any is left as it is", () => {
@@ -144,4 +144,20 @@ test("Shift+click adds as an alternative, and keeps a value already shown", () =
   assert.deepEqual(pick(undefined, ["a"], "a", "either"), { inc: ["a"], exc: undefined });
   // A place covered by a picked one stays covered.
   assert.deepEqual(pickPlace(["Poland"], undefined, "Poland|Małopolskie|Kraków", "either"), { inc: ["Poland"], exc: undefined });
+});
+
+test("an album grade filter goes with its album", () => {
+  const f = { collections: ["10"], album_grade: { album: "10", grade: { Values: { min: 3 } } } };
+  assert.equal(gradeKept(f, "10"), f);
+  assert.deepEqual(gradeKept({ ...f, collections: ["11"] }, "11"), { collections: ["11"] });
+  assert.deepEqual(gradeKept(f, undefined), { collections: ["10"] });
+  assert.equal(gradeFilterText({ Values: { min: 3 } }), "◆ ≥ 3");
+  assert.equal(gradeFilterText("None"), "not graded");
+});
+
+test("a grade pick counts the grades it takes", () => {
+  const counts = [7, 1, 2, 3, 4, 5];
+  assert.equal(gradeCount(counts, "≥", 4), 9);
+  assert.equal(gradeCount(counts, "≤", 2), 3);
+  assert.equal(gradeCount(counts, "=", 3), 3);
 });

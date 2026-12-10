@@ -44,7 +44,7 @@
     variants?: (i: number) => number;
     /** Its stars, and its colour tag (`tag`, drawn in `color`), to draw on it; none drawn
      *  when not given. */
-    mark?: (i: number) => { stars: number; color: string | null; tag: string | null } | null;
+    mark?: (i: number) => { stars: number; color: string | null; tag: string | null; grade?: number } | null;
     /** Are the other variants of each image left out? */
     collapsed?: boolean;
     /** Its mark clicked: show every variant of its image. */
@@ -271,8 +271,8 @@
         {#if mark}
           {@const m = mark(i)}
           {#if m}
-            <span class="tile-mark" role="img" aria-label={markText(m.stars, m.tag)}>
-              {#if m.color}<i style:background={m.color}></i>{/if}{#if m.stars}{"★".repeat(m.stars)}{/if}
+            <span class="tile-mark" role="img" aria-label={markText(m.stars, m.tag, m.grade)}>
+              {#if m.color}<i style:background={m.color}></i>{/if}{#if m.stars}{"★".repeat(m.stars)}{/if}{#if m.grade}<b class="grade" title="Grade in this album">{"◆".repeat(m.grade)}</b>{/if}
             </span>
           {/if}
         {/if}

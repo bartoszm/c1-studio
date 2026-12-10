@@ -49,6 +49,21 @@ impl Range {
         Ok(Range { min: Some(v), max: Some(v), ..Range::default() })
     }
 
+    /// Whether `v` is within the range.
+    pub fn holds(&self, v: f64) -> bool {
+        let above = match self.min {
+            Some(min) if self.min_exclusive => v > min,
+            Some(min) => v >= min,
+            None => true,
+        };
+        let below = match self.max {
+            Some(max) if self.max_exclusive => v < max,
+            Some(max) => v <= max,
+            None => true,
+        };
+        above && below
+    }
+
     fn bounds<T>(&self, convert: impl Fn(f64) -> T) -> (Bound<T>, Bound<T>) {
         let lo = match self.min {
             None => Bound::Unbounded,
@@ -69,6 +84,13 @@ pub enum Presence<T> {
     None,
     Any,
     Values(T),
+}
+
+/// Photos by their grade in one album.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AlbumGrade {
+    pub album: String,
+    pub grade: Presence<Range>,
 }
 
 /// Photos in the source's own trash ([`c1model::Photo::trashed`]: Capture One's).
@@ -151,6 +173,9 @@ pub struct Filter {
     /// Folder subtree, either slash form.
     pub folder: Option<String>,
     pub rating: Option<Presence<Range>>,
+    /// The grade photos have in one album (C1 Studio's own, see [`crate::grades`]): `None`
+    /// for those not graded there, which includes photos not in it.
+    pub album_grade: Option<AlbumGrade>,
     pub color: Option<Presence<Vec<ColorLabel>>>,
     /// All of these exact keyword paths (`a|b`).
     pub keywords: Vec<String>,
@@ -433,6 +458,8 @@ impl Filter {
                 f.collections_any.clear();
                 f.not_in_collections.clear();
                 f.uncollected = None;
+                // A grade belongs to an album: other albums are counted without it.
+                f.album_grade = None;
             }
             Dim::Camera => {
                 f.camera = None;
@@ -588,6 +615,16 @@ impl Filter {
             Some(Presence::None) => must_not.push(has(flag::RATED)),
             Some(Presence::Any) => must.push(has(flag::RATED)),
             Some(Presence::Values(r)) => must.push(range_u64(f.rating, r)),
+        }
+        if let Some(AlbumGrade { album, grade }) = &self.album_grade {
+            let terms = |keep: &dyn Fn(u8) -> bool| {
+                any_of(f.album_grade, (1..=5).filter(|&g| keep(g)).map(|g| crate::grades::term(album, g)))
+            };
+            match grade {
+                Presence::None => must_not.push(terms(&|_| true)),
+                Presence::Any => must.push(terms(&|_| true)),
+                Presence::Values(r) => must.push(terms(&|g| r.holds(f64::from(g)))),
+            }
         }
         match &self.color {
             None => {}
@@ -914,6 +951,17 @@ mod tests {
         }
         let range = Filter { captured: Some(TimeRange { from: Some(0), to: None }), ..Filter::default() };
         assert_eq!(range.without(Dim::Year), Filter::default());
+    }
+
+    #[test]
+    fn albums_count_without_a_grade_in_one_and_ranges_hold_their_bounds() {
+        let grade = AlbumGrade { album: "10".into(), grade: Presence::Any };
+        let f = Filter { collections: vec!["10".into()], album_grade: Some(grade.clone()), ..Filter::default() };
+        assert_eq!(f.without(Dim::Collection), Filter::default());
+        assert_eq!(f.without(Dim::Rating).album_grade, Some(grade));
+        let r = Range::parse(">3").unwrap();
+        assert!(!r.holds(3.0) && r.holds(4.0));
+        assert!(Range::parse("2-4").unwrap().holds(4.0));
     }
 
     #[test]

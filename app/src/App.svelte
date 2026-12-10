@@ -4,7 +4,7 @@
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import * as api from "./lib/api";
   import type { Dim, Filter, QueryResult } from "./lib/api";
-  import { COLORS, COLOR_NAMES, FIELD_NAMES, HUES, stars } from "./lib/format";
+  import { COLORS, COLOR_NAMES, FIELD_NAMES, HUES, gradeText, stars } from "./lib/format";
   import { dateTree, weekText } from "./lib/dates";
   import { albumTree, byCount, cityWithoutLocation, flatValues, hideRare, pathTree, placeText, placeTree, showsFind, treeSize, usesWithin, type Node } from "./lib/tree";
   import { treeFind, type TreeFind } from "./lib/treeFind.svelte";
@@ -13,7 +13,7 @@
   import { SECTION_DIMS, type SectionKey } from "./lib/sections";
   import { HELP, ORIENTATIONS, RANGES, parseSearch, rangeChip, withSearch, type Parsed } from "./lib/search";
   import {
-    LIGHT_PROBLEMS, RATING_OPS, allOfCards, flipJoin, joinOf, joined, keptCombine, modeOf, pick as pickIn, pickHint, pickOf, pickPlace, placePick, ratingFor, ratingParts,
+    LIGHT_PROBLEMS, RATING_OPS, allOfCards, flipJoin, joinOf, joined, keptCombine, modeOf, pick as pickIn, pickHint, pickOf, pickPlace, placePick, ratingFor, ratingParts, gradeKept, gradeFilterText, gradeCount,
     ratingText, sameRating,
     type Combine, type CombineKey, type Pick, type PickMode, type RatingOp,
   } from "./lib/criteria";
@@ -116,6 +116,8 @@
   /** The hidden rare keywords shown again, for now. */
   let showRare = $state(false);
   let smart = $state<Map<string, number> | null>(null);
+  /** The album shown's photos among the matches, not graded and by grade: [none, 1…5]. */
+  let gradeCounts = $state<number[] | null>(null);
   /** Position of the photo picked in the grid; the viewer and the panel show it. */
   let selected = $state<number | null>(null);
   /** The photo at `selected`. It stays while a refresh reads its page again, so the panel and
@@ -276,7 +278,7 @@
    *  to; one the grid does not show is only in the panel. */
   async function mapSelect(row: number) {
     const mine = generation;
-    const i = await api.position(asking($state.snapshot(filter)), { sort: sortBy }, row).catch(() => null);
+    const i = await api.position(asking($state.snapshot(filter)), { ...ordered }, row).catch(() => null);
     if (mine !== generation) return;
     if (i === null) return mapPick(row);
     await need(i, i + 1);
@@ -481,11 +483,13 @@
   /** The direction is the other way round from the field's usual one. */
   let sortReversed = $state(storedSort.reversed);
   /** What the index sorts by: Best match with nothing picked to match shows as the date. */
-  let sortShown = $derived(effectiveField(sortField, filter));
+  // Lazily: the album shown is worked out further down.
+  let sortShown = $derived.by(() => effectiveField(sortField, filter, !!shownAlbum));
   let sortBy = $derived(toSort(sortShown, sortShown === sortField && sortReversed));
   const rememberSort = () => {
     // Best match depends on what is picked, and nothing is picked at the next start.
-    const stored = sortField === "match" ? { field: "date", reversed: false } : { field: sortField, reversed: sortReversed };
+    // Best match and Album grade depend on what is shown, which the next start does not show.
+    const stored = sortField === "match" || sortField === "grade" ? { field: "date", reversed: false } : { field: sortField, reversed: sortReversed };
     try { localStorage.setItem("sortBy", JSON.stringify(stored)); } catch { /* not remembered */ }
   };
   /** A new field starts in its usual direction. */
@@ -581,6 +585,27 @@
     guarded(rows, (n) => (stars ? `Rate ${n} photos ${"★".repeat(stars)}?` : `Clear the rating of ${n} photos?`), stars ? "Rate" : "Clear", (r) =>
       applyEdit({ Rating: stars || null }, r),
     );
+  /** Grades photos in the album shown (Alt+0–5): C1 Studio's own, never written. */
+  const gradeRows = (rows: number[], grade: number) => {
+    const album = shownAlbum;
+    if (!album || !rows.length) return;
+    const what = gradeText(grade, rows.length, album.name);
+    guarded(rows, (n) => (grade ? `Grade ${n} photos ${"◆".repeat(grade)} in “${album.name}”?` : `Clear the grade of ${n} photos in “${album.name}”?`), grade ? "Grade" : "Clear", async (r) => {
+      try {
+        const back = await api.setAlbumGrades(album.id, r.map((row) => [row, grade || null]));
+        if (back.length) {
+          const done: Done = { grades: back, album: album.id, what };
+          undoStack.push(done);
+          redoStack = [];
+          note(what, undoOf(done));
+        }
+        editError = null;
+      } catch (e) {
+        editError = String(e);
+      }
+      await edited();
+    });
+  };
   const tagRows = (rows: number[], color: api.Color | null) =>
     guarded(rows, (n) => (color ? `Tag ${n} photos ${color.toLowerCase()}?` : `Clear the colour tag of ${n} photos?`), color ? "Tag" : "Clear", (r) =>
       applyEdit({ Color: color }, r),
@@ -611,6 +636,7 @@
     | { collection: number; change: api.CollectionChange }
     | { hidden: number[]; on: boolean }
     | { binned: number[]; on: boolean }
+    | { grades: [number, number | null][]; album: string; what: string }
     | { cull: api.CullStep; what: string; group: string };
   type Undone =
     | { ops: [number, api.Op][]; what?: string }
@@ -618,6 +644,7 @@
     | { change: api.CollectionChange }
     | { hidden: number[]; on: boolean }
     | { binned: number[]; on: boolean }
+    | { grades: [number, number | null][]; album: string; what: string }
     | { cull: api.CullStep; what: string; group: string };
   let undoStack: Done[] = [];
   let redoStack: Undone[] = [];
@@ -722,16 +749,22 @@
   let offlinePages = $state.raw(new SvelteMap<number, Set<number>>());
   /** Page → position in it → how many variants that photo's image has (several only). */
   let variantPages = $state.raw(new SvelteMap<number, Map<number, number>>());
-  /** Page → position in it → [stars, colour label's place + 1] (rated or labelled only). */
-  let markPages = $state.raw(new SvelteMap<number, Map<number, [number, number]>>());
-  const marksOf = (r: api.QueryResult) => new Map(r.marks.map(([at, stars, label]) => [at, [stars, label] as [number, number]]));
+  /** Page → position in it → [stars, colour label's place + 1, grade in the album shown]
+   *  (rated, labelled or graded only). */
+  let markPages = $state.raw(new SvelteMap<number, Map<number, [number, number, number]>>());
+  function marksOf(r: api.QueryResult): Map<number, [number, number, number]> {
+    const out = new Map(r.marks.map(([at, stars, label]) => [at, [stars, label, 0] as [number, number, number]]));
+    for (const [at, grade] of r.grades ?? []) out.set(at, [out.get(at)?.[0] ?? 0, out.get(at)?.[1] ?? 0, grade]);
+    return out;
+  }
+  const hasMarks = (r: api.QueryResult) => r.marks.length > 0 || (r.grades?.length ?? 0) > 0;
   /** Stars and colour tags drawn on the tiles. */
   let tileMarks = $state(!readFlag("tileMarksOff"));
-  function markAt(i: number): { stars: number; color: string | null; tag: string | null } | null {
+  function markAt(i: number): { stars: number; color: string | null; tag: string | null; grade: number } | null {
     const m = markPages.get(Math.floor(i / PAGE))?.get(i % PAGE);
     if (!m) return null;
     const tag = m[1] ? COLOR_NAMES[m[1] - 1].toLowerCase() : null;
-    return { stars: m[0], color: tag && COLORS[tag], tag };
+    return { stars: m[0], color: tag && COLORS[tag], tag, grade: m[2] };
   }
   let loading = new Map<number, Promise<void>>();
 
@@ -755,10 +788,10 @@
       carried = was;
       untrack(() => leaving(was, how));
     }
-    untrack(() => (filter = following(filter)));
+    untrack(() => (filter = gradeKept(following(filter), shownAlbum?.id)));
     const asked = asking($state.snapshot(filter));
     const keepRow = keep && byRow && picked.size <= 1 && selected !== null ? focusRow : undefined;
-    const kept = keepRow === undefined ? null : api.position(asked, { sort: sortBy }, keepRow).catch(() => null);
+    const kept = keepRow === undefined ? null : api.position(asked, { ...ordered }, keepRow).catch(() => null);
     let where: number | null = null;
     const groups = dims;
     // Which of the photos shown are hidden, to mark their tiles: none are while hidden.
@@ -766,6 +799,10 @@
     else hiddenHere = new Set();
     // Smart albums are counted apart: one query each, so they never hold up the grid.
     if (albumsShown) api.smartCounts(asked).then((c) => { if (mine === generation) smart = new Map(c); }).catch(() => {});
+    // The Grade row's counts, the same way.
+    const grading = untrack(() => shownAlbum?.id);
+    if (albumsShown && grading) api.albumGradeCounts(asked, grading).then((c) => { if (mine === generation) gradeCounts = c; }).catch(() => {});
+    else gradeCounts = null;
     try {
       const first = api.query(asked, {
         sort: sortBy, limit: PAGE, offset: 0, facets: groups, facets_ignore_own: true,
@@ -779,7 +816,7 @@
         if (picked.size > 1) keptRow = undefined;
         else if (focusRow !== keepRow) {
           keptRow = focusRow;
-          where = keptRow === undefined ? null : await api.position(asked, { sort: sortBy }, keptRow).catch(() => null);
+          where = keptRow === undefined ? null : await api.position(asked, { ...ordered }, keptRow).catch(() => null);
           if (mine !== generation) return;
         }
       }
@@ -789,7 +826,7 @@
       const shown = grid?.range() ?? [0, 0];
       const offline = new Map<number, Set<number>>();
       const variants = new Map<number, Map<number, number>>();
-      const marks = new Map<number, Map<number, [number, number]>>();
+      const marks = new Map<number, Map<number, [number, number, number]>>();
       const { result: r, pages: fresh } = keep
         ? await refreshPages(
             first,
@@ -798,10 +835,10 @@
               return [shown, [at, at + 2]];
             },
             result?.total ?? 0,
-            (page) => api.query(asked, { sort: sortBy, limit: PAGE, offset: page * PAGE }).then((p) => {
+            (page) => api.query(asked, { ...ordered, limit: PAGE, offset: page * PAGE }).then((p) => {
               if (p.offline.length) offline.set(page, new Set(p.offline));
               if (p.variants.length) variants.set(page, new Map(p.variants));
-              if (p.marks.length) marks.set(page, marksOf(p));
+              if (hasMarks(p)) marks.set(page, marksOf(p));
               return p.rows;
             }),
           )
@@ -809,7 +846,7 @@
       if (mine !== generation) return;
       if (r.offline.length) offline.set(0, new Set(r.offline));
       if (r.variants.length) variants.set(0, new Map(r.variants));
-      if (r.marks.length) marks.set(0, marksOf(r));
+      if (hasMarks(r)) marks.set(0, marksOf(r));
       result = r;
       counted = groups;
       pages = new SvelteMap(fresh);
@@ -867,7 +904,7 @@
   async function keepPicks(mine: number, asked: Filter, was: Picks): Promise<number> {
     picked.clear();
     selected = anchor = null;
-    const found = await api.positions(asked, { sort: sortBy }, wantedRows(was)).catch(() => []);
+    const found = await api.positions(asked, { ...ordered }, wantedRows(was)).catch(() => []);
     if (mine !== generation) return 0;
     const { kept, at, lost } = keptPicks(was, found);
     if (at === null) {
@@ -957,7 +994,7 @@
    */
   async function followPicks(mine: number, asked: Filter) {
     if (picked.size > 1) {
-      const all = new Set((await api.positions(asked, { sort: sortBy }, [...picked])).map(([row]) => row));
+      const all = new Set((await api.positions(asked, { ...ordered }, [...picked])).map(([row]) => row));
       if (mine !== generation) return;
       for (const row of [...picked]) if (!all.has(row)) picked.delete(row);
     }
@@ -988,12 +1025,12 @@
     const intoOffline = offlinePages;
     const intoVariants = variantPages;
     const intoMarks = markPages;
-    const p = api.query(asking($state.snapshot(filter)), { sort: sortBy, limit: PAGE, offset: page * PAGE })
+    const p = api.query(asking($state.snapshot(filter)), { ...ordered, limit: PAGE, offset: page * PAGE })
       .then((r) => {
         if (mine !== generation) return;
         if (r.offline.length) intoOffline.set(page, new Set(r.offline));
         if (r.variants.length) intoVariants.set(page, new Map(r.variants));
-        if (r.marks.length) intoMarks.set(page, marksOf(r));
+        if (hasMarks(r)) intoMarks.set(page, marksOf(r));
         into.set(page, r.rows);
       })
       .catch((e) => { if (mine === generation) error = String(e); });
@@ -1225,13 +1262,13 @@
     const mine = generation;
     try {
       const now = $state.snapshot(filter);
-      if ((await api.query(asking(now), { sort: sortBy, limit: 0 })).total) return false;
+      if ((await api.query(asking(now), { ...ordered, limit: 0 })).total) return false;
       const sel = await api.selectionSummary(done.rows);
       if (mine !== generation) return false;
       const next = followFilter(now, sel, done.rows.length, done.edit, anyJoined());
       if (!next) return false;
       // Only to a filter that shows them: one the edit left empty for another reason stays.
-      const found = await api.positions(asking(next), { sort: sortBy }, done.rows);
+      const found = await api.positions(asking(next), { ...ordered }, done.rows);
       if (!found.length || mine !== generation) return false;
       for (const p of next.places_under ?? []) openPlace(p);
       filter = next;
@@ -1564,6 +1601,14 @@
         note(`Undone: ${last.what}`, redoOf(back));
         return;
       }
+      if ("grades" in last) {
+        const back: Undone = { grades: await api.setAlbumGrades(last.album, last.grades), album: last.album, what: last.what };
+        redoStack.push(back);
+        editError = null;
+        await edited();
+        note(`Undone: ${last.what}`, redoOf(back));
+        return;
+      }
       if ("hidden" in last) {
         await api.setHidden(last.hidden, !last.on);
         redoStack.push(last);
@@ -1616,6 +1661,14 @@
         note(`Redone: ${last.what}`, undoOf(again));
         return;
       }
+      if ("grades" in last) {
+        const again: Done = { grades: await api.setAlbumGrades(last.album, last.grades), album: last.album, what: last.what };
+        undoStack.push(again);
+        editError = null;
+        await edited();
+        note(`Redone: ${last.what}`, undoOf(again));
+        return;
+      }
       if ("hidden" in last) {
         await api.setHidden(last.hidden, last.on);
         undoStack.push(last);
@@ -1665,7 +1718,7 @@
 
   async function pickAll() {
     if (!result) return;
-    const all = await api.query(asking($state.snapshot(filter)), { sort: sortBy });
+    const all = await api.query(asking($state.snapshot(filter)), { ...ordered });
     picked.clear();
     for (const r of all.rows) picked.add(r);
   }
@@ -1674,7 +1727,7 @@
   async function invertPick() {
     if (!result) return;
     const mine = generation;
-    const all = await api.query(asking($state.snapshot(filter)), { sort: sortBy });
+    const all = await api.query(asking($state.snapshot(filter)), { ...ordered });
     // The filter ran again meanwhile: these rows are not the result shown any more.
     if (mine !== generation) return;
     const rest = inverted(all.rows, new Set(targets()));
@@ -1867,6 +1920,30 @@
   });
   /** What the rest of the app asks the index: the filter with each section's join applied. */
   let eff = $derived(compiled(filter));
+  // Groups stop standing for their albums when the setting goes off: a group picked then
+  // could no longer be let go in the tree, so it goes from the filter.
+  $effect(() => {
+    if (settings.groupPhotos) return;
+    untrack(() => {
+      const isGroup = (id: string) => byId.get(id)?.kind === "Group";
+      if (!filter.collections?.some(isGroup) && !filter.not_in_collections?.some(isGroup)) return;
+      const keep = (ids?: string[]) => ids?.filter((id) => !isGroup(id));
+      filter = { ...filter, collections: keep(filter.collections), not_in_collections: keep(filter.not_in_collections) };
+      run();
+    });
+  });
+  /** The grade row under the Albums tree: photos of the album shown by their grade in it
+   *  (`n`, compared as Stars are), or, with 0, those not graded there, then those graded. */
+  function pickGrade(n: number) {
+    const album = shownAlbum;
+    if (!album) return;
+    const g = filter.album_grade?.album === album.id ? filter.album_grade.grade : undefined;
+    const grade: api.Presence<api.Range> | undefined = n
+      ? g && sameRating(g, ratingFor(ratingOp, n)) ? undefined : ratingFor(ratingOp, n)
+      : g === "None" ? "Any" : g === "Any" ? undefined : "None";
+    filter = { ...filter, album_grade: grade && { album: album.id, grade } };
+    run();
+  }
   function setRatingOp(op: RatingOp) {
     const was = ratingParts(filter.rating);
     ratingOp = op;
@@ -1897,6 +1974,8 @@
   function pickAlbum(value: string, mode: PickMode = "only") {
     // A smart album can only be included: the index has no "not this rule".
     if (mode === "out" && byId.get(value)?.kind === "Smart") return;
+    // A group stands for the albums under it only where the settings say so.
+    if (byId.get(value)?.kind === "Group" && !settings.groupPhotos) return;
     const { inc, exc } = pickIn(filter.collections, filter.not_in_collections, value, mode);
     filter = { ...filter, collections: inc, not_in_collections: exc };
     if (mode === "either") joinEither("albums");
@@ -2218,7 +2297,7 @@
   const albumFind = treeFind(() => albums);
   const folderFind = treeFind(() => folders);
   const placeFind = treeFind(() => places);
-  let albums = $derived(albumTree(collections, new Map(result?.facets.collection ?? []), smart, queuedAlbums));
+  let albums = $derived(albumTree(collections, new Map(result?.facets.collection ?? []), smart, queuedAlbums, settings.groupPhotos));
   let folders = $derived(pathTree(result?.facets.folder ?? [], "/", "f:", "folder"));
   let places = $derived(placeTree(result?.facets.place_tree ?? []));
   let keywords = $derived(
@@ -2576,6 +2655,14 @@
       e.preventDefault();
       return;
     }
+    // Alt+0–5: the grade in the album shown (by the key's place: Alt changes what some
+    // keyboards type).
+    if (e.altKey && !ctrl && !e.shiftKey && /^(Digit|Numpad)[0-5]$/.test(e.code)) {
+      if (shownAlbum) gradeRows(targets(), +e.code.slice(-1));
+      else note("Album grades are given in an album: show one album first.");
+      e.preventDefault();
+      return;
+    }
     if (e.altKey) return;
     if (/^[0-5]$/.test(e.key)) {
       const stars = +e.key;
@@ -2677,7 +2764,7 @@
       }
       const f = $state.snapshot(filter);
       const both = within(f.captured, range);
-      const rows = isEmpty(both) ? [] : (await api.query(asking({ ...f, captured: both }), { sort: sortBy })).rows;
+      const rows = isEmpty(both) ? [] : (await api.query(asking({ ...f, captured: both }), { ...ordered })).rows;
       // None of them shown: the photos picked stay picked.
       if (!rows.length) return note("None of the photos around it are among those shown");
       picked.clear();
@@ -2714,6 +2801,11 @@
   }
 
   let byId = $derived(new Map(collections.map((c) => [c.id, c])));
+  /** An album's name in the filter bar; a group says it stands for its albums. */
+  const albumText = (id: string) => {
+    const c = byId.get(id);
+    return c ? (c.kind === "Group" ? `${c.name || "(unnamed)"} (group)` : c.name) : id;
+  };
 
   // Drag and drop in the Albums tree: photos onto an album put them in it; an album or
   // group onto a group (or the Albums title, for the top level) moves it there.
@@ -2751,10 +2843,50 @@
       }
     }
   }
-  /** The album the grid shows, if it is one photos can be taken out of. */
+  /** The album the grid shows, if it is one photos can be taken out of (and graded in). */
   let shownAlbum = $derived(
     filter.collections?.length === 1 && byId.get(filter.collections[0])?.kind === "Album" ? byId.get(filter.collections[0]) : undefined,
   );
+  /** The grade the photos an edit reaches have in the album shown, for the details panel:
+   *  null when not graded there or not all the same. */
+  let infoGrade = $state<number | null>(null);
+  // As the selection's summary is read: only with the panel open, one read at a time, the
+  // newest picks read once after it.
+  let gradeReading = false;
+  let gradeAgain = false;
+  function readGrade() {
+    if (gradeReading) {
+      gradeAgain = true;
+      return;
+    }
+    const album = shownAlbum?.id;
+    const rows = targets();
+    if (!album || !rows.length || !showInfo) {
+      infoGrade = null;
+      return;
+    }
+    gradeReading = true;
+    api.albumGrades(album, rows)
+      .then((g) => (infoGrade = g.every((x) => x === g[0]) ? g[0] : null))
+      .catch(() => (infoGrade = null))
+      .finally(() => {
+        gradeReading = false;
+        if (gradeAgain) {
+          gradeAgain = false;
+          readGrade();
+        }
+      });
+  }
+  $effect(() => {
+    void aiTargets;
+    void shownAlbum;
+    void version;
+    void showInfo;
+    untrack(readGrade);
+  });
+  /** How the grid is ordered, as every query asks: with the album shown, its grades come
+   *  with each page and Album grade sorts by them. */
+  let ordered = $derived<{ sort: api.Sort; grade_album?: string }>({ sort: sortBy, ...(shownAlbum ? { grade_album: shownAlbum.id } : {}) });
 
   // The filter as terms, one per value, that the filter bar groups into pills (see
   // `filterLine`); × on a term drops just that value.
@@ -2772,6 +2904,7 @@
   const TERMS: { [K in keyof Filter]-?: (v: NonNullable<Filter[K]>) => TermText[] } = {
     text: (v) => [{ what: "Search", text: `“${v}”` }],
     rating: (v) => [{ text: ratingText(v), stars: typeof v === "object" }],
+    album_grade: (v) => [{ what: "Grade", text: gradeFilterText(v.grade) }],
     color: (v) =>
       typeof v === "string"
         ? [{ what: "Colour", text: v === "None" ? "none" : "any" }]
@@ -2807,9 +2940,9 @@
       v.map((p) => ({ what: "Keyword", text: p.split("|").join(" › "), out: true, title: p, value: p, rest: without(v, p) })),
     unkeyworded: (v) => (v ? [{ text: "no keywords" }] : []),
     collections: (v) =>
-      v.map((id) => ({ what: "Album", text: byId.get(id)?.name ?? id, title: byId.get(id)?.path, value: id, rest: without(v, id) })),
+      v.map((id) => ({ what: "Album", text: albumText(id), title: byId.get(id)?.path, value: id, rest: without(v, id) })),
     not_in_collections: (v) =>
-      v.map((id) => ({ what: "Album", text: byId.get(id)?.name ?? id, out: true, title: byId.get(id)?.path, value: id, rest: without(v, id) })),
+      v.map((id) => ({ what: "Album", text: albumText(id), out: true, title: byId.get(id)?.path, value: id, rest: without(v, id) })),
     uncollected: (v) => [{ what: "Album", text: v ? "none" : "any" }],
     all_of: () => [],
     any_of: () => [],
@@ -3082,6 +3215,9 @@
     variants={selected === null || rowAt(selected) !== row ? 1 : variantsAt(selected)}
     onvariants={filter.variants_of === undefined && selected !== null ? () => selected !== null && showVariants(selected) : undefined}
     onrate={(n) => applyEdit({ Rating: n })}
+    gradeAlbum={shownAlbum?.name}
+    grade={infoGrade}
+    ongrade={(n) => gradeRows(targets(), n ?? 0)}
     oncolor={(c) => applyEdit({ Color: c })}
     keywords={keywordList}
     onaddkeyword={(path) => {
@@ -3168,8 +3304,8 @@
           fields={FIELDS.map((f) => ({
             key: f.key,
             label: f.label,
-            disabled: f.key === "match" && !matchAvailable(filter),
-            hint: f.key === "match" ? "pick a colour, light or focus filter" : undefined,
+            disabled: (f.key === "match" && !matchAvailable(filter)) || (f.key === "grade" && !shownAlbum),
+            hint: f.key === "match" ? "pick a colour, light or focus filter" : f.key === "grade" ? "show one album" : undefined,
           }))}
           field={sortShown}
           words={words(sortShown, sortShown === sortField && sortReversed)}
@@ -3318,6 +3454,27 @@
               ondropnode={(n) => drop(byId.get(n.value))}
             />
             {@render noMatch(albumFind)}
+            {#if shownAlbum}
+              {@const g = filter.album_grade?.album === shownAlbum.id ? filter.album_grade.grade : undefined}
+              <div class="grade-row" role="group" aria-label="Grade in {shownAlbum.name}" title="Photos by their grade in “{shownAlbum.name}” ({ratingOp} the grade clicked, as Stars compare): C1 Studio's own grades, given with Alt+1–5">
+                <span class="grade-label">Grade</span>
+                {#each [1, 2, 3, 4, 5] as n}
+                  {@const on = !!g && sameRating(g, ratingFor(ratingOp, n))}
+                  {@const words = ratingOp === "≥" ? "at least" : ratingOp === "≤" ? "at most" : "exactly"}
+                  <button class:on aria-pressed={on} aria-label="Grade {words} {n}" onclick={() => pickGrade(n)}
+                    >{ratingOp === "=" ? "" : ratingOp}{"◆".repeat(n)}{#if gradeCounts}<span class="n">{gradeCount(gradeCounts, ratingOp, n).toLocaleString()}</span>{/if}</button
+                  >
+                {/each}
+                <button
+                  class:on={g === "None"}
+                  class:out={g === "Any"}
+                  aria-pressed={g === "None" ? true : g === "Any" ? "mixed" : false}
+                  aria-label={g === "None" ? "Not graded (picked); click for graded" : g === "Any" ? "Graded (picked); click to let go" : "Not graded"}
+                  title="Not graded in it · click again for graded"
+                  onclick={() => pickGrade(0)}
+                >none{#if gradeCounts}<span class="n">{gradeCounts[0].toLocaleString()}</span>{/if}</button>
+              </div>
+            {/if}
             <p class="tree-hint">
               {#if shownAlbum}Delete takes the selected photos out of “{shownAlbum.name}”.{:else}Drag photos onto an album to put them in; drag an album onto a group to move it.{/if}
             </p>
@@ -3910,9 +4067,9 @@ Pick those among the photos shown, then have ${source.word} build their previews
   {@const n = targets().length}
   <Menu x={albumMenu.x} y={albumMenu.y} onclose={() => (albumMenu = null)}>
     {#if c}<div class="menu-title">{c.path}</div>{/if}
-    {#if albumMenu.node && (c?.kind === "Album" || c?.kind === "Smart")}
+    {#if albumMenu.node && (c?.kind === "Album" || c?.kind === "Smart" || (c?.kind === "Group" && settings.groupPhotos))}
       {@const node = albumMenu.node}
-      {@render pickItems((mode) => { albumMenu = null; pickAlbum(node.value, mode); }, c.kind === "Album")}
+      {@render pickItems((mode) => { albumMenu = null; pickAlbum(node.value, mode); }, c.kind !== "Smart")}
     {/if}
     {#if c?.kind === "Album" && n}
       <button role="menuitem" onclick={() => { const id = c.id; albumMenu = null; applyEdit({ AddToAlbum: id }); }}>
@@ -3921,7 +4078,7 @@ Pick those among the photos shown, then have ${source.word} build their previews
     {/if}
     {#if c?.kind === "Album" || c?.kind === "Smart"}
       {@const id = c.id}
-      <button role="menuitem" onclick={() => { albumMenu = null; addingToProject = { rows: async () => (await api.query({ collections: [id] }, { sort: sortBy })).rows, what: `the photos of “${c.name}”` }; }}>Add its photos to a project…</button>
+      <button role="menuitem" onclick={() => { albumMenu = null; addingToProject = { rows: async () => (await api.query({ collections: [id] }, { sort: sortBy, grade_album: id })).rows, what: `the photos of “${c.name}”` }; }}>Add its photos to a project…</button>
     {/if}
     {#if c?.kind === "Smart" && c.rule && ruleRows(c.rule)}
       <button role="menuitem" onclick={() => { albumDialog = { mode: "rule", collection: c }; albumMenu = null; }}>Edit rule…</button>
@@ -3999,6 +4156,14 @@ Pick those among the photos shown, then have ${source.word} build their previews
       {/each}
       <button role="menuitem" title="No rating (0)" onclick={act(() => rateRows(rows, 0))}>0</button>
     </div>
+    {#if shownAlbum}
+      <div class="menu-row" role="group" aria-label="Grade in {shownAlbum.name}" title="Grade in “{shownAlbum.name}”: C1 Studio's own, not written to {source.word}">
+        {#each [1, 2, 3, 4, 5] as g}
+          <button role="menuitem" class="grade-item" title="Album grade {g} (Alt+{g})" onclick={act(() => gradeRows(rows, g))}>{"◆".repeat(g)}</button>
+        {/each}
+        <button role="menuitem" title="No album grade (Alt+0)" onclick={act(() => gradeRows(rows, 0))}>0</button>
+      </div>
+    {/if}
     <div class="menu-row" role="group" aria-label="Colour tag">
       {#each COLOR_NAMES as c}
         {@const k = Object.keys(COLOR_KEYS).find((key) => COLOR_KEYS[key] === c)}
