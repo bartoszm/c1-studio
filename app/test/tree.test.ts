@@ -117,6 +117,19 @@ test("finding an album keeps the groups that hold it, opened", () => {
   assert.deepEqual(searchTree(tree, "nothing").nodes, []);
 });
 
+test("album groups are pickable only when the setting asks", () => {
+  const c = (id: string, name: string, kind: Collection["kind"], parent: string | null = null): Collection =>
+    ({ id, name, kind, parent, path: name, rule: null, system: false });
+  const all = [c("a2", "Alps", "Album"), c("g1", "Trips", "Group"), c("a1", "Japan", "Album", "g1")];
+  const off = albumTree(all, new Map(), null);
+  assert.equal(off[0].container, true);
+  const on = albumTree(all, new Map(), null, new Set(), true);
+  // Still first, still holding its albums, and no longer only a container.
+  assert.equal(on[0].name, "Trips");
+  assert.equal(on[0].container, false);
+  assert.deepEqual(names(on), [["Trips", ["Japan"]], "Alps"]);
+});
+
 test("a flat group shows its first values and any picked further down", () => {
   const all: [string, number][] = [["X-T5", 9], ["X100VI", 7], ["GR IV", 5], ["X-E4", 2]];
   const o = { all: false, query: "", top: 2, picked: (v: string) => v === "X-E4", label: (v: string) => v };

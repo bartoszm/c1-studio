@@ -129,6 +129,7 @@ struct Vocab {
     keywords: Vec<KeywordPath>,
     lenses: Vec<(String, f64)>,
     cities: Vec<City>,
+    groups: Vec<Collection>,
     albums: Vec<Collection>,
     styles: Vec<String>,
     words: Vec<String>,
@@ -211,6 +212,7 @@ impl Vocab {
             keywords,
             lenses,
             cities,
+            groups,
             albums,
             styles: (0..12).map(|_| words.title(rng)).collect(),
             words: (0..3000).map(|_| words.next(rng)).collect(),
@@ -218,7 +220,14 @@ impl Vocab {
     }
 
     fn collections(&self) -> Vec<Collection> {
-        self.albums.clone()
+        self.groups.iter().chain(&self.albums).cloned().collect()
+    }
+
+    /// The group one of `p`'s albums is in, if any.
+    fn group_of(&self, rng: &mut SmallRng, p: &Photo) -> Option<String> {
+        let parents: Vec<&CollectionId> =
+            p.collections.iter().filter_map(|c| self.albums.iter().find(|a| a.id == *c)?.parent.as_ref()).collect();
+        (!parents.is_empty()).then(|| parents[rng.random_range(0..parents.len())].0.clone())
     }
 }
 
@@ -696,6 +705,18 @@ pub fn bench(c: &Config) -> anyhow::Result<()> {
         })
         .collect();
 
+    // An album group picked, as the opt-in sidebar click does, narrowed down like `filters`.
+    let in_groups: Vec<Filter> = anchors
+        .iter()
+        .filter_map(|p| {
+            let group = vocab.group_of(&mut rng, p)?;
+            let constraints = rng.random_range(1..=3);
+            let mut f = filter_around(&mut rng, p, constraints);
+            f.collections.push(group);
+            Some(f)
+        })
+        .collect();
+
     // As the app asks: each sidebar group counted without its own filter.
     let options = QueryOptions {
         sort: Sort::DateDesc,
@@ -709,6 +730,7 @@ pub fn bench(c: &Config) -> anyhow::Result<()> {
         run(&library, "1 filter", &broad, &options, None)?,
         run(&library, "filters", &filters, &options, Some(FILTERS_P95_MAX))?,
         run(&library, "text", &texts, &options, Some(TEXT_P95_MAX))?,
+        run(&library, "groups", &in_groups, &options, Some(FILTERS_P95_MAX))?,
     ];
 
     let dims: Vec<String> = c.dims.iter().map(|d| format!("{d:?}")).collect();

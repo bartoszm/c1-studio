@@ -8,6 +8,8 @@ import { mergeSections, type SectionPref } from "./sections";
 export type Settings = {
   /** The sidebar's sections, in order, and which are hidden. */
   sections: SectionPref[];
+  /** Picking an album group shows the photos of every album under it; off, a group only opens. */
+  groupPhotos: boolean;
   /** Map tiles, place search and place hints from the internet; off, nothing is asked. */
   onlineMap: boolean;
   /** The map also shows photos that have only a place (city, country), at that place. */
@@ -48,6 +50,7 @@ function load(): Settings {
   }
   return {
     sections: mergeSections(saved.sections),
+    groupPhotos: saved.groupPhotos === true,
     onlineMap: saved.onlineMap !== false,
     approxPlaces: saved.approxPlaces !== false,
     aiPositions: saved.aiPositions === "hide" ? "hide" : "colour",

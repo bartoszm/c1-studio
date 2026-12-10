@@ -167,6 +167,18 @@
     </ul>
     <p class="muted small">Main colour lists the colours the analysis found; it shows once photos are measured.</p>
 
+    <h3>Albums</h3>
+    <label class="option">
+      <input type="checkbox" bind:checked={settings.groupPhotos} />
+      <span>
+        Clicking an album group shows the photos of all its albums
+        <small class="muted">
+          Albums and smart albums at any depth under the group, as one pick: Ctrl+click adds it, Alt+click leaves its albums
+          out. Off, clicking a group only opens it.
+        </small>
+      </span>
+    </label>
+
     <div class="reset"><button disabled={isDefault} onclick={() => (settings.sections = defaultSections())}>Reset sidebar</button></div>
     </div>
 

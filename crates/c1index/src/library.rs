@@ -284,8 +284,8 @@ pub struct Library {
     /// The variants of each image that has several, worked out from the store.
     variants: RwLock<Variants>,
     distinct: RwLock<Distinct>,
-    /// Smart album id → its rule, for expanding a filter that picks one.
-    smart: RwLock<HashMap<String, SmartRule>>,
+    /// Smart album rules and album groups' albums, for expanding a filter that picks one.
+    smart: RwLock<Expansion>,
     /// Edits made here and not yet written to their source, and the change log.
     edits: Edits,
     /// What photos look like (stage 3), stored, and in memory by photo key with the
@@ -533,7 +533,7 @@ impl Library {
             keys: RwLock::new(Vec::new()),
             variants: RwLock::new(Variants::default()),
             distinct: RwLock::new(Distinct::new()),
-            smart: RwLock::new(HashMap::new()),
+            smart: RwLock::new(Expansion::default()),
             edits,
             looks,
             seen: RwLock::new(seen),
@@ -1490,8 +1490,7 @@ impl Library {
 
     /// The smart albums' rules, after albums changed (here or in a source).
     fn refresh_smart(&self) -> anyhow::Result<()> {
-        *self.smart.write().unwrap() =
-            self.collections()?.into_iter().filter_map(|c| Some((c.id.0, c.rule?))).collect();
+        *self.smart.write().unwrap() = Expansion::of(&self.collections()?);
         Ok(())
     }
 
@@ -2548,7 +2547,7 @@ impl Library {
         let searcher = self.reader.searcher();
         let base = filter.without(Dim::Collection);
         let mut out = Vec::new();
-        for id in smart.iter().filter(|(_, rule)| rule.supported()).map(|(id, _)| id) {
+        for id in smart.rules.iter().filter(|(_, rule)| rule.supported()).map(|(id, _)| id) {
             let f = Filter { collections: vec![id.clone()], ..base.clone() };
             let query = expand(&f, &smart)?.to_query(&self.index, &self.fields, &distinct)?;
             out.push((id.clone(), searcher.search(query.as_ref(), &Count)? as u64));
@@ -3228,21 +3227,88 @@ fn membership(op: &Op) -> Option<&CollectionId> {
     }
 }
 
+/// What a picked collection stands for in a filter: a smart album for its rule, an album
+/// group for the albums under it.
+#[derive(Default)]
+struct Expansion {
+    /// Smart album id → its rule.
+    rules: HashMap<String, SmartRule>,
+    /// Album group id → the albums and smart albums under it, at any depth.
+    groups: HashMap<String, Vec<(String, CollectionKind)>>,
+}
+
+impl Expansion {
+    fn of(collections: &[Collection]) -> Self {
+        let kinds: HashMap<&CollectionId, CollectionKind> = collections.iter().map(|c| (&c.id, c.kind)).collect();
+        let rules = collections.iter().filter_map(|c| Some((c.id.0.clone(), c.rule.clone()?))).collect();
+        let groups = collections
+            .iter()
+            .filter(|c| c.kind == CollectionKind::Group)
+            .map(|g| {
+                let under = descendants(collections, &g.id)
+                    .into_iter()
+                    .filter_map(|id| match kinds.get(&id) {
+                        Some(&kind @ (CollectionKind::Album | CollectionKind::Smart)) => Some((id.0, kind)),
+                        _ => None,
+                    })
+                    .collect();
+                (g.id.0.clone(), under)
+            })
+            .collect();
+        Expansion { rules, groups }
+    }
+}
+
 /// Replaces smart albums picked in `filter.collections` (here and in nested filters)
-/// with their rules.
-fn expand(filter: &Filter, smart: &HashMap<String, SmartRule>) -> anyhow::Result<Filter> {
+/// with their rules, and album groups with the albums under them: one term set for the
+/// plain albums, one alternative for each smart album whose rule can be evaluated.
+/// A group left out leaves out its plain albums.
+fn expand(filter: &Filter, smart: &Expansion) -> anyhow::Result<Filter> {
     let mut f = filter.clone();
     let mut rules = Vec::new();
-    f.collections.retain(|id| match smart.get(id) {
-        Some(rule) => {
+    let mut groups = Vec::new();
+    f.collections.retain(|id| {
+        if let Some(rule) = smart.rules.get(id) {
             rules.push((id.clone(), rule));
             false
+        } else if let Some(under) = smart.groups.get(id) {
+            groups.push((id.clone(), under));
+            false
+        } else {
+            true
         }
-        None => true,
     });
     for (id, rule) in rules {
         f.all_of.push(smart_filter(rule).with_context(|| format!("smart album #{id}"))?);
     }
+    for (id, under) in groups {
+        // The group's own id is in no photo: an empty group shows nothing.
+        let mut albums = vec![id];
+        let mut either = Vec::new();
+        for (album, kind) in under {
+            match kind {
+                CollectionKind::Smart => match smart.rules.get(album) {
+                    Some(rule) if rule.supported() => either.push(smart_filter(rule)?),
+                    _ => {}
+                },
+                _ => albums.push(album.clone()),
+            }
+        }
+        // Trashed, hidden and binned photos are left to the outer filter.
+        let open =
+            Filter { trashed: Trashed::Include, hidden: Hidden::Include, bin: Bin::Include, ..Filter::default() };
+        either.push(Filter { collections_any: albums, ..open.clone() });
+        f.all_of.push(Filter { any_of: either, ..open });
+    }
+    let mut out = Vec::new();
+    f.not_in_collections.retain(|id| match smart.groups.get(id) {
+        Some(under) => {
+            out.extend(under.iter().filter(|(_, k)| *k == CollectionKind::Album).map(|(a, _)| a.clone()));
+            false
+        }
+        None => true,
+    });
+    f.not_in_collections.extend(out);
     f.all_of = f.all_of.iter().map(|s| expand(s, smart)).collect::<anyhow::Result<_>>()?;
     f.any_of = f.any_of.iter().map(|s| expand(s, smart)).collect::<anyhow::Result<_>>()?;
     Ok(f)

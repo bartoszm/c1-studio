@@ -1897,6 +1897,8 @@
   function pickAlbum(value: string, mode: PickMode = "only") {
     // A smart album can only be included: the index has no "not this rule".
     if (mode === "out" && byId.get(value)?.kind === "Smart") return;
+    // A group stands for the albums under it only where the settings say so.
+    if (byId.get(value)?.kind === "Group" && !settings.groupPhotos) return;
     const { inc, exc } = pickIn(filter.collections, filter.not_in_collections, value, mode);
     filter = { ...filter, collections: inc, not_in_collections: exc };
     if (mode === "either") joinEither("albums");
@@ -2218,7 +2220,7 @@
   const albumFind = treeFind(() => albums);
   const folderFind = treeFind(() => folders);
   const placeFind = treeFind(() => places);
-  let albums = $derived(albumTree(collections, new Map(result?.facets.collection ?? []), smart, queuedAlbums));
+  let albums = $derived(albumTree(collections, new Map(result?.facets.collection ?? []), smart, queuedAlbums, settings.groupPhotos));
   let folders = $derived(pathTree(result?.facets.folder ?? [], "/", "f:", "folder"));
   let places = $derived(placeTree(result?.facets.place_tree ?? []));
   let keywords = $derived(
@@ -2714,6 +2716,11 @@
   }
 
   let byId = $derived(new Map(collections.map((c) => [c.id, c])));
+  /** An album's name in the filter bar; a group says it stands for its albums. */
+  const albumText = (id: string) => {
+    const c = byId.get(id);
+    return c ? (c.kind === "Group" ? `${c.name || "(unnamed)"} (group)` : c.name) : id;
+  };
 
   // Drag and drop in the Albums tree: photos onto an album put them in it; an album or
   // group onto a group (or the Albums title, for the top level) moves it there.
@@ -2807,9 +2814,9 @@
       v.map((p) => ({ what: "Keyword", text: p.split("|").join(" › "), out: true, title: p, value: p, rest: without(v, p) })),
     unkeyworded: (v) => (v ? [{ text: "no keywords" }] : []),
     collections: (v) =>
-      v.map((id) => ({ what: "Album", text: byId.get(id)?.name ?? id, title: byId.get(id)?.path, value: id, rest: without(v, id) })),
+      v.map((id) => ({ what: "Album", text: albumText(id), title: byId.get(id)?.path, value: id, rest: without(v, id) })),
     not_in_collections: (v) =>
-      v.map((id) => ({ what: "Album", text: byId.get(id)?.name ?? id, out: true, title: byId.get(id)?.path, value: id, rest: without(v, id) })),
+      v.map((id) => ({ what: "Album", text: albumText(id), out: true, title: byId.get(id)?.path, value: id, rest: without(v, id) })),
     uncollected: (v) => [{ what: "Album", text: v ? "none" : "any" }],
     all_of: () => [],
     any_of: () => [],
@@ -3910,9 +3917,9 @@ Pick those among the photos shown, then have ${source.word} build their previews
   {@const n = targets().length}
   <Menu x={albumMenu.x} y={albumMenu.y} onclose={() => (albumMenu = null)}>
     {#if c}<div class="menu-title">{c.path}</div>{/if}
-    {#if albumMenu.node && (c?.kind === "Album" || c?.kind === "Smart")}
+    {#if albumMenu.node && (c?.kind === "Album" || c?.kind === "Smart" || (c?.kind === "Group" && settings.groupPhotos))}
       {@const node = albumMenu.node}
-      {@render pickItems((mode) => { albumMenu = null; pickAlbum(node.value, mode); }, c.kind === "Album")}
+      {@render pickItems((mode) => { albumMenu = null; pickAlbum(node.value, mode); }, c.kind !== "Smart")}
     {/if}
     {#if c?.kind === "Album" && n}
       <button role="menuitem" onclick={() => { const id = c.id; albumMenu = null; applyEdit({ AddToAlbum: id }); }}>

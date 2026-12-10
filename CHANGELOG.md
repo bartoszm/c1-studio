@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **An album group shows the photos of all its albums.** With *Settings › Sidebar › Clicking an album group shows the photos of all its albums* on, a click on a group in the Albums tree shows the photos of every album and smart album under it, at any depth, as one pick (Ctrl+click adds it, Alt+click leaves its albums out). Off, which it is unless turned on, a click only opens the group, as before. The group is turned into its albums when the query runs, a single lookup in the index, so search is as fast as before and the index is not rebuilt (#160).
+
 ## 0.13.0 — 2026-12-09
 
 ### New

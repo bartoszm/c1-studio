@@ -503,6 +503,14 @@ Capture One has two kinds of album, and so does the app:
 **Groups** hold albums, smart albums and other groups; **projects** (made in Capture One)
 hold them too.
 
+A click on a group only opens it, unless **Settings › Sidebar › Clicking an album group
+shows the photos of all its albums** is on. Then a group is picked like an album: a click
+shows the photos of every album and smart album under it, at any depth; Ctrl+click adds
+it to the other picks, and Alt+click leaves out the photos of its albums (smart albums
+in it are not left out, as no smart album can be). The filter bar names it *(group)*.
+The group is looked up as the albums under it when the grid is filled, so this is as
+fast as picking those albums, and it follows albums moved in or out of the group.
+
 *+ Album*, *+ Smart album* and *+ Group* under the Albums title make one at the top
 level (or choose a group in the dialog). In the tree:
 

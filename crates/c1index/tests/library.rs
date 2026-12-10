@@ -1129,6 +1129,59 @@ fn albums_made_here_fill_show_and_write() {
 }
 
 #[test]
+fn an_album_group_shows_the_photos_of_its_albums() {
+    let (_d, lib, _source) = setup();
+    let trips = CollectionId::new_local("g-1");
+    let y2024 = CollectionId::new_local("g-2");
+    let empty = CollectionId::new_local("g-3");
+    let japan = CollectionId::new_local("a-1");
+    let alps = CollectionId::new_local("a-2");
+    let good = CollectionId::new_local("s-1");
+    let odd = CollectionId::new_local("s-2");
+    lib.change_collection(new_album(&trips, "trips", CollectionKind::Group, None)).unwrap();
+    lib.change_collection(new_album(&y2024, "2024", CollectionKind::Group, Some(&trips))).unwrap();
+    lib.change_collection(new_album(&empty, "empty", CollectionKind::Group, None)).unwrap();
+    lib.change_collection(new_album(&japan, "japan", CollectionKind::Album, Some(&y2024))).unwrap();
+    lib.change_collection(new_album(&alps, "alps", CollectionKind::Album, Some(&trips))).unwrap();
+    lib.edit(&[(row_of(&lib, 5), add_to(&japan)), (row_of(&lib, 6), add_to(&alps)), (row_of(&lib, 7), add_to(&alps))])
+        .unwrap();
+    let group = |id: &CollectionId| in_album(&lib, id);
+    // Albums at any depth under it.
+    assert_eq!(group(&trips), [5, 6, 7]);
+    assert_eq!(group(&y2024), [5]);
+    assert!(group(&empty).is_empty());
+
+    // A smart album under it adds the photos its rule finds (3 and 8 are rated 3, 4 is
+    // rated 4); one whose rule cannot be evaluated adds nothing and breaks nothing.
+    let rule = SmartRule { match_all: true, conditions: vec![Condition::Rating { min: 3, max: 5 }] };
+    let create = |id: &CollectionId, name: &str, rule| CollectionChange::Create {
+        id: id.clone(),
+        name: name.into(),
+        kind: CollectionKind::Smart,
+        parent: Some(y2024.clone()),
+        rule: Some(rule),
+    };
+    lib.change_collection(create(&good, "good", rule)).unwrap();
+    let unsupported = SmartRule { match_all: true, conditions: vec![Condition::Unsupported("colour".into())] };
+    lib.change_collection(create(&odd, "odd", unsupported)).unwrap();
+    assert_eq!(group(&trips), [3, 4, 5, 6, 7, 8]);
+
+    // Left out, it leaves out its plain albums.
+    let except = Filter { not_in_collections: vec![trips.0.clone()], ..Filter::default() };
+    assert!(ids(&lib, &except).iter().all(|n| ![5, 6, 7].contains(n)));
+    assert!(ids(&lib, &except).contains(&1));
+    // Next to an album, as alternatives.
+    let either = Filter {
+        any_of: vec![
+            Filter { collections: vec![y2024.0.clone()], ..Filter::default() },
+            Filter { collections: vec!["10".into()], ..Filter::default() },
+        ],
+        ..Filter::default()
+    };
+    assert_eq!(ids(&lib, &either), [1, 2, 3, 4, 5, 8]);
+}
+
+#[test]
 fn deleting_an_album_and_undoing_it() {
     let (_d, lib, source) = setup();
     let album = CollectionId("10".into());
