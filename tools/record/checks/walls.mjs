@@ -303,6 +303,9 @@ export default {
       await d.evaluate(UNPATCH).catch(() => {});
       for (const id of made) await d.evaluate(`window.__TAURI_INTERNALS__.invoke("project_delete", { id: ${JSON.stringify(id)} }).catch(() => {})`).catch(() => {});
       await d.evaluate(`${ROOM}; ${keptProject === null ? `localStorage.removeItem("project")` : `localStorage.setItem("project", ${JSON.stringify(keptProject)})`}`).catch(() => {});
+      // The projects made are gone: the window leaves them (the Photos tab), so nothing is
+      // left showing one.
+      await d.evaluate(`[...document.querySelectorAll("nav.tabs button")].find((b) => b.innerText.trim() === "Photos")?.click()`).catch(() => {});
     }
     console.log(results.every((r) => r.ok) ? "ALL OK" : `FAILED: ${results.filter((r) => !r.ok).map((r) => r.step).join("; ")}`);
   },
