@@ -122,6 +122,8 @@
     onsave({ ...saveAs, name }, s.library);
     saving = null;
   }
+  /** The picked prints' frames differ in whether their size is the outer edge. */
+  const mixedOuter = $derived(new Set(prints.map((p) => p.frame.outer)).size > 1);
 </script>
 
 <div class="card" role="dialog" aria-label="Adjust framing">
@@ -144,7 +146,7 @@
     {:else if size.type === "long_edge"}
       <input class="n" bind:value={t.long} disabled={readOnly} aria-label="Long edge, cm" onkeydown={(e) => keys(e, sizeTyped)} onblur={sizeTyped} /> cm
     {/if}
-    <span class="muted" title={prints[0].frame.outer ? "Sizes are the frame's outer edge, the face inside (as the frame is made)" : "Sizes are the glass's, the face round it (as the frame is made)"}>{prints[0].frame.outer ? "outer" : "glass"}</span>
+    <span class="muted" title={mixedOuter ? "Some of the picked prints' frames are sized at the outer edge, some at the glass" : prints[0].frame.outer ? "Sizes are the frame's outer edge, the face inside (as the frame is made)" : "Sizes are the glass's, the face round it (as the frame is made)"}>{mixedOuter ? "outer / glass" : prints[0].frame.outer ? "outer" : "glass"}</span>
     {#if own("size") && !readOnly}<button class="mini" title="The frame's size again" onclick={() => onown({ part: "size", value: null })}>↺</button>{/if}
   </span>
   <span class="row">
