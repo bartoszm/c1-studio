@@ -470,3 +470,40 @@ fn photos_dropped_on_a_pinned_wall_hang_on_it_where_dropped() {
     let free = Action::HangOn { wall: w[1], slots: vec![s[2]], anchor: None, place: Place::After };
     assert!(plan(&e, &doc, &shapes, &[free]).is_err());
 }
+
+#[test]
+fn a_block_too_tall_for_the_centre_line_moves_up_into_the_clear_room() {
+    let doc = story(&[5]);
+    let mut e = hung(&doc, &[5000]);
+    let wall = wall_ids(&e)[0];
+    // One column of five 50 × 70 frames (turned: 70 wide, 50 high) on a 5 m high wall: 2.82 m
+    // high, more than twice the 1.45 m centre line, less than the 4.2 m the wall keeps clear.
+    let grid = |e: &mut Edition, height_mm: u32| {
+        act(
+            e,
+            &doc,
+            &[Action::SetWall {
+                wall,
+                name: "W".into(),
+                width_mm: 5000,
+                height_mm,
+                arrange: Arrange { kind: ArrangeKind::Grid { cols: 1 }, gap_mm: 80, ..Arrange::default() },
+            }],
+        );
+        layout(e, &doc, &wide(&doc))
+    };
+    let laid = grid(&mut e, 5000);
+    let w = &laid.walls[0];
+    assert_eq!(w.prints.len(), 5);
+    let bottom = w.prints.iter().map(|p| p.frame.y + p.frame.h).fold(0.0, f64::max);
+    assert!((bottom - (5000.0 - 600.0)).abs() < 1e-6, "{bottom}");
+    assert!(w.over_h <= 0.0 && w.prints.iter().all(|p| !p.off_wall));
+    // On a wall too low for it: it starts under the ceiling, and says how much is too high.
+    let mut pinned = e.clone();
+    apply(&mut pinned, &[EditionOp::PinWall { wall, slots: ids(&doc) }]).unwrap();
+    let laid = grid(&mut pinned, 3000);
+    let w = &laid.walls[0];
+    assert!((w.prints[0].frame.y - 200.0).abs() < 1e-6);
+    let block = w.prints[4].frame.y + w.prints[4].frame.h - w.prints[0].frame.y;
+    assert!(block > 2200.0 && (w.over_h - (block - 2200.0)).abs() < 1e-6, "{} {block}", w.over_h);
+}

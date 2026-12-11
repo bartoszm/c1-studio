@@ -511,7 +511,12 @@ fn arrange(hang: &Hang, wall: &Wall, shapes: &[Shape]) -> (Vec<MmRect>, f64, f64
         .map(|r| if grid { cell_h } else { shapes[r.clone()].iter().map(|s| s.h).fold(0.0, f64::max) })
         .collect();
     let block_h = heights.iter().sum::<f64>() + gap * (rows.len() as f64 - 1.0);
-    let mut top = wh - hang.centre_mm as f64 - block_h / 2.0;
+    // Centred on the centre line, as far as the room the wall keeps clear allows: a block
+    // that would reach down to the floor or up to the ceiling moves only as far as it must
+    // (one taller than the room starts under the ceiling).
+    let (lowest, highest) = (hang.top_mm as f64, wh - hang.floor_mm as f64 - block_h);
+    let centred = wh - hang.centre_mm as f64 - block_h / 2.0;
+    let mut top = if highest >= lowest { centred.clamp(lowest, highest) } else { lowest };
     let mut out = vec![MmRect::default(); shapes.len()];
     let mut block_w: f64 = 0.0;
     for (r, range) in rows.iter().enumerate() {
@@ -536,11 +541,7 @@ fn arrange(hang: &Hang, wall: &Wall, shapes: &[Shape]) -> (Vec<MmRect>, f64, f64
         }
         top += heights[r] + gap;
     }
-    // Centred on a line set high or low, a block that is not too high itself can still
-    // reach under the ceiling or down to the floor.
-    let above = hang.top_mm as f64 - out.iter().map(|r| r.y).fold(f64::INFINITY, f64::min);
-    let below = out.iter().map(|r| r.y + r.h).fold(f64::NEG_INFINITY, f64::max) - (wh - hang.floor_mm as f64);
-    (out, block_w - room_w, (block_h - room_h).max(above).max(below))
+    (out, block_w - room_w, block_h - room_h)
 }
 
 /// `widths` split into at most `n` rows, in order, so the widest is as narrow as it can be

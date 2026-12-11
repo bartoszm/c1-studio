@@ -719,7 +719,9 @@
     const arrange = { kind: change.kind ?? w.arrange.kind, align: change.align ?? w.arrange.align, gap_mm: gap };
     const name = wallName.trim() || w.name;
     if (name === w.name && width === w.width_mm && height === w.height_mm && JSON.stringify(arrange) === JSON.stringify(w.arrange)) return;
-    void act([{ action: "set_wall", wall: w.id, name, width_mm: width, height_mm: height, arrange }], "Wall", () => `${name}: ${cm(width)} × ${cm(height)} cm, ${kindText(arrange.kind).toLowerCase()}`);
+    void act([{ action: "set_wall", wall: w.id, name, width_mm: width, height_mm: height, arrange }], "Wall", () =>
+      `${name}: ${cm(width)} × ${cm(height)} cm, ${kindText(arrange.kind).toLowerCase()}${w.pinned ? `; pinned, it keeps its ${plural(w.prints.length, "print")} (Reset wall lets the story fill it)` : ""}`,
+    );
   }
   const enter = (e: KeyboardEvent) => {
     if (e.key === "Enter") (e.currentTarget as HTMLElement).blur();

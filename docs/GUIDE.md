@@ -1588,7 +1588,8 @@ wall, make one wider, or let a pinned wall go.
   into rows as even in width as can be), *Grid* (so many across) or *Symmetric* (each print
   as far from the middle as its mirror, mirrored pairs sharing a width). The block is
   centred across the wall and on the *centre line* (145 cm from the floor unless set in
-  *Hang ▾*); *Tops*, *Centres* or *Bottoms* line up the prints of a row; *gap* is the space
+  *Hang ▾*), moved up or down only as far as it must to stay clear of the floor and the
+  ceiling; *Tops*, *Centres* or *Bottoms* line up the prints of a row; *gap* is the space
   between them.
 - **Frames.** Every print takes the show's frame (*Hang ▾*, 50 × 70 cm unless set), turned
   with the photo; the mat's opening is cut to the photo's shape, the mat at least as wide as
