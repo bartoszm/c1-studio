@@ -65,6 +65,10 @@ pub struct FrameType {
     pub face_mm: u32,
     #[serde(default)]
     pub fit: Fit,
+    /// Whether its size is its outer edge, the face included (else the glass's). Frames of
+    /// an earlier build are the glass's.
+    #[serde(default)]
+    pub outer: bool,
 }
 
 /// A side of a frame, in mm.
@@ -102,7 +106,12 @@ impl FrameType {
             }
             FrameSize::Unknown => return Some("a frame only a newer C1 Studio knows"),
         };
-        (2 * self.mat_mm + 10 > shortest).then_some("the mat leaves no room for the photo")
+        let face = if self.outer { 2 * self.face_mm } else { 0 };
+        (2 * self.mat_mm + face + 10 > shortest).then_some(if self.outer {
+            "the face and the mat leave no room for the photo"
+        } else {
+            "the mat leaves no room for the photo"
+        })
     }
 
     /// The frame round a photo `aspect` wide to high, `fit` in place of its own (a print's
@@ -110,17 +119,20 @@ impl FrameType {
     pub fn framing(&self, aspect: f64, fit: Option<Fit>) -> Framing {
         let mat = self.mat_mm as f64;
         let face = self.face_mm as f64;
+        // How much of the size the face takes (an outer size has it inside).
+        let inside = if self.outer { face } else { 0.0 };
         let wide = aspect >= 1.0;
         match self.size {
             FrameSize::LongEdge { long_mm } => {
-                let long = long_mm as f64;
+                let long = long_mm as f64 - 2.0 * inside;
                 let photo_long = long - 2.0 * mat;
                 if photo_long <= 0.0 {
-                    return Framing::empty(long, long, face);
+                    return Framing::empty(long.max(0.0), long.max(0.0), face);
                 }
                 let photo_short = if wide { photo_long / aspect } else { photo_long * aspect };
-                // Up to a whole centimetre: the mat takes what rounding adds.
-                let short = ((photo_short + 2.0 * mat) / 10.0 - 1e-9).ceil() * 10.0;
+                // The size given up to a whole centimetre (the outer edge's, when that is the
+                // size): the mat takes what rounding adds.
+                let short = ((photo_short + 2.0 * mat + 2.0 * inside) / 10.0 - 1e-9).ceil() * 10.0 - 2.0 * inside;
                 let (glass, photo) = if wide {
                     ((long, short), (photo_long, photo_short))
                 } else {
@@ -130,7 +142,7 @@ impl FrameType {
             }
             FrameSize::Exact { w_mm, h_mm, turns } => {
                 let (w, h) = (w_mm as f64, h_mm as f64);
-                let glass = if turns && w != h {
+                let size = if turns && w != h {
                     let (small, large) = (w.min(h), w.max(h));
                     if aspect > 1.0 {
                         (large, small)
@@ -142,6 +154,7 @@ impl FrameType {
                 } else {
                     (w, h)
                 };
+                let glass = ((size.0 - 2.0 * inside).max(0.0), (size.1 - 2.0 * inside).max(0.0));
                 let inner = (glass.0 - 2.0 * mat, glass.1 - 2.0 * mat);
                 if inner.0 <= 0.0 || inner.1 <= 0.0 {
                     return Framing::empty(glass.0, glass.1, face);
@@ -194,6 +207,7 @@ impl FrameType {
             mat_mm,
             face_mm,
             fit: Fit::Fit,
+            outer: false,
         }
     }
 }
@@ -328,7 +342,7 @@ impl Default for Library {
 
 impl Library {
     /// The library a user starts with: standard frames with a 5 cm mat, one with none, and
-    /// one by its long edge.
+    /// one by its long edge; their sizes the outer edge's.
     pub fn seeded() -> Library {
         let mut frames: Vec<FrameType> = [(240, 300), (300, 400), (400, 500), (500, 700), (600, 800), (700, 1000)]
             .into_iter()
@@ -339,6 +353,7 @@ impl Library {
                 mat_mm: 50,
                 face_mm: 20,
                 fit: Fit::Fit,
+                outer: true,
             })
             .collect();
         frames.push(FrameType {
@@ -348,6 +363,7 @@ impl Library {
             mat_mm: 0,
             face_mm: 20,
             fit: Fit::Fill,
+            outer: true,
         });
         frames.push(FrameType {
             id: FrameTypeId::new(),
@@ -356,6 +372,7 @@ impl Library {
             mat_mm: 50,
             face_mm: 20,
             fit: Fit::Fit,
+            outer: true,
         });
         Library { schema: LIBRARY_SCHEMA, frames }
     }

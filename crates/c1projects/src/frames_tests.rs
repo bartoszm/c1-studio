@@ -10,6 +10,7 @@ fn exact(w_mm: u32, h_mm: u32, mat_mm: u32, fit: Fit) -> FrameType {
         mat_mm,
         face_mm: 20,
         fit,
+        outer: false,
     }
 }
 
@@ -55,6 +56,7 @@ fn a_frame_by_its_long_edge_matches_the_photo_rounded_up_to_a_centimetre() {
         mat_mm: 50,
         face_mm: 20,
         fit: Fit::Fill,
+        outer: false,
     };
     // A 3:2 photo: 40 wide, 26.67 high; the glass 50 × 36.67, up to 37 cm.
     let wide = f.framing(1.5, None);
@@ -110,4 +112,30 @@ fn the_library_starts_with_frames_and_keeps_and_drops_them() {
     assert!(lib.remove_frame(f.id).is_err());
     let back: Library = serde_json::from_str(&serde_json::to_string(&lib).unwrap()).unwrap();
     assert_eq!(back, lib);
+}
+
+#[test]
+fn an_outer_size_has_the_face_inside_it() {
+    let glass = exact(500, 700, 50, Fit::Fit);
+    let outer =
+        FrameType { outer: true, size: FrameSize::Exact { w_mm: 540, h_mm: 740, turns: true }, ..glass.clone() };
+    let (a, b) = (glass.framing(1.5, None), outer.framing(1.5, None));
+    // 54×74 outer with a 2 cm face is 50×70 glass: the same frame.
+    assert_eq!((a.glass, a.opening, a.outer()), (b.glass, b.opening, b.outer()));
+    assert_eq!(b.outer(), (740.0, 540.0));
+    // By its long edge: the outer edge 50 cm, the outer short side up to a whole cm.
+    let long = FrameType { outer: true, size: FrameSize::LongEdge { long_mm: 500 }, ..glass.clone() };
+    let f = long.framing(1.5, None);
+    assert_eq!(f.outer().0, 500.0);
+    assert!(close(f.outer().1 % 10.0, 0.0) && f.outer().1 >= (500.0 - 140.0) / 1.5 + 140.0);
+    assert!(close(f.opening.0, 500.0 - 140.0) && close(f.opening.0 / f.opening.1, 1.5));
+    // The face counts in what is left for the photo.
+    let tight =
+        FrameType { outer: true, size: FrameSize::Exact { w_mm: 140, h_mm: 140, turns: false }, ..glass.clone() };
+    assert_eq!(tight.problem(), Some("the face and the mat leave no room for the photo"));
+    assert!(FrameType { outer: false, ..tight.clone() }.problem().is_none());
+    // An earlier build's frame (no `outer`) is the glass's; the library starts outer.
+    let old: FrameType = serde_json::from_str(r#"{"id":"00000000-0000-0000-0000-000000000001","name":"x","size":{"type":"exact","w_mm":500,"h_mm":700,"turns":true},"mat_mm":50,"face_mm":20}"#).unwrap();
+    assert!(!old.outer);
+    assert!(Library::seeded().frames.iter().all(|f| f.outer));
 }

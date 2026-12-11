@@ -144,6 +144,7 @@
     {:else if size.type === "long_edge"}
       <input class="n" bind:value={t.long} disabled={readOnly} aria-label="Long edge, cm" onkeydown={(e) => keys(e, sizeTyped)} onblur={sizeTyped} /> cm
     {/if}
+    <span class="muted" title={prints[0].frame.outer ? "Sizes are the frame's outer edge, the face inside (as the frame is made)" : "Sizes are the glass's, the face round it (as the frame is made)"}>{prints[0].frame.outer ? "outer" : "glass"}</span>
     {#if own("size") && !readOnly}<button class="mini" title="The frame's size again" onclick={() => onown({ part: "size", value: null })}>↺</button>{/if}
   </span>
   <span class="row">

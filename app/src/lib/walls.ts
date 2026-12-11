@@ -66,11 +66,13 @@ export function parseCm(text: string): number | null {
   return Number.isFinite(v) && v > 0 ? Math.round(v * 10) : null;
 }
 
-/** A frame's size rule in words: "50 × 70 cm", "50 × 70 cm as given", "long edge 50 cm". */
-export function sizeText(s: FrameSize): string {
+/** A frame's size rule in words: "50 × 70 cm", "50 × 70 cm as given", "long edge 50 cm";
+ *  " glass" after a size that is the glass's (`outer` false), not the outer edge. */
+export function sizeText(s: FrameSize, outer = true): string {
   if (s.type === "unknown") return "a size only a newer C1 Studio knows";
-  if (s.type === "long_edge") return `long edge ${cm(s.long_mm)} cm`;
-  const t = `${cm(s.w_mm)} × ${cm(s.h_mm)} cm`;
+  const glass = outer ? "" : " glass";
+  if (s.type === "long_edge") return `long edge ${cm(s.long_mm)} cm${glass}`;
+  const t = `${cm(s.w_mm)} × ${cm(s.h_mm)} cm${glass}`;
   return s.turns ? t : `${t} as given`;
 }
 
@@ -78,15 +80,16 @@ export function sizeText(s: FrameSize): string {
 export function frameText(f: FrameType): string {
   const mat = f.mat_mm ? `mat ${cm(f.mat_mm)}` : "no mat";
   const fit = f.size.type === "exact" ? (f.fit === "fill" ? ", fills (crops)" : ", fits") : "";
-  return `${sizeText(f.size)}, ${mat}, face ${cm(f.face_mm)}${fit}`;
+  return `${sizeText(f.size, f.outer)}, ${mat}, face ${cm(f.face_mm)}${fit}`;
 }
 
 /** A frame's name made from what it is: "40×50, mat 3", "Long edge 40, no mat",
  *  "40×90 as given, mat 5". */
-export function autoName(f: Pick<FrameType, "size" | "mat_mm">): string {
+export function autoName(f: Pick<FrameType, "size" | "mat_mm" | "outer">): string {
   const mat = f.mat_mm ? `mat ${cm(f.mat_mm)}` : "no mat";
-  if (f.size.type === "long_edge") return `Long edge ${cm(f.size.long_mm)}, ${mat}`;
-  if (f.size.type === "exact") return `${cm(f.size.w_mm)}×${cm(f.size.h_mm)}${f.size.turns ? "" : " as given"}, ${mat}`;
+  const glass = f.outer ? "" : " glass";
+  if (f.size.type === "long_edge") return `Long edge ${cm(f.size.long_mm)}${glass}, ${mat}`;
+  if (f.size.type === "exact") return `${cm(f.size.w_mm)}×${cm(f.size.h_mm)}${glass}${f.size.turns ? "" : " as given"}, ${mat}`;
   return "Frame";
 }
 
@@ -100,14 +103,16 @@ export function fitNote(p: Pick<LaidPrint, "fitted" | "crop">): string {
   return p.fitted ? "fitted" : "";
 }
 
-/** A new frame to edit: 50 × 70 cm, turned with the photo, a 5 cm mat, a 2 cm face. */
-export const newFrame = (id: string, name = "New frame"): FrameType => ({
+/** A new frame to edit: 50 × 70 cm (its outer edge, or the glass's), turned with the
+ *  photo, a 5 cm mat, a 2 cm face. */
+export const newFrame = (id: string, outer: boolean, name = "New frame"): FrameType => ({
   id,
   name,
   size: { type: "exact", w_mm: 500, h_mm: 700, turns: true },
   mat_mm: 50,
   face_mm: 20,
   fit: "fit",
+  outer,
 });
 
 /** What is wrong with a frame as typed (as `FrameType::problem` says), or null. */
@@ -123,6 +128,7 @@ export function frameProblem(f: FrameType): string | null {
     if (!side(f.size.long_mm)) return "A frame's long edge is from 5 cm to 5 m";
     shortest = f.size.long_mm;
   } else return "A frame only a newer C1 Studio knows";
+  if (f.outer) return 2 * f.mat_mm + 2 * f.face_mm + 10 > shortest ? "The face and the mat leave no room for the photo" : null;
   return 2 * f.mat_mm + 10 > shortest ? "The mat leaves no room for the photo" : null;
 }
 
@@ -184,7 +190,7 @@ export const clearRoom = (w: { width_mm: number; height_mm: number }, h: Hang): 
  *  header first) that paste into a spreadsheet: wall, number, photo, frame (its name), its
  *  glass and the mat's opening in cm, and whether the photo is fitted or cropped. */
 export function printList(laid: WallsLayout, nameOf: (key: string) => string, frameName: (id: string) => string): string {
-  const lines = [["Wall", "No.", "Photo", "Frame", "Glass (cm)", "Opening (cm)", "Fit"].join("\t")];
+  const lines = [["Wall", "No.", "Photo", "Frame", "Outer (cm)", "Glass (cm)", "Opening (cm)", "Fit"].join("\t")];
   for (const w of laid.walls) {
     for (const p of w.prints) {
       lines.push(
@@ -193,6 +199,7 @@ export function printList(laid: WallsLayout, nameOf: (key: string) => string, fr
           String(p.number),
           p.key ? nameOf(p.key) : "(wanted)",
           frameWords(frameName(p.frame_id), p.own ?? []),
+          `${cm(p.frame.w)} × ${cm(p.frame.h)}`,
           `${cm(p.glass[0])} × ${cm(p.glass[1])}`,
           `${cm(p.opening.w)} × ${cm(p.opening.h)}`,
           fitNote(p),
@@ -203,11 +210,12 @@ export function printList(laid: WallsLayout, nameOf: (key: string) => string, fr
   return lines.join("\n");
 }
 
-/** How many prints of each frame the show needs, largest first: "4 × 50 × 70 cm". */
+/** How many prints of each frame the show needs (by the outer edge), largest first:
+ *  "4 × 50 × 70 cm". */
 export function frameCounts(laid: WallsLayout): string[] {
   const n = new Map<string, { n: number; area: number }>();
   for (const p of laid.walls.flatMap((w: LaidWall) => w.prints)) {
-    const [a, b] = [Math.min(p.glass[0], p.glass[1]), Math.max(p.glass[0], p.glass[1])];
+    const [a, b] = [Math.min(p.frame.w, p.frame.h), Math.max(p.frame.w, p.frame.h)];
     const k = `${cm(a)} × ${cm(b)} cm`;
     n.set(k, { n: (n.get(k)?.n ?? 0) + 1, area: a * b });
   }

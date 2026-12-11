@@ -64,6 +64,7 @@ fn show_frame(w_mm: u32, h_mm: u32, turns: bool, mat_mm: u32, fit: Fit) -> ShowF
             mat_mm,
             face_mm: 20,
             fit,
+            outer: false,
         },
         from: None,
     }
@@ -125,10 +126,10 @@ fn a_row_hangs_on_the_centre_line_centred_across_with_mats_cut_to_the_photo() {
     let w = &laid.walls[0];
     assert_eq!(w.prints.len(), 3);
     let face = 20.0;
-    // A 50×70 frame turns with the photo.
-    assert_eq!(w.prints[0].glass, [700.0, 500.0]);
-    assert_eq!(w.prints[1].glass, [500.0, 700.0]);
-    assert_eq!((w.prints[0].frame.w, w.prints[0].frame.h), (700.0 + 2.0 * face, 500.0 + 2.0 * face));
+    // A new show's 50×70 frame is its outer edge, the face inside it, and turns with the photo.
+    assert_eq!((w.prints[0].frame.w, w.prints[0].frame.h), (700.0, 500.0));
+    assert_eq!(w.prints[0].glass, [700.0 - 2.0 * face, 500.0 - 2.0 * face]);
+    assert_eq!(w.prints[1].glass, [500.0 - 2.0 * face, 700.0 - 2.0 * face]);
     // Centres on the line 145 cm from the floor of a 3 m wall.
     for p in &w.prints {
         assert!((p.frame.y + p.frame.h / 2.0 - (3000.0 - 1450.0)).abs() < 1e-6);
@@ -638,8 +639,8 @@ fn frames_mix_on_a_wall_and_one_taken_away_gives_its_prints_another() {
     // No mat: the photo fills the glass. The square, filled at the print's wish: cropped.
     assert_eq!((p[0].opening.w, p[0].opening.h), (700.0, 500.0));
     assert!(p[1].crop > 0.3 && !p[1].fitted && p[1].own_fit == Some(Fit::Fill));
-    // The show's frame: a 3:2 photo in 70×50 with a 5 cm mat fits as is.
-    assert!(!p[2].own_frame && !p[2].fitted && p[2].crop == 0.0);
+    // The show's frame: a 3:2 photo in 70×50 (outer) with a 5 cm mat is fitted, not cropped.
+    assert!(!p[2].own_frame && p[2].fitted && p[2].crop == 0.0);
     // The square back to fitting: fitted, the mat wider above and below.
     act(&mut e, &doc, &[Action::SetPrintOwn { slots: vec![s[1]], own: Own::Fit(None) }]);
     assert!(layout(&e, &doc, &wide(&doc)).walls[0].prints[1].fitted);
@@ -681,7 +682,7 @@ fn a_print_makes_part_of_its_frame_its_own_without_a_frame_of_its_own() {
         &[Action::SetPrintOwn { slots: vec![s[0]], own: Own::Size(Some(FrameSize::LongEdge { long_mm: 400 })) }],
     );
     let p0 = layout(&e, &doc, &wide(&doc)).walls[0].prints[0].clone();
-    assert_eq!(p0.glass[0], 400.0);
+    assert_eq!(p0.frame.w, 400.0, "the long edge is the outer edge, as its frame's size is");
     assert_eq!(p0.own, vec!["size", "mat"]);
     // A mat leaving the photo no room is refused, not drawn empty.
     let small = plan(&e, &doc, &wide(&doc), &[Action::SetPrintOwn { slots: vec![s[0]], own: Own::Mat(Some(200)) }]);

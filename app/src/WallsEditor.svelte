@@ -1042,12 +1042,13 @@
       <div class="panel list" role="dialog" aria-label="Print list">
         <b>Print list <span class="muted">· {frameCounts(hung).join(", ") || "nothing hung"}</span></b>
         <div class="table" role="table">
-          <div class="tr th" role="row"><span role="columnheader">Wall</span><span role="columnheader">No.</span><span role="columnheader">Photo</span><span role="columnheader">Frame</span><span role="columnheader">Glass</span><span role="columnheader">Opening</span></div>
+          <div class="tr th" role="row"><span role="columnheader">Wall</span><span role="columnheader">No.</span><span role="columnheader">Photo</span><span role="columnheader">Frame</span><span role="columnheader">Outer</span><span role="columnheader">Glass</span><span role="columnheader">Opening</span></div>
           {#each walls as w (w.id)}
             {#each w.prints as p (p.slot)}
               <div class="tr" role="row">
                 <span role="cell">{w.name}</span><span role="cell">{p.number}</span><span role="cell">{p.key ? nameOf(p.key) : "(wanted)"}</span>
                 <span role="cell" class:own={p.own_frame || p.own.length > 0}>{frameWords(frameName(p.frame_id), p.own)}</span>
+                <span role="cell">{cm(p.frame.w)} × {cm(p.frame.h)} cm</span>
                 <span role="cell">{cm(p.glass[0])} × {cm(p.glass[1])} cm</span>
                 <span role="cell" class:bad={p.too_small}>{cm(p.opening.w)} × {cm(p.opening.h)} cm{#if fitNote(p)}<i class="own"> {fitNote(p)}</i>{/if}</span>
               </div>
@@ -1354,7 +1355,7 @@
   .row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
   .row.end { justify-content: flex-end; }
   .list .table { max-height: 220px; overflow: auto; border: 1px solid var(--line); }
-  .list .tr { display: grid; grid-template-columns: 1fr 44px 2fr 1.4fr 1.1fr 1.5fr; gap: 8px; padding: 2px 8px; }
+  .list .tr { display: grid; grid-template-columns: 1fr 44px 2fr 1.4fr 1fr 1fr 1.5fr; gap: 8px; padding: 2px 8px; }
   .list .th { position: sticky; top: 0; background: #262626; color: var(--muted); }
   .list .own { color: #ffc46b; font-style: normal; }
   .bad { color: #ff9b9b; }

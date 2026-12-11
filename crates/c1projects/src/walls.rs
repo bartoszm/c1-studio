@@ -460,7 +460,15 @@ pub enum Align {
 /// The walls a new exhibition starts with.
 pub fn first_walls() -> Walls {
     let wall = |n: u32| Wall { id: WallId::new(), name: format!("Wall {n}"), ..Wall::default() };
-    Walls { walls: vec![wall(1), wall(2)], ..Walls::default() }
+    // Its frame 50×70 at its outer edge, as a library frame (an earlier build's shows keep
+    // theirs, the glass's).
+    let frame = FrameType { id: FrameTypeId::new(), outer: true, ..default_frame() };
+    Walls {
+        hang: Hang { frame: frame.id, ..Hang::default() },
+        walls: vec![wall(1), wall(2)],
+        frames: vec![ShowFrame { frame, from: None }],
+        ..Walls::default()
+    }
 }
 
 // ---------------------------------------------------------------------------------------

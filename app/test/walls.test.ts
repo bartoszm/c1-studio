@@ -55,8 +55,11 @@ test("sizes are typed in cm and kept in mm", () => {
 });
 
 test("a frame says its size, mat, face and fit, and what is wrong with it", () => {
-  const f = newFrame("f1");
+  const f = newFrame("f1", true);
   assert.equal(frameText(f), "50 × 70 cm, mat 5, face 2, fits");
+  assert.equal(frameText({ ...f, outer: false }), "50 × 70 cm glass, mat 5, face 2, fits");
+  assert.match(frameProblem({ ...f, size: { type: "exact", w_mm: 140, h_mm: 140, turns: true } }) ?? "", /face and the mat/);
+  assert.equal(frameProblem({ ...f, outer: false, size: { type: "exact", w_mm: 140, h_mm: 140, turns: true } }), null);
   assert.equal(frameText({ ...f, mat_mm: 0, fit: "fill" }), "50 × 70 cm, no mat, face 2, fills (crops)");
   assert.equal(frameText({ ...f, size: { type: "long_edge", long_mm: 400 } }), "long edge 40 cm, mat 5, face 2");
   assert.equal(frameProblem(f), null);
@@ -75,7 +78,7 @@ test("the print list has a line for each print hung, and the frames counted", ()
     number: n,
     base: { x: 0, y: 0, w: 0, h: 0 },
     offset: [0, 0],
-    frame: { x: 0, y: 0, w: 0, h: 0 },
+    frame: { x: 0, y: 0, w: glass[0] + 40, h: glass[1] + 40 },
     opening: { x: 0, y: 0, w: glass[0] - 100, h: glass[1] - 100 },
     glass,
     frame_id: n === 3 ? "small" : "show",
@@ -98,11 +101,11 @@ test("the print list has a line for each print hung, and the frames counted", ()
   } satisfies WallsLayout;
   const lines = printList(laid, (k) => `${k}.raf`, (id) => (id === "show" ? "50×70, mat 5" : "30×40")).split("\n");
   assert.equal(lines.length, 4);
-  assert.deepEqual(lines[1].split("\t"), ["North", "1", "a.raf", "50×70, mat 5 (own mat)", "70 × 50", "60 × 40", ""]);
+  assert.deepEqual(lines[1].split("\t"), ["North", "1", "a.raf", "50×70, mat 5 (own mat)", "74 × 54", "70 × 50", "60 × 40", ""]);
   assert.equal(lines[2].split("\t")[2], "(wanted)");
-  assert.equal(lines[2].split("\t")[6], "fitted");
+  assert.equal(lines[2].split("\t")[7], "fitted");
   assert.equal(lines[3].split("\t")[3], "30×40");
-  assert.deepEqual(frameCounts(laid), ["2 × 50 × 70 cm", "1 × 30 × 40 cm"]);
+  assert.deepEqual(frameCounts(laid), ["2 × 54 × 74 cm", "1 × 34 × 44 cm"]);
 });
 
 test("every arrangement has words and a hint; even gaps says the columns do not line up", () => {
@@ -116,9 +119,10 @@ test("every arrangement has words and a hint; even gaps says the columns do not 
 });
 
 test("a frame's name follows what it is", () => {
-  assert.equal(autoName({ size: { type: "exact", w_mm: 400, h_mm: 500, turns: true }, mat_mm: 30 }), "40×50, mat 3");
-  assert.equal(autoName({ size: { type: "long_edge", long_mm: 400 }, mat_mm: 0 }), "Long edge 40, no mat");
-  assert.equal(autoName({ size: { type: "exact", w_mm: 400, h_mm: 900, turns: false }, mat_mm: 50 }), "40×90 as given, mat 5");
+  assert.equal(autoName({ size: { type: "exact", w_mm: 400, h_mm: 500, turns: true }, mat_mm: 30, outer: true }), "40×50, mat 3");
+  assert.equal(autoName({ size: { type: "long_edge", long_mm: 400 }, mat_mm: 0, outer: true }), "Long edge 40, no mat");
+  assert.equal(autoName({ size: { type: "exact", w_mm: 400, h_mm: 900, turns: false }, mat_mm: 50, outer: true }), "40×90 as given, mat 5");
+  assert.equal(autoName({ size: { type: "exact", w_mm: 500, h_mm: 700, turns: true }, mat_mm: 50, outer: false }), "50×70 glass, mat 5");
 });
 
 test("a wall's measurements: its size, the hang's rules, and the picked print's distances", () => {

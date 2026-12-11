@@ -9,6 +9,7 @@
   import * as api from "./lib/api";
   import type { FrameLibrary, FrameType, FrameTypeId, ShowFrame, SlotId, WallsAction } from "./lib/api";
   import { newId } from "./lib/storyboard";
+  import { settings } from "./lib/settings.svelte";
   import { autoName, cm, frameProblem, frameText, newFrame, parseCm } from "./lib/walls";
 
   let {
@@ -40,7 +41,7 @@
   } = $props();
 
   /** `named`: the name was typed (else it follows what the frame is). */
-  type Form = { name: string; named: boolean; kind: "exact" | "long_edge"; w: string; h: string; long: string; turns: boolean; mat: string; face: string; fill: boolean };
+  type Form = { name: string; named: boolean; outer: boolean; kind: "exact" | "long_edge"; w: string; h: string; long: string; turns: boolean; mat: string; face: string; fill: boolean };
   /** The frame edited: of the show or of the library, new or not; `assign`: prints it frames when saved. */
   let editing = $state<{ where: "show" | "library"; id: FrameTypeId; from: FrameTypeId | null; isNew: boolean; form: Form; assign: SlotId[] } | null>(null);
   /** A frame being taken away: the show's (with where its prints go) or the library's. */
@@ -49,6 +50,7 @@
   const formOf = (f: FrameType, named = true): Form => ({
     name: f.name,
     named,
+    outer: f.outer,
     kind: f.size.type === "long_edge" ? "long_edge" : "exact",
     w: f.size.type === "exact" ? cm(f.size.w_mm) : "50",
     h: f.size.type === "exact" ? cm(f.size.h_mm) : "70",
@@ -73,8 +75,8 @@
       if (long == null) return "A frame's long edge is in cm";
       size = { type: "long_edge", long_mm: long };
     }
-    const name = f.named ? f.name.trim() : autoName({ size, mat_mm: mat });
-    const frame: FrameType = { id, name, size, mat_mm: mat, face_mm: face, fit: f.fill ? "fill" : "fit" };
+    const name = f.named ? f.name.trim() : autoName({ size, mat_mm: mat, outer: f.outer });
+    const frame: FrameType = { id, name, size, mat_mm: mat, face_mm: face, fit: f.fill ? "fill" : "fit", outer: f.outer };
     return frameProblem(frame) ?? frame;
   }
 
@@ -86,7 +88,7 @@
 
   $effect(() => {
     if (start && !readOnly) {
-      const f = newFrame(newId());
+      const f = newFrame(newId(), settings.wallsOuter);
       editing = { where: "show", id: f.id, from: null, isNew: true, form: formOf(f, false), assign: start.assign };
     }
   });
@@ -106,7 +108,7 @@
   }
   function add(where: "show" | "library") {
     removing = null;
-    const f = newFrame(newId());
+    const f = newFrame(newId(), settings.wallsOuter);
     editing = { where, id: f.id, from: null, isNew: true, form: formOf(f, false), assign: [] };
   }
   async function save() {
@@ -196,6 +198,10 @@
         <span class="seg" role="group" aria-label="Size">
           <button class="toggle" class:on={f.kind === "exact"} title="The glass as given: a photo of another shape is fitted or cropped" onclick={() => (f.kind = "exact")}>Exact size</button>
           <button class="toggle" class:on={f.kind === "long_edge"} title="Only the long edge: the short side follows the photo, rounded up to a whole cm (the mat takes the rest)" onclick={() => (f.kind = "long_edge")}>Long edge</button>
+        </span>
+        <span class="seg" role="group" aria-label="The size is">
+          <button class="toggle" class:on={f.outer} title="The size is the frame's outer edge: the face is inside it (Settings › Walls sets what new frames take)" onclick={() => (f.outer = true)}>Outer</button>
+          <button class="toggle" class:on={!f.outer} title="The size is the glass's: the face goes round it" onclick={() => (f.outer = false)}>Glass</button>
         </span>
         {#if f.kind === "exact"}
           <input class="n" bind:value={f.w} onkeydown={keys} aria-label="Frame width, cm" /> × <input class="n" bind:value={f.h} onkeydown={keys} aria-label="Frame height, cm" /> cm

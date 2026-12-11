@@ -1877,8 +1877,9 @@ export type FrameSize = { type: "exact"; w_mm: number; h_mm: number; turns: bool
 /** What an exact frame does with a photo of another shape: the whole photo (`fit`, the mat
  *  wider on a side) or an opening of the frame's shape (`fill`, the photo cropped). */
 export type Fit = "fit" | "fill" | "unknown";
-/** A frame: its size rule, the narrowest mat (0: none), the face (moulding) width. */
-export type FrameType = { id: FrameTypeId; name: string; size: FrameSize; mat_mm: number; face_mm: number; fit: Fit };
+/** A frame: its size rule, the narrowest mat (0: none), the face (moulding) width; `outer`:
+ *  its size is the outer edge (the face inside), else the glass's. */
+export type FrameType = { id: FrameTypeId; name: string; size: FrameSize; mat_mm: number; face_mm: number; fit: Fit; outer: boolean };
 /** An exhibition's own copy of a frame, and the library frame it came from. */
 export type ShowFrame = { frame: FrameType; from: FrameTypeId | null };
 /** How a print is framed when not as the show does: another of its frames, and the parts

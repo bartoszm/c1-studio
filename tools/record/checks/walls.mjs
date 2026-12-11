@@ -67,7 +67,7 @@ export default {
     const made = [];
     /** The library frame the check adds (taken out at the end). */
     let libMade = null;
-    const ROOM = `["walls-one-wall", "side-off", "project-strip-off", "project-pool-off", "project-view"].forEach((k) => localStorage.removeItem(k))`;
+    const ROOM = `["walls-one-wall", "walls-dims", "walls-fit-marks", "side-off", "project-strip-off", "project-pool-off", "project-view"].forEach((k) => localStorage.removeItem(k))`;
     await d.evaluate(ROOM);
     const keptProject = await d.evaluate(`localStorage.getItem("project")`);
     try {
@@ -218,8 +218,8 @@ export default {
       };
       await useLib();
       const p1 = g(f1.slot);
-      const [lo, sh] = [Math.max(...p1.glass), Math.min(...p1.glass)];
-      check("a library frame on a print: its own, the long edge 40 cm, the short side whole cm", p1.own_frame && lo === 400 && sh % 10 === 0 && sh >= Math.round(340 / 1.5 + 60), { glass: p1.glass, opening: [p1.opening.w, p1.opening.h] });
+      const [lo, sh] = [Math.max(p1.frame.w, p1.frame.h), Math.min(p1.frame.w, p1.frame.h)];
+      check("a library frame on a print: its own, the outer long edge 40 cm, the short side whole cm, the face inside", p1.own_frame && lo === 400 && sh % 10 === 0 && sh >= Math.round(300 / 1.5 + 100) && Math.max(...p1.glass) === 360, { frame: [p1.frame.w, p1.frame.h], glass: p1.glass });
       await d.evaluate(`document.querySelector(".walls-ed .wall").focus()`);
       await d.key("z", { modifiers: 2 });
       await idle();
@@ -242,10 +242,27 @@ export default {
       await idle();
       hung = (await lay()).walls;
       const p2 = g(f2.slot);
-      check("a new frame for the print: no mat, the photo fills the square, cropped", p2.own_frame && p2.glass[0] === 400 && p2.glass[1] === 400 && p2.opening.w === 400 && p2.crop > 0.2, { glass: p2.glass, crop: p2.crop });
+      check("a new frame for the print: 40 cm square outside (the face inside, as Settings has it), no mat, the photo fills it, cropped", p2.own_frame && p2.frame.w === 400 && p2.frame.h === 400 && p2.glass[0] === 360 && p2.opening.w === 360 && p2.crop > 0.2, { frame: [p2.frame.w, p2.frame.h], glass: p2.glass, crop: p2.crop });
       const mixed = hung.walls[0].prints;
       check("frames mix on one wall: with a mat and without", mixed.some((x) => x.opening.w === x.glass[0]) && mixed.some((x) => x.opening.w < x.glass[0] - 10), mixed.slice(0, 4).map((x) => [x.glass, [x.opening.w, x.opening.h]]));
       if (await d.evaluate(`!!document.querySelector(".walls-ed .panel.frames")`)) await d.click(".walls-ed .panel.frames button", "Close");
+      // Settings › Walls: new frames take the glass's size instead; back again.
+      const flipOuter = async () => {
+        await d.click('button[aria-label="Settings"]');
+        await d.waitFor("#tab-walls", null);
+        await d.click("#tab-walls");
+        await d.click("#panel-walls label", "outer edge");
+        await d.key("Escape");
+      };
+      await flipOuter();
+      await d.click(".walls-ed .top button", "Frames");
+      await d.click('.walls-ed .panel.frames section[aria-label="Library frames"] button', "New frame");
+      await d.waitFor(".walls-ed .panel.frames .editor", null);
+      const glassOn = await d.evaluate(`[...document.querySelectorAll('.walls-ed .panel.frames .editor [aria-label="The size is"] button')].find((b) => b.classList.contains("on"))?.innerText ?? ""`);
+      check("with Settings › Walls off, a new frame's size is the glass's", glassOn === "Glass", glassOn);
+      await d.click(".walls-ed .panel.frames .editor button", "Cancel");
+      await d.click(".walls-ed .panel.frames button", "Close");
+      await flipOuter();
       await d.click(".walls-ed .top button", "Fit marks");
       await d.waitFor(`.walls-ed .wall [data-slot="${f2.slot}"] .fitmark`, "cropped");
       check("Fit marks: the cropped print says so", true);
@@ -265,7 +282,7 @@ export default {
       await d.click(".walls-ed .pbar button", "★");
       await idle();
       hung = (await lay()).walls;
-      check("Ctrl+click picks two prints, and the bar gives both the show's frame", [f1.slot, f2.slot].every((sl) => !g(sl).own_frame && Math.max(...g(sl).glass) === 700), [g(f1.slot).glass, g(f2.slot).glass]);
+      check("Ctrl+click picks two prints, and the bar gives both the show's frame", [f1.slot, f2.slot].every((sl) => !g(sl).own_frame && Math.max(g(sl).frame.w, g(sl).frame.h) === 700), [g(f1.slot).glass, g(f2.slot).glass]);
       await d.key("Escape");
 
       // Dimensions: the centre line says what it measures; the toggle draws the wall's size,

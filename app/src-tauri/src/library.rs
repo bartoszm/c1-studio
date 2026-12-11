@@ -167,6 +167,7 @@ mod tests {
             mat_mm: 40,
             face_mm: 15,
             fit: Fit::Fill,
+            outer: false,
         };
         let saved = change(&p, |lib| lib.save_frame(frame.clone())).unwrap();
         assert_eq!(saved.library.frames.len(), 9);
