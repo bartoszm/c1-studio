@@ -225,7 +225,9 @@ impl Wall {
         }
         match self.arrange.kind {
             ArrangeKind::Rows { n } if !(1..=10).contains(&n) => Some("a wall has from 1 to 10 rows"),
-            ArrangeKind::Grid { cols } if !(1..=20).contains(&cols) => Some("a grid has from 1 to 20 columns"),
+            ArrangeKind::Grid { cols } | ArrangeKind::Even { cols } if !(1..=20).contains(&cols) => {
+                Some("a wall has from 1 to 20 prints across")
+            }
             _ if self.arrange.gap_mm > 2000 => Some("prints are at most 2 m apart"),
             _ => None,
         }
@@ -271,8 +273,12 @@ pub enum ArrangeKind {
     Row,
     /// `n` rows, in order, as near the same width as the prints allow.
     Rows { n: u32 },
-    /// Rows of `cols` prints, each in a cell the size of the largest.
+    /// Rows of `cols` prints, each in a cell the size of the largest: the columns line up,
+    /// and a smaller print has more room around it.
     Grid { cols: u32 },
+    /// Rows of `cols` prints, each exactly the gap from the next whatever their sizes: the
+    /// gaps are even, the columns do not line up.
+    Even { cols: u32 },
     /// One row whose prints mirror around the middle: each pair as far out as the other.
     Symmetric,
     /// A kind a newer build wrote: the edition opens read-only.
@@ -498,6 +504,11 @@ fn arrange(hang: &Hang, wall: &Wall, shapes: &[Shape]) -> (Vec<MmRect>, f64, f64
         ArrangeKind::Grid { cols } => {
             let c = cols.max(1) as usize;
             ((0..shapes.len()).step_by(c).map(|s| s..(s + c).min(shapes.len())).collect(), vec![cell_w; shapes.len()])
+        }
+        // As a grid's rows, each print in a cell of its own width.
+        ArrangeKind::Even { cols } => {
+            let c = cols.max(1) as usize;
+            ((0..shapes.len()).step_by(c).map(|s| s..(s + c).min(shapes.len())).collect(), widths.clone())
         }
         ArrangeKind::Symmetric => {
             let n = widths.len();

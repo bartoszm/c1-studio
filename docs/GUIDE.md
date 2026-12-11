@@ -1584,13 +1584,8 @@ wall, make one wider, or let a pinned wall go.
   tabs; ← → (nothing picked), Page Up/Down, Home and End go between walls either way. *+ Wall*
   adds a wall after the one picked; the wall bar names it, sizes it (cm), moves it in the
   room or removes it (its prints flow onto the walls after it).
-- **Arrangement.** *One row*, *Rows* (as many as you set: the prints split in story order
-  into rows as even in width as can be), *Grid* (so many across) or *Symmetric* (each print
-  as far from the middle as its mirror, mirrored pairs sharing a width). The block is
-  centred across the wall and on the *centre line* (145 cm from the floor unless set in
-  *Hang ▾*), moved up or down only as far as it must to stay clear of the floor and the
-  ceiling; *Tops*, *Centres* or *Bottoms* line up the prints of a row; *gap* is the space
-  between them.
+- **Arrangement.** Each wall hangs its prints in one of five layouts (the wall bar's picker;
+  the line beside it says what the one picked does). See *Wall layouts* below.
 - **Frames.** Every print takes the show's frame (*Hang ▾*, 50 × 70 cm unless set), turned
   with the photo; the mat's opening is cut to the photo's shape, the mat at least as wide as
   set. A print picked takes another standard frame from its bar, or a custom size (w × h cm,
@@ -1616,6 +1611,32 @@ wall, make one wider, or let a pinned wall go.
 - **The story.** A trade is the walls' own order, a change vs story (*N changes vs story ▾*):
   *Apply to story* makes it the story's, *Follow story* drops it. The story strip, the tile
   menu (*Leave out of these walls*, *Break after*) and Delete work as in a book's tab.
+
+### Wall layouts
+
+Every layout hangs the wall's prints in story order. *gap* is the space between prints (and
+between rows); *Tops*, *Centres* or *Bottoms* line up the prints of a row. The whole block is
+centred across the wall and on the *centre line* (145 cm from the floor unless set in
+*Hang ▾*), and moves up or down only as far as it must to stay inside the clear room (the
+dashed line: clear of the sides, the ceiling and the floor as *Hang ▾* sets). A wall that
+follows the story takes as many prints as its layout fits there, and the next wall goes on; a
+pinned wall keeps its prints whatever the layout (*Reset wall* lets the story fill it again).
+
+| Layout | What it does | Gaps | Use it for |
+|---|---|---|---|
+| **One row** | Every print side by side. | Exact. | A short run, a long wall. |
+| **Rows** (N rows) | The prints split, in order, into N rows as even in width as can be; each row centred. | Exact across; rows a gap under the tallest print of the row above. | A wall of mixed sizes in two or three bands. |
+| **Grid** (N across) | Rows of N, each print centred in a cell the size of the **largest frame on the wall**; a short last row starts at the left. | Even between cells, not between frames: a smaller frame has more room round it. | Frames all one size, columns in line. |
+| **Even gaps** (N across) | Rows of N, each print exactly a gap from the next whatever its size; each row centred. | Exact across; rows a gap under the tallest print of the row above. | Mixed sizes, N across, the spacing even; the columns do not line up. |
+| **Symmetric** | One row mirrored round the middle: each print as far out as its mirror, a pair as wide as its wider print. | Even between the mirrored places. | A centrepiece flanked by pairs. |
+
+Grid and Even gaps, three across, with a larger middle frame:
+
+```
+Grid                          Even gaps
+[ ▭ ]  [▉▉▉]  [ ▭ ]           ▭ ▉▉▉ ▭
+[ ▭ ]  [ ▭ ]                  ▭ ▭
+```
 
 ## Keyboard
 

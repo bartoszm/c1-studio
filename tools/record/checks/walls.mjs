@@ -230,6 +230,21 @@ export default {
       hung = (await lay()).walls;
       check("one Ctrl+Z takes the photo out of the story and off the wall", !storyBack.some((x) => x.id === added?.id) && !hung.walls[0].prints.some((x) => x.slot === added?.id), { story: storyBack.length });
 
+      // Even gaps: a smaller frame among the larger ones, and every print exactly a gap from
+      // the next in its row (a grid leaves the smaller one more room).
+      const small = await d.evaluate(PRINT(f1.slot));
+      await d.clickAt(small.x, small.y);
+      await d.click(".walls-ed .pbar button", "30×40");
+      await idle();
+      await d.choose(".walls-ed .ebar select", "even");
+      await idle();
+      hung = (await lay()).walls;
+      const ew = hung.walls[0];
+      const across = ew.arrange.kind.cols;
+      const firstRow = ew.prints.slice(0, across);
+      const edges = firstRow.slice(1).map((x, i) => Math.round(x.frame.x - (firstRow[i].frame.x + firstRow[i].frame.w)));
+      check("Even gaps: every print of a row exactly the gap from the next, whatever its size", ew.arrange.kind.type === "even" && edges.length > 1 && edges.every((g) => g === ew.arrange.gap_mm) && /exactly a gap/.test(await d.evaluate(`document.querySelector(".walls-ed .ebar .hint")?.innerText ?? ""`)), { edges, gap: ew.arrange.gap_mm, sizes: firstRow.map((x) => x.glass) });
+
       // A break after the first print: the next starts a new wall (the wall let go first:
       // the trade pinned it, and a pinned wall keeps its prints).
       await d.click(".walls-ed .ebar button", "Reset wall");

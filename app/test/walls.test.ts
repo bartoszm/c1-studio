@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { LaidPrint, WallsLayout } from "../src/lib/api";
-import { cm, frameCounts, movedPrint, parseCm, printList, sameSize, sizeText } from "../src/lib/walls";
+import { arrangeHint, cm, frameCounts, kindText, movedPrint, parseCm, printList, sameSize, sizeText } from "../src/lib/walls";
 
 const wall = { width_mm: 5000, height_mm: 3000 };
 const base = { x: 1000, y: 1180, w: 740, h: 540 };
@@ -84,4 +84,14 @@ test("the print list has a line for each print hung, and the frames counted", ()
   assert.deepEqual(lines[1].split("\t"), ["North", "1", "a.raf", "70 × 50", "60 × 40", ""]);
   assert.equal(lines[2].split("\t")[2], "(wanted)");
   assert.deepEqual(frameCounts(laid), ["2 × 50 × 70 cm", "1 × 30 × 40 cm"]);
+});
+
+test("every arrangement has words and a hint; even gaps says the columns do not line up", () => {
+  for (const k of [{ type: "row" }, { type: "rows", n: 2 }, { type: "grid", cols: 3 }, { type: "even", cols: 3 }, { type: "symmetric" }] as const) {
+    assert.ok(kindText(k) && arrangeHint(k), k.type);
+  }
+  assert.equal(kindText({ type: "even", cols: 4 }), "Even gaps, 4 across");
+  assert.match(arrangeHint({ type: "even", cols: 4 }), /exactly a gap/);
+  assert.match(arrangeHint({ type: "grid", cols: 4 }), /size of the largest/);
+  assert.equal(arrangeHint({ type: "unknown" }), "");
 });

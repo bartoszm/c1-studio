@@ -37,7 +37,7 @@
   import { pickAt } from "./lib/selection";
   import { slotName, type Dragged } from "./lib/storyboard";
   import {
-    GRID_MM, SNAP_PX, STANDARD_SIZES, clearRoom, cm, frameCounts, kindText, movedPrint, parseCm, printList, sameSize, sizeText, unplacedText,
+    GRID_MM, SNAP_PX, STANDARD_SIZES, arrangeHint, clearRoom, cm, frameCounts, kindText, movedPrint, parseCm, printList, sameSize, sizeText, unplacedText,
     wallReviewText, type WallGuide,
   } from "./lib/walls";
 
@@ -732,14 +732,17 @@
     if (!w) return;
     const k = w.arrange.kind;
     const kind: ArrangeKind =
-      type === "rows" ? { type: "rows", n: k.type === "rows" ? k.n : 2 } : type === "grid" ? { type: "grid", cols: k.type === "grid" ? k.cols : 3 } : type === "symmetric" ? { type: "symmetric" } : { type: "row" };
+      type === "rows" ? { type: "rows", n: k.type === "rows" ? k.n : 2 }
+      : type === "grid" || type === "even" ? { type, cols: k.type === "grid" || k.type === "even" ? k.cols : 3 }
+      : type === "symmetric" ? { type: "symmetric" }
+      : { type: "row" };
     setWall({ kind });
   }
   function setCount(n: number) {
     const k = wall?.arrange.kind;
     if (!k || !Number.isFinite(n) || n < 1) return;
     if (k.type === "rows") setWall({ kind: { type: "rows", n: Math.min(10, n) } });
-    else if (k.type === "grid") setWall({ kind: { type: "grid", cols: Math.min(20, n) } });
+    else if (k.type === "grid" || k.type === "even") setWall({ kind: { type: k.type, cols: Math.min(20, n) } });
   }
   function addWall() {
     const w = wall;
@@ -984,12 +987,14 @@
           <option value="row">One row</option>
           <option value="rows">Rows</option>
           <option value="grid">Grid</option>
+          <option value="even">Even gaps</option>
           <option value="symmetric">Symmetric</option>
         </select>
-        {#if k.type === "rows" || k.type === "grid"}
+        {#if k.type === "rows" || k.type === "grid" || k.type === "even"}
           <input class="n" type="number" min="1" max={k.type === "rows" ? 10 : 20} value={k.type === "rows" ? k.n : k.cols} disabled={readOnly} aria-label={k.type === "rows" ? "Rows" : "Columns"} onkeydown={(e) => e.stopPropagation()} onchange={(e) => setCount(Number(e.currentTarget.value))} />
           <span class="muted">{k.type === "rows" ? "rows" : "across"}</span>
         {/if}
+        {#if arrangeHint(k)}<span class="muted hint" title={arrangeHint(k)}>{arrangeHint(k)}</span>{/if}
         <span class="seg" role="group" aria-label="Align">
           {#each [["top", "Tops"], ["centre", "Centres"], ["bottom", "Bottoms"]] as [a, label] (a)}
             <button class="toggle" class:on={w.arrange.align === a} disabled={readOnly} onclick={() => setWall({ align: a as Align })}>{label}</button>
@@ -1187,6 +1192,7 @@
   input.n { width: 46px; }
   input.wname { width: 120px; }
   select { font-size: 12px; }
+  .hint { font-size: 11px; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .panel { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: #1c1c1c; font-size: 12px; }
   .panel .grid { display: flex; flex-direction: column; gap: 6px; }

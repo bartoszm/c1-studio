@@ -1886,7 +1886,7 @@ export type Hang = {
   floor_mm: number;
   chapter_start: WallStart;
 };
-export type ArrangeKind = { type: "row" } | { type: "rows"; n: number } | { type: "grid"; cols: number } | { type: "symmetric" } | { type: "unknown" };
+export type ArrangeKind = { type: "row" } | { type: "rows"; n: number } | { type: "grid"; cols: number } | { type: "even"; cols: number } | { type: "symmetric" } | { type: "unknown" };
 export type Align = "centre" | "top" | "bottom" | "unknown";
 export type Arrange = { kind: ArrangeKind; align: Align; gap_mm: number };
 /** What a wall keeps from now on, in order, and how far a print was moved by hand (x right, y down). */

@@ -97,10 +97,29 @@ export function kindText(k: ArrangeKind): string {
       return `${k.n} rows`;
     case "grid":
       return `Grid, ${k.cols} across`;
+    case "even":
+      return `Even gaps, ${k.cols} across`;
     case "symmetric":
       return "Symmetric";
     default:
       return "An arrangement only a newer C1 Studio knows";
+  }
+}
+/** What an arrangement does, in a line (beside its picker). */
+export function arrangeHint(k: ArrangeKind): string {
+  switch (k.type) {
+    case "row":
+      return "side by side, a gap apart";
+    case "rows":
+      return "rows as even in width as can be, each print a gap from the next";
+    case "grid":
+      return "columns in line: each print in a cell the size of the largest, so a smaller one has more room";
+    case "even":
+      return "each print exactly a gap from the next, whatever its size; the columns do not line up";
+    case "symmetric":
+      return "one row mirrored round the middle: each pair as wide as its wider print";
+    default:
+      return "";
   }
 }
 

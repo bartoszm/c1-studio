@@ -507,3 +507,48 @@ fn a_block_too_tall_for_the_centre_line_moves_up_into_the_clear_room() {
     let block = w.prints[4].frame.y + w.prints[4].frame.h - w.prints[0].frame.y;
     assert!(block > 2200.0 && (w.over_h - (block - 2200.0)).abs() < 1e-6, "{} {block}", w.over_h);
 }
+
+#[test]
+fn even_gaps_keep_every_print_the_gap_from_the_next_whatever_its_size() {
+    let doc = story(&[6]);
+    let s = ids(&doc);
+    let mut e = hung(&doc, &[7000]);
+    let wall = wall_ids(&e)[0];
+    let arrange = Arrange { kind: ArrangeKind::Even { cols: 4 }, align: Align::Bottom, gap_mm: 100 };
+    act(&mut e, &doc, &[Action::SetWall { wall, name: "W".into(), width_mm: 7000, height_mm: 3000, arrange }]);
+    // Two prints in their own larger frames, the rest in the show's.
+    let big = PrintSize::Standard { w_mm: 700, h_mm: 1000 };
+    act(&mut e, &doc, &[Action::SetPrintSize { slots: vec![s[2], s[3]], size: Some(big) }]);
+    let laid = layout(&e, &doc, &wide(&doc));
+    let p = &laid.walls[0].prints;
+    assert_eq!(p.len(), 6);
+    let rows: [&[LaidPrint]; 2] = [&p[..4], &p[4..]];
+    for row in rows {
+        for pair in row.windows(2) {
+            let edge = pair[1].frame.x - (pair[0].frame.x + pair[0].frame.w);
+            assert!((edge - 100.0).abs() < 1e-6, "{edge}");
+        }
+        // Centred across the wall, its prints' bottoms in line.
+        let (left, right) = (row[0].frame.x, row[row.len() - 1].frame.x + row[row.len() - 1].frame.w);
+        assert!(((left + right) / 2.0 - 3500.0).abs() < 1e-6);
+        let bottom = row[0].frame.y + row[0].frame.h;
+        assert!(row.iter().all(|x| (x.frame.y + x.frame.h - bottom).abs() < 1e-6));
+    }
+    // The second row the gap under the first row's tallest print.
+    let first_bottom = p[..4].iter().map(|x| x.frame.y + x.frame.h).fold(0.0, f64::max);
+    let second_top = p[4..].iter().map(|x| x.frame.y).fold(f64::INFINITY, f64::min);
+    assert!((second_top - first_bottom - 100.0).abs() < 1e-6);
+    // A grid of the same prints: cells the size of the largest, so the gaps differ.
+    let grid = Arrange { kind: ArrangeKind::Grid { cols: 4 }, ..arrange };
+    act(&mut e, &doc, &[Action::SetWall { wall, name: "W".into(), width_mm: 7000, height_mm: 3000, arrange: grid }]);
+    let laid = layout(&e, &doc, &wide(&doc));
+    let p = &laid.walls[0].prints;
+    let edges: Vec<f64> = p[..4].windows(2).map(|w| w[1].frame.x - (w[0].frame.x + w[0].frame.w)).collect();
+    assert!(edges.iter().any(|g| (g - 100.0).abs() > 1.0), "{edges:?}");
+    // It reads back, and more than 20 across is refused.
+    let back: Arrange = serde_json::from_str(&serde_json::to_string(&arrange).unwrap()).unwrap();
+    assert_eq!(back, arrange);
+    let wide_open = Arrange { kind: ArrangeKind::Even { cols: 21 }, ..arrange };
+    let bad = Action::SetWall { wall, name: "W".into(), width_mm: 7000, height_mm: 3000, arrange: wide_open };
+    assert!(plan(&e, &doc, &wide(&doc), &[bad]).is_err());
+}
