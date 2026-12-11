@@ -1306,7 +1306,8 @@ fn plan_one(
                 Own::Fit(fit) => PrintFrame { fit, ..p },
             };
             // Each print's frame as it would be, whole: a mat too wide for a print's frame is
-            // refused for it, not drawn empty.
+            // refused when set. A frame changed or swapped later is not refused for a print's
+            // own parts: such a print hangs marked (`too_small`, in red) until changed.
             for slot in slots {
                 let next = change(walls.prints.get(slot).copied().unwrap_or_default());
                 if !next.is_known() {
