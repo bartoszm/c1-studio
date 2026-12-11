@@ -437,3 +437,36 @@ fn walls_are_added_moved_resized_and_taken_away() {
     assert_eq!(counts(&layout(&e, &doc, &wide(&doc))), [3]);
     assert_eq!(layout(&e, &doc, &wide(&doc)).unplaced.len(), 9);
 }
+
+#[test]
+fn photos_dropped_on_a_pinned_wall_hang_on_it_where_dropped() {
+    let mut doc = story(&[4]);
+    let s = ids(&doc);
+    let mut e = hung(&doc, &[5000, 5000]);
+    let w = wall_ids(&e);
+    // Wall 1 pinned with prints 1 and 2; a new photo goes into the story after print 1.
+    apply(&mut e, &[EditionOp::PinWall { wall: w[0], slots: vec![s[0], s[1]] }]).unwrap();
+    let new = Slot { id: SlotId::new(), kind: SlotKind::photo("new".to_owned()), note: String::new() };
+    let section = doc.sequence.sections[0].id;
+    let photos = vec![PhotoRef { key: "new".to_owned(), name: "new".to_owned() }];
+    crate::apply(
+        &mut doc,
+        &[Op::AddPhotos { photos }, Op::InsertSlots { section, after: Some(s[0]), slots: vec![new.clone()] }],
+    )
+    .unwrap();
+    let mut shapes = wide(&doc);
+    shapes.insert("new".to_owned(), (3000, 2000));
+    // Not kept by the pinned wall, it flows on past it.
+    assert!(!layout(&e, &doc, &shapes).walls[0].prints.iter().any(|p| p.slot == new.id));
+    let hang = Action::HangOn { wall: w[0], slots: vec![new.id], anchor: Some(s[0]), place: Place::After };
+    let ops = plan(&e, &doc, &shapes, std::slice::from_ref(&hang)).unwrap();
+    assert_eq!(ops, [EditionOp::PinWall { wall: w[0], slots: vec![s[0], new.id, s[1]] }]);
+    apply(&mut e, &ops).unwrap();
+    let laid = layout(&e, &doc, &shapes);
+    assert_eq!(laid.walls[0].prints.iter().map(|p| p.slot).collect::<Vec<_>>(), [s[0], new.id, s[1]]);
+    assert!(laid.unplaced.is_empty());
+    // Kept already (by a pinned wall), or on a wall that follows the story: refused.
+    assert!(plan(&e, &doc, &shapes, &[hang]).is_err());
+    let free = Action::HangOn { wall: w[1], slots: vec![s[2]], anchor: None, place: Place::After };
+    assert!(plan(&e, &doc, &shapes, &[free]).is_err());
+}

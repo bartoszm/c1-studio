@@ -811,6 +811,15 @@ pub enum Action {
     ResetWall {
         wall: WallId,
     },
+    /// Slots (new in the story: photos dropped on a wall) kept by a pinned wall, `place`d
+    /// before or after `anchor` among its prints (none, or not on it: at its end). A wall
+    /// that follows the story takes them as the flow gives them, and needs none of this.
+    HangOn {
+        wall: WallId,
+        slots: Vec<SlotId>,
+        anchor: Option<SlotId>,
+        place: Place,
+    },
     /// The print after `slot` starts a new wall.
     BreakAfter {
         slot: SlotId,
@@ -988,6 +997,30 @@ fn plan_one(
                 return Err(Error::Invalid("that wall is laid out from the story already"));
             }
             vec![EditionOp::UnpinWall { wall: *wall }]
+        }
+        Action::HangOn { wall, slots, anchor, place } => {
+            let w = walls.wall(*wall).ok_or(Error::Invalid("no such wall"))?;
+            let pin =
+                w.pin.as_ref().ok_or(Error::Invalid("that wall follows the story: it takes them as they come"))?;
+            let mut adding = Vec::new();
+            for slot in slots {
+                doc.sequence.find(*slot).ok_or(Error::NoSlot(*slot))?;
+                if walls.walls.iter().any(|o| o.pin.as_ref().is_some_and(|p| p.slots.contains(slot))) {
+                    return Err(Error::Invalid("another pinned wall keeps that print"));
+                }
+                if !adding.contains(slot) {
+                    adding.push(*slot);
+                }
+            }
+            if adding.is_empty() {
+                return Err(Error::Invalid("no print to hang"));
+            }
+            let mut kept = pin.slots.clone();
+            let at = anchor
+                .and_then(|a| kept.iter().position(|s| *s == a))
+                .map_or(kept.len(), |i| if *place == Place::After { i + 1 } else { i });
+            kept.splice(at..at, adding);
+            vec![EditionOp::PinWall { wall: *wall, slots: kept }]
         }
         Action::BreakAfter { slot } => {
             doc.sequence.find(*slot).ok_or(Error::NoSlot(*slot))?;

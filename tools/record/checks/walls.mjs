@@ -36,6 +36,8 @@ export default {
   name: "check-walls",
   title: "An exhibition's walls",
   async run(d) {
+    // The app may open on another tab (the last one used): the photos' grid first.
+    await d.evaluate(`[...document.querySelectorAll("nav.tabs button")].find((b) => b.innerText.trim() === "Photos")?.click()`);
     await d.waitFor(".cell img", null, { timeout: 900000 });
     await d.reset();
     await d.settle();
@@ -66,7 +68,7 @@ export default {
       await d.evaluate(PATCH);
       const setup = await d.evaluate(`(async () => {
         const inv = window.__TAURI_INTERNALS__.invoke;
-        const rows = (await inv("query", { filter: {}, options: { limit: 24 } })).rows;
+        const rows = (await inv("query", { filter: {}, options: { limit: 26 } })).rows;
         const p = await inv("project_create", { name: "Check walls " + new Date().toISOString().slice(0, 19) });
         await inv("project_add_rows", { version: p.current, rows, to: null, scope: "this" });
         const doc = (await inv("project_doc", { version: p.current })).doc;
@@ -81,7 +83,7 @@ export default {
           { op: "insert_slots", section: second, after: null, slots: keys.slice(12, 24).map(slot) },
         ] });
         localStorage.setItem("project", p.id);
-        return { id: p.id, version: p.current, slots: [...first.map((s) => s.id)] };
+        return { id: p.id, version: p.current, slots: [...first.map((s) => s.id)], spare: keys.slice(24) };
       })()`);
       made.push(setup.id);
       await d.click("nav.tabs button", "Photos");
@@ -191,6 +193,42 @@ export default {
       const list = await d.evaluate(`document.querySelector(".walls-ed .panel.list")?.innerText ?? ""`);
       check("the print list says the frames, the custom one marked", /40 × 90 cm/.test(list) && /own/.test(list), list.slice(0, 200));
       await d.click(".walls-ed .panel.list button", "Close");
+
+      // Several prints picked (Ctrl+click): the print bar sizes them all at once.
+      const pf1m = await d.evaluate(PRINT(f1.slot));
+      await d.clickAt(pf1m.x, pf1m.y);
+      const pf2m = await d.evaluate(PRINT(f2.slot));
+      await d.clickAt(pf2m.x, pf2m.y, { modifiers: 2 });
+      await d.waitFor(".walls-ed .pbar b", "2 prints picked");
+      await d.click(".walls-ed .pbar button", "50×70");
+      await idle();
+      hung = (await lay()).walls;
+      check("Ctrl+click picks two prints, and the bar gives both a 50×70 frame", [f1.slot, f2.slot].every((sl) => g(sl).own_size?.type === "standard" && Math.max(...g(sl).glass) === 700), [g(f1.slot).glass, g(f2.slot).glass]);
+      await d.key("Escape");
+
+      // A photo of the pool dropped on the (pinned) wall, right of the first print: into the
+      // story after it, and on the wall after it; one Ctrl+Z takes both back.
+      const spare = setup.spare[0];
+      await d.evaluate(`document.querySelector('.pool [data-key="${spare}"]')?.scrollIntoView({ block: "center" })`);
+      const tile = await d.evaluate(BOX(`.pool [data-key="${spare}"]`));
+      const onto = await d.evaluate(PRINT(f1.slot));
+      check("the wall is pinned before the drop", hung.walls[0].pinned);
+      await d.dragDrop(tile.x, tile.y, onto.right - 2, onto.y);
+      await idle();
+      const storyNow = (await inv("project_doc", { version: setup.version })).doc.sequence.sections[0].slots;
+      const added = storyNow[1];
+      hung = (await lay()).walls;
+      check("a pool photo dropped on a wall goes into the story after the print it is dropped right of", added?.kind?.chosen === spare && storyNow[0].id === f1.slot, {
+        spare, f1: f1.slot, story: storyNow.slice(0, 4).map((x) => [x.id.slice(0, 8), x.kind.chosen]), wall: hung.walls[0].prints.slice(0, 4).map((x) => x.slot.slice(0, 8)),
+        said: await said(), onto, tile,
+      });
+      check("the pinned wall keeps it, after that print", hung.walls[0].prints[1]?.slot === added?.id, hung.walls[0].prints.slice(0, 3).map((x) => x.slot));
+      await d.evaluate(`document.querySelector(".walls-ed .wall").focus()`);
+      await d.key("z", { modifiers: 2 });
+      await idle();
+      const storyBack = (await inv("project_doc", { version: setup.version })).doc.sequence.sections[0].slots;
+      hung = (await lay()).walls;
+      check("one Ctrl+Z takes the photo out of the story and off the wall", !storyBack.some((x) => x.id === added?.id) && !hung.walls[0].prints.some((x) => x.slot === added?.id), { story: storyBack.length });
 
       // A break after the first print: the next starts a new wall (the wall let go first:
       // the trade pinned it, and a pinned wall keeps its prints).

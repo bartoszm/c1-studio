@@ -1,6 +1,9 @@
 <script lang="ts" module>
+  import type { Place as DropPlace, SlotId as DropSlot, WallId as DropWall } from "./lib/api";
   /** The wall each exhibition showed last, by edition: its tab opens on it again. */
   const lastWall = new Map<string, string>();
+  /** Photos dropped on a wall: where in the story they go, and whether the wall keeps them. */
+  export type WallDrop = { wall: DropWall; name: string; pinned: boolean; anchor: DropSlot | null; place: DropPlace };
 </script>
 
 <script lang="ts">
@@ -14,19 +17,25 @@
   // print trades their places, the arrows nudge it 1 cm (Shift 5 cm), Alt or Ctrl+← → step it
   // one place in the order. Moving a print by hand, or trading, pins its wall: it keeps its
   // prints whatever the story does, until *Reset wall*. Each print takes the show's frame
-  // (Hang ▾), or one of its own; the print list says what to frame. The tab docks the story
-  // strip under it and reaches the walls through the functions this exports, as a book's.
+  // (Hang ▾), or one of its own; the print list says what to frame. Ctrl+click and
+  // Shift+click pick several prints (Ctrl+A every print of the wall): the print bar sizes
+  // them all. Photos dragged from the pool onto a wall go into the story where they are
+  // dropped (a pinned wall keeps them). The tab docks the story strip under it and reaches
+  // the walls through the functions this exports, as a book's.
   import { onDestroy, onMount, tick, untrack } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import * as api from "./lib/api";
   import type {
     Align, ArrangeKind, BookAction, BookPhoto, EditionInfo, EditionLayout, Hang, InsertId, LaidPrint, LaidWall, MmRect, PrintSize, Project,
-    ProjectDoc, SectionId, Slot, SlotId, StoryChange, VersionId, WallId, WallStart, WallsAction,
+    Place, ProjectDoc, SectionId, Slot, SlotId, StoryChange, VersionId, WallId, WallStart, WallsAction,
   } from "./lib/api";
   import Menu from "./Menu.svelte";
   import { appliesToStory, chapterName, changeText } from "./lib/bookView";
   import { typingIn } from "./lib/keys";
   import { keepFlag, readFlag } from "./lib/stored";
-  import { slotName } from "./lib/storyboard";
+  import { dropHint } from "./lib/drag";
+  import { pickAt } from "./lib/selection";
+  import { slotName, type Dragged } from "./lib/storyboard";
   import {
     GRID_MM, SNAP_PX, STANDARD_SIZES, clearRoom, cm, frameCounts, kindText, movedPrint, parseCm, printList, sameSize, sizeText, unplacedText,
     wallReviewText, type WallGuide,
@@ -46,6 +55,8 @@
     onstory,
     onchanged,
     onslot,
+    dragged,
+    onadd,
   }: {
     /** The project (taken as a book's editor takes it). */
     project?: Project;
@@ -71,6 +82,11 @@
     onchanged?: (undone: boolean, withStory?: boolean) => void;
     /** A print was picked: the strip picks its tile. */
     onslot?: (slot: SlotId) => void;
+    /** What is being dragged in the window (photos from the pool drop on a wall). */
+    dragged?: () => Dragged | null;
+    /** Photos dropped on a wall: into the story `place`d by `anchor` (none: at its end),
+     *  and kept by the wall when it is pinned. */
+    onadd?: (keys: string[], at: WallDrop) => void;
   } = $props();
 
   const fail = (e: unknown) => onerror(String(e));
@@ -101,9 +117,24 @@
       if (curId !== walls[at].id) curId = walls[at].id;
     });
   });
-  /** The print picked, by its slot. */
+  /** The print focused (the keys move it), by its slot, and the prints picked with it
+   *  (Ctrl+click, Shift+click, Ctrl+A): the print bar sizes them all. */
   let sel = $state<SlotId | null>(null);
-  let selPrint = $derived<LaidPrint | null>(wall?.prints.find((p) => p.slot === sel) ?? null);
+  const picked = new SvelteSet<SlotId>();
+  /** Where a Shift+click's range starts: a place on the wall shown. */
+  let anchor: number | null = null;
+  /** The prints of the wall shown the print bar acts on: those picked, else the focused one. */
+  let chosen = $derived<LaidPrint[]>(wall ? wall.prints.filter((p) => (picked.size ? picked.has(p.slot) : p.slot === sel)) : []);
+  /** The one print the keys move and the bar describes: none while several are picked. */
+  let selPrint = $derived<LaidPrint | null>(chosen.length === 1 ? chosen[0] : null);
+  /** Just this print picked (none: nothing). */
+  function pickOnly(id: SlotId | null) {
+    picked.clear();
+    if (id) picked.add(id);
+    sel = id;
+    const at = id && wall ? wall.prints.findIndex((p) => p.slot === id) : -1;
+    anchor = at >= 0 ? at : null;
+  }
   /** One wall at a time (with tabs) in place of the room's strip. */
   let oneWall = $state(readFlag("walls-one-wall"));
   let hangOpen = $state(false);
@@ -288,7 +319,7 @@
         out.push({ action: "break_after", slot: a.near.slot });
       } else if (a.action === "insert_page" || a.action === "delete_page" || a.action === "set_page_text") {
         return refuse("An exhibition takes breaks, not pages");
-      } else if (["move_local", "follow_story", "leave_out", "bring_back", "choose", "set_version", "remove_break", "break_after"].includes(a.action)) {
+      } else if (["move_local", "follow_story", "leave_out", "bring_back", "choose", "set_version", "remove_break", "break_after", "hang_on"].includes(a.action)) {
         out.push(a as WallsAction);
       } else return refuse("That is a book's change");
     }
@@ -303,7 +334,7 @@
     const at = walls.findIndex((w) => w.prints.some((p) => p.slot === id));
     if (at < 0) return false;
     go(at);
-    sel = id;
+    pickOnly(id);
     return true;
   }
   /** Shows the wall a break of its own starts (the one after its slot's). */
@@ -324,7 +355,8 @@
   }
   export function leaveOut(ids: SlotId[]) {
     if (!ids.length) return;
-    if (sel && ids.includes(sel)) sel = null;
+    if (sel && ids.includes(sel)) pickOnly(null);
+    for (const id of ids) picked.delete(id);
     void act([{ action: "leave_out", slots: ids }], "Leave out", () => `${plural(ids.length, "slot")} left out of these walls; the story keeps ${ids.length === 1 ? "it" : "them"}`);
   }
   export function bringBack(ids: SlotId[]) {
@@ -359,6 +391,7 @@
   }
 
   onDestroy(() => {
+    dropWords.hide();
     flushNudge();
     cancelDrag();
     if (curId) lastWall.set(info.id, curId);
@@ -369,9 +402,10 @@
     if (!walls.length) return;
     flushNudge();
     const at = Math.max(0, Math.min(walls.length - 1, to));
+    // What is picked is on the wall shown: another wall picks nothing.
+    if (walls[at].id !== wall?.id) pickOnly(null);
     curAt = at;
     curId = walls[at].id;
-    if (sel && !walls[at].prints.some((p) => p.slot === sel)) sel = null;
   }
   function setOneWall(on: boolean) {
     oneWall = on;
@@ -428,10 +462,22 @@
     const t = (e.target as HTMLElement).closest<HTMLElement>("[data-slot]");
     const p = t ? wall.prints.find((x) => x.slot === t.dataset.slot) : undefined;
     if (!p) {
-      sel = null;
+      pickOnly(null);
       return;
     }
-    sel = p.slot;
+    // Ctrl+click adds a print to those picked (or takes it off), Shift+click the prints
+    // between: no drag.
+    const add = (e.ctrlKey || e.metaKey) && !e.altKey;
+    if (add || (e.shiftKey && !e.altKey)) {
+      const ps = wall.prints;
+      const i = ps.indexOf(p);
+      anchor = pickAt(picked, anchor, i, (k) => ps[k]?.slot, { add, range: e.shiftKey }, sel ?? undefined);
+      sel = picked.has(p.slot) ? p.slot : ([...picked].at(-1) ?? null);
+      if (sel) onslot?.(sel);
+      e.preventDefault();
+      return;
+    }
+    pickOnly(p.slot);
     onslot?.(p.slot);
     if (readOnly) return;
     drag = e.altKey
@@ -532,6 +578,65 @@
     nudgeTimer = window.setTimeout(flushNudge, 450);
   }
 
+  // Photos from the pool dropped on the wall shown: into the story by the print nearest the
+  // pointer (before it on its left, after it on its right), or by the prints of the walls
+  // around for an empty one. Marked while dragging, sent once dropped.
+  let dropMark = $state.raw<{ slot: SlotId | null; place: Place } | null>(null);
+  const dropWords = dropHint();
+  function dropAt(e: DragEvent): WallDrop | null {
+    const w = wall;
+    if (!w || !wallEl) return null;
+    const at = (anchor: SlotId | null, place: Place): WallDrop => ({ wall: w.id, name: w.name, pinned: w.pinned, anchor, place });
+    if (!w.prints.length) {
+      const before = walls.slice(0, cur).flatMap((x) => x.prints).at(-1);
+      if (before) return at(before.slot, "after");
+      const after = walls.slice(cur + 1).flatMap((x) => x.prints)[0];
+      return at(after?.slot ?? null, after ? "before" : "after");
+    }
+    const r = wallEl.getBoundingClientRect();
+    const [x, y] = [(e.clientX - r.left) / scale, (e.clientY - r.top) / scale];
+    let best = w.prints[0];
+    let far = Infinity;
+    for (const p of w.prints) {
+      const d = Math.hypot(p.frame.x + p.frame.w / 2 - x, p.frame.y + p.frame.h / 2 - y);
+      if (d < far) [best, far] = [p, d];
+    }
+    return at(best.slot, x < best.frame.x + best.frame.w / 2 ? "before" : "after");
+  }
+  function dragOver(e: DragEvent) {
+    const what = dragged?.();
+    if (!what || what.type !== "photos" || readOnly || !onadd) return;
+    const d = dropAt(e);
+    if (!d) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    const onWall = d.anchor && wall?.prints.some((p) => p.slot === d.anchor) ? d.anchor : null;
+    if (dropMark?.slot !== onWall || dropMark?.place !== d.place) dropMark = { slot: onWall, place: d.place };
+    const p = onWall ? wall?.prints.find((x) => x.slot === onWall) : undefined;
+    const n = what.keys.length;
+    dropWords.show(
+      `Add ${n === 1 ? "the photo" : `${n} photos`} to the story${p ? ` ${d.place} print ${p.number}` : ""}${d.pinned ? `; ${d.name} keeps ${n === 1 ? "it" : "them"}` : ""}`,
+      e.clientX,
+      e.clientY,
+      false,
+    );
+  }
+  function dragLeave(e: DragEvent) {
+    if ((e.currentTarget as Element).contains(e.relatedTarget as Node | null)) return;
+    dropMark = null;
+    dropWords.hide();
+  }
+  function dropped(e: DragEvent) {
+    const what = dragged?.();
+    const marked = dropMark;
+    dropMark = null;
+    dropWords.hide();
+    if (!what || what.type !== "photos" || !marked || readOnly || !onadd) return;
+    e.preventDefault();
+    const d = dropAt(e);
+    if (d) onadd(what.keys, d);
+  }
+
   /** The keys of the walls: true when one was taken. */
   export function key(e: KeyboardEvent): boolean {
     if (drag && e.key === "Escape") {
@@ -565,12 +670,20 @@
       go(e.key === "Home" ? 0 : walls.length - 1);
       return true;
     }
-    if ((e.key === "Delete" || e.key === "Backspace") && selPrint && !readOnly) {
-      leaveOut([selPrint.slot]);
+    if ((e.key === "Delete" || e.key === "Backspace") && chosen.length && !readOnly) {
+      leaveOut(chosen.map((p) => p.slot));
       return true;
     }
-    if (e.key === "Escape" && sel) {
-      sel = null;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "a" && wall?.prints.length) {
+      picked.clear();
+      for (const p of wall.prints) picked.add(p.slot);
+      sel ??= wall.prints[0].slot;
+      anchor = 0;
+      say(`${plural(picked.size, "print")} of ${wall.name} picked: the print bar sizes them all`);
+      return true;
+    }
+    if (e.key === "Escape" && (sel || picked.size)) {
+      pickOnly(null);
       return true;
     }
     return false;
@@ -657,10 +770,19 @@
   let customW = $state("");
   let customH = $state("");
   function setSize(size: PrintSize | null) {
-    const p = selPrint;
-    if (!p) return;
-    void act([{ action: "set_print_size", slots: [p.slot], size }], "Print size", () => (size ? `Print ${p.number}: ${sizeText(size)}` : `Print ${p.number} takes the show's frame again`));
+    const ps = chosen;
+    if (!ps.length) return;
+    const who = ps.length === 1 ? `Print ${ps[0].number}` : plural(ps.length, "print");
+    void act([{ action: "set_print_size", slots: ps.map((p) => p.slot), size }], "Print size", () =>
+      size ? `${who}: ${sizeText(size)}` : `${who} ${ps.length === 1 ? "takes" : "take"} the show's frame again`,
+    );
   }
+  /** The size of its own every print chosen has (null: the show's frame; undefined: they differ). */
+  let chosenSize = $derived.by<PrintSize | null | undefined>(() => {
+    const sizes = chosen.map((p) => ownSizes[p.slot] ?? null);
+    if (!sizes.length) return undefined;
+    return sizes.every((x) => sameSize(x, sizes[0])) ? sizes[0] : undefined;
+  });
   function setCustom() {
     const [w, h] = [parseCm(customW), parseCm(customH)];
     if (w == null || h == null) return void say("A custom frame is width × height in cm");
@@ -889,14 +1011,15 @@
         {/if}
       </div>
 
-      <div class="stage" bind:clientWidth={stageW} bind:clientHeight={stageH}>
+      <div class="stage" role="region" aria-label="The wall" bind:clientWidth={stageW} bind:clientHeight={stageH} ondragover={dragOver} ondragleave={dragLeave} ondrop={dropped}>
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (the wall takes the keys: arrows, Delete) -->
         <div
           class="wall"
           role="application"
-          aria-label="{w.name}, {cm(w.width_mm)} by {cm(w.height_mm)} cm: drag a print to move it, Alt and drag to trade places"
+          aria-label="{w.name}, {cm(w.width_mm)} by {cm(w.height_mm)} cm: drag a print to move it, Alt and drag to trade places, Ctrl+click to pick several"
           tabindex="0"
           bind:this={wallEl}
+          class:drop-on={dropMark && !dropMark.slot}
           style="width:{px(w.width_mm)}px;height:{px(w.height_mm)}px"
           onpointerdown={down}
           onpointermove={moveTo}
@@ -913,7 +1036,9 @@
             {@const face = (p.frame.w - p.glass[0]) / 2}
             <div
               class="print"
-              class:sel={sel === p.slot}
+              class:sel={picked.size ? picked.has(p.slot) : sel === p.slot}
+              class:drop-before={dropMark?.slot === p.slot && dropMark.place === "before"}
+              class:drop-after={dropMark?.slot === p.slot && dropMark.place === "after"}
               class:swap={swapTo === p.slot}
               class:moving={live?.slot === p.slot}
               class:bad={p.off_wall || p.too_small}
@@ -941,7 +1066,26 @@
         </div>
       </div>
 
-      {#if selPrint}
+      {#if chosen.length > 1}
+        <div class="ebar pbar" aria-label="Prints">
+          <b>{plural(chosen.length, "print")} picked</b>
+          <span class="sep" aria-hidden="true"></span>
+          <span class="muted">Frame</span>
+          <button class="toggle" class:on={chosenSize === null} disabled={readOnly} title="The show's frame ({sizeText(hang.frame)}) for all of them" onclick={() => setSize(null)}>Show's</button>
+          {#each STANDARD_SIZES as [sw, sh] (`${sw}x${sh}`)}
+            {@const s = { type: "standard", w_mm: sw, h_mm: sh } as PrintSize}
+            <button class="toggle" class:on={chosenSize != null && sameSize(chosenSize, s)} disabled={readOnly} onclick={() => setSize(s)}>{cm(sw)}×{cm(sh)}</button>
+          {/each}
+          <input class="n" placeholder="w" bind:value={customW} onkeydown={(e) => { e.stopPropagation(); if (e.key === "Enter") setCustom(); }} disabled={readOnly} aria-label="Custom width, cm" />×<input class="n" placeholder="h" bind:value={customH} onkeydown={(e) => { e.stopPropagation(); if (e.key === "Enter") setCustom(); }} disabled={readOnly} aria-label="Custom height, cm" />
+          <button class="toggle" class:on={chosenSize?.type === "custom"} disabled={readOnly} title="A frame of this size for all of them, as given (not turned)" onclick={setCustom}>Custom</button>
+          {#if chosenSize === undefined}<span class="muted">(sizes differ)</span>{/if}
+          {#if !readOnly}
+            <span class="tools">
+              <button class="mini" title="Out of these walls only: the story keeps them" onclick={() => leaveOut(chosen.map((p) => p.slot))}>Leave out</button>
+            </span>
+          {/if}
+        </div>
+      {:else if selPrint}
         {@const p = selPrint}
         {@const own = ownSizes[p.slot] ?? null}
         <div class="ebar pbar" aria-label="Print">
@@ -967,7 +1111,7 @@
       {:else}
         <!-- Always there, so picking a print does not shrink the wall under the pointer. -->
         <div class="ebar pbar" aria-label="Print">
-          <span class="muted">{w.prints.length ? "Pick a print: drag to move it, Alt+drag onto another to trade places, the arrows nudge it" : ""}</span>
+          <span class="muted">{w.prints.length ? "Pick a print: drag to move it, Alt+drag onto another to trade places, the arrows nudge it; Ctrl+click picks several. Drag photos from the pool onto the wall to add them" : "Drag photos from the pool onto the wall to add them to the story here"}</span>
         </div>
       {/if}
     {/if}
@@ -1075,6 +1219,9 @@
   .print { position: absolute; box-sizing: border-box; border: solid #2b2926; background: #fbfaf7; cursor: move; box-shadow: 0 2px 6px #0005; }
   .print.sel { outline: 2px solid var(--queued); outline-offset: 2px; z-index: 5; }
   .print.swap { outline: 2px dashed #ffc46b; outline-offset: 2px; }
+  .print.drop-before { box-shadow: -6px 0 0 #4f8fe0; }
+  .print.drop-after { box-shadow: 6px 0 0 #4f8fe0; }
+  .wall.drop-on { box-shadow: 0 0 0 3px #4f8fe0, 0 10px 30px #000a; }
   .print.moving { z-index: 6; opacity: 0.92; }
   .print.bad { box-shadow: 0 0 0 2px #ff6b6b; }
   .opening { position: absolute; overflow: hidden; background: #ddd8cf; pointer-events: none; }
@@ -1088,5 +1235,5 @@
   .empty { position: absolute; inset: 0; display: grid; place-items: center; font-size: 12px; padding: 12px; text-align: center; }
   /* One line whatever is picked: the wall keeps its size. */
   .pbar { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; height: 37px; box-sizing: border-box; }
-  .pbar b { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pbar b { flex: none; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

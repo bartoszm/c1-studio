@@ -1593,7 +1593,9 @@ wall, make one wider, or let a pinned wall go.
 - **Frames.** Every print takes the show's frame (*Hang ▾*, 50 × 70 cm unless set), turned
   with the photo; the mat's opening is cut to the photo's shape, the mat at least as wide as
   set. A print picked takes another standard frame from its bar, or a custom size (w × h cm,
-  hung as given); *Show's* gives it the show's frame again. *Print list ▾* lists every print
+  hung as given); *Show's* gives it the show's frame again. Ctrl+click adds a print to those
+  picked (Shift+click the prints between, Ctrl+A every print of the wall): the bar then sizes
+  them all at once, and Delete leaves them all out. *Print list ▾* lists every print
   with its frame and opening, and the frames to order; *Copy* puts it on the clipboard for a
   spreadsheet.
 - **Moving prints.** Gestures are the book's: a drag moves the picked print, snapping its
@@ -1605,6 +1607,11 @@ wall, make one wider, or let a pinned wall go.
   trading, **pins** the wall: it keeps its prints in place whatever the story does, and the
   free prints before it in the story stay on the walls before it. *Reset print* puts a print
   back where the wall would, *Reset wall* lets the wall follow the story again.
+- **Adding photos.** Drag photos from the pool onto the wall: they go into the story by the
+  print nearest the drop (before it when dropped on its left, after it on its right; by the
+  walls around on an empty wall), so every book and exhibition that follows the story gets
+  them, and the walls flow on. A pinned wall keeps them where dropped. One Ctrl+Z takes them
+  out again. Dropping them on the story strip under the wall works too.
 - **The story.** A trade is the walls' own order, a change vs story (*N changes vs story ▾*):
   *Apply to story* makes it the story's, *Follow story* drops it. The story strip, the tile
   menu (*Leave out of these walls*, *Break after*) and Delete work as in a book's tab.

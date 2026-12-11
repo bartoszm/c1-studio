@@ -22,7 +22,7 @@
   import CompareView from "./CompareView.svelte";
   import PromotePanel from "./PromotePanel.svelte";
   import BookEditor from "./BookEditor.svelte";
-  import WallsEditor from "./WallsEditor.svelte";
+  import WallsEditor, { type WallDrop } from "./WallsEditor.svelte";
   import EditionTabs from "./EditionTabs.svelte";
   import StoryStrip from "./StoryStrip.svelte";
   import Viewer from "./Viewer.svelte";
@@ -1174,6 +1174,38 @@
         return book?.leaveOut(d.ids);
     }
   }
+  /** Photos from the pool dropped on a wall: into the story by the print they were dropped
+   *  at (every book and exhibition gets them), and kept by the wall when it is pinned, both
+   *  one step for the tab's Ctrl+Z. */
+  async function wallAdd(keys: string[], at: WallDrop) {
+    if (!doc || readOnly || !keys.length || busy) return;
+    const slots = keys.map(photoSlot);
+    let place: Place | null = null;
+    const p = at.anchor ? byId.get(at.anchor) : undefined;
+    if (p) {
+      const i = p.section.slots.findIndex((x) => x.id === p.slot.id);
+      place = { section: p.section.id, after: at.place === "after" ? p.slot.id : (p.section.slots[i - 1]?.id ?? null) };
+    } else {
+      const last = doc.sequence.sections.at(-1);
+      if (last) place = { section: last.id, after: last.slots.at(-1)?.id ?? null };
+    }
+    if (!place) return say("The story has no chapter to add them to");
+    const n = plural(keys.length, "photo");
+    const added = await edit([{ op: "insert_slots", section: place.section, after: place.after, slots }], `Add ${n} to the story`, () => {
+      picked.clear();
+      picked.add(slots[0].id);
+      focus = slots[0].id;
+      if (!at.pinned) say(`${n} added to the story by ${at.name}: every book and exhibition that follows the story gets ${keys.length === 1 ? "it" : "them"}`);
+    });
+    if (!added || !at.pinned || !wallsEd) return;
+    joining = true;
+    try {
+      await wallsEd.perform([{ action: "hang_on", wall: at.wall, slots: slots.map((s) => s.id), anchor: at.anchor, place: at.place }], "Hang on the wall",
+        `${n} added to the story, and on ${at.name} (pinned, it keeps ${keys.length === 1 ? "it" : "them"})`);
+    } finally {
+      joining = false;
+    }
+  }
   /** A drop on the pool: Alt held in a book's tab leaves the tiles out of this book only. */
   function poolDropped(what: Dragged, alt: boolean) {
     if (!story && alt && what.type === "slots") {
@@ -1580,6 +1612,8 @@
               {say}
               {onerror}
               onstory={storyChanged}
+              {dragged}
+              onadd={wallAdd}
               onchanged={(undone, withStory) => {
                 if (!undone && withStory) {
                   did("story");

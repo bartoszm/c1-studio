@@ -2079,6 +2079,9 @@ export type WallsAction =
   /** One place on in the order (-1: back). */
   | { action: "step"; slot: SlotId; by: number }
   | { action: "reset_wall"; wall: WallId }
+  /** Slots new in the story kept by a pinned wall, before or after `anchor` among its prints
+   *  (none, or not on it: at its end). */
+  | { action: "hang_on"; wall: WallId; slots: SlotId[]; anchor: SlotId | null; place: Place }
   | { action: "break_after"; slot: SlotId }
   | { action: "remove_break"; insert: InsertId }
   /** null: the show's frame again. */
