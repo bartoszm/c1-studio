@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::crop::Crop;
-use crate::frames::{Fit, FrameTypeId, PrintFrame, ShowFrame};
+use crate::frames::{FrameTypeId, PrintFrame, ShowFrame};
 use crate::history::Document;
 use crate::walls::{self, Arrange, Hang, PrintSize, Wall, WallId, Walls};
 use crate::{Error, FirstPage, SCHEMA, SectionId, SlotId, VersionId};
@@ -949,7 +949,7 @@ impl EditionOp {
             EditionOp::SetHang { hang } => walls::Walls { hang: *hang, ..walls::Walls::default() }.is_known(),
             EditionOp::SetPrintSize { size: Some(size), .. } => *size != PrintSize::Unknown,
             EditionOp::AddShowFrame { frame } | EditionOp::SetShowFrame { frame } => frame.frame.is_known(),
-            EditionOp::SetPrintFrame { print: Some(p), .. } => p.fit != Some(Fit::Unknown),
+            EditionOp::SetPrintFrame { print: Some(p), .. } => p.is_known(),
             _ => true,
         }
     }

@@ -736,9 +736,9 @@ fn random_wall_action(rng: &mut SmallRng, hung: &WallsLayout, n: usize) -> walls
         4 | 5 => walls::Action::SwapPrints { a: slot, b: pick(rng).1 },
         6 => walls::Action::Step { slot, by: if rng.random_bool(0.5) { 1 } else { -1 } },
         7 => walls::Action::BreakAfter { slot },
-        8 => walls::Action::SetPrintFit {
+        8 => walls::Action::SetPrintOwn {
             slots: vec![slot],
-            fit: Some(if rng.random_bool(0.5) { Fit::Fill } else { Fit::Fit }),
+            own: walls::Own::Fit(Some(if rng.random_bool(0.5) { Fit::Fill } else { Fit::Fit })),
         },
         _ => walls::Action::ResetWall { wall },
     }

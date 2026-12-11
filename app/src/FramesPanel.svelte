@@ -9,7 +9,7 @@
   import * as api from "./lib/api";
   import type { FrameLibrary, FrameType, FrameTypeId, ShowFrame, SlotId, WallsAction } from "./lib/api";
   import { newId } from "./lib/storyboard";
-  import { cm, frameProblem, frameText, newFrame, parseCm } from "./lib/walls";
+  import { autoName, cm, frameProblem, frameText, newFrame, parseCm } from "./lib/walls";
 
   let {
     frames,
@@ -39,14 +39,16 @@
     onclose: () => void;
   } = $props();
 
-  type Form = { name: string; kind: "exact" | "long_edge"; w: string; h: string; long: string; turns: boolean; mat: string; face: string; fill: boolean };
+  /** `named`: the name was typed (else it follows what the frame is). */
+  type Form = { name: string; named: boolean; kind: "exact" | "long_edge"; w: string; h: string; long: string; turns: boolean; mat: string; face: string; fill: boolean };
   /** The frame edited: of the show or of the library, new or not; `assign`: prints it frames when saved. */
   let editing = $state<{ where: "show" | "library"; id: FrameTypeId; from: FrameTypeId | null; isNew: boolean; form: Form; assign: SlotId[] } | null>(null);
   /** A frame being taken away: the show's (with where its prints go) or the library's. */
   let removing = $state<{ where: "show" | "library"; id: FrameTypeId; replace: string } | null>(null);
 
-  const formOf = (f: FrameType): Form => ({
+  const formOf = (f: FrameType, named = true): Form => ({
     name: f.name,
+    named,
     kind: f.size.type === "long_edge" ? "long_edge" : "exact",
     w: f.size.type === "exact" ? cm(f.size.w_mm) : "50",
     h: f.size.type === "exact" ? cm(f.size.h_mm) : "70",
@@ -71,14 +73,21 @@
       if (long == null) return "A frame's long edge is in cm";
       size = { type: "long_edge", long_mm: long };
     }
-    const frame: FrameType = { id, name: f.name.trim(), size, mat_mm: mat, face_mm: face, fit: f.fill ? "fill" : "fit" };
+    const name = f.named ? f.name.trim() : autoName({ size, mat_mm: mat });
+    const frame: FrameType = { id, name, size, mat_mm: mat, face_mm: face, fit: f.fill ? "fill" : "fit" };
     return frameProblem(frame) ?? frame;
   }
+
+  /** The name a frame not named yet goes by (what it is). */
+  const shownName = (id: FrameTypeId, f: Form) => {
+    const made = frameOf(id, f);
+    return typeof made === "string" ? f.name : made.name;
+  };
 
   $effect(() => {
     if (start && !readOnly) {
       const f = newFrame(newId());
-      editing = { where: "show", id: f.id, from: null, isNew: true, form: formOf(f), assign: start.assign };
+      editing = { where: "show", id: f.id, from: null, isNew: true, form: formOf(f, false), assign: start.assign };
     }
   });
 
@@ -98,7 +107,7 @@
   function add(where: "show" | "library") {
     removing = null;
     const f = newFrame(newId());
-    editing = { where, id: f.id, from: null, isNew: true, form: formOf(f), assign: [] };
+    editing = { where, id: f.id, from: null, isNew: true, form: formOf(f, false), assign: [] };
   }
   async function save() {
     const e = editing;
@@ -180,7 +189,8 @@
     <div class="editor" role="group" aria-label={editing.isNew ? "New frame" : "Edit frame"}>
       <span class="row">
         <span class="muted">{editing.isNew ? "New frame" : "Frame"} {editing.where === "library" ? "in the library" : "of this show"}</span>
-        <input class="name" bind:value={f.name} onkeydown={keys} aria-label="Frame name" />
+        <input class="name" value={f.named ? f.name : shownName(editing.id, f)} oninput={(e) => { f.name = e.currentTarget.value; f.named = true; }} onkeydown={keys} aria-label="Frame name" />
+        {#if !f.named}<span class="muted small">named from its size until you name it</span>{/if}
       </span>
       <span class="row">
         <span class="seg" role="group" aria-label="Size">

@@ -81,6 +81,18 @@ export function frameText(f: FrameType): string {
   return `${sizeText(f.size)}, ${mat}, face ${cm(f.face_mm)}${fit}`;
 }
 
+/** A frame's name made from what it is: "40×50, mat 3", "Long edge 40, no mat",
+ *  "40×90 as given, mat 5". */
+export function autoName(f: Pick<FrameType, "size" | "mat_mm">): string {
+  const mat = f.mat_mm ? `mat ${cm(f.mat_mm)}` : "no mat";
+  if (f.size.type === "long_edge") return `Long edge ${cm(f.size.long_mm)}, ${mat}`;
+  if (f.size.type === "exact") return `${cm(f.size.w_mm)}×${cm(f.size.h_mm)}${f.size.turns ? "" : " as given"}, ${mat}`;
+  return "Frame";
+}
+
+/** A print's frame in a few words: its name, and what of it is the print's own. */
+export const frameWords = (name: string, own: readonly string[]) => (own.length ? `${name} (own ${own.join(", ")})` : name);
+
 /** Whether a print's photo was fitted or cropped by a frame of another shape, in words
  *  ("" when it matches). */
 export function fitNote(p: Pick<LaidPrint, "fitted" | "crop">): string {
@@ -180,7 +192,7 @@ export function printList(laid: WallsLayout, nameOf: (key: string) => string, fr
           w.name,
           String(p.number),
           p.key ? nameOf(p.key) : "(wanted)",
-          frameName(p.frame_id),
+          frameWords(frameName(p.frame_id), p.own ?? []),
           `${cm(p.glass[0])} × ${cm(p.glass[1])}`,
           `${cm(p.opening.w)} × ${cm(p.opening.h)}`,
           fitNote(p),
@@ -200,4 +212,51 @@ export function frameCounts(laid: WallsLayout): string[] {
     n.set(k, { n: (n.get(k)?.n ?? 0) + 1, area: a * b });
   }
   return [...n].sort((x, y) => y[1].area - x[1].area).map(([k, v]) => `${v.n} × ${k}`);
+}
+
+/** A measurement drawn on a wall, mm from its top-left corner (y down): from (x1, y1) to
+ *  (x2, y2), with its length in words. `wall` its size (drawn outside it), `rule` what the
+ *  hang keeps (the centre line, the room kept clear), `print` the picked print's. */
+export type Dim = { x1: number; y1: number; x2: number; y2: number; label: string; kind: "wall" | "rule" | "print" };
+
+/** The measurements of a wall (`out` mm: how far outside it its own are drawn, and apart
+ *  from each other): its width and height; the centre line's height above the floor, the
+ *  room kept clear under the ceiling, above the floor and at the sides; and with a print
+ *  picked (`pick`, its frame), its size, its bottom and top above the floor, and how far it
+ *  is left and right from the next print in line (`others`, overlapping it up and down)
+ *  or the wall's edge, and above and below from the next print over or under it. */
+export function wallDims(wall: { width_mm: number; height_mm: number }, hang: Hang, pick: MmRect | null, others: MmRect[], out: number): Dim[] {
+  const [W, H] = [wall.width_mm, wall.height_mm];
+  const len = (mm: number) => `${cm(mm)} cm`;
+  const dims: Dim[] = [
+    { x1: 0, y1: -out, x2: W, y2: -out, label: len(W), kind: "wall" },
+    { x1: -out, y1: 0, x2: -out, y2: H, label: len(H), kind: "wall" },
+    { x1: W - out, y1: H, x2: W - out, y2: H - hang.centre_mm, label: `centre ${len(hang.centre_mm)}`, kind: "rule" },
+  ];
+  const rx = W - 3 * out;
+  if (hang.top_mm > 0) dims.push({ x1: rx, y1: 0, x2: rx, y2: hang.top_mm, label: `clear ${len(hang.top_mm)}`, kind: "rule" });
+  if (hang.floor_mm > 0) dims.push({ x1: rx, y1: H - hang.floor_mm, x2: rx, y2: H, label: `clear ${len(hang.floor_mm)}`, kind: "rule" });
+  if (hang.side_mm > 0) {
+    const y = Math.min(H - out, hang.top_mm + out);
+    dims.push({ x1: 0, y1: y, x2: hang.side_mm, y2: y, label: `clear ${len(hang.side_mm)}`, kind: "rule" });
+  }
+  if (!pick) return dims;
+  const p = pick;
+  const [cx, cy, right, bottom] = [p.x + p.w / 2, p.y + p.h / 2, p.x + p.w, p.y + p.h];
+  const rows = others.filter((o) => o.y < bottom && o.y + o.h > p.y);
+  const cols = others.filter((o) => o.x < right && o.x + o.w > p.x);
+  const left = Math.max(0, ...rows.map((o) => o.x + o.w).filter((x) => x <= p.x + 0.5));
+  const rightTo = Math.min(W, ...rows.map((o) => o.x).filter((x) => x >= right - 0.5));
+  const above = Math.max(-Infinity, ...cols.map((o) => o.y + o.h).filter((y) => y <= p.y + 0.5));
+  const below = Math.min(H, ...cols.map((o) => o.y).filter((y) => y >= bottom - 0.5));
+  dims.push(
+    { x1: p.x, y1: p.y - out, x2: right, y2: p.y - out, label: len(p.w), kind: "print" },
+    { x1: p.x - out, y1: p.y, x2: p.x - out, y2: bottom, label: len(p.h), kind: "print" },
+    { x1: right + out, y1: H, x2: right + out, y2: p.y, label: `top ${len(H - p.y)}`, kind: "print" },
+  );
+  if (p.x - left > 0.5) dims.push({ x1: left, y1: cy, x2: p.x, y2: cy, label: len(p.x - left), kind: "print" });
+  if (rightTo - right > 0.5) dims.push({ x1: right, y1: cy, x2: rightTo, y2: cy, label: len(rightTo - right), kind: "print" });
+  if (Number.isFinite(above) && p.y - above > 0.5) dims.push({ x1: cx, y1: above, x2: cx, y2: p.y, label: len(p.y - above), kind: "print" });
+  if (below - bottom > 0.5) dims.push({ x1: cx, y1: bottom, x2: cx, y2: below, label: below === H ? `floor ${len(H - bottom)}` : len(below - bottom), kind: "print" });
+  return dims;
 }

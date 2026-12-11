@@ -235,20 +235,76 @@ pub struct ShowFrame {
     pub from: Option<FrameTypeId>,
 }
 
-/// How a print is framed when not as the show frames it: a frame of the show's, and fit or
-/// fill in place of its frame's.
+/// How a print is framed when not as the show frames it: a frame of the show's, and what
+/// of that frame is the print's own (its size, mat, face, fit or fill).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrintFrame {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<FrameTypeId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fit: Option<Fit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<FrameSize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mat_mm: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face_mm: Option<u32>,
 }
 
 impl PrintFrame {
-    /// Whether it changes nothing (the show's frame, as it fits).
+    /// Whether it changes nothing (the show's frame, as it is).
     pub fn is_empty(&self) -> bool {
-        self.frame.is_none() && self.fit.is_none()
+        self.frame.is_none() && !self.has_own()
+    }
+
+    /// Whether any of its frame's size, mat, face or fit is the print's own.
+    pub fn has_own(&self) -> bool {
+        self.fit.is_some() || self.size.is_some() || self.mat_mm.is_some() || self.face_mm.is_some()
+    }
+
+    /// Whether this build knows everything in it.
+    pub fn is_known(&self) -> bool {
+        self.fit != Some(Fit::Unknown) && self.size != Some(FrameSize::Unknown)
+    }
+
+    /// What is wrong with what is its own, if anything (as [`FrameType::problem`] says).
+    pub fn problem(&self) -> Option<&'static str> {
+        if self.mat_mm.is_some_and(|m| m > 300) || self.face_mm.is_some_and(|f| f > 200) {
+            return Some("a mat is at most 30 cm, a frame's face at most 20 cm");
+        }
+        match self.size {
+            Some(FrameSize::Exact { w_mm, h_mm, .. }) if !SIDE_MM.contains(&w_mm) || !SIDE_MM.contains(&h_mm) => {
+                Some("a frame is from 5 cm to 5 m a side")
+            }
+            Some(FrameSize::LongEdge { long_mm }) if !SIDE_MM.contains(&long_mm) => {
+                Some("a frame's long edge is from 5 cm to 5 m")
+            }
+            _ => None,
+        }
+    }
+
+    /// What of its framing is its own, in words: "size", "mat", "face", "fit".
+    pub fn own(&self) -> Vec<&'static str> {
+        [
+            (self.size.is_some(), "size"),
+            (self.mat_mm.is_some(), "mat"),
+            (self.face_mm.is_some(), "face"),
+            (self.fit.is_some(), "fit"),
+        ]
+        .into_iter()
+        .filter_map(|(on, w)| on.then_some(w))
+        .collect()
+    }
+
+    /// `frame` as this print has it: its own size, mat, face and fit in place of the frame's.
+    pub fn apply(&self, frame: &FrameType) -> FrameType {
+        FrameType {
+            size: self.size.unwrap_or(frame.size),
+            mat_mm: self.mat_mm.unwrap_or(frame.mat_mm),
+            face_mm: self.face_mm.unwrap_or(frame.face_mm),
+            fit: self.fit.unwrap_or(frame.fit),
+            ..frame.clone()
+        }
     }
 }
 

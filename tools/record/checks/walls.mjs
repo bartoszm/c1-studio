@@ -6,7 +6,9 @@
 // is the walls' own: a change vs story, applied to the story from the chip's menu), adds a
 // library frame by its long edge in Frames ▾ and gives it to a print (copied into the show;
 // one Ctrl+Z takes it back), gives another a square frame of the show's own with no mat that
-// crops (Fit marks and the print list say so), frames two picked prints at once, puts a break
+// crops (Fit marks and the print list say so), frames two picked prints at once, draws
+// the Dimensions (the centre line, the clear room, a picked print's distances), gives two
+// prints a mat of their own in Adjust (undone, reset, then saved as a frame), puts a break
 // after a print (the next print starts a wall), switches to one wall at a time and steps
 // with the keys, and times opening the walls tab of a 500-slot version. Real mouse and key
 // input on the page; the projects are made through the app's own calls and taken away at
@@ -264,6 +266,69 @@ export default {
       await idle();
       hung = (await lay()).walls;
       check("Ctrl+click picks two prints, and the bar gives both the show's frame", [f1.slot, f2.slot].every((sl) => !g(sl).own_frame && Math.max(...g(sl).glass) === 700), [g(f1.slot).glass, g(f2.slot).glass]);
+      await d.key("Escape");
+
+      // Dimensions: the centre line says what it measures; the toggle draws the wall's size,
+      // the hang's rules and the picked print's distances.
+      const centreLabel = await d.evaluate(`document.querySelector(".walls-ed .centre-label")?.innerText ?? ""`);
+      check("the centre line is labelled on the line, not in a corner", /145 cm above the floor/.test(centreLabel) && !(await d.evaluate(`!!document.querySelector(".walls-ed .floor-label")`)), centreLabel);
+      const dimTexts = () => d.evaluate(`[...document.querySelectorAll(".walls-ed .dims text")].map((t) => t.textContent)`);
+      await d.click(".walls-ed .top button", "Dimensions");
+      await d.waitFor(".walls-ed .dims text", "centre 145 cm");
+      const rules = await dimTexts();
+      check("Dimensions draw the wall's size, the centre line above the floor and the room kept clear", rules.includes("centre 145 cm") && rules.filter((t) => /^clear /.test(t)).length >= 2 && rules.includes(`${hung.walls[0].width_mm / 10} cm`), rules);
+      const pd = await d.evaluate(PRINT(f1.slot));
+      await d.clickAt(pd.x, pd.y);
+      const top = `top ${Math.round(hung.walls[0].height_mm - g(f1.slot).frame.y) / 10} cm`;
+      await d.waitFor(".walls-ed .dims text", "top ");
+      const withPick = await dimTexts();
+      check("a picked print shows its size and its top above the floor", withPick.includes(top) && withPick.includes(`${Math.round(g(f1.slot).frame.w) / 10} cm`), { top, withPick });
+      await d.click(".walls-ed .top button", "Dimensions");
+      await d.key("Escape");
+
+      // Adjust: two prints get a narrower mat of their own, with no new frame; one Ctrl+Z
+      // takes it back; Reset to frame; then their framing saved as a frame they hang in.
+      const was = [g(f1.slot), g(f2.slot)];
+      const pickTwo = async () => {
+        const a1 = await d.evaluate(PRINT(f1.slot));
+        await d.clickAt(a1.x, a1.y);
+        const a2 = await d.evaluate(PRINT(f2.slot));
+        await d.clickAt(a2.x, a2.y, { modifiers: 2 });
+        await d.waitFor(".walls-ed .pbar b", "2 prints picked");
+      };
+      const typeMat = async (v) => {
+        await d.evaluate(`(() => { const el = document.querySelector('.walls-ed [aria-label="Adjust framing"] input[aria-label="Mat, cm"]'); el.value = ${JSON.stringify(v)}; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); })()`);
+        await idle();
+        hung = (await lay()).walls;
+      };
+      await pickTwo();
+      await d.click(".walls-ed .pbar button", "Adjust");
+      await d.waitFor('.walls-ed [aria-label="Adjust framing"]', null);
+      await typeMat("2");
+      const frames0 = new Set(hung.walls.flatMap((w) => w.prints).map((x) => x.frame_id)).size;
+      check("Adjust: a mat of their own for two prints, the glass kept, the opening bigger, no frame made", [0, 1].every((i) => { const n = g([f1, f2][i].slot); return n.own.includes("mat") && n.glass.join() === was[i].glass.join() && n.opening.w > was[i].opening.w && !n.own_frame; }) && frames0 <= 3, [g(f1.slot).own, g(f1.slot).opening.w, was[0].opening.w]);
+      await d.evaluate(`document.querySelector(".walls-ed .wall").focus()`);
+      await d.key("z", { modifiers: 2 });
+      await idle();
+      hung = (await lay()).walls;
+      check("one Ctrl+Z takes the two mats back", !g(f1.slot).own.length && !g(f2.slot).own.length, [g(f1.slot).own, g(f2.slot).own]);
+      await pickTwo();
+      if (!(await d.evaluate(`!!document.querySelector('.walls-ed [aria-label="Adjust framing"]')`))) await d.click(".walls-ed .pbar button", "Adjust");
+      await d.waitFor('.walls-ed [aria-label="Adjust framing"]', null);
+      await typeMat("2");
+      await d.click('.walls-ed [aria-label="Adjust framing"] button', "Reset to frame");
+      await idle();
+      hung = (await lay()).walls;
+      check("Reset to frame: framed as their frame again", !g(f1.slot).own.length && !g(f2.slot).own.length);
+      await typeMat("2");
+      await d.click('.walls-ed [aria-label="Adjust framing"] button', "Save as frame");
+      const autoNamed = await d.evaluate(`document.querySelector('.walls-ed [aria-label="Adjust framing"] input[aria-label="Frame name"]')?.value ?? ""`);
+      await d.click('.walls-ed [aria-label="Adjust framing"] button', "Save");
+      await idle();
+      hung = (await lay()).walls;
+      const s1 = g(f1.slot), s2 = g(f2.slot);
+      check("Save as frame: named from what it is, both prints in it, nothing of their own", autoNamed === "50×70, mat 2" && s1.own_frame && s1.frame_id === s2.frame_id && !s1.own.length && !s2.own.length && s1.opening.w > was[0].opening.w, { autoNamed, own: s1.own });
+      await d.evaluate(`document.querySelector('.walls-ed [aria-label="Adjust framing"] button[aria-label="Close"]')?.click()`);
       await d.key("Escape");
 
       // A photo of the pool dropped on the (pinned) wall, right of the first print: into the

@@ -1881,8 +1881,11 @@ export type Fit = "fit" | "fill" | "unknown";
 export type FrameType = { id: FrameTypeId; name: string; size: FrameSize; mat_mm: number; face_mm: number; fit: Fit };
 /** An exhibition's own copy of a frame, and the library frame it came from. */
 export type ShowFrame = { frame: FrameType; from: FrameTypeId | null };
-/** How a print is framed when not as the show does: another of its frames, its own fit. */
-export type PrintFrame = { frame?: FrameTypeId; fit?: Fit };
+/** How a print is framed when not as the show does: another of its frames, and the parts
+ *  of that frame it has its own (size, mat, face, fit). */
+export type PrintFrame = { frame?: FrameTypeId; fit?: Fit; size?: FrameSize; mat_mm?: number; face_mm?: number };
+/** A part of a frame a print makes its own (value null: its frame's again). */
+export type PrintOwn = { part: "size"; value: FrameSize | null } | { part: "mat"; value: number | null } | { part: "face"; value: number | null } | { part: "fit"; value: Fit | null };
 /** The user's library (one per user, every catalog); `problem`: what went wrong reading it. */
 export type FrameLibrary = { schema: number; frames: FrameType[]; problem: string | null };
 export type WallStart = "new_wall" | "continue" | "unknown";
@@ -1921,6 +1924,8 @@ export type LaidPrint = {
   frame_id: FrameTypeId;
   own_frame: boolean;
   own_fit: Fit | null;
+  /** What of its frame is its own. */
+  own: ("size" | "mat" | "face" | "fit")[];
   /** Fitted in a frame of another shape (the mat or paper wider on a side), or cropped to
    *  fill it (`crop`: the share of the photo cut away, 0 to 1). */
   fitted: boolean;
@@ -2108,8 +2113,11 @@ export type WallsAction =
   | { action: "remove_frame"; frame: FrameTypeId; replace: FrameTypeId | null }
   /** null: the show's frame again. */
   | { action: "set_print_frame"; slots: SlotId[]; frame: FrameTypeId | null }
-  /** null: their frame's again. */
-  | { action: "set_print_fit"; slots: SlotId[]; fit: Fit | null }
+  | { action: "set_print_own"; slots: SlotId[]; own: PrintOwn }
+  /** Framed as their frame is again (the frame kept). */
+  | { action: "reset_print_own"; slots: SlotId[] }
+  /** Their framing as a frame of the show's, which they then hang in. */
+  | { action: "save_as_frame"; slots: SlotId[]; frame: ShowFrame }
   | { action: "set_hang"; hang: Hang }
   | { action: "add_wall"; before: WallId | null; name: string; width_mm: number; height_mm: number }
   | { action: "remove_wall"; wall: WallId }

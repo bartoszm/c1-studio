@@ -1590,7 +1590,8 @@ wall, make one wider, or let a pinned wall go.
   unless set) or in another of the show's frames, and a show may mix them (with a mat and
   without, of any size). A print picked gives it another from its bar: a chip for each of
   the show's frames (★ the show's own), *Library ▾* for one of your library's (copied into
-  the show), *New frame…* for one made there. Ctrl+click adds a print to those picked
+  the show), *New frame…* for one made there; *Adjust ▾* changes the print's own size, mat,
+  face or fit without a new frame (see *Frames* below). Ctrl+click adds a print to those picked
   (Shift+click the prints between, Ctrl+A every print of the wall): the bar then frames them
   all at once, and Delete leaves them all out. See *Frames* below. *Print list ▾* lists
   every print with its frame, glass and opening (and whether the photo is fitted or
@@ -1639,6 +1640,17 @@ Grid                          Even gaps
 [ ▭ ]  [ ▭ ]                  ▭ ▭
 ```
 
+### Dimensions
+
+The centre line is labelled where it runs (*centre line · 145 cm above the floor*).
+*Dimensions* in the walls bar draws the measurements on the wall: its width and height
+(outside it), the centre line's height above the floor, and the room kept clear under the
+ceiling, above the floor and at the sides (in blue, as *Hang ▾* sets them). With a print
+picked it adds what an installer measures (in pink): the frame's width and height, its top
+above the floor, its bottom above the floor (or the gap to the print under it), and the gaps
+to the next prints left and right (or to the wall's edge). They follow a print as it is
+dragged or nudged. A measurement too short to label shows its length on hover.
+
 ### Frames
 
 *Frames ▾* lists the show's frames and your **library** of frames. The library is yours, not
@@ -1659,6 +1671,15 @@ A frame is:
 - **Long edge** (cm): the glass's long side as given, the short side following the photo,
   rounded up to a whole cm, the mat a little wider there. It always matches the photo.
 - **Mat** (0 for none) and **face** (the moulding's width, outside the glass).
+
+**A print's own framing.** *Adjust ▾* in the print bar opens a card beside the wall for the
+print picked (or all those picked): its size (exact or long edge), mat, face and fit. A part
+changed there is the print's own, the rest stays its frame's, and the frame stays shared: a
+dot marks what is the print's own and ↺ gives back the frame's; with several prints that
+differ a part says *mixed*. Each change is one step for Ctrl+Z. *Reset to frame* takes back
+all the print's own parts; *Save as frame…* keeps the framing as a frame of the show's (and
+of the library if ticked), named from what it is (*50×70, mat 2*) unless you name it, and
+the prints then hang in it. New frames in *Frames ▾* are named the same way until named.
 
 *Fit marks* in the walls bar marks the prints a frame fits (↔ *fitted*) or crops (✂ *cropped
 12%*: the share of the photo cut away); the print bar and the print list always say so.

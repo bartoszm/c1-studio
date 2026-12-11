@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::edition::{Edition, EditionOp, Insert, InsertId, InsertKind, Place};
 use crate::flow::{self, Step, Unit, Why};
-use crate::frames::{Fit, FrameType, FrameTypeId, Framing, PrintFrame, ShowFrame};
+use crate::frames::{Fit, FrameSize, FrameType, FrameTypeId, Framing, PrintFrame, ShowFrame};
 use crate::overlay::{self, Change};
 use crate::{Doc, Error, PlaceholderKind, SlotId, SlotKind, VersionId};
 
@@ -126,14 +126,19 @@ impl Walls {
     }
 
     /// The frame print `slot` hangs in, and its fit in place of the frame's (if any).
-    pub fn framing_of(&self, slot: SlotId) -> (&FrameType, Option<Fit>) {
+    pub fn framing_of(&self, slot: SlotId) -> FrameType {
         let own = self.prints.get(&slot).copied().unwrap_or_default();
-        let frame = own
-            .frame
+        own.apply(self.frame_of(slot))
+    }
+
+    /// The show's frame print `slot` hangs in (its own size, mat, face or fit aside).
+    pub fn frame_of(&self, slot: SlotId) -> &FrameType {
+        let own = self.prints.get(&slot).copied().unwrap_or_default();
+        own.frame
             .and_then(|id| self.frame(id))
             .or_else(|| self.frame(self.hang.frame))
-            .or_else(|| self.frames.first().map(|f| &f.frame));
-        (frame.expect("an exhibition keeps a frame at least"), own.fit)
+            .or_else(|| self.frames.first().map(|f| &f.frame))
+            .expect("an exhibition keeps a frame at least")
     }
 
     /// The wall `id`.
@@ -158,7 +163,7 @@ impl Walls {
         self.hang.is_known()
             && self.walls.iter().all(|w| w.arrange.is_known())
             && self.frames.iter().all(|f| f.frame.is_known())
-            && self.prints.values().all(|p| p.fit != Some(Fit::Unknown))
+            && self.prints.values().all(PrintFrame::is_known)
             && self.inserts.iter().all(|i| i.kind == InsertKind::Break)
     }
 }
@@ -500,6 +505,8 @@ pub struct LaidPrint {
     pub own_frame: bool,
     /// Its own fit or fill, in place of its frame's.
     pub own_fit: Option<Fit>,
+    /// What of its frame is its own: "size", "mat", "face", "fit".
+    pub own: Vec<&'static str>,
     /// The photo fitted in a frame of another shape: the mat (or the paper) wider on a side.
     pub fitted: bool,
     /// How much of the photo is cut away to fill a frame of another shape (0 to 1).
@@ -632,8 +639,8 @@ fn shape_of(walls: &Walls, slot: SlotId, shape: Option<(u32, u32)>) -> Shape {
         Some((w, h)) if w > 0 && h > 0 => (w as f64 / h as f64, true),
         _ => (1.5, false),
     };
-    let (frame, fit) = walls.framing_of(slot);
-    let framing = frame.framing(aspect, fit);
+    let frame = walls.framing_of(slot);
+    let framing = frame.framing(aspect, None);
     let (w, h) = framing.outer();
     Shape { w, h, framing, frame: frame.id, known }
 }
@@ -889,6 +896,7 @@ pub fn layout(edition: &Edition, doc: &Doc, shapes: &HashMap<String, (u32, u32)>
                         frame_id: s.frame,
                         own_frame: own.frame.is_some_and(|id| id != hang.frame && walls.frame(id).is_some()),
                         own_fit: own.fit,
+                        own: own.own(),
                         fitted: f.fitted,
                         crop: f.crop,
                         shape_known: s.known,
@@ -1014,10 +1022,21 @@ pub enum Action {
         slots: Vec<SlotId>,
         frame: Option<FrameTypeId>,
     },
-    /// Fit or fill for prints, in place of their frame's (none: their frame's again).
-    SetPrintFit {
+    /// A part of their frame made the prints' own (its size, mat, face, fit or fill), or
+    /// their frame's again (none).
+    SetPrintOwn {
         slots: Vec<SlotId>,
-        fit: Option<Fit>,
+        own: Own,
+    },
+    /// The prints framed as their frame is again (the frame they hang in kept).
+    ResetPrintOwn {
+        slots: Vec<SlotId>,
+    },
+    /// A frame the show keeps from now on, which the prints then hang in as it is (none of
+    /// it their own): their framing saved as a frame.
+    SaveAsFrame {
+        slots: Vec<SlotId>,
+        frame: ShowFrame,
     },
     /// How the show is hung.
     SetHang {
@@ -1276,14 +1295,49 @@ fn plan_one(
             let own = frame.filter(|id| *id != walls.hang.frame);
             print_ops(walls, slots, |p| PrintFrame { frame: own, ..p })
         }
-        Action::SetPrintFit { slots, fit } => {
+        Action::SetPrintOwn { slots, own } => {
             if slots.is_empty() {
-                return Err(Error::Invalid("no print to fit"));
+                return Err(Error::Invalid("no print to frame"));
             }
-            if *fit == Some(Fit::Unknown) {
-                return Err(Error::Invalid("a fit only a newer C1 Studio knows"));
+            let change = |p: PrintFrame| match *own {
+                Own::Size(size) => PrintFrame { size, ..p },
+                Own::Mat(mat_mm) => PrintFrame { mat_mm, ..p },
+                Own::Face(face_mm) => PrintFrame { face_mm, ..p },
+                Own::Fit(fit) => PrintFrame { fit, ..p },
+            };
+            // Each print's frame as it would be, whole: a mat too wide for a print's frame is
+            // refused for it, not drawn empty.
+            for slot in slots {
+                let next = change(walls.prints.get(slot).copied().unwrap_or_default());
+                if !next.is_known() {
+                    return Err(Error::Invalid("a size or fit only a newer C1 Studio knows"));
+                }
+                if let Some(why) = next.problem().or_else(|| next.apply(walls.frame_of(*slot)).problem()) {
+                    return Err(Error::Invalid(why));
+                }
             }
-            print_ops(walls, slots, |p| PrintFrame { fit: *fit, ..p })
+            print_ops(walls, slots, change)
+        }
+        Action::ResetPrintOwn { slots } => {
+            if slots.is_empty() {
+                return Err(Error::Invalid("no print to frame"));
+            }
+            print_ops(walls, slots, |p| PrintFrame { frame: p.frame, ..PrintFrame::default() })
+        }
+        Action::SaveAsFrame { slots, frame } => {
+            if slots.is_empty() {
+                return Err(Error::Invalid("no print to frame"));
+            }
+            if let Some(why) = frame.frame.problem() {
+                return Err(Error::Invalid(why));
+            }
+            if walls.frame(frame.frame.id).is_some() {
+                return Err(Error::Invalid("the show has that frame already"));
+            }
+            let id = frame.frame.id;
+            let mut ops = vec![EditionOp::AddShowFrame { frame: frame.clone() }];
+            ops.extend(print_ops(walls, slots, |_| PrintFrame { frame: Some(id), ..PrintFrame::default() }));
+            ops
         }
         Action::SetHang { hang } => vec![EditionOp::SetHang { hang: *hang }],
         Action::AddWall { before, name, width_mm, height_mm } => {
@@ -1306,6 +1360,16 @@ fn plan_one(
             arrange: *arrange,
         }],
     })
+}
+
+/// A part of a frame a print can make its own (none: its frame's again).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "part", content = "value", rename_all = "snake_case")]
+pub enum Own {
+    Size(Option<FrameSize>),
+    Mat(Option<u32>),
+    Face(Option<u32>),
+    Fit(Option<Fit>),
 }
 
 /// The ops that frame each of `slots` as `change` makes its framing (those it changes).
@@ -1522,8 +1586,11 @@ pub(crate) fn apply_op(walls: &mut Walls, op: &EditionOp) -> Result<(), Error> {
         }
         EditionOp::SetPrintFrame { slot, print } => match print {
             Some(p) if !p.is_empty() => {
-                if p.fit == Some(Fit::Unknown) {
+                if !p.is_known() {
                     return Err(Error::Unknown);
+                }
+                if let Some(why) = p.problem() {
+                    return Err(Error::Invalid(why));
                 }
                 if let Some(id) = p.frame
                     && walls.frame(id).is_none()

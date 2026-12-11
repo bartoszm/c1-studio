@@ -595,7 +595,7 @@ fn an_earlier_builds_exhibition_reads_its_frames_as_the_shows() {
     let show = w.frame(w.hang.frame).unwrap();
     assert_eq!(show.size, crate::frames::FrameSize::Exact { w_mm: 400, h_mm: 500, turns: true });
     assert_eq!((show.mat_mm, show.face_mm), (30, 15));
-    let (own, _) = w.framing_of(slot);
+    let own = w.framing_of(slot);
     assert_eq!(own.size, crate::frames::FrameSize::Exact { w_mm: 400, h_mm: 900, turns: false });
     assert_eq!(own.mat_mm, 30);
     // Written again, it reads back the same; an earlier build's ops replay onto it.
@@ -630,7 +630,7 @@ fn frames_mix_on_a_wall_and_one_taken_away_gives_its_prints_another() {
             Action::AddFrame { frame: square.clone() },
             Action::SetPrintFrame { slots: vec![s[0]], frame: Some(bare.frame.id) },
             Action::SetPrintFrame { slots: vec![s[1]], frame: Some(square.frame.id) },
-            Action::SetPrintFit { slots: vec![s[1]], fit: Some(Fit::Fill) },
+            Action::SetPrintOwn { slots: vec![s[1]], own: Own::Fit(Some(Fit::Fill)) },
         ],
     );
     let laid = layout(&e, &doc, &wide(&doc));
@@ -641,7 +641,7 @@ fn frames_mix_on_a_wall_and_one_taken_away_gives_its_prints_another() {
     // The show's frame: a 3:2 photo in 70×50 with a 5 cm mat fits as is.
     assert!(!p[2].own_frame && !p[2].fitted && p[2].crop == 0.0);
     // The square back to fitting: fitted, the mat wider above and below.
-    act(&mut e, &doc, &[Action::SetPrintFit { slots: vec![s[1]], fit: None }]);
+    act(&mut e, &doc, &[Action::SetPrintOwn { slots: vec![s[1]], own: Own::Fit(None) }]);
     assert!(layout(&e, &doc, &wide(&doc)).walls[0].prints[1].fitted);
     // The show's frame stays; another taken away gives its prints the one named.
     let show = e.as_walls().unwrap().hang.frame;
@@ -657,4 +657,47 @@ fn frames_mix_on_a_wall_and_one_taken_away_gives_its_prints_another() {
     let laid = layout(&e, &doc, &wide(&doc));
     assert_eq!(laid.walls[0].prints[0].glass, [600.0, 600.0]);
     assert_eq!(laid.walls[0].prints[1].glass, [600.0, 600.0]);
+}
+
+#[test]
+fn a_print_makes_part_of_its_frame_its_own_without_a_frame_of_its_own() {
+    let doc = story(&[3]);
+    let s = ids(&doc);
+    let mut e = hung(&doc, &[6000]);
+    let was = layout(&e, &doc, &wide(&doc)).walls[0].prints[0].clone();
+    // A narrower mat on two prints: the same glass, a bigger opening; the frame stays shared.
+    act(&mut e, &doc, &[Action::SetPrintOwn { slots: vec![s[0], s[1]], own: Own::Mat(Some(20)) }]);
+    let laid = layout(&e, &doc, &wide(&doc));
+    let p = &laid.walls[0].prints;
+    assert_eq!(p[0].glass, was.glass);
+    assert!(p[0].opening.w > was.opening.w && p[1].opening.w > was.opening.w);
+    assert_eq!((p[0].frame_id, p[0].own_frame, p[0].own.clone()), (was.frame_id, false, vec!["mat"]));
+    assert!(p[2].own.is_empty());
+    assert_eq!(e.as_walls().unwrap().frames.len(), 1, "no frame made");
+    // By its long edge, on a print of an exact frame.
+    act(
+        &mut e,
+        &doc,
+        &[Action::SetPrintOwn { slots: vec![s[0]], own: Own::Size(Some(FrameSize::LongEdge { long_mm: 400 })) }],
+    );
+    let p0 = layout(&e, &doc, &wide(&doc)).walls[0].prints[0].clone();
+    assert_eq!(p0.glass[0], 400.0);
+    assert_eq!(p0.own, vec!["size", "mat"]);
+    // A mat leaving the photo no room is refused, not drawn empty.
+    let small = plan(&e, &doc, &wide(&doc), &[Action::SetPrintOwn { slots: vec![s[0]], own: Own::Mat(Some(200)) }]);
+    assert!(small.is_err());
+    // Back to its frame as it is; then its framing saved as a frame, in one step.
+    act(&mut e, &doc, &[Action::ResetPrintOwn { slots: vec![s[0]] }]);
+    let p0 = layout(&e, &doc, &wide(&doc)).walls[0].prints[0].clone();
+    assert!(p0.own.is_empty() && p0.glass == was.glass);
+    let saved = show_frame(400, 400, false, 20, Fit::Fill);
+    act(&mut e, &doc, &[Action::SaveAsFrame { slots: vec![s[1]], frame: saved.clone() }]);
+    let p1 = layout(&e, &doc, &wide(&doc)).walls[0].prints[1].clone();
+    assert!(p1.own_frame && p1.frame_id == saved.frame.id && p1.own.is_empty());
+    assert_eq!(e.as_walls().unwrap().frames.len(), 2);
+    // An earlier build's print framing (no parts of its own) reads as it was.
+    let old: crate::frames::PrintFrame = serde_json::from_str(r#"{"fit":"fill"}"#).unwrap();
+    assert_eq!(old.own(), vec!["fit"]);
+    let newer: crate::frames::PrintFrame = serde_json::from_str(r#"{"size":{"type":"oval"}}"#).unwrap();
+    assert!(!newer.is_known());
 }

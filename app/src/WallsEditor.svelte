@@ -27,11 +27,12 @@
   import { SvelteSet } from "svelte/reactivity";
   import * as api from "./lib/api";
   import type {
-    Align, ArrangeKind, BookAction, BookPhoto, EditionInfo, EditionLayout, Fit, FrameLibrary, FrameType, FrameTypeId, Hang, InsertId, LaidPrint, LaidWall, MmRect, Project, ShowFrame,
+    Align, ArrangeKind, BookAction, BookPhoto, EditionInfo, EditionLayout, FrameLibrary, PrintOwn, FrameType, FrameTypeId, Hang, InsertId, LaidPrint, LaidWall, MmRect, Project, ShowFrame,
     Place, ProjectDoc, SectionId, Slot, SlotId, StoryChange, VersionId, WallId, WallStart, WallsAction,
   } from "./lib/api";
   import Menu from "./Menu.svelte";
   import FramesPanel from "./FramesPanel.svelte";
+  import PrintFraming from "./PrintFraming.svelte";
   import { appliesToStory, chapterName, changeText } from "./lib/bookView";
   import { typingIn } from "./lib/keys";
   import { keepFlag, readFlag } from "./lib/stored";
@@ -39,7 +40,7 @@
   import { pickAt } from "./lib/selection";
   import { newId, slotName, type Dragged } from "./lib/storyboard";
   import {
-    GRID_MM, SNAP_PX, arrangeHint, clearRoom, cm, fitNote, frameCounts, frameText, kindText, movedPrint, parseCm, printList, unplacedText,
+    GRID_MM, SNAP_PX, arrangeHint, clearRoom, cm, fitNote, frameCounts, frameText, frameWords, kindText, movedPrint, parseCm, printList, unplacedText, wallDims,
     wallReviewText, type WallGuide,
   } from "./lib/walls";
 
@@ -146,6 +147,10 @@
   let framesStart = $state<{ assign: SlotId[] } | null>(null);
   /** Prints marked where a frame of another shape fits or crops their photo. */
   let fitMarks = $state(readFlag("walls-fit-marks"));
+  /** The wall's measurements drawn: its size, the hang's rules, the picked print's. */
+  let dimsOn = $state(readFlag("walls-dims"));
+  /** The picked prints' framing card (Adjust). */
+  let adjustOpen = $state(false);
   /** The user's library of frames (read once a tab opens). */
   let library = $state<FrameLibrary | null>(null);
   let menu = $state.raw<{ x: number; y: number; what: "changes" | "out" | "unplaced" } | null>(null);
@@ -443,7 +448,13 @@
   // The wall drawn big: as large as the stage allows, to scale.
   let stageW = $state(0);
   let stageH = $state(0);
-  let scale = $derived(wall ? Math.max(0.02, Math.min((stageW - 48) / wall.width_mm, (stageH - 40) / wall.height_mm)) : 0.1);
+  /** Room round the wall for the measurements drawn outside it, px. */
+  const DIMS_PX = 30;
+  /** Room the Adjust card takes at the stage's right, px. */
+  const ADJUST_PX = 336;
+  let scale = $derived(
+    wall ? Math.max(0.02, Math.min((stageW - 48 - (dimsOn ? 2 * DIMS_PX : 0) - (adjustOpen && chosen.length ? ADJUST_PX : 0)) / wall.width_mm, (stageH - 40 - (dimsOn ? 2 * DIMS_PX : 0)) / wall.height_mm)) : 0.1,
+  );
   const px = (mm: number) => mm * scale;
   let wallEl = $state<HTMLElement>();
   // The room's strip: every wall at one scale, as high as it allows.
@@ -822,25 +833,60 @@
       `${slots ? `${slots.length === 1 ? "The print hangs" : `${plural(slots.length, "print")} hang`} in` : "The show's frame is"} “${f.name}”${have ? "" : " (copied into the show)"}`,
     );
   }
-  function setFit(fit: Fit | null) {
-    const ps = chosen;
-    if (!ps.length) return;
-    void act([{ action: "set_print_fit", slots: ps.map((p) => p.slot), fit }], "Print fit", () =>
-      fit ? `${whoChosen(ps)}: the photo ${fit === "fill" ? "fills its frame (cropped)" : "fits in its frame (all of it shows)"}` : `${whoChosen(ps)} as ${ps.length === 1 ? "its frame does" : "their frames do"}`,
-    );
-  }
   /** The frame every print chosen hangs in (undefined: they differ). */
   let chosenFrame = $derived.by<FrameTypeId | undefined>(() => {
     const ids = new Set(chosen.map((p) => p.frame_id));
     return ids.size === 1 ? [...ids][0] : undefined;
   });
-  /** The fit of their own every print chosen has (null: their frame's; undefined: they differ). */
-  let chosenFit = $derived.by<Fit | null | undefined>(() => {
-    const fits = new Set(chosen.map((p) => ownPrints[p.slot]?.fit ?? null));
-    return fits.size === 1 ? [...fits][0] : undefined;
-  });
-  /** Whether a frame of the chosen prints is of an exact size (so fit or fill tells). */
-  let chosenExact = $derived(chosen.some((p) => frameById.get(p.frame_id)?.size.type === "exact"));
+  /** A part of the picked prints' frame made their own (or their frame's again). */
+  function setOwn(own: PrintOwn): Promise<boolean> {
+    const ps = chosen;
+    if (!ps.length) return Promise.resolve(false);
+    const what = own.part === "size" ? "size" : own.part === "mat" ? "mat" : own.part === "face" ? "face" : "fit";
+    const value =
+      own.value == null
+        ? null
+        : own.part === "mat" || own.part === "face"
+          ? `${cm(own.value)} cm`
+          : own.part === "fit"
+            ? own.value === "fill" ? "fills (cropped)" : "fits"
+            : own.value.type === "long_edge" ? `long edge ${cm(own.value.long_mm)} cm` : own.value.type === "exact" ? `${cm(own.value.w_mm)} × ${cm(own.value.h_mm)} cm` : "";
+    return act([{ action: "set_print_own", slots: ps.map((p) => p.slot), own }], "Print framing", () =>
+      value == null ? `${whoChosen(ps)}: the ${what} of ${ps.length === 1 ? "its frame" : "their frames"} again` : `${whoChosen(ps)}: ${what} ${value} (${ps.length === 1 ? "its" : "their"} own)`,
+    );
+  }
+  function resetOwn() {
+    const ps = chosen;
+    if (!ps.length) return;
+    void act([{ action: "reset_print_own", slots: ps.map((p) => p.slot) }], "Print framing", () => `${whoChosen(ps)} framed as ${ps.length === 1 ? "its frame is" : "their frames are"} again`);
+  }
+  async function saveAsFrame(frame: FrameType, toLibrary: boolean) {
+    const ps = chosen;
+    if (!ps.length) return;
+    const id = newId();
+    let from: string | null = null;
+    if (toLibrary) {
+      try {
+        from = newId();
+        library = await api.librarySaveFrame({ ...frame, id: from });
+      } catch (e) {
+        return fail(e);
+      }
+    }
+    await act([{ action: "save_as_frame", slots: ps.map((p) => p.slot), frame: { frame: { ...frame, id }, from } }], "Save as frame", () =>
+      `“${frame.name}” is the show's${toLibrary ? " and the library's" : ""}: ${whoChosen(ps)} ${ps.length === 1 ? "hangs" : "hang"} in it`,
+    );
+  }
+  /** The picked prints as the Adjust card takes them: their frame, what of it is theirs. */
+  let framingOf = $derived(
+    chosen.map((p) => ({ number: p.number, frame: frameById.get(p.frame_id) ?? null, own: ownPrints[p.slot] ?? {} })).filter((x): x is { number: number; frame: FrameType; own: api.PrintFrame } => !!x.frame),
+  );
+  let adjusting = $derived(adjustOpen && framingOf.length > 0);
+  let ownCount = $derived(chosen.filter((p) => p.own.length).length);
+  function setDims(on: boolean) {
+    dimsOn = on;
+    keepFlag("walls-dims", on);
+  }
   let libMenu = $state<{ x: number; y: number; slots: SlotId[] } | null>(null);
   function openLibMenu(e: MouseEvent) {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -938,6 +984,7 @@
           <button class="toggle" class:on={!oneWall} aria-pressed={!oneWall} title="The room's walls in a strip on top, the wall picked big below" onclick={() => setOneWall(false)}>Room</button>
           <button class="toggle" class:on={oneWall} aria-pressed={oneWall} title="One wall at a time, with tabs (← → or Page Up/Down go between walls)" onclick={() => setOneWall(true)}>One wall</button>
         </span>
+        <button class="toggle" class:on={dimsOn} aria-pressed={dimsOn} title="Measurements on the wall: its size, the centre line above the floor, the room kept clear, and the picked print's distances" onclick={() => setDims(!dimsOn)}>Dimensions</button>
         <button class="toggle" class:on={fitMarks} aria-pressed={fitMarks} title="Mark prints whose frame is of another shape than the photo: ↔ fitted (the mat wider on a side), ✂ cropped to fill" onclick={() => setFitMarks(!fitMarks)}>Fit marks</button>
         <button class="toggle" class:on={hangOpen} aria-expanded={hangOpen} aria-haspopup="dialog" title="The centre line, the room kept clear, the show's frame, and how chapters start" onclick={openHang}>Hang ▾</button>
         <button class="toggle" class:on={framesOpen} aria-expanded={framesOpen} aria-haspopup="dialog" title="The show's frames and your library of frames: sizes, mats, faces, fit or fill" onclick={() => openFrames()}>Frames ▾</button>
@@ -1000,7 +1047,7 @@
             {#each w.prints as p (p.slot)}
               <div class="tr" role="row">
                 <span role="cell">{w.name}</span><span role="cell">{p.number}</span><span role="cell">{p.key ? nameOf(p.key) : "(wanted)"}</span>
-                <span role="cell" class:own={p.own_frame}>{frameName(p.frame_id)}</span>
+                <span role="cell" class:own={p.own_frame || p.own.length > 0}>{frameWords(frameName(p.frame_id), p.own)}</span>
                 <span role="cell">{cm(p.glass[0])} × {cm(p.glass[1])} cm</span>
                 <span role="cell" class:bad={p.too_small}>{cm(p.opening.w)} × {cm(p.opening.h)} cm{#if fitNote(p)}<i class="own"> {fitNote(p)}</i>{/if}</span>
               </div>
@@ -1088,7 +1135,7 @@
         {/if}
       </div>
 
-      <div class="stage" role="region" aria-label="The wall" bind:clientWidth={stageW} bind:clientHeight={stageH} ondragover={dragOver} ondragleave={dragLeave} ondrop={dropped}>
+      <div class="stage" class:adjusting role="region" aria-label="The wall" bind:clientWidth={stageW} bind:clientHeight={stageH} ondragover={dragOver} ondragleave={dragLeave} ondrop={dropped}>
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (the wall takes the keys: arrows, Delete) -->
         <div
           class="wall"
@@ -1105,8 +1152,8 @@
           onlostpointercapture={() => drag && cancelDrag()}
         >
           <span class="clear" style="left:{px(room.x)}px;top:{px(room.y)}px;width:{px(room.w)}px;height:{px(room.h)}px"></span>
-          <span class="centre" style="top:{px(w.height_mm - hang.centre_mm)}px" title="Centre line, {cm(hang.centre_mm)} cm from the floor"></span>
-          <span class="floor-label muted">{cm(hang.centre_mm)} cm</span>
+          <span class="centre" style="top:{px(w.height_mm - hang.centre_mm)}px" title="Centre line, {cm(hang.centre_mm)} cm above the floor"></span>
+          {#if !dimsOn}<span class="centre-label" style="top:{px(w.height_mm - hang.centre_mm)}px">centre line · {cm(hang.centre_mm)} cm above the floor</span>{/if}
           {#each w.prints as p (p.slot)}
             {@const s = shift(p)}
             {@const ph = photoOf(p)}
@@ -1121,7 +1168,7 @@
               class:bad={p.off_wall || p.too_small}
               data-slot={p.slot}
               style="left:{px(p.frame.x + s.dx)}px;top:{px(p.frame.y + s.dy)}px;width:{px(p.frame.w)}px;height:{px(p.frame.h)}px;border-width:{Math.max(1, px(face))}px"
-              title="{p.number}. {p.key ? nameOf(p.key) : 'Wanted photo'} · {frameName(p.frame_id)}, {cm(p.glass[0])} × {cm(p.glass[1])} cm{fitNote(p) ? ` · ${fitNote(p)}` : ''}{p.shape_known ? '' : ' · shape not known, taken as 3:2'}{p.off_wall ? ' · off the clear room' : ''}{p.too_small ? ' · the mat leaves no room for the photo' : ''}"
+              title="{p.number}. {p.key ? nameOf(p.key) : 'Wanted photo'} · {frameWords(frameName(p.frame_id), p.own)}, {cm(p.glass[0])} × {cm(p.glass[1])} cm{fitNote(p) ? ` · ${fitNote(p)}` : ''}{p.shape_known ? '' : ' · shape not known, taken as 3:2'}{p.off_wall ? ' · off the clear room' : ''}{p.too_small ? ' · the mat leaves no room for the photo' : ''}"
             >
               <span class="opening" style="left:{px(p.opening.x - p.frame.x - face)}px;top:{px(p.opening.y - p.frame.y - face)}px;width:{px(p.opening.w)}px;height:{px(p.opening.h)}px">
                 {#if ph?.row != null}
@@ -1135,6 +1182,29 @@
               {#if breaksAfter.has(p.slot)}<span class="brk" title="A break after it: the next print starts a new wall">⏎</span>{/if}
             </div>
           {/each}
+          {#if dimsOn}
+            {@const pk = selPrint ? frameOf(selPrint) : null}
+            {@const out = DIMS_PX / 2 / scale}
+            <svg class="dims" width={px(w.width_mm)} height={px(w.height_mm)} aria-hidden="true">
+              {#each wallDims(w, hang, pk, w.prints.filter((x) => x.slot !== selPrint?.slot).map(frameOf), out) as d, i (i)}
+                {@const vert = Math.abs(d.x1 - d.x2) < 1e-6}
+                {@const [mx, my] = [px((d.x1 + d.x2) / 2), px((d.y1 + d.y2) / 2)]}
+                {@const left = vert && (d.x1 < 0 || d.x1 > w.width_mm / 2)}
+                <g class="dim {d.kind}">
+                  <line x1={px(d.x1)} y1={px(d.y1)} x2={px(d.x2)} y2={px(d.y2)} />
+                  {#if vert}
+                    <line x1={px(d.x1) - 4} y1={px(d.y1)} x2={px(d.x1) + 4} y2={px(d.y1)} /><line x1={px(d.x2) - 4} y1={px(d.y2)} x2={px(d.x2) + 4} y2={px(d.y2)} />
+                  {:else}
+                    <line x1={px(d.x1)} y1={px(d.y1) - 4} x2={px(d.x1)} y2={px(d.y1) + 4} /><line x1={px(d.x2)} y1={px(d.y2) - 4} x2={px(d.x2)} y2={px(d.y2) + 4} />
+                  {/if}
+                  {#if vert || px(Math.abs(d.x2 - d.x1)) >= d.label.length * 5.5}
+                    <text x={mx} y={my} dy={vert ? 4 : -4} text-anchor={vert ? (left ? "end" : "start") : "middle"} dx={vert ? (left ? -5 : 5) : 0}>{d.label}</text>
+                  {/if}
+                  <title>{d.label}</title>
+                </g>
+              {/each}
+            </svg>
+          {/if}
           {#each guides as g, i (i)}
             {#if "x" in g}<span class="guide v" style="left:{px(g.x)}px"></span>{:else}<span class="guide h" style="top:{px(g.y)}px"></span>{/if}
           {/each}
@@ -1142,6 +1212,9 @@
             <span class="empty muted">{w.pinned ? "Pinned, and nothing left on it: Reset wall lets the story flow onto it again" : "Nothing hangs here: the story ends before this wall"}</span>
           {/if}
         </div>
+        {#if adjusting}
+          <PrintFraming prints={framingOf} {readOnly} onown={setOwn} onreset={resetOwn} onsave={(f, lib) => void saveAsFrame(f, lib)} onclose={() => (adjustOpen = false)} {say} />
+        {/if}
       </div>
 
       {#if chosen.length > 1}
@@ -1194,14 +1267,8 @@
       <button class="toggle" aria-haspopup="menu" title="A frame from your library: copied into the show" disabled={!library?.frames.length} onclick={openLibMenu}>Library ▾</button>
       <button class="toggle" title="A frame of the show's own, for these prints" onclick={() => openFrames({ assign: chosen.map((p) => p.slot) })}>New frame…</button>
     {/if}
-    {#if chosenExact}
-      <span class="sep" aria-hidden="true"></span>
-      <span class="seg" role="group" aria-label="A photo of another shape">
-        <button class="toggle" class:on={chosenFit === null} disabled={readOnly} title="As the frame says" onclick={() => setFit(null)}>Frame's</button>
-        <button class="toggle" class:on={chosenFit === "fit"} disabled={readOnly} title="All the photo shows: the mat (or the paper) is wider on a side" onclick={() => setFit("fit")}>Fit</button>
-        <button class="toggle" class:on={chosenFit === "fill"} disabled={readOnly} title="The opening is the frame's shape: the photo is cropped to fill it" onclick={() => setFit("fill")}>Fill</button>
-      </span>
-    {/if}
+    <span class="sep" aria-hidden="true"></span>
+    <button class="toggle" class:on={adjustOpen} aria-expanded={adjustOpen} title="Change the size, mat, face or fit of {chosen.length === 1 ? 'this print' : 'these prints'} only, without a new frame" onclick={() => (adjustOpen = !adjustOpen)}>Adjust ▾{ownCount ? ` · ${ownCount} own` : ""}</button>
   {/if}
 {/snippet}
 
@@ -1305,12 +1372,22 @@
   .wtab.on { color: var(--text); background: var(--hover); }
   .pin { color: var(--queued); font-style: normal; }
 
+  .stage.adjusting { padding-right: 336px; box-sizing: border-box; }
   .stage { flex: 1 1 auto; min-height: 220px; display: grid; place-items: center; overflow: hidden; background: #141414; position: relative; }
   .wall { position: relative; background: #ece8e1; box-shadow: 0 10px 30px #000a; user-select: none; touch-action: none; outline: none; }
   .wall:focus-visible { box-shadow: 0 0 0 2px var(--queued), 0 10px 30px #000a; }
   .clear { position: absolute; border: 1px dashed #9a948a88; pointer-events: none; }
   .centre { position: absolute; left: 0; right: 0; border-top: 1px dashed #6ea8ffaa; pointer-events: none; }
-  .floor-label { position: absolute; right: 4px; bottom: 2px; font-size: 10px; }
+  .centre-label { position: absolute; left: 4px; margin-top: -15px; font-size: 10px; color: #4f7fc4; pointer-events: none; white-space: nowrap; }
+  .dims { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 8; }
+  .dim line { stroke-width: 1; }
+  .dim text { font-size: 10px; paint-order: stroke; stroke: #ece8e1; stroke-width: 3px; }
+  .dim.wall line { stroke: #b9b3a8; }
+  .dim.wall text { fill: #d8d3ca; stroke: #141414; }
+  .dim.rule line { stroke: #4f7fc4; }
+  .dim.rule text { fill: #2f5c9e; }
+  .dim.print line { stroke: #d6457f; }
+  .dim.print text { fill: #b0235c; }
   .print { position: absolute; box-sizing: border-box; border: solid #2b2926; background: #fbfaf7; cursor: move; box-shadow: 0 2px 6px #0005; }
   .print.sel { outline: 2px solid var(--queued); outline-offset: 2px; z-index: 5; }
   .print.swap { outline: 2px dashed #ffc46b; outline-offset: 2px; }
