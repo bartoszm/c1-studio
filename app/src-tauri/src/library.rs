@@ -26,30 +26,60 @@ pub struct LibraryView {
     problem: Option<String>,
 }
 
+/// The library as read: `fresh` when it starts anew (to be written), `kept` when the file
+/// there must not be written over (a newer build's, or one that could not be read).
+struct Read {
+    library: Library,
+    problem: Option<String>,
+    fresh: bool,
+    kept: bool,
+}
+
 /// The library in `path`: none there yet is the first frames (written). One of a newer
-/// schema is read as far as it goes, and not written over.
-fn read(path: &Path) -> (Library, Option<String>, bool) {
+/// schema is read as far as it goes, and not written over; nor is one that cannot be read
+/// now (locked, no access): the first frames are shown meanwhile.
+fn read(path: &Path) -> Read {
+    let seeded = |problem: Option<String>, fresh, kept| Read { library: Library::seeded(), problem, fresh, kept };
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Library::seeded(), None, true),
-        Err(e) => return (Library::seeded(), Some(format!("could not read {}: {e}", path.display())), false),
-    };
-    match serde_json::from_slice::<Library>(&bytes) {
-        Ok(lib) if lib.schema > LIBRARY_SCHEMA => {
-            (lib, Some("the library was written by a newer C1 Studio: it is shown, not changed".into()), false)
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return seeded(None, true, false),
+        Err(e) => {
+            return seeded(Some(format!("could not read {}: {e}; it is left as it is", path.display())), false, true);
         }
-        Ok(lib) => (lib, None, false),
+    };
+    let newer = "the library was written by a newer C1 Studio: it is shown, not changed";
+    match serde_json::from_slice::<Library>(&bytes) {
+        Ok(library) if library.schema > LIBRARY_SCHEMA => {
+            Read { library, problem: Some(newer.into()), fresh: false, kept: true }
+        }
+        Ok(library) => Read { library, problem: None, fresh: false, kept: false },
+        // A newer build's that this one cannot read at all: left as it is.
+        Err(_)
+            if serde_json::from_slice::<serde_json::Value>(&bytes)
+                .ok()
+                .and_then(|v| v.get("schema")?.as_u64())
+                .is_some_and(|v| v > LIBRARY_SCHEMA as u64) =>
+        {
+            seeded(Some(newer.into()), false, true)
+        }
         Err(e) => {
             let bad = path.with_extension("json.bad");
-            let kept = match std::fs::rename(path, &bad) {
-                Ok(()) => format!("set aside as {}", bad.display()),
-                Err(e) => format!("could not set it aside: {e}"),
-            };
-            (
-                Library::seeded(),
-                Some(format!("{} is unreadable ({e}); {kept}. The library starts again.", path.display())),
-                true,
-            )
+            match std::fs::rename(path, &bad) {
+                Ok(()) => seeded(
+                    Some(format!(
+                        "{} is unreadable ({e}); set aside as {}. The library starts again.",
+                        path.display(),
+                        bad.display()
+                    )),
+                    true,
+                    false,
+                ),
+                Err(r) => seeded(
+                    Some(format!("{} is unreadable ({e}) and could not be set aside: {r}", path.display())),
+                    false,
+                    true,
+                ),
+            }
         }
     }
 }
@@ -73,7 +103,7 @@ fn write(path: &Path, library: &Library) -> std::io::Result<()> {
 
 /// The library at `path`, written first when it starts anew.
 fn load(path: &Path) -> LibraryView {
-    let (library, mut problem, fresh) = read(path);
+    let Read { library, mut problem, fresh, .. } = read(path);
     if fresh && let Err(e) = write(path, &library) {
         problem.get_or_insert(format!("could not write {}: {e}", path.display()));
     }
@@ -86,9 +116,9 @@ fn change(
     change: impl FnOnce(&mut Library) -> Result<(), c1projects::Error>,
 ) -> Result<LibraryView, String> {
     let _held = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut library, problem, _) = read(path);
-    if library.schema > LIBRARY_SCHEMA {
-        return Err(problem.unwrap_or_default());
+    let Read { mut library, problem, kept, .. } = read(path);
+    if kept {
+        return Err(problem.unwrap_or_else(|| "the library cannot be changed now".into()));
     }
     change(&mut library).map_err(|e| e.to_string())?;
     write(path, &library).map_err(|e| format!("could not write {}: {e}", path.display()))?;
@@ -155,9 +185,11 @@ mod tests {
         let got = load(&p);
         assert!(got.problem.as_deref().is_some_and(|s| s.contains("set aside")));
         assert!(d.join("library.json.bad").exists() && got.library.frames.len() == 8);
-        std::fs::write(&p, br#"{"schema":99,"frames":[]}"#).unwrap();
-        assert!(load(&p).problem.is_some());
-        assert!(change(&p, |lib| lib.remove_frame(FrameTypeId::new())).is_err());
-        assert_eq!(std::fs::read_to_string(&p).unwrap(), r#"{"schema":99,"frames":[]}"#);
+        for newer in [r#"{"schema":99,"frames":[]}"#, r#"{"schema":99,"frames":{"by_id":{}}}"#] {
+            std::fs::write(&p, newer).unwrap();
+            assert!(load(&p).problem.is_some());
+            assert!(change(&p, |lib| lib.remove_frame(FrameTypeId::new())).is_err());
+            assert_eq!(std::fs::read_to_string(&p).unwrap(), newer, "a newer build's library is left as it is");
+        }
     }
 }
