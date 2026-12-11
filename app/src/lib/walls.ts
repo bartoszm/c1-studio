@@ -3,21 +3,12 @@
 // sizes in cm as typed, and the print list. Everything is in mm from a wall's top-left
 // corner, as `walls::layout` gives it.
 
-import type { Arrange, ArrangeKind, Hang, LaidWall, MmRect, PrintSize, WallsLayout } from "./api";
+import type { Arrange, ArrangeKind, FrameSize, FrameType, Hang, LaidPrint, LaidWall, MmRect, WallsLayout } from "./api";
 
 /** The grid a print's offset snaps to where no line is near, mm. */
 export const GRID_MM = 10;
 /** How near a line pulls a print, in screen pixels (turned into mm at the wall's scale). */
 export const SNAP_PX = 7;
-/** Frames a print or the show takes in one click, glass w × h mm (each turns with the photo). */
-export const STANDARD_SIZES: [number, number][] = [
-  [240, 300],
-  [300, 400],
-  [400, 500],
-  [500, 700],
-  [600, 800],
-  [700, 1000],
-];
 
 /** A guide drawn while snapped: a vertical line at x, or a horizontal one at y (mm). */
 export type WallGuide = { x: number } | { y: number };
@@ -75,15 +66,53 @@ export function parseCm(text: string): number | null {
   return Number.isFinite(v) && v > 0 ? Math.round(v * 10) : null;
 }
 
-/** A frame in words: "50 × 70 cm", custom ones so marked. */
-export function sizeText(s: PrintSize): string {
-  if (s.type === "unknown") return "a frame only a newer C1 Studio knows";
+/** A frame's size rule in words: "50 × 70 cm", "50 × 70 cm as given", "long edge 50 cm". */
+export function sizeText(s: FrameSize): string {
+  if (s.type === "unknown") return "a size only a newer C1 Studio knows";
+  if (s.type === "long_edge") return `long edge ${cm(s.long_mm)} cm`;
   const t = `${cm(s.w_mm)} × ${cm(s.h_mm)} cm`;
-  return s.type === "custom" ? `${t} (custom)` : t;
+  return s.turns ? t : `${t} as given`;
 }
 
-/** Whether two frames are the same. */
-export const sameSize = (a: PrintSize | null | undefined, b: PrintSize | null | undefined) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** A frame in a line: its size, mat, face and (exact ones) fit or fill. */
+export function frameText(f: FrameType): string {
+  const mat = f.mat_mm ? `mat ${cm(f.mat_mm)}` : "no mat";
+  const fit = f.size.type === "exact" ? (f.fit === "fill" ? ", fills (crops)" : ", fits") : "";
+  return `${sizeText(f.size)}, ${mat}, face ${cm(f.face_mm)}${fit}`;
+}
+
+/** Whether a print's photo was fitted or cropped by a frame of another shape, in words
+ *  ("" when it matches). */
+export function fitNote(p: Pick<LaidPrint, "fitted" | "crop">): string {
+  if (p.crop > 0.005) return `cropped ${Math.max(1, Math.round(p.crop * 100))}%`;
+  return p.fitted ? "fitted" : "";
+}
+
+/** A new frame to edit: 50 × 70 cm, turned with the photo, a 5 cm mat, a 2 cm face. */
+export const newFrame = (id: string, name = "New frame"): FrameType => ({
+  id,
+  name,
+  size: { type: "exact", w_mm: 500, h_mm: 700, turns: true },
+  mat_mm: 50,
+  face_mm: 20,
+  fit: "fit",
+});
+
+/** What is wrong with a frame as typed (as `FrameType::problem` says), or null. */
+export function frameProblem(f: FrameType): string | null {
+  if (!f.name.trim() || f.name.length > 80) return "A frame has a name of up to 80 letters";
+  if (f.mat_mm > 300 || f.face_mm > 200) return "A mat is at most 30 cm, a frame's face at most 20 cm";
+  const side = (v: number) => v >= 50 && v <= 5000;
+  let shortest: number;
+  if (f.size.type === "exact") {
+    if (!side(f.size.w_mm) || !side(f.size.h_mm)) return "A frame is from 5 cm to 5 m a side";
+    shortest = Math.min(f.size.w_mm, f.size.h_mm);
+  } else if (f.size.type === "long_edge") {
+    if (!side(f.size.long_mm)) return "A frame's long edge is from 5 cm to 5 m";
+    shortest = f.size.long_mm;
+  } else return "A frame only a newer C1 Studio knows";
+  return 2 * f.mat_mm + 10 > shortest ? "The mat leaves no room for the photo" : null;
+}
 
 /** How a wall arranges its prints, in words. */
 export function arrangeText(a: Arrange): string {
@@ -140,10 +169,10 @@ export const clearRoom = (w: { width_mm: number; height_mm: number }, h: Hang): 
 });
 
 /** The print list: every print hung, wall by wall, as lines of tab-separated cells (a
- *  header first) that paste into a spreadsheet: wall, number, photo, frame (glass) and the
- *  mat's opening in cm, and whether the frame is the print's own. */
-export function printList(laid: WallsLayout, nameOf: (key: string) => string): string {
-  const lines = [["Wall", "No.", "Photo", "Frame (cm)", "Opening (cm)", "Frame of its own"].join("\t")];
+ *  header first) that paste into a spreadsheet: wall, number, photo, frame (its name), its
+ *  glass and the mat's opening in cm, and whether the photo is fitted or cropped. */
+export function printList(laid: WallsLayout, nameOf: (key: string) => string, frameName: (id: string) => string): string {
+  const lines = [["Wall", "No.", "Photo", "Frame", "Glass (cm)", "Opening (cm)", "Fit"].join("\t")];
   for (const w of laid.walls) {
     for (const p of w.prints) {
       lines.push(
@@ -151,9 +180,10 @@ export function printList(laid: WallsLayout, nameOf: (key: string) => string): s
           w.name,
           String(p.number),
           p.key ? nameOf(p.key) : "(wanted)",
+          frameName(p.frame_id),
           `${cm(p.glass[0])} × ${cm(p.glass[1])}`,
           `${cm(p.opening.w)} × ${cm(p.opening.h)}`,
-          p.own_size ? sizeText(p.own_size) : "",
+          fitNote(p),
         ].join("\t"),
       );
     }

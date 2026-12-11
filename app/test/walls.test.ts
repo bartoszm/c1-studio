@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { LaidPrint, WallsLayout } from "../src/lib/api";
-import { arrangeHint, cm, frameCounts, kindText, movedPrint, parseCm, printList, sameSize, sizeText } from "../src/lib/walls";
+import { arrangeHint, cm, fitNote, frameCounts, frameProblem, frameText, kindText, movedPrint, newFrame, parseCm, printList, sizeText } from "../src/lib/walls";
 
 const wall = { width_mm: 5000, height_mm: 3000 };
 const base = { x: 1000, y: 1180, w: 740, h: 540 };
@@ -50,10 +50,22 @@ test("sizes are typed in cm and kept in mm", () => {
   assert.equal(parseCm("0"), null);
   assert.equal(parseCm("ten"), null);
   assert.equal(cm(425), "42.5");
-  assert.equal(sizeText({ type: "custom", w_mm: 400, h_mm: 900 }), "40 × 90 cm (custom)");
-  assert.ok(sameSize({ type: "standard", w_mm: 500, h_mm: 700 }, { type: "standard", w_mm: 500, h_mm: 700 }));
-  assert.ok(!sameSize({ type: "standard", w_mm: 500, h_mm: 700 }, { type: "custom", w_mm: 500, h_mm: 700 }));
-  assert.ok(sameSize(null, undefined));
+  assert.equal(sizeText({ type: "exact", w_mm: 400, h_mm: 900, turns: false }), "40 × 90 cm as given");
+  assert.equal(sizeText({ type: "long_edge", long_mm: 500 }), "long edge 50 cm");
+});
+
+test("a frame says its size, mat, face and fit, and what is wrong with it", () => {
+  const f = newFrame("f1");
+  assert.equal(frameText(f), "50 × 70 cm, mat 5, face 2, fits");
+  assert.equal(frameText({ ...f, mat_mm: 0, fit: "fill" }), "50 × 70 cm, no mat, face 2, fills (crops)");
+  assert.equal(frameText({ ...f, size: { type: "long_edge", long_mm: 400 } }), "long edge 40 cm, mat 5, face 2");
+  assert.equal(frameProblem(f), null);
+  assert.match(frameProblem({ ...f, name: " " }) ?? "", /name/);
+  assert.match(frameProblem({ ...f, size: { type: "exact", w_mm: 100, h_mm: 100, turns: true }, mat_mm: 50 }) ?? "", /no room/);
+  assert.match(frameProblem({ ...f, size: { type: "long_edge", long_mm: 9000 } }) ?? "", /long edge/);
+  assert.equal(fitNote({ fitted: false, crop: 0 }), "");
+  assert.equal(fitNote({ fitted: true, crop: 0 }), "fitted");
+  assert.equal(fitNote({ fitted: false, crop: 0.333 }), "cropped 33%");
 });
 
 test("the print list has a line for each print hung, and the frames counted", () => {
@@ -66,7 +78,11 @@ test("the print list has a line for each print hung, and the frames counted", ()
     frame: { x: 0, y: 0, w: 0, h: 0 },
     opening: { x: 0, y: 0, w: glass[0] - 100, h: glass[1] - 100 },
     glass,
-    own_size: null,
+    frame_id: n === 3 ? "small" : "show",
+    own_frame: n === 3,
+    own_fit: null,
+    fitted: n === 2,
+    crop: 0,
     shape_known: true,
     off_wall: false,
     too_small: false,
@@ -79,10 +95,12 @@ test("the print list has a line for each print hung, and the frames counted", ()
     ],
     unplaced: [],
   } satisfies WallsLayout;
-  const lines = printList(laid, (k) => `${k}.raf`).split("\n");
+  const lines = printList(laid, (k) => `${k}.raf`, (id) => (id === "show" ? "50×70, mat 5" : "30×40")).split("\n");
   assert.equal(lines.length, 4);
-  assert.deepEqual(lines[1].split("\t"), ["North", "1", "a.raf", "70 × 50", "60 × 40", ""]);
+  assert.deepEqual(lines[1].split("\t"), ["North", "1", "a.raf", "50×70, mat 5", "70 × 50", "60 × 40", ""]);
   assert.equal(lines[2].split("\t")[2], "(wanted)");
+  assert.equal(lines[2].split("\t")[6], "fitted");
+  assert.equal(lines[3].split("\t")[3], "30×40");
   assert.deepEqual(frameCounts(laid), ["2 × 50 × 70 cm", "1 × 30 × 40 cm"]);
 });
 

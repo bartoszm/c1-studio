@@ -1586,14 +1586,15 @@ wall, make one wider, or let a pinned wall go.
   room or removes it (its prints flow onto the walls after it).
 - **Arrangement.** Each wall hangs its prints in one of five layouts (the wall bar's picker;
   the line beside it says what the one picked does). See *Wall layouts* below.
-- **Frames.** Every print takes the show's frame (*Hang ▾*, 50 × 70 cm unless set), turned
-  with the photo; the mat's opening is cut to the photo's shape, the mat at least as wide as
-  set. A print picked takes another standard frame from its bar, or a custom size (w × h cm,
-  hung as given); *Show's* gives it the show's frame again. Ctrl+click adds a print to those
-  picked (Shift+click the prints between, Ctrl+A every print of the wall): the bar then sizes
-  them all at once, and Delete leaves them all out. *Print list ▾* lists every print
-  with its frame and opening, and the frames to order; *Copy* puts it on the clipboard for a
-  spreadsheet.
+- **Frames.** Every print hangs in the show's frame (picked in *Hang ▾*; *50×70, mat 5*
+  unless set) or in another of the show's frames, and a show may mix them (with a mat and
+  without, of any size). A print picked gives it another from its bar: a chip for each of
+  the show's frames (★ the show's own), *Library ▾* for one of your library's (copied into
+  the show), *New frame…* for one made there. Ctrl+click adds a print to those picked
+  (Shift+click the prints between, Ctrl+A every print of the wall): the bar then frames them
+  all at once, and Delete leaves them all out. See *Frames* below. *Print list ▾* lists
+  every print with its frame, glass and opening (and whether the photo is fitted or
+  cropped), and the frames to order; *Copy* puts it on the clipboard for a spreadsheet.
 - **Moving prints.** Gestures are the book's: a drag moves the picked print, snapping its
   centre to the centre line first, then to the wall's middle and to the other prints' edges
   and centres (pink lines), else to a 1 cm grid; the arrows nudge it 1 cm (Shift 5 cm); Alt
@@ -1637,6 +1638,30 @@ Grid                          Even gaps
 [ ▭ ]  [▉▉▉]  [ ▭ ]           ▭ ▉▉▉ ▭
 [ ▭ ]  [ ▭ ]                  ▭ ▭
 ```
+
+### Frames
+
+*Frames ▾* lists the show's frames and your **library** of frames. The library is yours, not
+a catalog's: every show and every catalog sees it (it is kept in `library.json` in the
+settings folder, and starts with the usual frame sizes). A show keeps a **copy** of each
+library frame it uses, so changing or removing one in the library moves no show; *Update
+from library* (by a show frame that came from one) takes the library's as it is now, and
+*To library* keeps one of the show's for other shows. A frame in use cannot leave the show
+until its prints are given another (Remove asks which); the show's frame changes in *Hang ▾*.
+
+A frame is:
+
+- **Exact size** (w × h cm of glass): *turns with the photo* hangs it upright for an upright
+  photo, else it hangs as given. A photo of another shape is **fitted** (all of it shows; the
+  mat, or the paper with no mat, is wider on two sides) or **fills** the opening (the
+  opening is the frame's shape and the photo is cropped). The frame says which; a print can
+  say otherwise (*Frame's*, *Fit*, *Fill* in its bar).
+- **Long edge** (cm): the glass's long side as given, the short side following the photo,
+  rounded up to a whole cm, the mat a little wider there. It always matches the photo.
+- **Mat** (0 for none) and **face** (the moulding's width, outside the glass).
+
+*Fit marks* in the walls bar marks the prints a frame fits (↔ *fitted*) or crops (✂ *cropped
+12%*: the share of the photo cut away); the print bar and the print list always say so.
 
 ## Keyboard
 

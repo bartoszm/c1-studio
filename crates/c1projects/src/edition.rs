@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::crop::Crop;
+use crate::frames::{Fit, FrameTypeId, PrintFrame, ShowFrame};
 use crate::history::Document;
 use crate::walls::{self, Arrange, Hang, PrintSize, Wall, WallId, Walls};
 use crate::{Error, FirstPage, SCHEMA, SectionId, SlotId, VersionId};
@@ -878,10 +879,28 @@ pub enum EditionOp {
     SetHang {
         hang: Hang,
     },
-    /// A print's frame of its own; none: the show's again.
+    /// A print's frame of its own; none: the show's again. An earlier build's (frames are
+    /// the show's now, [`EditionOp::SetPrintFrame`]): it still replays.
     SetPrintSize {
         slot: SlotId,
         size: Option<PrintSize>,
+    },
+    /// A frame the exhibition keeps (a copy of one of the library's, or its own).
+    AddShowFrame {
+        frame: ShowFrame,
+    },
+    /// One of the exhibition's frames changed (every print in it hangs anew).
+    SetShowFrame {
+        frame: ShowFrame,
+    },
+    /// One of the exhibition's frames gone: neither the show's nor any print's.
+    RemoveShowFrame {
+        frame: FrameTypeId,
+    },
+    /// How a print is framed, when not as the show frames it; none: as the show does.
+    SetPrintFrame {
+        slot: SlotId,
+        print: Option<PrintFrame>,
     },
     /// Keeps `slots` on a wall, in this order, from now on (in place of what it kept: the
     /// offsets of slots it no longer keeps go). None may be kept by another wall.
@@ -929,6 +948,8 @@ impl EditionOp {
             }
             EditionOp::SetHang { hang } => walls::Walls { hang: *hang, ..walls::Walls::default() }.is_known(),
             EditionOp::SetPrintSize { size: Some(size), .. } => *size != PrintSize::Unknown,
+            EditionOp::AddShowFrame { frame } | EditionOp::SetShowFrame { frame } => frame.frame.is_known(),
+            EditionOp::SetPrintFrame { print: Some(p), .. } => p.fit != Some(Fit::Unknown),
             _ => true,
         }
     }
@@ -969,7 +990,11 @@ impl EditionOp {
             | EditionOp::SetWall { wall, .. }
             | EditionOp::UnpinWall { wall } => wall.to_string(),
             EditionOp::SetHang { .. } => "hang".to_owned(),
-            EditionOp::SetPrintSize { slot, .. } | EditionOp::SetOffset { slot, .. } => slot.to_string(),
+            EditionOp::SetPrintSize { slot, .. }
+            | EditionOp::SetOffset { slot, .. }
+            | EditionOp::SetPrintFrame { slot, .. } => slot.to_string(),
+            EditionOp::AddShowFrame { frame } | EditionOp::SetShowFrame { frame } => frame.frame.id.to_string(),
+            EditionOp::RemoveShowFrame { frame } => frame.to_string(),
             EditionOp::PinWall { .. } => String::new(),
             EditionOp::Unknown => String::new(),
         }
@@ -1262,6 +1287,10 @@ fn apply_one(edition: &mut Edition, op: &EditionOp) -> Result<(), Error> {
         | EditionOp::SetWall { .. }
         | EditionOp::SetHang { .. }
         | EditionOp::SetPrintSize { .. }
+        | EditionOp::AddShowFrame { .. }
+        | EditionOp::SetShowFrame { .. }
+        | EditionOp::RemoveShowFrame { .. }
+        | EditionOp::SetPrintFrame { .. }
         | EditionOp::PinWall { .. }
         | EditionOp::UnpinWall { .. }
         | EditionOp::SetOffset { .. } => walls::apply_op(edition.walls_mut()?, op),

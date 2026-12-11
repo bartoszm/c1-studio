@@ -1870,17 +1870,27 @@ export type EditionMeta = { name: string };
 /** What an edition lays its story out as. */
 export type EditionKind = "book" | "walls" | "unknown";
 export type WallId = string;
-/** A frame: `standard` turns with the photo, `custom` is as given (the glass, in mm). */
-export type PrintSize = { type: "standard"; w_mm: number; h_mm: number } | { type: "custom"; w_mm: number; h_mm: number } | { type: "unknown" };
+export type FrameTypeId = string;
+/** How a frame's size is given (its glass, in mm): `exact` (turned to the photo's way when
+ *  `turns`), or by its `long_edge` (the short side follows the photo). */
+export type FrameSize = { type: "exact"; w_mm: number; h_mm: number; turns: boolean } | { type: "long_edge"; long_mm: number } | { type: "unknown" };
+/** What an exact frame does with a photo of another shape: the whole photo (`fit`, the mat
+ *  wider on a side) or an opening of the frame's shape (`fill`, the photo cropped). */
+export type Fit = "fit" | "fill" | "unknown";
+/** A frame: its size rule, the narrowest mat (0: none), the face (moulding) width. */
+export type FrameType = { id: FrameTypeId; name: string; size: FrameSize; mat_mm: number; face_mm: number; fit: Fit };
+/** An exhibition's own copy of a frame, and the library frame it came from. */
+export type ShowFrame = { frame: FrameType; from: FrameTypeId | null };
+/** How a print is framed when not as the show does: another of its frames, its own fit. */
+export type PrintFrame = { frame?: FrameTypeId; fit?: Fit };
+/** The user's library (one per user, every catalog); `problem`: what went wrong reading it. */
+export type FrameLibrary = { schema: number; frames: FrameType[]; problem: string | null };
 export type WallStart = "new_wall" | "continue" | "unknown";
 /** How an exhibition is hung, in mm: the line prints centre on (from the floor), the show's
- *  frame, the least mat, the frame's face, and the room kept clear at a wall's sides, top
- *  and floor. */
+ *  frame (one of its frames), and the room kept clear at a wall's sides, top and floor. */
 export type Hang = {
   centre_mm: number;
-  frame: PrintSize;
-  mat_mm: number;
-  face_mm: number;
+  frame: FrameTypeId;
   side_mm: number;
   top_mm: number;
   floor_mm: number;
@@ -1892,7 +1902,7 @@ export type Arrange = { kind: ArrangeKind; align: Align; gap_mm: number };
 /** What a wall keeps from now on, in order, and how far a print was moved by hand (x right, y down). */
 export type WallPin = { slots: SlotId[]; offsets: Record<SlotId, [number, number]> };
 export type Wall = { id: WallId; name: string; width_mm: number; height_mm: number; arrange: Arrange; pin?: WallPin };
-export type Walls = { hang: Hang; walls: Wall[]; inserts?: BookInsert[]; sizes?: Record<SlotId, PrintSize> };
+export type Walls = { hang: Hang; walls: Wall[]; inserts?: BookInsert[]; frames: ShowFrame[]; prints?: Record<SlotId, PrintFrame> };
 /** mm from a wall's top-left corner. */
 export type MmRect = { x: number; y: number; w: number; h: number };
 /** A print as hung: `base` where its wall's arrangement puts the frame, `frame` with the hand's
@@ -1907,7 +1917,14 @@ export type LaidPrint = {
   frame: MmRect;
   opening: MmRect;
   glass: [number, number];
-  own_size: PrintSize | null;
+  /** The show's frame it hangs in; `own_frame`: not the show's default. */
+  frame_id: FrameTypeId;
+  own_frame: boolean;
+  own_fit: Fit | null;
+  /** Fitted in a frame of another shape (the mat or paper wider on a side), or cropped to
+   *  fill it (`crop`: the share of the photo cut away, 0 to 1). */
+  fitted: boolean;
+  crop: number;
   shape_known: boolean;
   off_wall: boolean;
   too_small: boolean;
@@ -2085,7 +2102,14 @@ export type WallsAction =
   | { action: "break_after"; slot: SlotId }
   | { action: "remove_break"; insert: InsertId }
   /** null: the show's frame again. */
-  | { action: "set_print_size"; slots: SlotId[]; size: PrintSize | null }
+  | { action: "add_frame"; frame: ShowFrame }
+  | { action: "set_frame"; frame: ShowFrame }
+  /** Its prints hang in `replace` (null: the show's frame). */
+  | { action: "remove_frame"; frame: FrameTypeId; replace: FrameTypeId | null }
+  /** null: the show's frame again. */
+  | { action: "set_print_frame"; slots: SlotId[]; frame: FrameTypeId | null }
+  /** null: their frame's again. */
+  | { action: "set_print_fit"; slots: SlotId[]; fit: Fit | null }
   | { action: "set_hang"; hang: Hang }
   | { action: "add_wall"; before: WallId | null; name: string; width_mm: number; height_mm: number }
   | { action: "remove_wall"; wall: WallId }
@@ -2117,6 +2141,9 @@ export const projectEditionLayout = (edition: EditionId) => invoke<EditionLayout
 /** One revision called `label`, all or nothing. A run of one kind of small change (frames
  *  moved, a crop, a caption, a text), each within 2 s of the last, joins into one; a pin and
  *  the drag that made it are one step. A caption equal to the catalog's follows it again. */
+export const libraryGet = () => invoke<FrameLibrary>("library_get");
+export const librarySaveFrame = (frame: FrameType) => invoke<FrameLibrary>("library_save_frame", { frame });
+export const libraryRemoveFrame = (id: FrameTypeId) => invoke<FrameLibrary>("library_remove_frame", { id });
 export const projectEditionAct = (edition: EditionId, actions: BookAction[] | WallsAction[], label: string) =>
   invoke<EditionView>("project_edition_act", { edition, actions, label });
 /** An order or a slot left out made in the story instead (one revision in the version, and

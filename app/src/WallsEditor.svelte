@@ -17,27 +17,29 @@
   // print trades their places, the arrows nudge it 1 cm (Shift 5 cm), Alt or Ctrl+← → step it
   // one place in the order. Moving a print by hand, or trading, pins its wall: it keeps its
   // prints whatever the story does, until *Reset wall*. Each print takes the show's frame
-  // (Hang ▾), or one of its own; the print list says what to frame. Ctrl+click and
-  // Shift+click pick several prints (Ctrl+A every print of the wall): the print bar sizes
-  // them all. Photos dragged from the pool onto a wall go into the story where they are
+  // (Hang ▾), or another of the show's frames (Frames ▾: copies of the library's, or its
+  // own), and may fit or fill it its own way; the print list says what to frame. Ctrl+click
+  // and Shift+click pick several prints (Ctrl+A every print of the wall): the print bar
+  // frames them all. Photos dragged from the pool onto a wall go into the story where they are
   // dropped (a pinned wall keeps them). The tab docks the story strip under it and reaches
   // the walls through the functions this exports, as a book's.
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import * as api from "./lib/api";
   import type {
-    Align, ArrangeKind, BookAction, BookPhoto, EditionInfo, EditionLayout, Hang, InsertId, LaidPrint, LaidWall, MmRect, PrintSize, Project,
+    Align, ArrangeKind, BookAction, BookPhoto, EditionInfo, EditionLayout, Fit, FrameLibrary, FrameType, FrameTypeId, Hang, InsertId, LaidPrint, LaidWall, MmRect, Project, ShowFrame,
     Place, ProjectDoc, SectionId, Slot, SlotId, StoryChange, VersionId, WallId, WallStart, WallsAction,
   } from "./lib/api";
   import Menu from "./Menu.svelte";
+  import FramesPanel from "./FramesPanel.svelte";
   import { appliesToStory, chapterName, changeText } from "./lib/bookView";
   import { typingIn } from "./lib/keys";
   import { keepFlag, readFlag } from "./lib/stored";
   import { dropHint } from "./lib/drag";
   import { pickAt } from "./lib/selection";
-  import { slotName, type Dragged } from "./lib/storyboard";
+  import { newId, slotName, type Dragged } from "./lib/storyboard";
   import {
-    GRID_MM, SNAP_PX, STANDARD_SIZES, arrangeHint, clearRoom, cm, frameCounts, kindText, movedPrint, parseCm, printList, sameSize, sizeText, unplacedText,
+    GRID_MM, SNAP_PX, arrangeHint, clearRoom, cm, fitNote, frameCounts, frameText, kindText, movedPrint, parseCm, printList, unplacedText,
     wallReviewText, type WallGuide,
   } from "./lib/walls";
 
@@ -139,6 +141,13 @@
   let oneWall = $state(readFlag("walls-one-wall"));
   let hangOpen = $state(false);
   let listOpen = $state(false);
+  let framesOpen = $state(false);
+  /** Frames ▾ opened on a new frame for these prints. */
+  let framesStart = $state<{ assign: SlotId[] } | null>(null);
+  /** Prints marked where a frame of another shape fits or crops their photo. */
+  let fitMarks = $state(readFlag("walls-fit-marks"));
+  /** The user's library of frames (read once a tab opens). */
+  let library = $state<FrameLibrary | null>(null);
   let menu = $state.raw<{ x: number; y: number; what: "changes" | "out" | "unplaced" } | null>(null);
 
   let edoc = $derived(layout ? (layout.version === docVersion ? doc : ownDoc?.version === layout.version ? ownDoc.doc : null) : null);
@@ -154,7 +163,17 @@
   let readOnly = $derived(!!layout?.view.read_only);
   let leftOut = $derived((layout?.changes ?? []).flatMap((c) => (c.type === "left_out" ? [c.slot] : [])));
   let changes = $derived(layout?.changes ?? []);
-  let ownSizes = $derived(layout?.view.doc.layout.type === "walls" ? (layout.view.doc.layout.sizes ?? {}) : {});
+  let wallsDoc = $derived(layout?.view.doc.layout.type === "walls" ? layout.view.doc.layout : null);
+  let showFrames = $derived<ShowFrame[]>(wallsDoc?.frames ?? []);
+  let ownPrints = $derived(wallsDoc?.prints ?? {});
+  let frameById = $derived(new Map(showFrames.map((f) => [f.frame.id, f.frame] as const)));
+  const frameName = (id: FrameTypeId) => frameById.get(id)?.name ?? "a frame";
+  /** How many prints hang in each of the show's frames. */
+  let uses = $derived.by(() => {
+    const n = new Map<FrameTypeId, number>();
+    for (const p of hung?.walls.flatMap((w) => w.prints) ?? []) n.set(p.frame_id, (n.get(p.frame_id) ?? 0) + 1);
+    return n;
+  });
   /** The breaks of its own, by the slot they come after. */
   let breaksAfter = $derived.by(() => {
     const out = new Map<SlotId, InsertId>();
@@ -174,7 +193,16 @@
   curId = untrack(() => lastWall.get(info.id) ?? null);
   layout = null;
   let seenLaysOut = untrack(() => info.lays_out);
-  onMount(() => void relayout());
+  onMount(() => {
+    // The library after the walls: it is not needed to draw them.
+    void relayout().then(() => api.libraryGet()).then(
+      (lib) => {
+        library = lib;
+        if (lib.problem) onerror(lib.problem);
+      },
+      (e) => fail(e),
+    );
+  });
   $effect(() => {
     const v = info.lays_out;
     if (v === seenLaysOut) return;
@@ -771,27 +799,61 @@
     void act([{ action: "reset_wall", wall: w.id }], "Reset wall", () => `${w.name} follows the story again`);
   }
 
-  // A print's own frame.
-  let customW = $state("");
-  let customH = $state("");
-  function setSize(size: PrintSize | null) {
+  // The frame prints hang in, and how it takes a photo of another shape.
+  const whoChosen = (ps: LaidPrint[]) => (ps.length === 1 ? `Print ${ps[0].number}` : plural(ps.length, "print"));
+  function setFrame(frame: FrameTypeId) {
     const ps = chosen;
-    if (!ps.length) return;
-    const who = ps.length === 1 ? `Print ${ps[0].number}` : plural(ps.length, "print");
-    void act([{ action: "set_print_size", slots: ps.map((p) => p.slot), size }], "Print size", () =>
-      size ? `${who}: ${sizeText(size)}` : `${who} ${ps.length === 1 ? "takes" : "take"} the show's frame again`,
+    if (!ps.length || !hang) return;
+    const own = frame === hang.frame ? null : frame;
+    void act([{ action: "set_print_frame", slots: ps.map((p) => p.slot), frame: own }], "Print frame", () =>
+      own ? `${whoChosen(ps)} in “${frameName(own)}”` : `${whoChosen(ps)} in the show's frame again`,
     );
   }
-  /** The size of its own every print chosen has (null: the show's frame; undefined: they differ). */
-  let chosenSize = $derived.by<PrintSize | null | undefined>(() => {
-    const sizes = chosen.map((p) => ownSizes[p.slot] ?? null);
-    if (!sizes.length) return undefined;
-    return sizes.every((x) => sameSize(x, sizes[0])) ? sizes[0] : undefined;
+  /** A library frame for the chosen prints (`slots`), or as the show's (null): copied into
+   *  the show first, unless it has a copy. One step to undo. */
+  function useLibrary(f: FrameType, slots: SlotId[] | null) {
+    if (!hang) return;
+    const have = showFrames.find((sf) => sf.from === f.id);
+    const id = have?.frame.id ?? newId();
+    const actions: WallsAction[] = have ? [] : [{ action: "add_frame", frame: { frame: { ...f, id }, from: f.id } }];
+    if (slots) actions.push({ action: "set_print_frame", slots, frame: id === hang.frame ? null : id });
+    else actions.push({ action: "set_hang", hang: { ...hang, frame: id } });
+    return act(actions, "Frame from library", () =>
+      `${slots ? `${slots.length === 1 ? "The print hangs" : `${plural(slots.length, "print")} hang`} in` : "The show's frame is"} “${f.name}”${have ? "" : " (copied into the show)"}`,
+    );
+  }
+  function setFit(fit: Fit | null) {
+    const ps = chosen;
+    if (!ps.length) return;
+    void act([{ action: "set_print_fit", slots: ps.map((p) => p.slot), fit }], "Print fit", () =>
+      fit ? `${whoChosen(ps)}: the photo ${fit === "fill" ? "fills its frame (cropped)" : "fits in its frame (all of it shows)"}` : `${whoChosen(ps)} as ${ps.length === 1 ? "its frame does" : "their frames do"}`,
+    );
+  }
+  /** The frame every print chosen hangs in (undefined: they differ). */
+  let chosenFrame = $derived.by<FrameTypeId | undefined>(() => {
+    const ids = new Set(chosen.map((p) => p.frame_id));
+    return ids.size === 1 ? [...ids][0] : undefined;
   });
-  function setCustom() {
-    const [w, h] = [parseCm(customW), parseCm(customH)];
-    if (w == null || h == null) return void say("A custom frame is width × height in cm");
-    setSize({ type: "custom", w_mm: w, h_mm: h });
+  /** The fit of their own every print chosen has (null: their frame's; undefined: they differ). */
+  let chosenFit = $derived.by<Fit | null | undefined>(() => {
+    const fits = new Set(chosen.map((p) => ownPrints[p.slot]?.fit ?? null));
+    return fits.size === 1 ? [...fits][0] : undefined;
+  });
+  /** Whether a frame of the chosen prints is of an exact size (so fit or fill tells). */
+  let chosenExact = $derived(chosen.some((p) => frameById.get(p.frame_id)?.size.type === "exact"));
+  let libMenu = $state<{ x: number; y: number; slots: SlotId[] } | null>(null);
+  function openLibMenu(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    libMenu = { x: r.left, y: r.bottom + 2, slots: chosen.map((p) => p.slot) };
+  }
+  function openFrames(start: { assign: SlotId[] } | null = null) {
+    hangOpen = listOpen = false;
+    framesStart = start;
+    framesOpen = start ? true : !framesOpen;
+  }
+  function setFitMarks(on: boolean) {
+    fitMarks = on;
+    keepFlag("walls-fit-marks", on);
   }
   function resetPrint() {
     const p = selPrint;
@@ -805,49 +867,43 @@
     else void act([{ action: "break_after", slot: p.slot }], "Break", () => "Break: the next print starts a new wall, on these walls only");
   }
 
-  // How the show is hung.
-  let hangForm = $state<{ centre: string; mat: string; face: string; side: string; top: string; floor: string; start: WallStart; frame: PrintSize; fw: string; fh: string } | null>(null);
+  // How the show is hung: the wall's requirements, and which of its frames is the show's.
+  // `frame`: one of the show's frames, or `lib:` and a library frame (copied in on Apply).
+  let hangForm = $state<{ centre: string; side: string; top: string; floor: string; start: WallStart; frame: string } | null>(null);
   function openHang() {
-    listOpen = false;
+    listOpen = framesOpen = false;
     if (hangOpen) return void (hangOpen = false);
     if (!hang) return;
-    const f = hang.frame;
     hangForm = {
       centre: cm(hang.centre_mm),
-      mat: cm(hang.mat_mm),
-      face: cm(hang.face_mm),
       side: cm(hang.side_mm),
       top: cm(hang.top_mm),
       floor: cm(hang.floor_mm),
       start: hang.chapter_start,
-      frame: f,
-      fw: f.type !== "unknown" ? cm(f.w_mm) : "",
-      fh: f.type !== "unknown" ? cm(f.h_mm) : "",
+      frame: hang.frame,
     };
     hangOpen = true;
   }
-  function applyHang() {
+  async function applyHang() {
     const f = hangForm;
-    if (!f || readOnly) return;
+    if (!f || readOnly || !hang) return;
     const mm = (t: string) => (t.trim() === "0" ? 0 : parseCm(t));
-    const v = { centre: mm(f.centre), mat: mm(f.mat), face: mm(f.face), side: mm(f.side), top: mm(f.top), floor: mm(f.floor) };
+    const v = { centre: mm(f.centre), side: mm(f.side), top: mm(f.top), floor: mm(f.floor) };
     if (Object.values(v).some((x) => x == null)) return void say("The hang's sizes are in cm");
-    let frame = f.frame;
-    if (frame.type === "custom") {
-      const [w, h] = [parseCm(f.fw), parseCm(f.fh)];
-      if (w == null || h == null) return void say("The show's frame is width × height in cm");
-      frame = { type: "custom", w_mm: w, h_mm: h };
-    }
-    const next: Hang = { centre_mm: v.centre!, mat_mm: v.mat!, face_mm: v.face!, side_mm: v.side!, top_mm: v.top!, floor_mm: v.floor!, chapter_start: f.start, frame };
-    void act([{ action: "set_hang", hang: next }], "Hang", () => `Hung on a line ${cm(next.centre_mm)} cm from the floor, in ${sizeText(frame)} frames`).then((ok) => {
-      if (ok) hangOpen = false;
-    });
+    const lib = f.frame.startsWith("lib:") ? library?.frames.find((x) => x.id === f.frame.slice(4)) : undefined;
+    const have = lib && showFrames.find((sf) => sf.from === lib.id);
+    const frame = lib ? (have?.frame.id ?? newId()) : f.frame;
+    const actions: WallsAction[] = lib && !have ? [{ action: "add_frame", frame: { frame: { ...lib, id: frame }, from: lib.id } }] : [];
+    const next: Hang = { centre_mm: v.centre!, side_mm: v.side!, top_mm: v.top!, floor_mm: v.floor!, chapter_start: f.start, frame };
+    actions.push({ action: "set_hang", hang: next });
+    const name = lib?.name ?? frameName(frame);
+    if (await act(actions, "Hang", () => `Hung on a line ${cm(next.centre_mm)} cm from the floor; the show's frame is “${name}”`)) hangOpen = false;
   }
 
   async function copyList() {
     if (!hung) return;
     try {
-      await navigator.clipboard.writeText(printList(hung, nameOf));
+      await navigator.clipboard.writeText(printList(hung, nameOf, frameName));
       say("The print list is copied: it pastes into a spreadsheet");
     } catch (e) {
       fail(e);
@@ -882,8 +938,10 @@
           <button class="toggle" class:on={!oneWall} aria-pressed={!oneWall} title="The room's walls in a strip on top, the wall picked big below" onclick={() => setOneWall(false)}>Room</button>
           <button class="toggle" class:on={oneWall} aria-pressed={oneWall} title="One wall at a time, with tabs (← → or Page Up/Down go between walls)" onclick={() => setOneWall(true)}>One wall</button>
         </span>
-        <button class="toggle" class:on={hangOpen} aria-expanded={hangOpen} aria-haspopup="dialog" title="The centre line, the show's frame, mats, and how chapters start" onclick={openHang}>Hang ▾</button>
-        <button class="toggle" class:on={listOpen} aria-expanded={listOpen} aria-haspopup="dialog" title="What to frame: every print with its frame and mat opening" onclick={() => { hangOpen = false; listOpen = !listOpen; }}>Print list ▾</button>
+        <button class="toggle" class:on={fitMarks} aria-pressed={fitMarks} title="Mark prints whose frame is of another shape than the photo: ↔ fitted (the mat wider on a side), ✂ cropped to fill" onclick={() => setFitMarks(!fitMarks)}>Fit marks</button>
+        <button class="toggle" class:on={hangOpen} aria-expanded={hangOpen} aria-haspopup="dialog" title="The centre line, the room kept clear, the show's frame, and how chapters start" onclick={openHang}>Hang ▾</button>
+        <button class="toggle" class:on={framesOpen} aria-expanded={framesOpen} aria-haspopup="dialog" title="The show's frames and your library of frames: sizes, mats, faces, fit or fill" onclick={() => openFrames()}>Frames ▾</button>
+        <button class="toggle" class:on={listOpen} aria-expanded={listOpen} aria-haspopup="dialog" title="What to frame: every print with its frame and mat opening" onclick={() => { hangOpen = framesOpen = false; listOpen = !listOpen; }}>Print list ▾</button>
       </span>
     </div>
     {#if layout.version_gone}<p class="note">The version these walls hung was deleted: they hang “{names.get(layout.version) ?? "?"}” now.</p>{/if}
@@ -895,44 +953,56 @@
         <b>Hang <span class="muted">· {info.meta.name}</span></b>
         <div class="grid">
           <label>Centre line <input bind:value={f.centre} onkeydown={enter} disabled={readOnly} /> cm from the floor</label>
-          <span class="row">
-            <span class="muted">Frame</span>
-            {#each STANDARD_SIZES as [w, h] (`${w}x${h}`)}
-              {@const s = { type: "standard", w_mm: w, h_mm: h } as PrintSize}
-              <button class="toggle" class:on={sameSize(f.frame, s)} disabled={readOnly} onclick={() => (f.frame = s)}>{cm(w)}×{cm(h)}</button>
-            {/each}
-            <button class="toggle" class:on={f.frame.type === "custom"} disabled={readOnly} onclick={() => (f.frame = { type: "custom", w_mm: parseCm(f.fw) ?? 500, h_mm: parseCm(f.fh) ?? 700 })}>Custom</button>
-            {#if f.frame.type === "custom"}
-              <input class="n" bind:value={f.fw} onkeydown={enter} aria-label="Frame width, cm" /> × <input class="n" bind:value={f.fh} onkeydown={enter} aria-label="Frame height, cm" /> cm
-            {/if}
-          </span>
-          <label>Mat at least <input bind:value={f.mat} onkeydown={enter} disabled={readOnly} /> cm</label>
-          <label>Frame face <input bind:value={f.face} onkeydown={enter} disabled={readOnly} /> cm</label>
           <label>Clear at the sides <input bind:value={f.side} onkeydown={enter} disabled={readOnly} /> cm, under the ceiling <input bind:value={f.top} onkeydown={enter} disabled={readOnly} /> cm, above the floor <input bind:value={f.floor} onkeydown={enter} disabled={readOnly} /> cm</label>
           <span class="row">
             <span class="muted">Chapters</span>
             <button class="toggle" class:on={f.start === "new_wall"} disabled={readOnly} onclick={() => (f.start = "new_wall")}>Start a new wall</button>
             <button class="toggle" class:on={f.start === "continue"} disabled={readOnly} onclick={() => (f.start = "continue")}>Run on</button>
           </span>
+          <label>The show's frame
+            <select bind:value={f.frame} disabled={readOnly} aria-label="The show's frame">
+              {#each showFrames as sf (sf.frame.id)}<option value={sf.frame.id}>{sf.frame.name}</option>{/each}
+              {#if library?.frames.some((x) => !showFrames.some((sf) => sf.from === x.id))}
+                <optgroup label="From the library (copied in)">
+                  {#each library.frames.filter((x) => !showFrames.some((sf) => sf.from === x.id)) as x (x.id)}<option value="lib:{x.id}">{x.name}</option>{/each}
+                </optgroup>
+              {/if}
+            </select>
+          </label>
         </div>
-        <p class="muted small">A standard frame turns with the photo; a custom one hangs as given. The mat's opening is cut to the photo, the mat at least as wide as set.</p>
+        <p class="muted small">Every print not given another frame hangs in the show's frame. Frames (their size, mat and face) are set in Frames ▾.</p>
         <span class="row end">
           <button onclick={() => (hangOpen = false)}>Cancel</button>
           <button class="primary" disabled={readOnly} onclick={applyHang}>Apply</button>
         </span>
       </div>
     {/if}
+    {#if framesOpen && hang}
+      <FramesPanel
+        frames={showFrames}
+        defaultId={hang.frame}
+        {uses}
+        bind:library
+        {readOnly}
+        start={framesStart}
+        act={(actions, label, done) => act(actions, label, done && (() => done()))}
+        {say}
+        onerror={(t) => onerror(t)}
+        onclose={() => (framesOpen = false)}
+      />
+    {/if}
     {#if listOpen}
       <div class="panel list" role="dialog" aria-label="Print list">
         <b>Print list <span class="muted">· {frameCounts(hung).join(", ") || "nothing hung"}</span></b>
         <div class="table" role="table">
-          <div class="tr th" role="row"><span role="columnheader">Wall</span><span role="columnheader">No.</span><span role="columnheader">Photo</span><span role="columnheader">Frame</span><span role="columnheader">Opening</span></div>
+          <div class="tr th" role="row"><span role="columnheader">Wall</span><span role="columnheader">No.</span><span role="columnheader">Photo</span><span role="columnheader">Frame</span><span role="columnheader">Glass</span><span role="columnheader">Opening</span></div>
           {#each walls as w (w.id)}
             {#each w.prints as p (p.slot)}
               <div class="tr" role="row">
                 <span role="cell">{w.name}</span><span role="cell">{p.number}</span><span role="cell">{p.key ? nameOf(p.key) : "(wanted)"}</span>
-                <span role="cell">{cm(p.glass[0])} × {cm(p.glass[1])} cm{#if p.own_size}<i class="own"> own</i>{/if}</span>
-                <span role="cell" class:bad={p.too_small}>{cm(p.opening.w)} × {cm(p.opening.h)} cm</span>
+                <span role="cell" class:own={p.own_frame}>{frameName(p.frame_id)}</span>
+                <span role="cell">{cm(p.glass[0])} × {cm(p.glass[1])} cm</span>
+                <span role="cell" class:bad={p.too_small}>{cm(p.opening.w)} × {cm(p.opening.h)} cm{#if fitNote(p)}<i class="own"> {fitNote(p)}</i>{/if}</span>
               </div>
             {/each}
           {/each}
@@ -1051,7 +1121,7 @@
               class:bad={p.off_wall || p.too_small}
               data-slot={p.slot}
               style="left:{px(p.frame.x + s.dx)}px;top:{px(p.frame.y + s.dy)}px;width:{px(p.frame.w)}px;height:{px(p.frame.h)}px;border-width:{Math.max(1, px(face))}px"
-              title="{p.number}. {p.key ? nameOf(p.key) : 'Wanted photo'} · {cm(p.glass[0])} × {cm(p.glass[1])} cm{p.own_size ? ' (its own)' : ''}{p.shape_known ? '' : ' · shape not known, taken as 3:2'}{p.off_wall ? ' · off the clear room' : ''}{p.too_small ? ' · the mat leaves no room for the photo' : ''}"
+              title="{p.number}. {p.key ? nameOf(p.key) : 'Wanted photo'} · {frameName(p.frame_id)}, {cm(p.glass[0])} × {cm(p.glass[1])} cm{fitNote(p) ? ` · ${fitNote(p)}` : ''}{p.shape_known ? '' : ' · shape not known, taken as 3:2'}{p.off_wall ? ' · off the clear room' : ''}{p.too_small ? ' · the mat leaves no room for the photo' : ''}"
             >
               <span class="opening" style="left:{px(p.opening.x - p.frame.x - face)}px;top:{px(p.opening.y - p.frame.y - face)}px;width:{px(p.opening.w)}px;height:{px(p.opening.h)}px">
                 {#if ph?.row != null}
@@ -1061,6 +1131,7 @@
                 {/if}
               </span>
               <span class="num">{p.number}</span>
+              {#if fitMarks && fitNote(p)}<span class="fitmark" class:crop={p.crop > 0.005}>{p.crop > 0.005 ? "✂" : "↔"} {fitNote(p)}</span>{/if}
               {#if breaksAfter.has(p.slot)}<span class="brk" title="A break after it: the next print starts a new wall">⏎</span>{/if}
             </div>
           {/each}
@@ -1077,15 +1148,7 @@
         <div class="ebar pbar" aria-label="Prints">
           <b>{plural(chosen.length, "print")} picked</b>
           <span class="sep" aria-hidden="true"></span>
-          <span class="muted">Frame</span>
-          <button class="toggle" class:on={chosenSize === null} disabled={readOnly} title="The show's frame ({sizeText(hang.frame)}) for all of them" onclick={() => setSize(null)}>Show's</button>
-          {#each STANDARD_SIZES as [sw, sh] (`${sw}x${sh}`)}
-            {@const s = { type: "standard", w_mm: sw, h_mm: sh } as PrintSize}
-            <button class="toggle" class:on={chosenSize != null && sameSize(chosenSize, s)} disabled={readOnly} onclick={() => setSize(s)}>{cm(sw)}×{cm(sh)}</button>
-          {/each}
-          <input class="n" placeholder="w" bind:value={customW} onkeydown={(e) => { e.stopPropagation(); if (e.key === "Enter") setCustom(); }} disabled={readOnly} aria-label="Custom width, cm" />×<input class="n" placeholder="h" bind:value={customH} onkeydown={(e) => { e.stopPropagation(); if (e.key === "Enter") setCustom(); }} disabled={readOnly} aria-label="Custom height, cm" />
-          <button class="toggle" class:on={chosenSize?.type === "custom"} disabled={readOnly} title="A frame of this size for all of them, as given (not turned)" onclick={setCustom}>Custom</button>
-          {#if chosenSize === undefined}<span class="muted">(sizes differ)</span>{/if}
+          {@render frameChips()}
           {#if !readOnly}
             <span class="tools">
               <button class="mini" title="Out of these walls only: the story keeps them" onclick={() => leaveOut(chosen.map((p) => p.slot))}>Leave out</button>
@@ -1094,19 +1157,11 @@
         </div>
       {:else if selPrint}
         {@const p = selPrint}
-        {@const own = ownSizes[p.slot] ?? null}
         <div class="ebar pbar" aria-label="Print">
           <b>{p.number}. {p.key ? nameOf(p.key) : "Wanted photo"}</b>
-          <span class="muted">{cm(p.glass[0])} × {cm(p.glass[1])} cm, opening {cm(p.opening.w)} × {cm(p.opening.h)}</span>
+          <span class="muted">{cm(p.glass[0])} × {cm(p.glass[1])} cm, opening {cm(p.opening.w)} × {cm(p.opening.h)}{fitNote(p) ? `, ${fitNote(p)}` : ""}</span>
           <span class="sep" aria-hidden="true"></span>
-          <span class="muted">Frame</span>
-          <button class="toggle" class:on={!own} disabled={readOnly} title="The show's frame ({sizeText(hang.frame)})" onclick={() => setSize(null)}>Show's</button>
-          {#each STANDARD_SIZES as [sw, sh] (`${sw}x${sh}`)}
-            {@const s = { type: "standard", w_mm: sw, h_mm: sh } as PrintSize}
-            <button class="toggle" class:on={sameSize(own, s)} disabled={readOnly} onclick={() => setSize(s)}>{cm(sw)}×{cm(sh)}</button>
-          {/each}
-          <input class="n" placeholder="w" bind:value={customW} onkeydown={(e) => { e.stopPropagation(); if (e.key === "Enter") setCustom(); }} disabled={readOnly} aria-label="Custom width, cm" />×<input class="n" placeholder="h" bind:value={customH} onkeydown={(e) => { e.stopPropagation(); if (e.key === "Enter") setCustom(); }} disabled={readOnly} aria-label="Custom height, cm" />
-          <button class="toggle" class:on={own?.type === "custom"} disabled={readOnly} title="A frame of this size, as given (not turned)" onclick={setCustom}>Custom</button>
+          {@render frameChips()}
           {#if !readOnly}
             <span class="tools">
               {#if p.offset[0] !== 0 || p.offset[1] !== 0}<button class="mini" onclick={resetPrint}>Reset print</button>{/if}
@@ -1126,6 +1181,38 @@
     <p class="note">These walls cannot be shown: {layout.view.read_only ?? "they were laid out by a newer C1 Studio"}.</p>
   {/if}
 </div>
+
+{#snippet frameChips()}
+  {#if hang}
+    <span class="muted">Frame</span>
+    {#each showFrames as sf (sf.frame.id)}
+      {@const f = sf.frame}
+      <button class="toggle" class:on={chosenFrame === f.id} disabled={readOnly} title="{frameText(f)}{f.id === hang.frame ? ' · the show\'s frame' : ''}" onclick={() => setFrame(f.id)}>{f.name}{f.id === hang.frame ? " ★" : ""}</button>
+    {/each}
+    {#if chosenFrame === undefined}<span class="muted">(frames differ)</span>{/if}
+    {#if !readOnly}
+      <button class="toggle" aria-haspopup="menu" title="A frame from your library: copied into the show" disabled={!library?.frames.length} onclick={openLibMenu}>Library ▾</button>
+      <button class="toggle" title="A frame of the show's own, for these prints" onclick={() => openFrames({ assign: chosen.map((p) => p.slot) })}>New frame…</button>
+    {/if}
+    {#if chosenExact}
+      <span class="sep" aria-hidden="true"></span>
+      <span class="seg" role="group" aria-label="A photo of another shape">
+        <button class="toggle" class:on={chosenFit === null} disabled={readOnly} title="As the frame says" onclick={() => setFit(null)}>Frame's</button>
+        <button class="toggle" class:on={chosenFit === "fit"} disabled={readOnly} title="All the photo shows: the mat (or the paper) is wider on a side" onclick={() => setFit("fit")}>Fit</button>
+        <button class="toggle" class:on={chosenFit === "fill"} disabled={readOnly} title="The opening is the frame's shape: the photo is cropped to fill it" onclick={() => setFit("fill")}>Fill</button>
+      </span>
+    {/if}
+  {/if}
+{/snippet}
+
+{#if libMenu}
+  {@const m = libMenu}
+  <Menu x={m.x} y={m.y} title="Frames in your library" onclose={() => (libMenu = null)}>
+    {#each library?.frames ?? [] as f (f.id)}
+      <button role="menuitem" title={frameText(f)} onclick={() => { const slots = m.slots; libMenu = null; void useLibrary(f, slots); }}>{f.name}{showFrames.some((sf) => sf.from === f.id) ? " (in the show)" : ""}</button>
+    {/each}
+  </Menu>
+{/if}
 
 {#if menu?.what === "changes" && layout}
   <Menu x={menu.x} y={menu.y} class="changes" title="“{info.meta.name}”: {plural(changes.length, 'change')} vs story" onclose={() => (menu = null)}>
@@ -1200,7 +1287,7 @@
   .row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
   .row.end { justify-content: flex-end; }
   .list .table { max-height: 220px; overflow: auto; border: 1px solid var(--line); }
-  .list .tr { display: grid; grid-template-columns: 1fr 44px 2fr 1.3fr 1.3fr; gap: 8px; padding: 2px 8px; }
+  .list .tr { display: grid; grid-template-columns: 1fr 44px 2fr 1.4fr 1.1fr 1.5fr; gap: 8px; padding: 2px 8px; }
   .list .th { position: sticky; top: 0; background: #262626; color: var(--muted); }
   .list .own { color: #ffc46b; font-style: normal; }
   .bad { color: #ff9b9b; }
@@ -1236,6 +1323,8 @@
   .opening img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .wanted { position: absolute; inset: 0; display: grid; place-items: center; color: #8d867b; border: 1px dashed #a39c90; }
   .num { position: absolute; left: 2px; top: 1px; font-size: 9px; color: #bbb; pointer-events: none; }
+  .fitmark { position: absolute; right: 2px; bottom: 2px; padding: 0 4px; border-radius: 3px; font-size: 10px; background: #2b2926dd; color: #9fd0ff; pointer-events: none; white-space: nowrap; z-index: 2; }
+  .fitmark.crop { color: #ffc46b; }
   .brk { position: absolute; right: -14px; top: 50%; margin-top: -7px; font-size: 11px; color: #ffc46b; pointer-events: none; }
   .guide { position: absolute; pointer-events: none; z-index: 7; }
   .guide.v { top: 0; bottom: 0; border-left: 1px solid #ff5fa2; }

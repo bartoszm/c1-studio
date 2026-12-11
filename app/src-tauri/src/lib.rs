@@ -29,6 +29,7 @@ mod ai;
 mod cull;
 mod events;
 mod folders;
+mod library;
 mod projects;
 mod sources;
 mod turns;
@@ -3072,6 +3073,9 @@ pub fn run() {
             projects::project_edition_delete,
             projects::project_edition_layout,
             projects::project_edition_act,
+            library::library_get,
+            library::library_save_frame,
+            library::library_remove_frame,
             projects::project_edition_apply_to_story,
             projects::project_edition_undo,
             projects::project_edition_redo,
