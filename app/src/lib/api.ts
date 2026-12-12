@@ -1886,7 +1886,7 @@ export type Hang = {
   floor_mm: number;
   chapter_start: WallStart;
 };
-export type ArrangeKind = { type: "row" } | { type: "rows"; n: number } | { type: "grid"; cols: number } | { type: "symmetric" } | { type: "unknown" };
+export type ArrangeKind = { type: "row" } | { type: "rows"; n: number } | { type: "grid"; cols: number } | { type: "even"; cols: number } | { type: "symmetric" } | { type: "unknown" };
 export type Align = "centre" | "top" | "bottom" | "unknown";
 export type Arrange = { kind: ArrangeKind; align: Align; gap_mm: number };
 /** What a wall keeps from now on, in order, and how far a print was moved by hand (x right, y down). */
@@ -2079,6 +2079,9 @@ export type WallsAction =
   /** One place on in the order (-1: back). */
   | { action: "step"; slot: SlotId; by: number }
   | { action: "reset_wall"; wall: WallId }
+  /** Slots new in the story kept by a pinned wall, before or after `anchor` among its prints
+   *  (none, or not on it: at its end). */
+  | { action: "hang_on"; wall: WallId; slots: SlotId[]; anchor: SlotId | null; place: Place }
   | { action: "break_after"; slot: SlotId }
   | { action: "remove_break"; insert: InsertId }
   /** null: the show's frame again. */

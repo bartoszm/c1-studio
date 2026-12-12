@@ -437,3 +437,118 @@ fn walls_are_added_moved_resized_and_taken_away() {
     assert_eq!(counts(&layout(&e, &doc, &wide(&doc))), [3]);
     assert_eq!(layout(&e, &doc, &wide(&doc)).unplaced.len(), 9);
 }
+
+#[test]
+fn photos_dropped_on_a_pinned_wall_hang_on_it_where_dropped() {
+    let mut doc = story(&[4]);
+    let s = ids(&doc);
+    let mut e = hung(&doc, &[5000, 5000]);
+    let w = wall_ids(&e);
+    // Wall 1 pinned with prints 1 and 2; a new photo goes into the story after print 1.
+    apply(&mut e, &[EditionOp::PinWall { wall: w[0], slots: vec![s[0], s[1]] }]).unwrap();
+    let new = Slot { id: SlotId::new(), kind: SlotKind::photo("new".to_owned()), note: String::new() };
+    let section = doc.sequence.sections[0].id;
+    let photos = vec![PhotoRef { key: "new".to_owned(), name: "new".to_owned() }];
+    crate::apply(
+        &mut doc,
+        &[Op::AddPhotos { photos }, Op::InsertSlots { section, after: Some(s[0]), slots: vec![new.clone()] }],
+    )
+    .unwrap();
+    let mut shapes = wide(&doc);
+    shapes.insert("new".to_owned(), (3000, 2000));
+    // Not kept by the pinned wall, it flows on past it.
+    assert!(!layout(&e, &doc, &shapes).walls[0].prints.iter().any(|p| p.slot == new.id));
+    let hang = Action::HangOn { wall: w[0], slots: vec![new.id], anchor: Some(s[0]), place: Place::After };
+    let ops = plan(&e, &doc, &shapes, std::slice::from_ref(&hang)).unwrap();
+    assert_eq!(ops, [EditionOp::PinWall { wall: w[0], slots: vec![s[0], new.id, s[1]] }]);
+    apply(&mut e, &ops).unwrap();
+    let laid = layout(&e, &doc, &shapes);
+    assert_eq!(laid.walls[0].prints.iter().map(|p| p.slot).collect::<Vec<_>>(), [s[0], new.id, s[1]]);
+    assert!(laid.unplaced.is_empty());
+    // Kept already (by a pinned wall), or on a wall that follows the story: refused.
+    assert!(plan(&e, &doc, &shapes, &[hang]).is_err());
+    let free = Action::HangOn { wall: w[1], slots: vec![s[2]], anchor: None, place: Place::After };
+    assert!(plan(&e, &doc, &shapes, &[free]).is_err());
+}
+
+#[test]
+fn a_block_too_tall_for_the_centre_line_moves_up_into_the_clear_room() {
+    let doc = story(&[5]);
+    let mut e = hung(&doc, &[5000]);
+    let wall = wall_ids(&e)[0];
+    // One column of five 50 × 70 frames (turned: 70 wide, 50 high) on a 5 m high wall: 2.82 m
+    // high, more than twice the 1.45 m centre line, less than the 4.2 m the wall keeps clear.
+    let grid = |e: &mut Edition, height_mm: u32| {
+        act(
+            e,
+            &doc,
+            &[Action::SetWall {
+                wall,
+                name: "W".into(),
+                width_mm: 5000,
+                height_mm,
+                arrange: Arrange { kind: ArrangeKind::Grid { cols: 1 }, gap_mm: 80, ..Arrange::default() },
+            }],
+        );
+        layout(e, &doc, &wide(&doc))
+    };
+    let laid = grid(&mut e, 5000);
+    let w = &laid.walls[0];
+    assert_eq!(w.prints.len(), 5);
+    let bottom = w.prints.iter().map(|p| p.frame.y + p.frame.h).fold(0.0, f64::max);
+    assert!((bottom - (5000.0 - 600.0)).abs() < 1e-6, "{bottom}");
+    assert!(w.over_h <= 0.0 && w.prints.iter().all(|p| !p.off_wall));
+    // On a wall too low for it: it starts under the ceiling, and says how much is too high.
+    let mut pinned = e.clone();
+    apply(&mut pinned, &[EditionOp::PinWall { wall, slots: ids(&doc) }]).unwrap();
+    let laid = grid(&mut pinned, 3000);
+    let w = &laid.walls[0];
+    assert!((w.prints[0].frame.y - 200.0).abs() < 1e-6);
+    let block = w.prints[4].frame.y + w.prints[4].frame.h - w.prints[0].frame.y;
+    assert!(block > 2200.0 && (w.over_h - (block - 2200.0)).abs() < 1e-6, "{} {block}", w.over_h);
+}
+
+#[test]
+fn even_gaps_keep_every_print_the_gap_from_the_next_whatever_its_size() {
+    let doc = story(&[6]);
+    let s = ids(&doc);
+    let mut e = hung(&doc, &[7000]);
+    let wall = wall_ids(&e)[0];
+    let arrange = Arrange { kind: ArrangeKind::Even { cols: 4 }, align: Align::Bottom, gap_mm: 100 };
+    act(&mut e, &doc, &[Action::SetWall { wall, name: "W".into(), width_mm: 7000, height_mm: 3000, arrange }]);
+    // Two prints in their own larger frames, the rest in the show's.
+    let big = PrintSize::Standard { w_mm: 700, h_mm: 1000 };
+    act(&mut e, &doc, &[Action::SetPrintSize { slots: vec![s[2], s[3]], size: Some(big) }]);
+    let laid = layout(&e, &doc, &wide(&doc));
+    let p = &laid.walls[0].prints;
+    assert_eq!(p.len(), 6);
+    let rows: [&[LaidPrint]; 2] = [&p[..4], &p[4..]];
+    for row in rows {
+        for pair in row.windows(2) {
+            let edge = pair[1].frame.x - (pair[0].frame.x + pair[0].frame.w);
+            assert!((edge - 100.0).abs() < 1e-6, "{edge}");
+        }
+        // Centred across the wall, its prints' bottoms in line.
+        let (left, right) = (row[0].frame.x, row[row.len() - 1].frame.x + row[row.len() - 1].frame.w);
+        assert!(((left + right) / 2.0 - 3500.0).abs() < 1e-6);
+        let bottom = row[0].frame.y + row[0].frame.h;
+        assert!(row.iter().all(|x| (x.frame.y + x.frame.h - bottom).abs() < 1e-6));
+    }
+    // The second row the gap under the first row's tallest print.
+    let first_bottom = p[..4].iter().map(|x| x.frame.y + x.frame.h).fold(0.0, f64::max);
+    let second_top = p[4..].iter().map(|x| x.frame.y).fold(f64::INFINITY, f64::min);
+    assert!((second_top - first_bottom - 100.0).abs() < 1e-6);
+    // A grid of the same prints: cells the size of the largest, so the gaps differ.
+    let grid = Arrange { kind: ArrangeKind::Grid { cols: 4 }, ..arrange };
+    act(&mut e, &doc, &[Action::SetWall { wall, name: "W".into(), width_mm: 7000, height_mm: 3000, arrange: grid }]);
+    let laid = layout(&e, &doc, &wide(&doc));
+    let p = &laid.walls[0].prints;
+    let edges: Vec<f64> = p[..4].windows(2).map(|w| w[1].frame.x - (w[0].frame.x + w[0].frame.w)).collect();
+    assert!(edges.iter().any(|g| (g - 100.0).abs() > 1.0), "{edges:?}");
+    // It reads back, and more than 20 across is refused.
+    let back: Arrange = serde_json::from_str(&serde_json::to_string(&arrange).unwrap()).unwrap();
+    assert_eq!(back, arrange);
+    let wide_open = Arrange { kind: ArrangeKind::Even { cols: 21 }, ..arrange };
+    let bad = Action::SetWall { wall, name: "W".into(), width_mm: 7000, height_mm: 3000, arrange: wide_open };
+    assert!(plan(&e, &doc, &wide(&doc), &[bad]).is_err());
+}

@@ -1,6 +1,6 @@
 <script lang="ts">
-  // The Projects tab's workspace tabs: the Story (the version's sequence) and each book
-  // (edition) laying it out, with how many changes of its own it has against the story.
+  // The Projects tab's workspace tabs: the Story (the version's sequence) and each book or
+  // exhibition's walls (edition) laying it out, with how many changes of its own it has against the story.
   // A book's menu (right-click, or Shift+F10 on its tab) duplicates, renames or deletes it.
   // The arrows move between the tabs, as a tab list's do.
   import type { EditionId, EditionInfo } from "./lib/api";
@@ -14,7 +14,8 @@
     others: number;
     onselect: (tab: "story" | EditionId) => void;
     onmenu: (id: EditionId, at: { x: number; y: number }) => void;
-    onnew: () => void;
+    /** A new book, or walls. */
+    onnew: (kind: "book" | "walls") => void;
     onothers: (at: { x: number; y: number }) => void;
   } = $props();
 
@@ -48,7 +49,7 @@
 
 <div class="edition-tabs">
   <!-- svelte-ignore a11y_interactive_supports_focus (each tab takes the focus, as a tab list's do) -->
-  <div class="list" role="tablist" aria-label="Story and books" tabindex="-1" bind:this={list} onkeydown={key}>
+  <div class="list" role="tablist" aria-label="Story, books and walls" tabindex="-1" bind:this={list} onkeydown={key}>
     <button class="tab" class:on={tab === "story"} role="tab" aria-selected={tab === "story"} tabindex={tab === "story" ? 0 : -1} data-tab="story" title="The story: the version's sequence, which every book follows" onclick={() => onselect("story")}>Story</button>
     {#each editions as e (e.id)}
       <button
@@ -58,13 +59,14 @@
         aria-selected={tab === e.id}
         tabindex={tab === e.id ? 0 : -1}
         data-tab={e.id}
-        title="Book “{e.meta.name}”{e.changes ? ` · ${e.changes} change${e.changes === 1 ? '' : 's'} vs story` : ' · follows the story'} (right-click: duplicate, rename, delete)"
+        title="{e.kind === 'walls' ? 'Walls' : 'Book'} “{e.meta.name}”{e.changes ? ` · ${e.changes} change${e.changes === 1 ? '' : 's'} vs story` : ' · follows the story'} (right-click: duplicate, rename, delete)"
         onclick={() => onselect(e.id)}
         oncontextmenu={(ev) => { ev.preventDefault(); onmenu(e.id, { x: ev.clientX, y: ev.clientY }); }}
-      ><span class="kind">Book:</span>{e.meta.name || "Untitled"}{#if e.changes}<i class="count" aria-label="{e.changes} change{e.changes === 1 ? '' : 's'} vs story">{e.changes}</i>{/if}</button>
+      ><span class="kind">{e.kind === "walls" ? "Walls:" : "Book:"}</span>{e.meta.name || "Untitled"}{#if e.changes}<i class="count" aria-label="{e.changes} change{e.changes === 1 ? '' : 's'} vs story">{e.changes}</i>{/if}</button>
     {/each}
   </div>
-  <button class="add" title="A new book laying out this version's story" onclick={onnew}>+ Book</button>
+  <button class="add" title="A new book laying out this version's story" onclick={() => onnew("book")}>+ Book</button>
+  <button class="add" title="An exhibition: this version's story hung on the walls of a room" onclick={() => onnew("walls")}>+ Walls</button>
   {#if others}
     <button class="other" aria-haspopup="menu" title="Books laying out the project's other versions" onclick={(e) => onothers(below(e))}>{others} in other versions ▾</button>
   {/if}

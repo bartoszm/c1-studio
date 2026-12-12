@@ -1,0 +1,97 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { LaidPrint, WallsLayout } from "../src/lib/api";
+import { arrangeHint, cm, frameCounts, kindText, movedPrint, parseCm, printList, sameSize, sizeText } from "../src/lib/walls";
+
+const wall = { width_mm: 5000, height_mm: 3000 };
+const base = { x: 1000, y: 1180, w: 740, h: 540 };
+
+test("a dragged print snaps its centre to the centre line and the wall's middle", () => {
+  const centreY = 3000 - 1450;
+  // Its centre 8 mm under the line, and 6 mm left of the middle: both pulled in.
+  const start = { ...base };
+  const got = movedPrint(wall, base, start, 2500 - 370 - 1000 - 6, centreY - 270 - 1180 + 8, [], centreY, 15);
+  assert.equal(got.rect.x + got.rect.w / 2, 2500);
+  assert.equal(got.rect.y + got.rect.h / 2, centreY);
+  assert.deepEqual(got.guides, [{ x: 2500 }, { y: centreY }]);
+  assert.deepEqual(got.offset, [Math.round(got.rect.x - base.x), Math.round(got.rect.y - base.y)]);
+});
+
+test("the centre line wins over another print's line nearer still", () => {
+  const centreY = 1550;
+  // Its centre 60 mm under the line; its bottom 20 mm from another print's centre.
+  const other = { x: 3000, y: 1590, w: 740, h: 540 };
+  const start = { x: 1000, y: centreY + 60 - 270, w: 740, h: 540 };
+  const got = movedPrint(wall, start, start, 0, 0, [other], centreY, 100);
+  assert.equal(got.rect.y + got.rect.h / 2, centreY);
+});
+
+test("away from any line a print moves on a 1 cm grid from where its wall puts it", () => {
+  const got = movedPrint(wall, base, base, 123, -47, [], 99999, 15);
+  assert.deepEqual(got.offset, [120, -50]);
+  assert.deepEqual(got.guides, []);
+});
+
+test("a print's edge snaps to another print's, and it stays on the wall", () => {
+  const other = { x: 2000, y: 1180, w: 740, h: 540 };
+  const got = movedPrint(wall, base, base, 2000 - 1000 - 740 - 80 + 5, 0, [other], 99999, 10);
+  // Its right edge is 75 mm short of the other's left edge: no line within 10 mm, grid then.
+  assert.equal(got.guides.length, 1); // the tops line up (y)
+  const near = movedPrint(wall, base, base, 2000 - 1740 + 4, 0, [other], 99999, 10);
+  assert.equal(near.rect.x + near.rect.w, 2000);
+  const far = movedPrint(wall, base, base, -9000, 9000, [], 99999, 1);
+  assert.equal(far.rect.x, -370);
+  assert.equal(far.rect.y, 3000 - 270);
+});
+
+test("sizes are typed in cm and kept in mm", () => {
+  assert.equal(parseCm("50"), 500);
+  assert.equal(parseCm(" 42,5 "), 425);
+  assert.equal(parseCm("0"), null);
+  assert.equal(parseCm("ten"), null);
+  assert.equal(cm(425), "42.5");
+  assert.equal(sizeText({ type: "custom", w_mm: 400, h_mm: 900 }), "40 × 90 cm (custom)");
+  assert.ok(sameSize({ type: "standard", w_mm: 500, h_mm: 700 }, { type: "standard", w_mm: 500, h_mm: 700 }));
+  assert.ok(!sameSize({ type: "standard", w_mm: 500, h_mm: 700 }, { type: "custom", w_mm: 500, h_mm: 700 }));
+  assert.ok(sameSize(null, undefined));
+});
+
+test("the print list has a line for each print hung, and the frames counted", () => {
+  const print = (n: number, key: string | null, glass: [number, number]): LaidPrint => ({
+    slot: `s${n}`,
+    key,
+    number: n,
+    base: { x: 0, y: 0, w: 0, h: 0 },
+    offset: [0, 0],
+    frame: { x: 0, y: 0, w: 0, h: 0 },
+    opening: { x: 0, y: 0, w: glass[0] - 100, h: glass[1] - 100 },
+    glass,
+    own_size: null,
+    shape_known: true,
+    off_wall: false,
+    too_small: false,
+  });
+  const laid = {
+    hang: {} as WallsLayout["hang"],
+    walls: [
+      { id: "w1", name: "North", width_mm: 5000, height_mm: 3000, arrange: {} as never, pinned: false, review: [], prints: [print(1, "a", [700, 500]), print(2, null, [500, 700])], over_w: 0, over_h: 0 },
+      { id: "w2", name: "East", width_mm: 5000, height_mm: 3000, arrange: {} as never, pinned: false, review: [], prints: [print(3, "b", [300, 400])], over_w: 0, over_h: 0 },
+    ],
+    unplaced: [],
+  } satisfies WallsLayout;
+  const lines = printList(laid, (k) => `${k}.raf`).split("\n");
+  assert.equal(lines.length, 4);
+  assert.deepEqual(lines[1].split("\t"), ["North", "1", "a.raf", "70 × 50", "60 × 40", ""]);
+  assert.equal(lines[2].split("\t")[2], "(wanted)");
+  assert.deepEqual(frameCounts(laid), ["2 × 50 × 70 cm", "1 × 30 × 40 cm"]);
+});
+
+test("every arrangement has words and a hint; even gaps says the columns do not line up", () => {
+  for (const k of [{ type: "row" }, { type: "rows", n: 2 }, { type: "grid", cols: 3 }, { type: "even", cols: 3 }, { type: "symmetric" }] as const) {
+    assert.ok(kindText(k) && arrangeHint(k), k.type);
+  }
+  assert.equal(kindText({ type: "even", cols: 4 }), "Even gaps, 4 across");
+  assert.match(arrangeHint({ type: "even", cols: 4 }), /exactly a gap/);
+  assert.match(arrangeHint({ type: "grid", cols: 4 }), /size of the largest/);
+  assert.equal(arrangeHint({ type: "unknown" }), "");
+});

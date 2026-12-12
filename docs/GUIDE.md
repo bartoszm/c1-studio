@@ -1570,6 +1570,74 @@ book is a step for Ctrl+Z and Ctrl+Y (the book's own, apart from the version's),
 screen reader hears what each did. Nothing in a book is written to Capture One except a
 caption sent with *Save to C1*.
 
+**Walls: an exhibition.** *+ Walls* beside *+ Book* makes an exhibition: the version's story
+hung on the walls of a room, drawn to scale (its tab says *Walls:*). It starts with two walls
+of 5 × 3 m. The story flows across them as across a book's pages: each wall takes what its
+arrangement fits inside its clear room (30 cm at the sides, 20 cm under the ceiling, 60 cm
+above the floor), and the next wall goes on; a new chapter starts a wall (*Hang ▾ › Chapters*,
+or *Run on*), and so do a pause in the story and a *Break after* of the walls' own. Prints
+that fit on no wall are counted in the bar (*N without a wall ▾*, which says why): add a
+wall, make one wider, or let a pinned wall go.
+
+- **The room and the wall.** A strip of the whole room sits on top, every wall at one scale;
+  a click picks the wall drawn big below. *One wall* shows the walls one at a time, with
+  tabs; ← → (nothing picked), Page Up/Down, Home and End go between walls either way. *+ Wall*
+  adds a wall after the one picked; the wall bar names it, sizes it (cm), moves it in the
+  room or removes it (its prints flow onto the walls after it).
+- **Arrangement.** Each wall hangs its prints in one of five layouts (the wall bar's picker;
+  the line beside it says what the one picked does). See *Wall layouts* below.
+- **Frames.** Every print takes the show's frame (*Hang ▾*, 50 × 70 cm unless set), turned
+  with the photo; the mat's opening is cut to the photo's shape, the mat at least as wide as
+  set. A print picked takes another standard frame from its bar, or a custom size (w × h cm,
+  hung as given); *Show's* gives it the show's frame again. Ctrl+click adds a print to those
+  picked (Shift+click the prints between, Ctrl+A every print of the wall): the bar then sizes
+  them all at once, and Delete leaves them all out. *Print list ▾* lists every print
+  with its frame and opening, and the frames to order; *Copy* puts it on the clipboard for a
+  spreadsheet.
+- **Moving prints.** Gestures are the book's: a drag moves the picked print, snapping its
+  centre to the centre line first, then to the wall's middle and to the other prints' edges
+  and centres (pink lines), else to a 1 cm grid; the arrows nudge it 1 cm (Shift 5 cm); Alt
+  and a drag onto another print trades their places; Alt or Ctrl+← → move it one place in
+  the order, onto the next wall too. A drag draws on the screen alone and is saved when let
+  go; a drag and the nudges after it are one step for Ctrl+Z. Moving a print by hand, or
+  trading, **pins** the wall: it keeps its prints in place whatever the story does, and the
+  free prints before it in the story stay on the walls before it. *Reset print* puts a print
+  back where the wall would, *Reset wall* lets the wall follow the story again.
+- **Adding photos.** Drag photos from the pool onto the wall: they go into the story by the
+  print nearest the drop (before it when dropped on its left, after it on its right; by the
+  walls around on an empty wall), so every book and exhibition that follows the story gets
+  them, and the walls flow on. A pinned wall keeps them where dropped. One Ctrl+Z takes them
+  out again. Dropping them on the story strip under the wall works too.
+- **The story.** A trade is the walls' own order, a change vs story (*N changes vs story ▾*):
+  *Apply to story* makes it the story's, *Follow story* drops it. The story strip, the tile
+  menu (*Leave out of these walls*, *Break after*) and Delete work as in a book's tab.
+
+### Wall layouts
+
+Every layout hangs the wall's prints in story order. *gap* is the space between prints (and
+between rows); *Tops*, *Centres* or *Bottoms* line up the prints of a row. The whole block is
+centred across the wall and on the *centre line* (145 cm from the floor unless set in
+*Hang ▾*), and moves up or down only as far as it must to stay inside the clear room (the
+dashed line: clear of the sides, the ceiling and the floor as *Hang ▾* sets). A wall that
+follows the story takes as many prints as its layout fits there, and the next wall goes on; a
+pinned wall keeps its prints whatever the layout (*Reset wall* lets the story fill it again).
+
+| Layout | What it does | Gaps | Use it for |
+|---|---|---|---|
+| **One row** | Every print side by side. | Exact. | A short run, a long wall. |
+| **Rows** (N rows) | The prints split, in order, into N rows as even in width as can be; each row centred. | Exact across; rows a gap under the tallest print of the row above. | A wall of mixed sizes in two or three bands. |
+| **Grid** (N across) | Rows of N, each print centred in a cell the size of the **largest frame on the wall**; a short last row starts at the left. | Even between cells, not between frames: a smaller frame has more room round it. | Frames all one size, columns in line. |
+| **Even gaps** (N across) | Rows of N, each print exactly a gap from the next whatever its size; each row centred. | Exact across; rows a gap under the tallest print of the row above. | Mixed sizes, N across, the spacing even; the columns do not line up. |
+| **Symmetric** | One row mirrored round the middle: each print as far out as its mirror, a pair as wide as its wider print. | Even between the mirrored places. | A centrepiece flanked by pairs. |
+
+Grid and Even gaps, three across, with a larger middle frame:
+
+```
+Grid                          Even gaps
+[ ▭ ]  [▉▉▉]  [ ▭ ]           ▭ ▉▉▉ ▭
+[ ▭ ]  [ ▭ ]                  ▭ ▭
+```
+
 ## Keyboard
 
 | Key | Does |

@@ -225,7 +225,9 @@ impl Wall {
         }
         match self.arrange.kind {
             ArrangeKind::Rows { n } if !(1..=10).contains(&n) => Some("a wall has from 1 to 10 rows"),
-            ArrangeKind::Grid { cols } if !(1..=20).contains(&cols) => Some("a grid has from 1 to 20 columns"),
+            ArrangeKind::Grid { cols } | ArrangeKind::Even { cols } if !(1..=20).contains(&cols) => {
+                Some("a wall has from 1 to 20 prints across")
+            }
             _ if self.arrange.gap_mm > 2000 => Some("prints are at most 2 m apart"),
             _ => None,
         }
@@ -271,8 +273,12 @@ pub enum ArrangeKind {
     Row,
     /// `n` rows, in order, as near the same width as the prints allow.
     Rows { n: u32 },
-    /// Rows of `cols` prints, each in a cell the size of the largest.
+    /// Rows of `cols` prints, each in a cell the size of the largest: the columns line up,
+    /// and a smaller print has more room around it.
     Grid { cols: u32 },
+    /// Rows of `cols` prints, each exactly the gap from the next whatever their sizes: the
+    /// gaps are even, the columns do not line up.
+    Even { cols: u32 },
     /// One row whose prints mirror around the middle: each pair as far out as the other.
     Symmetric,
     /// A kind a newer build wrote: the edition opens read-only.
@@ -499,6 +505,11 @@ fn arrange(hang: &Hang, wall: &Wall, shapes: &[Shape]) -> (Vec<MmRect>, f64, f64
             let c = cols.max(1) as usize;
             ((0..shapes.len()).step_by(c).map(|s| s..(s + c).min(shapes.len())).collect(), vec![cell_w; shapes.len()])
         }
+        // As a grid's rows, each print in a cell of its own width.
+        ArrangeKind::Even { cols } => {
+            let c = cols.max(1) as usize;
+            ((0..shapes.len()).step_by(c).map(|s| s..(s + c).min(shapes.len())).collect(), widths.clone())
+        }
         ArrangeKind::Symmetric => {
             let n = widths.len();
             (std::iter::once(0..n).collect(), (0..n).map(|i| widths[i].max(widths[n - 1 - i])).collect())
@@ -511,7 +522,12 @@ fn arrange(hang: &Hang, wall: &Wall, shapes: &[Shape]) -> (Vec<MmRect>, f64, f64
         .map(|r| if grid { cell_h } else { shapes[r.clone()].iter().map(|s| s.h).fold(0.0, f64::max) })
         .collect();
     let block_h = heights.iter().sum::<f64>() + gap * (rows.len() as f64 - 1.0);
-    let mut top = wh - hang.centre_mm as f64 - block_h / 2.0;
+    // Centred on the centre line, as far as the room the wall keeps clear allows: a block
+    // that would reach down to the floor or up to the ceiling moves only as far as it must
+    // (one taller than the room starts under the ceiling).
+    let (lowest, highest) = (hang.top_mm as f64, wh - hang.floor_mm as f64 - block_h);
+    let centred = wh - hang.centre_mm as f64 - block_h / 2.0;
+    let mut top = if highest >= lowest { centred.clamp(lowest, highest) } else { lowest };
     let mut out = vec![MmRect::default(); shapes.len()];
     let mut block_w: f64 = 0.0;
     for (r, range) in rows.iter().enumerate() {
@@ -536,11 +552,7 @@ fn arrange(hang: &Hang, wall: &Wall, shapes: &[Shape]) -> (Vec<MmRect>, f64, f64
         }
         top += heights[r] + gap;
     }
-    // Centred on a line set high or low, a block that is not too high itself can still
-    // reach under the ceiling or down to the floor.
-    let above = hang.top_mm as f64 - out.iter().map(|r| r.y).fold(f64::INFINITY, f64::min);
-    let below = out.iter().map(|r| r.y + r.h).fold(f64::NEG_INFINITY, f64::max) - (wh - hang.floor_mm as f64);
-    (out, block_w - room_w, (block_h - room_h).max(above).max(below))
+    (out, block_w - room_w, block_h - room_h)
 }
 
 /// `widths` split into at most `n` rows, in order, so the widest is as narrow as it can be
@@ -811,6 +823,15 @@ pub enum Action {
     ResetWall {
         wall: WallId,
     },
+    /// Slots (new in the story: photos dropped on a wall) kept by a pinned wall, `place`d
+    /// before or after `anchor` among its prints (none, or not on it: at its end). A wall
+    /// that follows the story takes them as the flow gives them, and needs none of this.
+    HangOn {
+        wall: WallId,
+        slots: Vec<SlotId>,
+        anchor: Option<SlotId>,
+        place: Place,
+    },
     /// The print after `slot` starts a new wall.
     BreakAfter {
         slot: SlotId,
@@ -988,6 +1009,30 @@ fn plan_one(
                 return Err(Error::Invalid("that wall is laid out from the story already"));
             }
             vec![EditionOp::UnpinWall { wall: *wall }]
+        }
+        Action::HangOn { wall, slots, anchor, place } => {
+            let w = walls.wall(*wall).ok_or(Error::Invalid("no such wall"))?;
+            let pin =
+                w.pin.as_ref().ok_or(Error::Invalid("that wall follows the story: it takes them as they come"))?;
+            let mut adding = Vec::new();
+            for slot in slots {
+                doc.sequence.find(*slot).ok_or(Error::NoSlot(*slot))?;
+                if walls.walls.iter().any(|o| o.pin.as_ref().is_some_and(|p| p.slots.contains(slot))) {
+                    return Err(Error::Invalid("another pinned wall keeps that print"));
+                }
+                if !adding.contains(slot) {
+                    adding.push(*slot);
+                }
+            }
+            if adding.is_empty() {
+                return Err(Error::Invalid("no print to hang"));
+            }
+            let mut kept = pin.slots.clone();
+            let at = anchor
+                .and_then(|a| kept.iter().position(|s| *s == a))
+                .map_or(kept.len(), |i| if *place == Place::After { i + 1 } else { i });
+            kept.splice(at..at, adding);
+            vec![EditionOp::PinWall { wall: *wall, slots: kept }]
         }
         Action::BreakAfter { slot } => {
             doc.sequence.find(*slot).ok_or(Error::NoSlot(*slot))?;
