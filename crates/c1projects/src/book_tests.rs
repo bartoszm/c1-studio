@@ -427,7 +427,7 @@ fn a_batch_that_fails_part_way_changes_nothing_and_ops_read_back() {
     ];
     let json = serde_json::to_string(&all).unwrap();
     assert_eq!(serde_json::from_str::<Vec<EditionOp>>(&json).unwrap(), all);
-    let newer: Vec<EditionOp> = serde_json::from_str(r#"[{"op":"add_wall","x":1}]"#).unwrap();
+    let newer: Vec<EditionOp> = serde_json::from_str(r#"[{"op":"add_hologram","x":1}]"#).unwrap();
     assert_eq!(newer, [EditionOp::Unknown]);
     assert!(apply(&mut edition, &newer).is_err());
     // A pin of a spread holding a slot another pinned spread holds is refused.
@@ -441,7 +441,7 @@ fn a_batch_that_fails_part_way_changes_nothing_and_ops_read_back() {
     pinned.crops.insert(slot, crate::edition::PhotoCrop { key: "k".into(), crop: Crop::default() });
     let back: Edition = serde_json::from_str(&serde_json::to_string(&pinned).unwrap()).unwrap();
     assert_eq!(back, pinned);
-    let newer: Edition = serde_json::from_str(r#"{"layout":{"type":"wall"}}"#).unwrap();
+    let newer: Edition = serde_json::from_str(r#"{"layout":{"type":"film"}}"#).unwrap();
     assert!(history::Document::unreadable(&newer).is_some());
     assert!(history::Document::unreadable(&Edition::default()).is_none());
     let defaults: Edition = serde_json::from_str("{}").unwrap();

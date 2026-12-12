@@ -186,7 +186,7 @@ fn an_edition_a_newer_build_wrote_is_read_and_not_changed() {
     let book = open(&dir);
     let (id, _) = project(&book, 2);
     let ed = book.create_edition(id, "Print", None, 10).unwrap().edition;
-    let newer = serde_json::json!({ "parent": 0, "at": 11, "label": "Wall", "ops": [{ "op": "hang_on_wall" }] });
+    let newer = serde_json::json!({ "parent": 0, "at": 11, "label": "Wall", "ops": [{ "op": "add_hologram" }] });
     {
         let tx = book.db.begin_write().unwrap();
         {
@@ -514,7 +514,7 @@ fn a_book_this_build_cannot_change_keeps_the_storys_blank_pages_and_pauses() {
     let newer = book.create_edition(id, "Wall", None, 11).unwrap().edition;
     let rev = book.edition(good).unwrap().rev;
     // "Wall" holds an op of a newer build, and the layout is not moved yet.
-    let op = serde_json::json!({ "parent": 0, "at": 12, "label": "Wall", "ops": [{ "op": "hang_on_wall" }] });
+    let op = serde_json::json!({ "parent": 0, "at": 12, "label": "Wall", "ops": [{ "op": "add_hologram" }] });
     {
         let tx = book.db.begin_write().unwrap();
         {
@@ -634,4 +634,64 @@ fn a_story_edit_passes_over_books_with_no_page_layouts_of_their_own() {
     assert_eq!(book.edition(plain).unwrap().rev, revs.0);
     assert_eq!((book.edition(laid).unwrap().rev, book.edition(copy).unwrap().rev), (revs.1 + 1, revs.2 + 1));
     assert_eq!((noted(laid), noted(copy)), (Some(false), Some(false)));
+}
+
+/// Every photo 3:2 wide, as the library would say.
+fn wide(keys: &[String]) -> anyhow::Result<HashMap<String, (u32, u32)>> {
+    Ok(keys.iter().map(|k| (k.clone(), (3000, 2000))).collect())
+}
+
+#[test]
+fn walls_are_made_hung_changed_undone_and_listed_as_walls() {
+    use c1projects::walls::{self, NoWall};
+    let dir = tempfile::tempdir().unwrap();
+    let book = open(&dir);
+    let (id, version) = project(&book, 12);
+    let s = story(&book, version);
+    let ed = book.create_edition_of(id, "Show", None, EditionKind::Walls, 10).unwrap().edition;
+    assert_eq!(book.edition_kind(ed).unwrap(), EditionKind::Walls);
+    let listed = book.editions(id, None).unwrap();
+    assert_eq!(listed[0].kind, EditionKind::Walls);
+    // Two 5 m walls take five 50×70 frames each; the rest have no room.
+    let laid = book.edition_layout(ed, &wide).unwrap();
+    assert_eq!(laid.kind, EditionKind::Walls);
+    let hung = laid.walls.as_ref().unwrap();
+    assert_eq!(hung.walls.iter().map(|w| w.prints.len()).collect::<Vec<_>>(), [5, 5]);
+    assert!(hung.unplaced.iter().all(|u| u.why == NoWall::NoRoom));
+    assert!(laid.book.spreads.is_empty());
+    // A book's action is refused, and an exhibition's on a book.
+    assert!(book.act(ed, &[Action::LeaveOut { slots: vec![s[0]] }], "x".into(), 11).is_err());
+    let other = book.create_edition(id, "Print", None, 12).unwrap().edition;
+    assert_eq!(book.edition_kind(other).unwrap(), EditionKind::Book);
+    let leave = walls::Action::LeaveOut { slots: vec![s[0]] };
+    assert!(book.act_walls(other, std::slice::from_ref(&leave), "x".into(), 13, &wide).is_err());
+    // A print dragged, then nudged twice: one revision, undone at once.
+    let wall = hung.walls[0].id;
+    let rev = book.edition(ed).unwrap().rev;
+    for (i, x) in [100, 110, 120].into_iter().enumerate() {
+        let drag = walls::Action::MovePrint { wall, slot: s[1], offset: [x, 0] };
+        book.act_walls(ed, &[drag], "Move print".into(), 20 + i as i64, &wide).unwrap();
+    }
+    assert_eq!(book.edition(ed).unwrap().rev, rev + 1);
+    let laid = book.edition_layout(ed, &wide).unwrap();
+    assert_eq!(laid.walls.as_ref().unwrap().walls[0].prints[1].offset, [120, 0]);
+    book.undo_edition(ed).unwrap();
+    let laid = book.edition_layout(ed, &wide).unwrap();
+    assert!(!laid.walls.as_ref().unwrap().walls[0].pinned);
+    // A break kept in place when its slot leaves the story.
+    book.act_walls(ed, &[walls::Action::BreakAfter { slot: s[2] }], "Break".into(), 30, &wide).unwrap();
+    let out =
+        Batch { ops: vec![Op::RemoveSlots { ids: vec![s[2]] }], label: "Take out".into(), coalesce: None, at: 40 };
+    book.edit(version, out).unwrap();
+    let view = book.edition(ed).unwrap();
+    let anchor = view.doc.inserts()[0].anchor;
+    assert!(anchor == s[1] || anchor == s[3]);
+    let laid = book.edition_layout(ed, &wide).unwrap();
+    assert_eq!(laid.walls.unwrap().walls[0].prints.len(), 2);
+    // Copied as walls; read again from disk, as it was.
+    let copy = book.duplicate_edition(ed, "Show 2", 50).unwrap().edition;
+    assert_eq!(book.edition_kind(copy).unwrap(), EditionKind::Walls);
+    drop(book);
+    let book = open(&dir);
+    assert_eq!(book.edition(ed).unwrap().doc, view.doc);
 }

@@ -19,6 +19,7 @@
 //! (`ProjectBook::timeline`, the newest sessions and what each changed), an older page,
 //! the thumbnails of 8 states (`glances`), and the cards of 10 versions (`version_cards`).
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -27,8 +28,9 @@ use c1index::OpenControl;
 use c1index::projects::{DocView, EditionLayout, GLANCES_MAX, HistoryPage, ProjectBook, TimelineQuery};
 use c1projects::book::{self, Action, BookLayout, Near, Pairs, Side};
 use c1projects::crop::Crop;
-use c1projects::edition::{Content, EditionId, InsertKind, PageDefault, Place, Rect, Template};
+use c1projects::edition::{Content, EditionId, EditionKind, InsertKind, PageDefault, Place, Rect, Template};
 use c1projects::history::Batch;
+use c1projects::walls::{self, Arrange, ArrangeKind, PrintSize, WallsLayout};
 use c1projects::{Doc, Op, PhotoRef, SectionId, Slot, SlotId, SlotKind, VersionId, diff};
 use rand::rngs::SmallRng;
 use rand::{RngExt, SeedableRng};
@@ -74,6 +76,9 @@ const TIMES: usize = 30;
 const COPY_EDITS: usize = 300;
 /// The bench's own file: never `projects.redb`, so a library folder given as `--dir`
 /// keeps its projects.
+/// An exhibition's walls: as many, each this wide (mm), hung in two rows.
+const WALLS: usize = 20;
+const WALL_W: u32 = 25_000;
 const FILE: &str = "bench-projects.redb";
 /// Every so many slots is a stack of this many photos.
 const STACK_EVERY: usize = 5;
@@ -281,6 +286,86 @@ pub fn run(c: &Config) -> anyhow::Result<()> {
     let mut pinned_acts = Acts::default();
     pinned_acts.run(&book, edition, &mut laid, &mut rng, &mut at)?;
 
+    // An exhibition of the version on twenty walls, hung and then changed as its window
+    // changes it: a print dragged (and nudged on, joined to its step), traded, stepped, a
+    // break, a frame of its own; every wall pinned in the end.
+    let shapes = |keys: &[String]| -> anyhow::Result<HashMap<String, (u32, u32)>> {
+        Ok(keys.iter().map(|k| (k.clone(), if k.len() % 3 == 0 { (2000, 3000) } else { (3000, 2000) })).collect())
+    };
+    let show = book.create_edition_of(project.id, "bench walls", Some(version), EditionKind::Walls, at)?.edition;
+    let mut hung = book.edition_layout(show, &shapes)?;
+    let mut setup = Vec::new();
+    for (i, w) in hung.walls.as_ref().into_iter().flat_map(|w| &w.walls).enumerate() {
+        let arrange = Arrange { kind: ArrangeKind::Rows { n: 2 }, ..Arrange::default() };
+        let name = format!("Wall {}", i + 1);
+        setup.push(walls::Action::SetWall { wall: w.id, name, width_mm: WALL_W, height_mm: 3000, arrange });
+    }
+    for i in setup.len()..WALLS {
+        setup.push(walls::Action::AddWall {
+            before: None,
+            name: format!("Wall {}", i + 1),
+            width_mm: WALL_W,
+            height_mm: 3000,
+        });
+    }
+    book.act_walls(show, &setup, "walls".into(), at, &shapes)?;
+    hung = book.edition_layout(show, &shapes)?;
+    let added: Vec<_> = hung.walls.as_ref().into_iter().flat_map(|w| &w.walls).skip(2).map(|w| w.id).collect();
+    let rows = Arrange { kind: ArrangeKind::Rows { n: 2 }, ..Arrange::default() };
+    let rows: Vec<_> = added
+        .iter()
+        .enumerate()
+        .map(|(i, &wall)| walls::Action::SetWall {
+            wall,
+            name: format!("Wall {}", i + 3),
+            width_mm: WALL_W,
+            height_mm: 3000,
+            arrange: rows,
+        })
+        .collect();
+    book.act_walls(show, &rows, "rows".into(), at, &shapes)?;
+    let (mut wall_lays, mut wall_reads) = (Vec::with_capacity(TIMES), Vec::with_capacity(TIMES));
+    for _ in 0..TIMES {
+        let started = Instant::now();
+        hung = book.edition_layout(show, &shapes)?;
+        wall_reads.push(started.elapsed());
+        let story = book.doc(hung.version)?.doc;
+        let started = Instant::now();
+        walls::layout(&hung.view.doc, &story, &shapes(&walls::keys(&hung.view.doc, &story))?);
+        wall_lays.push(started.elapsed());
+    }
+    let w = hung.walls.as_ref().ok_or_else(|| anyhow::anyhow!("walls laid out"))?;
+    let (hung_walls, prints, unplaced) =
+        (w.walls.len(), w.walls.iter().map(|w| w.prints.len()).sum::<usize>(), w.unplaced.len());
+    let mut wall_acts = Acts::default();
+    for n in 0..ACTS * 2 {
+        let Some(w) = hung.walls.as_ref() else { break };
+        let action = random_wall_action(&mut rng, w, n);
+        at += if matches!(action, walls::Action::MovePrint { .. }) && n % 2 == 1 { 400 } else { 30_000 };
+        let started = Instant::now();
+        match book.act_walls(show, std::slice::from_ref(&action), "bench".into(), at, &shapes) {
+            Ok(_) => wall_acts.taken.push(started.elapsed()),
+            Err(_) => wall_acts.refused += 1,
+        }
+        hung = book.edition_layout(show, &shapes)?;
+    }
+    let walls_pinned = hung.walls.as_ref().map_or(0, |w| w.walls.iter().filter(|w| w.pinned).count());
+    let mut pinned_wall_reads = Vec::with_capacity(TIMES);
+    let pins: Vec<walls::Action> = hung
+        .walls
+        .iter()
+        .flat_map(|w| &w.walls)
+        .filter_map(|w| w.prints.first().map(|p| walls::Action::MovePrint { wall: w.id, slot: p.slot, offset: [1, 0] }))
+        .collect();
+    book.act_walls(show, &pins, "pin all".into(), at + 30_000, &shapes)?;
+    for _ in 0..TIMES {
+        let started = Instant::now();
+        hung = book.edition_layout(show, &shapes)?;
+        pinned_wall_reads.push(started.elapsed());
+    }
+    let all_walls_pinned = hung.walls.as_ref().is_some_and(|w| w.walls.iter().all(|w| w.pinned || w.prints.is_empty()));
+    ensure!(all_walls_pinned, "every wall with prints pinned");
+
     // Story edits with books laying out the version: the one above, one with no layouts of
     // its pages' own (passed over unread), and one with some (laid out to drop those whose
     // page goes).
@@ -378,6 +463,12 @@ pub fn run(c: &Config) -> anyhow::Result<()> {
         );
     }
     println!(
+        "walls     {prints} prints on {hung_walls} walls of {:.0} m, {unplaced} without room; after {} changes {walls_pinned} pinned ({} refused)",
+        WALL_W as f64 / 1000.0,
+        ACTS * 2,
+        wall_acts.refused
+    );
+    println!(
         "compare   {} slots against a copy changed {COPY_EDITS} times: {changes} changes ({photo_changes} by photo)",
         doc.sequence.slots().count()
     );
@@ -389,6 +480,9 @@ pub fn run(c: &Config) -> anyhow::Result<()> {
     let page_ok = percentile(&pages, 100.0) < PAGE_MAX && percentile(&since, 100.0) < PAGE_MAX;
     let act_ok = percentile(&acts.taken, 95.0) < ACT_P95_MAX && percentile(&pinned_acts.taken, 95.0) < ACT_P95_MAX;
     let layout_ok = percentile(&reads, 100.0) < LAYOUT_MAX && percentile(&pinned_reads, 100.0) < LAYOUT_MAX;
+    let walls_ok = percentile(&wall_reads, 100.0) < LAYOUT_MAX
+        && percentile(&pinned_wall_reads, 100.0) < LAYOUT_MAX
+        && percentile(&wall_acts.taken, 95.0) < ACT_P95_MAX;
     let timeline_ok = percentile(&timelines, 100.0) < TIMELINE_MAX && percentile(&olders, 100.0) < TIMELINE_MAX;
     let glances_ok = percentile(&glances, 100.0) < GLANCES_TIME_MAX;
     let cards_ok = percentile(&cards, 100.0) < CARDS_MAX;
@@ -411,6 +505,10 @@ pub fn run(c: &Config) -> anyhow::Result<()> {
     row("book read *", &pinned_reads, "(* every spread pinned)");
     row("book act", &acts.taken, &format!("p95 < {ACT_P95_MAX:.0} ms {}", verdict(act_ok)));
     row("book act *", &pinned_acts.taken, "(* every spread pinned)");
+    row("walls lay", &wall_lays, "(c1projects::walls::layout, in memory)");
+    row("walls read", &wall_reads, &format!("max < {LAYOUT_MAX:.0} ms {}", verdict(walls_ok)));
+    row("walls read *", &pinned_wall_reads, "(* every wall pinned)");
+    row("walls act", &wall_acts.taken, &format!("p95 < {ACT_P95_MAX:.0} ms {}", verdict(walls_ok)));
     row("timeline", &timelines, &format!("max < {TIMELINE_MAX:.0} ms {}", verdict(timeline_ok)));
     row("tl older", &olders, "(Show older sessions)");
     row("glances", &glances, &format!("max < {GLANCES_TIME_MAX:.0} ms {}", verdict(glances_ok)));
@@ -432,6 +530,7 @@ pub fn run(c: &Config) -> anyhow::Result<()> {
         || !kept
         || !act_ok
         || !layout_ok
+        || !walls_ok
         || !whole
         || !timeline_ok
         || !glances_ok
@@ -618,6 +717,26 @@ fn random_action(rng: &mut SmallRng, laid: &BookLayout) -> Action {
             }
             _ => Action::Reviewed { spread: spread.id },
         },
+    }
+}
+
+/// A change as an exhibition's window makes one, on the walls as hung: every other one drags
+/// on the print moved before it (`n` odd), as a run of nudges does.
+fn random_wall_action(rng: &mut SmallRng, hung: &WallsLayout, n: usize) -> walls::Action {
+    let on: Vec<(c1projects::walls::WallId, SlotId)> =
+        hung.walls.iter().flat_map(|w| w.prints.iter().map(move |p| (w.id, p.slot))).collect();
+    let pick = |rng: &mut SmallRng| on[rng.random_range(0..on.len())];
+    let (wall, slot) = pick(rng);
+    match rng.random_range(0..10) {
+        _ if n % 2 == 1 => {
+            walls::Action::MovePrint { wall, slot, offset: [rng.random_range(-300..300), rng.random_range(-200..200)] }
+        }
+        0..=3 => walls::Action::MovePrint { wall, slot, offset: [rng.random_range(-300..300), 0] },
+        4 | 5 => walls::Action::SwapPrints { a: slot, b: pick(rng).1 },
+        6 => walls::Action::Step { slot, by: if rng.random_bool(0.5) { 1 } else { -1 } },
+        7 => walls::Action::BreakAfter { slot },
+        8 => walls::Action::SetPrintSize { slots: vec![slot], size: Some(PrintSize::Custom { w_mm: 400, h_mm: 400 }) },
+        _ => walls::Action::ResetWall { wall },
     }
 }
 

@@ -1,4 +1,4 @@
-//! Editions: a version laid out for print, a book (and in P5, an exhibition).
+//! Editions: a version laid out for print, a book or an exhibition's walls (`walls`).
 //!
 //! An edition is a document of its own with a history of its own (`history`), changed only
 //! by [`EditionOp`]s as a version is by `Op`s. It names the version whose sequence it lays
@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::crop::Crop;
 use crate::history::Document;
+use crate::walls::{self, Arrange, Hang, PrintSize, Wall, WallId, Walls};
 use crate::{Error, FirstPage, SCHEMA, SectionId, SlotId, VersionId};
 
 id!(
@@ -99,20 +100,81 @@ impl Edition {
         Self { version, layout: Layout::Book(book), ..Self::default() }
     }
 
-    /// The book it lays out; none for a layout of a kind only a newer build knows.
+    /// New walls for an exhibition of `version`, its photos flowing across them.
+    pub fn walls(version: VersionId) -> Self {
+        Self { version, layout: Layout::Walls(walls::first_walls()), ..Self::default() }
+    }
+
+    /// The book it lays out; none for walls, or a layout of a kind only a newer build knows.
     pub fn as_book(&self) -> Option<&Book> {
         match &self.layout {
             Layout::Book(book) => Some(book),
-            Layout::Unknown => None,
+            Layout::Walls(_) | Layout::Unknown => None,
+        }
+    }
+
+    /// The walls it hangs; none for a book, or a layout only a newer build knows.
+    pub fn as_walls(&self) -> Option<&Walls> {
+        match &self.layout {
+            Layout::Walls(walls) => Some(walls),
+            Layout::Book(_) | Layout::Unknown => None,
+        }
+    }
+
+    /// The kind of edition it is.
+    pub fn kind(&self) -> EditionKind {
+        match &self.layout {
+            Layout::Book(_) => EditionKind::Book,
+            Layout::Walls(_) => EditionKind::Walls,
+            Layout::Unknown => EditionKind::Unknown,
         }
     }
 
     fn book_mut(&mut self) -> Result<&mut Book, Error> {
         match &mut self.layout {
             Layout::Book(book) => Ok(book),
+            Layout::Walls(_) => Err(Error::Invalid("that is a book's change")),
             Layout::Unknown => Err(Error::Unknown),
         }
     }
+
+    fn walls_mut(&mut self) -> Result<&mut Walls, Error> {
+        match &mut self.layout {
+            Layout::Walls(walls) => Ok(walls),
+            Layout::Book(_) => Err(Error::Invalid("that is an exhibition's change")),
+            Layout::Unknown => Err(Error::Unknown),
+        }
+    }
+
+    /// Its pages and breaks of its own (an exhibition's are breaks), in the order it keeps
+    /// them.
+    pub fn inserts(&self) -> &[Insert] {
+        match &self.layout {
+            Layout::Book(book) => &book.inserts,
+            Layout::Walls(walls) => &walls.inserts,
+            Layout::Unknown => &[],
+        }
+    }
+
+    fn inserts_mut(&mut self) -> Result<&mut Vec<Insert>, Error> {
+        match &mut self.layout {
+            Layout::Book(book) => Ok(&mut book.inserts),
+            Layout::Walls(walls) => Ok(&mut walls.inserts),
+            Layout::Unknown => Err(Error::Unknown),
+        }
+    }
+}
+
+/// What an edition lays its story out as.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EditionKind {
+    #[default]
+    Book,
+    Walls,
+    /// A kind a newer build wrote.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Before or after the slot something is anchored to.
@@ -259,6 +321,8 @@ pub struct PhotoCrop {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Layout {
     Book(Book),
+    /// An exhibition's walls.
+    Walls(Walls),
     /// A kind a newer build wrote: the edition opens read-only.
     #[serde(other)]
     Unknown,
@@ -650,73 +714,190 @@ pub enum Content {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum EditionOp {
     /// Lays out another version of the project.
-    SetVersion { version: VersionId },
+    SetVersion {
+        version: VersionId,
+    },
     /// Changes the format. Pinned spreads keep their frames (in fractions of a page) and
     /// are marked for review.
-    SetFormat { format: Format },
+    SetFormat {
+        format: Format,
+    },
     /// Keeps a spread as it is, from now on. None of its slots may be held by another
     /// pinned spread.
-    PinSpread { spread: Spread },
+    PinSpread {
+        spread: Spread,
+    },
     /// Replaces a pinned spread (a new template): same id, new frames and slots.
-    SetSpread { spread: Spread },
+    SetSpread {
+        spread: Spread,
+    },
     /// Moves or resizes a frame of a pinned spread (a caption's too).
-    SetFrame { spread: SpreadId, frame: FrameId, rect: Rect },
+    SetFrame {
+        spread: SpreadId,
+        frame: FrameId,
+        rect: Rect,
+    },
     /// Swaps what two frames of a pinned spread show.
-    SwapFrames { spread: SpreadId, a: FrameId, b: FrameId },
+    SwapFrames {
+        spread: SpreadId,
+        a: FrameId,
+        b: FrameId,
+    },
     /// Sets the words of a text frame of a pinned spread.
-    SetText { spread: SpreadId, frame: FrameId, text: String },
+    SetText {
+        spread: SpreadId,
+        frame: FrameId,
+        text: String,
+    },
     /// Crops a slot's photo `key` in its frame; none: centred on its subject again. Pins
     /// nothing: the crop goes with the slot wherever it is laid out.
-    SetCrop { slot: SlotId, key: String, crop: Option<Crop> },
+    SetCrop {
+        slot: SlotId,
+        key: String,
+        crop: Option<Crop>,
+    },
     /// A slot's caption in this edition; none: the catalog's again.
-    SetCaption { slot: SlotId, text: Option<String> },
+    SetCaption {
+        slot: SlotId,
+        text: Option<String>,
+    },
     /// The alternate a slot shows in this edition; none: the version's choice again.
-    Choose { slot: SlotId, key: Option<String> },
+    Choose {
+        slot: SlotId,
+        key: Option<String>,
+    },
     /// Lets a pinned spread go: it is laid out from the sequence again.
-    ResetSpread { spread: SpreadId },
+    ResetSpread {
+        spread: SpreadId,
+    },
     /// Takes a pinned spread's review mark off.
-    Reviewed { spread: SpreadId },
+    Reviewed {
+        spread: SpreadId,
+    },
     /// How the book's chapters open.
-    SetChapterPages { pages: ChapterPages },
+    SetChapterPages {
+        pages: ChapterPages,
+    },
     /// Takes a chapter's title page out of the book.
-    RemoveChapterPage { section: SectionId },
+    RemoveChapterPage {
+        section: SectionId,
+    },
     /// Puts a chapter's title page taken out of the book back.
-    RestoreChapterPage { section: SectionId },
+    RestoreChapterPage {
+        section: SectionId,
+    },
     /// Leaves slots of the story out of this edition.
-    LeaveOut { slots: Vec<SlotId> },
+    LeaveOut {
+        slots: Vec<SlotId>,
+    },
     /// Brings slots left out back, where the edition has them.
-    BringBack { slots: Vec<SlotId> },
+    BringBack {
+        slots: Vec<SlotId>,
+    },
     /// Puts a slot before or after another in this edition, in place of any move of it
     /// before. Not checked against the story: a move whose slots it lacks is passed over.
-    MoveLocal { slot: SlotId, anchor: SlotId, place: Place },
+    MoveLocal {
+        slot: SlotId,
+        anchor: SlotId,
+        place: Place,
+    },
     /// Drops the edition's move of a slot: it goes where the story has it.
-    FollowOrder { slot: SlotId },
+    FollowOrder {
+        slot: SlotId,
+    },
     /// Puts a page or break of the book's own into it: before the insert `before` among
     /// its inserts, at their end for none.
-    Insert { insert: Insert, before: Option<InsertId> },
+    Insert {
+        insert: Insert,
+        before: Option<InsertId>,
+    },
     /// Takes a page or break of the book's own out.
-    RemoveInsert { insert: InsertId },
+    RemoveInsert {
+        insert: InsertId,
+    },
     /// The words of a text page of the book's own.
-    SetInsertText { insert: InsertId, text: String },
+    SetInsertText {
+        insert: InsertId,
+        text: String,
+    },
     /// Anchors a page or break elsewhere (its anchor left the story), and moves it before
     /// the insert `before` (to the end for none).
-    Reanchor { insert: InsertId, anchor: SlotId, place: Place, before: Option<InsertId> },
+    Reanchor {
+        insert: InsertId,
+        anchor: SlotId,
+        place: Place,
+        before: Option<InsertId>,
+    },
     /// How the book opens its chapters.
-    SetChapterStart { start: ChapterOpening },
+    SetChapterStart {
+        start: ChapterOpening,
+    },
     /// Which page of its first spread the book starts on.
-    SetFirstPage { page: FirstPage },
+    SetFirstPage {
+        page: FirstPage,
+    },
     /// The book took the story's blank pages and pauses over (see [`Book::layout_taken`]).
     TakeLayout,
     /// How the book lays its photos on spreads (*Pairs*).
-    SetPairing { pairing: Pairing },
+    SetPairing {
+        pairing: Pairing,
+    },
     /// The layout of the book's photo pages that have none of their own.
-    SetDefaultLayout { layout: PageDefault },
+    SetDefaultLayout {
+        layout: PageDefault,
+    },
     /// The layout of the page `page` of its own (its page number, see [`Book::pages`]);
     /// none: the book's default again.
     SetPageLayout {
         page: u32,
         #[serde(default)]
         layout: Option<PageLayout>,
+    },
+    /// A wall of an exhibition's room, before the wall `before` (at the end for none).
+    AddWall {
+        wall: Wall,
+        before: Option<WallId>,
+    },
+    RemoveWall {
+        wall: WallId,
+    },
+    /// A wall put before another (at the end for none).
+    MoveWall {
+        wall: WallId,
+        before: Option<WallId>,
+    },
+    /// A wall's name, size and arrangement; what it keeps pinned stays.
+    SetWall {
+        wall: WallId,
+        name: String,
+        width_mm: u32,
+        height_mm: u32,
+        arrange: Arrange,
+    },
+    /// How an exhibition is hung.
+    SetHang {
+        hang: Hang,
+    },
+    /// A print's frame of its own; none: the show's again.
+    SetPrintSize {
+        slot: SlotId,
+        size: Option<PrintSize>,
+    },
+    /// Keeps `slots` on a wall, in this order, from now on (in place of what it kept: the
+    /// offsets of slots it no longer keeps go). None may be kept by another wall.
+    PinWall {
+        wall: WallId,
+        slots: Vec<SlotId>,
+    },
+    /// Lets a pinned wall go: it takes what the flow gives it again, nothing moved.
+    UnpinWall {
+        wall: WallId,
+    },
+    /// How far a print on a pinned wall was moved by hand; none: where the wall puts it.
+    SetOffset {
+        wall: WallId,
+        slot: SlotId,
+        offset: Option<[i32; 2]>,
     },
     /// An op a newer build wrote: applying it fails, and the edition opens read-only.
     #[serde(other)]
@@ -739,6 +920,15 @@ impl EditionOp {
             EditionOp::SetPageLayout { layout: Some(l), .. } => l.template != Template::Unknown,
             EditionOp::Insert { insert, .. } => insert.kind != InsertKind::Unknown,
             EditionOp::PinSpread { spread } | EditionOp::SetSpread { spread } => spread_known(spread),
+            EditionOp::AddWall { wall, .. } => {
+                walls::Walls { walls: vec![wall.clone()], ..walls::Walls::default() }.is_known()
+            }
+            EditionOp::SetWall { arrange, .. } => {
+                walls::Walls { walls: vec![Wall { arrange: *arrange, ..Wall::default() }], ..walls::Walls::default() }
+                    .is_known()
+            }
+            EditionOp::SetHang { hang } => walls::Walls { hang: *hang, ..walls::Walls::default() }.is_known(),
+            EditionOp::SetPrintSize { size: Some(size), .. } => *size != PrintSize::Unknown,
             _ => true,
         }
     }
@@ -773,6 +963,14 @@ impl EditionOp {
             EditionOp::SetPairing { .. } => "pairing".to_owned(),
             EditionOp::SetDefaultLayout { .. } => "default layout".to_owned(),
             EditionOp::SetPageLayout { page, .. } => format!("page {page}"),
+            EditionOp::AddWall { wall, .. } => wall.id.to_string(),
+            EditionOp::RemoveWall { wall }
+            | EditionOp::MoveWall { wall, .. }
+            | EditionOp::SetWall { wall, .. }
+            | EditionOp::UnpinWall { wall } => wall.to_string(),
+            EditionOp::SetHang { .. } => "hang".to_owned(),
+            EditionOp::SetPrintSize { slot, .. } | EditionOp::SetOffset { slot, .. } => slot.to_string(),
+            EditionOp::PinWall { .. } => String::new(),
             EditionOp::Unknown => String::new(),
         }
     }
@@ -789,8 +987,13 @@ impl Document for Edition {
         if self.schema > SCHEMA {
             return Some(format!("written by a newer C1 Studio (schema {}, this build reads {SCHEMA})", self.schema));
         }
-        let Some(book) = self.as_book() else {
-            return Some("is laid out in a way only a newer C1 Studio knows".to_owned());
+        let book = match &self.layout {
+            Layout::Book(book) => book,
+            Layout::Walls(walls) => {
+                return (!walls.is_known())
+                    .then(|| "holds an arrangement, frame or setting only a newer C1 Studio knows".to_owned());
+            }
+            Layout::Unknown => return Some("is laid out in a way only a newer C1 Studio knows".to_owned()),
         };
         let unknown = book.rhythm.iter().flatten().any(|t| *t == Template::Unknown)
             || book.chapter_pages == ChapterPages::Unknown
@@ -973,23 +1176,26 @@ fn apply_one(edition: &mut Edition, op: &EditionOp) -> Result<(), Error> {
             if insert.id.0.is_nil() {
                 return Err(Error::Invalid("a page of the book's own needs an id"));
             }
-            let book = edition.book_mut()?;
-            if book.insert(insert.id).is_some() {
+            if edition.as_walls().is_some() && insert.kind != InsertKind::Break {
+                return Err(Error::Invalid("an exhibition takes breaks, not pages"));
+            }
+            let inserts = edition.inserts_mut()?;
+            if inserts.iter().any(|i| i.id == insert.id) {
                 return Err(Error::Taken(insert.id.to_string()));
             }
-            let at = insert_at(book, *before)?;
-            book.inserts.insert(at, insert.clone());
+            let at = insert_at(inserts, *before)?;
+            inserts.insert(at, insert.clone());
             Ok(())
         }
         EditionOp::RemoveInsert { insert } => {
-            let book = edition.book_mut()?;
-            let at = inserted(book, *insert)?;
-            book.inserts.remove(at);
+            let inserts = edition.inserts_mut()?;
+            let at = inserted(inserts, *insert)?;
+            inserts.remove(at);
             Ok(())
         }
         EditionOp::SetInsertText { insert, text } => {
             let book = edition.book_mut()?;
-            let at = inserted(book, *insert)?;
+            let at = inserted(&book.inserts, *insert)?;
             if book.inserts[at].kind != InsertKind::Text {
                 return Err(Error::Invalid("only a text page takes words"));
             }
@@ -1000,13 +1206,13 @@ fn apply_one(edition: &mut Edition, op: &EditionOp) -> Result<(), Error> {
             if before == &Some(*insert) {
                 return Err(Error::Invalid("a page cannot be put before itself"));
             }
-            let book = edition.book_mut()?;
-            let at = inserted(book, *insert)?;
-            let mut moved = book.inserts.remove(at);
+            let inserts = edition.inserts_mut()?;
+            let at = inserted(inserts, *insert)?;
+            let mut moved = inserts.remove(at);
             moved.anchor = *anchor;
             moved.place = *place;
-            let to = insert_at(book, *before)?;
-            book.inserts.insert(to, moved);
+            let to = insert_at(inserts, *before)?;
+            inserts.insert(to, moved);
             Ok(())
         }
         EditionOp::SetChapterStart { start } => {
@@ -1050,21 +1256,29 @@ fn apply_one(edition: &mut Edition, op: &EditionOp) -> Result<(), Error> {
             };
             Ok(())
         }
+        EditionOp::AddWall { .. }
+        | EditionOp::RemoveWall { .. }
+        | EditionOp::MoveWall { .. }
+        | EditionOp::SetWall { .. }
+        | EditionOp::SetHang { .. }
+        | EditionOp::SetPrintSize { .. }
+        | EditionOp::PinWall { .. }
+        | EditionOp::UnpinWall { .. }
+        | EditionOp::SetOffset { .. } => walls::apply_op(edition.walls_mut()?, op),
         EditionOp::Unknown => Err(Error::Unknown),
     }
 }
 
 /// The index of the insert `id`.
-fn inserted(book: &Book, id: InsertId) -> Result<usize, Error> {
-    book.inserts.iter().position(|i| i.id == id).ok_or(Error::Invalid("no such page of the book's own"))
+fn inserted(inserts: &[Insert], id: InsertId) -> Result<usize, Error> {
+    inserts.iter().position(|i| i.id == id).ok_or(Error::Invalid("no such page of the book's own"))
 }
 
-/// Where an insert put before `before` goes among the book's inserts (at their end for
-/// none).
-fn insert_at(book: &Book, before: Option<InsertId>) -> Result<usize, Error> {
+/// Where an insert put before `before` goes among the inserts (at their end for none).
+fn insert_at(inserts: &[Insert], before: Option<InsertId>) -> Result<usize, Error> {
     match before {
-        None => Ok(book.inserts.len()),
-        Some(id) => inserted(book, id),
+        None => Ok(inserts.len()),
+        Some(id) => inserted(inserts, id),
     }
 }
 

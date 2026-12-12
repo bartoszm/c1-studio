@@ -2299,3 +2299,26 @@ designer, covers, clips).
 - Tests: Rust (a slot back from before its removal, from an undone branch, from another
   version's past with its head moved on, a missing revision, books re-anchored),
   `comparedAs` with B's revision, `bringLabel`, and `checks/versions.mjs` (banner and menu).
+
+### P5a: walls, the core (no UI yet)
+
+- `c1projects::walls`: `Layout::Walls` with the hang, walls, breaks (the book's `Insert`,
+  `Break` only) and print sizes; layout (row, balanced rows, grid, symmetric; the story
+  flowing across walls, pinned walls as barriers, unplaced prints with a reason); actions
+  and nine new `EditionOp`s. `overlay::move_local` and the inserts part of
+  `overlay::changes`/`reanchor` now serve both kinds.
+- `EditionHead.kind`, `create_edition_of`, `edition_kind`, `edition_layout(id, shapes)`,
+  `act_walls`; `Library::shapes` cached by index generation; `project_edition_create`
+  takes `kind`, `project_edition_act` reads actions by the edition's kind; `api.ts` types.
+- Tests: 10 in `walls_tests.rs` (geometry, the rows split against brute force, flow,
+  barriers, hand moves and their coalescing, swaps and *Apply to story*, breaks moved to a
+  neighbour, walls added/moved/removed), one store test, `Library::shapes`.
+
+| `c1cat bench projects`, release, 1000 slots on 20 walls of 25 m (983 hung) | budget | p50 / p95 / max |
+|---|---|---|
+| walls read (`project_edition_layout`) | max < 50 ms | 9.9 / 11.1 / 11.4 ms |
+| walls read, every wall pinned | max < 50 ms | 10.1 / 11.8 / 12.2 ms |
+| walls act (555 taken) | p95 < 20 ms | 6.8 / 11.1 / 23.1 ms |
+
+The book's act gate (p95 < 20 ms) fails on this machine today on the base build as well
+(the 2026-12-09 build: p95 15.2 ms, every spread pinned 22.4 ms): not from P5a.

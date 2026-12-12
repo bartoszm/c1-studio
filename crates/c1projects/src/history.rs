@@ -374,7 +374,7 @@ fn edit_every<D: Document, R: Revisions<D>>(
 
 /// A batch's coalesce key: its kind, then what its ops act on (`note:<slot id>`). Ops
 /// with no target of their own are left out.
-fn scoped<D: Document>(kind: &str, ops: &[D::Op]) -> String {
+pub(crate) fn scoped<D: Document>(kind: &str, ops: &[D::Op]) -> String {
     let mut targets: Vec<String> = Vec::new();
     for target in ops.iter().map(D::target) {
         if !target.is_empty() && !targets.contains(&target) {

@@ -13,9 +13,10 @@ use c1index::projects::{
     SessionRevisions, Timeline, TimelineQuery, VersionCard,
 };
 use c1projects::book::Action;
-use c1projects::edition::{EditionId, PageDefault, Template};
+use c1projects::edition::{EditionId, EditionKind, PageDefault, Template};
 use c1projects::history::{Batch, Rev};
 use c1projects::overlay::Change;
+use c1projects::walls;
 use c1projects::{Op, Project, ProjectId, SectionId, Slot, SlotId, SlotKind, Status, VersionId};
 use serde_json::Value;
 use tauri::State;
@@ -542,15 +543,18 @@ pub(crate) async fn project_editions(
     blocking(app, move |s| s.library.projects().editions(id, count)).await
 }
 
-/// A new book of a project, laying out `version` (the current one for none).
+/// A new book of a project (or walls, as `kind` says), laying out `version` (the current
+/// one for none).
 #[tauri::command]
 pub(crate) async fn project_edition_create(
     app: State<'_, App>,
     id: ProjectId,
     name: String,
     version: Option<VersionId>,
+    kind: Option<EditionKind>,
 ) -> Result<EditionView, String> {
-    blocking(app, move |s| s.library.projects().create_edition(id, &name, version, now_ms())).await
+    let kind = kind.unwrap_or_default();
+    blocking(app, move |s| s.library.projects().create_edition_of(id, &name, version, kind, now_ms())).await
 }
 
 /// A copy of an edition as it is now, called `name`, with a history of its own from there.
@@ -579,10 +583,11 @@ pub(crate) async fn project_edition_delete(app: State<'_, App>, edition: Edition
     blocking(app, move |s| s.library.projects().delete_edition(edition, now_ms())).await
 }
 
-/// An edition's book, laid out from its version's sequence and its own pinned spreads.
+/// An edition laid out from its version's sequence and what it pins: a book's spreads, or
+/// an exhibition's walls with the photos' shapes as the library has them.
 #[tauri::command]
 pub(crate) async fn project_edition_layout(app: State<'_, App>, edition: EditionId) -> Result<EditionLayout, String> {
-    blocking(app, move |s| s.library.projects().book_layout(edition)).await
+    blocking(app, move |s| s.library.projects().edition_layout(edition, &|keys| s.library.shapes(keys))).await
 }
 
 /// Makes the window's `actions` in an edition as one revision called `label` (a run of
@@ -596,14 +601,36 @@ pub(crate) async fn project_edition_act(
     actions: Vec<Value>,
     label: String,
 ) -> Result<EditionView, String> {
-    let actions = strict_actions(actions).map_err(text_of)?;
     blocking(app, move |s| {
+        let projects = s.library.projects();
+        if projects.edition_kind(edition)? == EditionKind::Walls {
+            let actions = strict_wall_actions(actions)?;
+            return projects.act_walls(edition, &actions, label, now_ms(), &|keys| s.library.shapes(keys));
+        }
+        let actions = strict_actions(actions)?;
         if let [Action::SetCaption { slot, text }] = actions.as_slice() {
             return s.library.edition_caption(edition, *slot, text.clone(), now_ms());
         }
-        s.library.projects().act(edition, &actions, label, now_ms())
+        projects.act(edition, &actions, label, now_ms())
     })
     .await
+}
+
+/// An exhibition's actions the window sent, read as strictly as a book's (see
+/// [`strict_actions`]): a frame, arrangement or setting this build does not know is refused
+/// when it is made.
+fn strict_wall_actions(sent: Vec<Value>) -> anyhow::Result<Vec<walls::Action>> {
+    sent.into_iter()
+        .enumerate()
+        .map(|(i, value)| {
+            let action: walls::Action =
+                serde_json::from_value(value.clone()).with_context(|| format!("action {i} does not read"))?;
+            if let Some(field) = unknown_field(&value, &serde_json::to_value(&action)?) {
+                bail!("action {i} has no field {field}: {value}");
+            }
+            Ok(action)
+        })
+        .collect()
 }
 
 /// The actions the window sent, read strictly: an unknown action or template, or a field

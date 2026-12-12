@@ -3988,6 +3988,12 @@ fn a_books_captions_follow_the_catalog_until_set_and_are_written_back_through_th
     assert_eq!(photos[0].caption.as_deref(), Some("Rynek we Wrocławiu"));
     assert_eq!((photos[1].caption.as_deref(), photos[1].state), (None, PhotoState::Ok));
     assert_eq!((photos[2].row, photos[2].state), (None, PhotoState::Missing));
+    // The shapes walls hang them by: as shown, the same read again from the cache; one the
+    // library does not have left out.
+    let shapes = library.shapes(&[key(7), key(3), "mem:nope".into()]).unwrap();
+    assert_eq!(shapes.get(&key(7)).copied(), photos[0].shown);
+    assert!(!shapes.contains_key("mem:nope"));
+    assert_eq!(library.shapes(&[key(7)]).unwrap().get(&key(7)), shapes.get(&key(7)));
 
     let edition = library.projects().create_edition(project.id, "Print", None, 3).unwrap().edition;
     let laid = library.projects().book_layout(edition).unwrap();

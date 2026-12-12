@@ -1,4 +1,4 @@
-//! A project's editions (books; exhibitions later), kept beside its versions in
+//! A project's editions (books and exhibitions' walls), kept beside its versions in
 //! `projects.redb`. Each edition is a document with a history of its own
 //! (`c1projects::edition`), kept as a version's is: its revisions, a snapshot every so
 //! many, and where its head is. Its name is not part of the history.
@@ -11,9 +11,10 @@ use std::collections::HashMap;
 
 use anyhow::{Context, anyhow, bail};
 use c1projects::book::{self, Action, BookLayout, Pairs};
-use c1projects::edition::{Content, Edition, EditionId, EditionMeta, EditionOp};
+use c1projects::edition::{Content, Edition, EditionId, EditionKind, EditionMeta, EditionOp};
 use c1projects::history::{self, Batch, Head, Rev, Revision, Revisions};
 use c1projects::overlay::{self, Change};
+use c1projects::walls::{self, WallsLayout};
 use c1projects::{Doc, ProjectId, SlotId, VersionId};
 use redb::{ReadableDatabase, ReadableTable, Table, TableDefinition};
 use serde::{Deserialize, Serialize};
@@ -42,6 +43,9 @@ struct EditionHead {
     /// with none, unread.
     #[serde(skip_serializing_if = "Option::is_none")]
     own_layouts: Option<bool>,
+    /// What it lays out, read without opening it (none: a book, kept before walls were).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<EditionKind>,
 }
 
 /// Whether `doc` has pages' own layouts.
@@ -56,6 +60,8 @@ pub struct EditionInfo {
     pub project: ProjectId,
     pub meta: EditionMeta,
     pub created: i64,
+    /// A book or walls.
+    pub kind: EditionKind,
     /// The version it lays out, as its head says.
     pub version: VersionId,
     /// The version it lays out now: its own, or the project's current one when that is gone.
@@ -87,7 +93,12 @@ pub struct EditionLayout {
     /// edition's was deleted (`version_gone`).
     pub version: VersionId,
     pub version_gone: bool,
+    /// A book or walls.
+    pub kind: EditionKind,
+    /// The book laid out (none of it for walls).
     pub book: BookLayout,
+    /// The walls hung (none for a book).
+    pub walls: Option<WallsLayout>,
     /// How the edition differs from the story it lays out, change by change.
     pub changes: Vec<Change>,
     /// The story's slots in the edition's order (those it leaves out too), each with the
@@ -177,6 +188,7 @@ impl ProjectBook {
                 project: stored.project,
                 meta: stored.meta,
                 created: stored.created,
+                kind: view.doc.kind(),
                 version: view.doc.version,
                 lays_out,
                 changes,
@@ -195,6 +207,20 @@ impl ProjectBook {
         version: Option<VersionId>,
         at: i64,
     ) -> anyhow::Result<EditionView> {
+        self.create_edition_of(project, name, version, EditionKind::Book, at)
+    }
+
+    /// A new book or walls, as `kind` says, of the project `project`, called `name`,
+    /// laying out `version` (the project's current one for none), all of it laid out from
+    /// its sequence.
+    pub fn create_edition_of(
+        &self,
+        project: ProjectId,
+        name: &str,
+        version: Option<VersionId>,
+        kind: EditionKind,
+        at: i64,
+    ) -> anyhow::Result<EditionView> {
         let tx = self.begin_write()?;
         let id = EditionId::new();
         {
@@ -204,16 +230,27 @@ impl ProjectBook {
             if !p.versions.iter().any(|v| v.id == version) {
                 bail!("the project has no version {version}");
             }
-            let (write, head) = history::start(Edition::book(version), at, "Made");
+            let doc = match kind {
+                EditionKind::Book => Edition::book(version),
+                EditionKind::Walls => Edition::walls(version),
+                EditionKind::Unknown => bail!("this build makes books and walls"),
+            };
+            let (write, head) = history::start(doc, at, "Made");
             let e = id.0.as_u128();
             keep(&mut tx.open_table(EDITION_REVS)?, &mut tx.open_table(EDITION_SNAPS)?, e, &write)?;
             let meta = EditionMeta { name: name.trim().to_owned() };
-            let head = EditionHead { project, meta, created: at, head, own_layouts: Some(false) };
+            let head = EditionHead { project, meta, created: at, head, own_layouts: Some(false), kind: Some(kind) };
             write_edition(&mut tx.open_table(EDITIONS)?, id, &head)?;
             touch(&mut projects, project, at)?;
         }
         tx.commit()?;
         self.edition(id)
+    }
+
+    /// What the edition `id` lays out, read from its head without opening it.
+    pub fn edition_kind(&self, id: EditionId) -> anyhow::Result<EditionKind> {
+        let tx = self.db.begin_read()?;
+        Ok(read_edition(&tx.open_table(EDITIONS)?, id)?.kind.unwrap_or(EditionKind::Book))
     }
 
     /// A copy of the edition `id` as it is at its head, called `name`, with a history of its
@@ -228,6 +265,7 @@ impl ProjectBook {
             }
             let label = format!("Copy of “{}”", from.meta.name);
             let own = own_layouts(&from.doc);
+            let kind = Some(from.doc.kind());
             let (write, head) = history::start(from.doc, at, &label);
             let e = copy.0.as_u128();
             keep(&mut tx.open_table(EDITION_REVS)?, &mut tx.open_table(EDITION_SNAPS)?, e, &write)?;
@@ -235,7 +273,7 @@ impl ProjectBook {
             write_edition(
                 &mut tx.open_table(EDITIONS)?,
                 copy,
-                &EditionHead { project: from.project, meta, created: at, head, own_layouts: own },
+                &EditionHead { project: from.project, meta, created: at, head, own_layouts: own, kind },
             )?;
             touch(&mut tx.open_table(PROJECTS)?, from.project, at)?;
         }
@@ -283,8 +321,15 @@ impl ProjectBook {
     }
 
     /// An edition's book, laid out from the head of the version it lays out, as the
-    /// project's settings say.
+    /// project's settings say (walls hang with no photo's shape known: see
+    /// [`ProjectBook::edition_layout`]).
     pub fn book_layout(&self, id: EditionId) -> anyhow::Result<EditionLayout> {
+        self.edition_layout(id, &|_| Ok(HashMap::new()))
+    }
+
+    /// An edition laid out from the head of the version it lays out: a book as the
+    /// project's settings say, walls with the photos' shapes `shapes` gives.
+    pub fn edition_layout(&self, id: EditionId, shapes: Shapes<'_>) -> anyhow::Result<EditionLayout> {
         let tx = self.db.begin_read()?;
         let stored = read_edition(&tx.open_table(EDITIONS)?, id)?;
         let (revs, snaps) = (tx.open_table(EDITION_REVS)?, tx.open_table(EDITION_SNAPS)?);
@@ -301,9 +346,14 @@ impl ProjectBook {
             &view,
         )?;
         let book = book::layout(&view.doc, &laid.doc, laid.pairs);
+        let walls = match view.doc.as_walls() {
+            Some(_) => Some(walls::layout(&view.doc, &laid.doc, &shapes(&walls::keys(&view.doc, &laid.doc))?)),
+            None => None,
+        };
         let changes = overlay::changes(&view.doc, &laid.doc);
         let order = overlay::effective(&view.doc, &laid.doc);
-        Ok(EditionLayout { version: laid.version, version_gone: laid.gone, book, view, changes, order })
+        let kind = view.doc.kind();
+        Ok(EditionLayout { version: laid.version, version_gone: laid.gone, kind, book, walls, view, changes, order })
     }
 
     /// Makes the edition's `change` (an order, or a slot left out) in the story of the
@@ -367,11 +417,62 @@ impl ProjectBook {
         Ok(view)
     }
 
-    /// Makes the window's `actions` in an edition, as one revision called `label`: each
-    /// is read against the book as laid out now (a change to a spread laid out from the
+    /// Makes the window's `actions` in a book, as one revision called `label`: each is
+    /// read against the book as laid out now (a change to a spread laid out from the
     /// sequence pins it). A run of one kind of small change (frames dragged, a crop
     /// adjusted) joins into one revision. All or nothing.
     pub fn act(&self, id: EditionId, actions: &[Action], label: String, at: i64) -> anyhow::Result<EditionView> {
+        let versions = actions.iter().filter_map(|a| match a {
+            Action::SetVersion { version } => Some(*version),
+            _ => None,
+        });
+        let coalesce = joined(actions.iter().map(Action::coalesce));
+        self.act_with(id, versions.collect(), label, coalesce, at, |view, laid| {
+            if view.doc.as_walls().is_some() {
+                bail!("those are a book's changes, and this is an exhibition");
+            }
+            Ok(book::plan(&view.doc, &laid.doc, laid.pairs, actions)?)
+        })
+    }
+
+    /// Makes the window's `actions` on an exhibition's walls, as [`ProjectBook::act`] does a
+    /// book's: each read against the walls as they hang now, with the photos' shapes
+    /// `shapes` gives (a print moved by hand pins its wall). Prints dragged or nudged in a
+    /// run join into one revision.
+    pub fn act_walls(
+        &self,
+        id: EditionId,
+        actions: &[walls::Action],
+        label: String,
+        at: i64,
+        shapes: Shapes<'_>,
+    ) -> anyhow::Result<EditionView> {
+        let versions = actions.iter().filter_map(|a| match a {
+            walls::Action::SetVersion { version } => Some(*version),
+            _ => None,
+        });
+        let coalesce = joined(actions.iter().map(walls::Action::coalesce));
+        self.act_with(id, versions.collect(), label, coalesce, at, |view, laid| {
+            if view.doc.as_walls().is_none() {
+                bail!("those are an exhibition's changes, and this is not one");
+            }
+            let shapes = shapes(&walls::keys(&view.doc, &laid.doc))?;
+            Ok(walls::plan(&view.doc, &laid.doc, &shapes, actions)?)
+        })
+    }
+
+    /// Makes the ops `plan` gives in an edition, read at its head, as one revision called
+    /// `label` (joined to the head's when `coalesce` says so); `versions` are those its
+    /// actions lay out, which the project must have.
+    fn act_with(
+        &self,
+        id: EditionId,
+        versions: Vec<VersionId>,
+        label: String,
+        coalesce: Option<String>,
+        at: i64,
+        plan: impl FnOnce(&EditionView, &Laying) -> anyhow::Result<Vec<EditionOp>>,
+    ) -> anyhow::Result<EditionView> {
         let tx = self.begin_write()?;
         let (view, changed) = {
             let stored = read_edition(&tx.open_table(EDITIONS)?, id)?;
@@ -393,19 +494,10 @@ impl ProjectBook {
                 &view,
             )?;
             let project = read_project(&tx.open_table(PROJECTS)?, view.project)?;
-            for action in actions {
-                if let Action::SetVersion { version } = action
-                    && !project.versions.iter().any(|v| v.id == *version)
-                {
-                    bail!("the project has no version {version}");
-                }
+            if let Some(version) = versions.iter().find(|v| !project.versions.iter().any(|p| p.id == **v)) {
+                bail!("the project has no version {version}");
             }
-            let ops = book::plan(&view.doc, &laid.doc, laid.pairs, actions)?;
-            let kinds: Vec<Option<&str>> = actions.iter().map(Action::coalesce).collect();
-            let coalesce = match kinds.first() {
-                Some(Some(kind)) if kinds.iter().all(|k| k == &Some(*kind)) => Some((*kind).to_owned()),
-                _ => None,
-            };
+            let ops = plan(&view, &laid)?;
             edit_in(&tx, id, Batch { ops, label, coalesce, at })?
         };
         if changed {
@@ -648,6 +740,17 @@ pub(super) fn layout_moved_in(
         }
     }
     Ok(true)
+}
+
+/// What photos look like, as the library has them: width by height as shown, by key (a
+/// photo it does not know left out).
+pub type Shapes<'a> = &'a dyn Fn(&[String]) -> anyhow::Result<HashMap<String, (u32, u32)>>;
+
+/// The kind of a run of small changes, when every action is of the same one: what joins
+/// them into one revision.
+fn joined<'a>(mut kinds: impl Iterator<Item = Option<&'a str>>) -> Option<String> {
+    let first = kinds.next()??;
+    kinds.all(|k| k == Some(first)).then(|| first.to_owned())
 }
 
 /// What an edition is laid out from: the version's document at its head, and the project's
