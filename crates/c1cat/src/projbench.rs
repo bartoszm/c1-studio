@@ -29,8 +29,9 @@ use c1index::projects::{DocView, EditionLayout, GLANCES_MAX, HistoryPage, Projec
 use c1projects::book::{self, Action, BookLayout, Near, Pairs, Side};
 use c1projects::crop::Crop;
 use c1projects::edition::{Content, EditionId, EditionKind, InsertKind, PageDefault, Place, Rect, Template};
+use c1projects::frames::Fit;
 use c1projects::history::Batch;
-use c1projects::walls::{self, Arrange, ArrangeKind, PrintSize, WallsLayout};
+use c1projects::walls::{self, Arrange, ArrangeKind, WallsLayout};
 use c1projects::{Doc, Op, PhotoRef, SectionId, Slot, SlotId, SlotKind, VersionId, diff};
 use rand::rngs::SmallRng;
 use rand::{RngExt, SeedableRng};
@@ -74,11 +75,11 @@ const HISTORY_PAGE: usize = 100;
 const TIMES: usize = 30;
 /// Edits made to the copy compared with the version.
 const COPY_EDITS: usize = 300;
-/// The bench's own file: never `projects.redb`, so a library folder given as `--dir`
-/// keeps its projects.
 /// An exhibition's walls: as many, each this wide (mm), hung in two rows.
 const WALLS: usize = 20;
 const WALL_W: u32 = 25_000;
+/// The bench's own file: never `projects.redb`, so a library folder given as `--dir`
+/// keeps its projects.
 const FILE: &str = "bench-projects.redb";
 /// Every so many slots is a stack of this many photos.
 const STACK_EVERY: usize = 5;
@@ -735,7 +736,10 @@ fn random_wall_action(rng: &mut SmallRng, hung: &WallsLayout, n: usize) -> walls
         4 | 5 => walls::Action::SwapPrints { a: slot, b: pick(rng).1 },
         6 => walls::Action::Step { slot, by: if rng.random_bool(0.5) { 1 } else { -1 } },
         7 => walls::Action::BreakAfter { slot },
-        8 => walls::Action::SetPrintSize { slots: vec![slot], size: Some(PrintSize::Custom { w_mm: 400, h_mm: 400 }) },
+        8 => walls::Action::SetPrintOwn {
+            slots: vec![slot],
+            own: walls::Own::Fit(Some(if rng.random_bool(0.5) { Fit::Fill } else { Fit::Fit })),
+        },
         _ => walls::Action::ResetWall { wall },
     }
 }

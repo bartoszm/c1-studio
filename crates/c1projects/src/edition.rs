@@ -22,8 +22,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::crop::Crop;
+use crate::frames::{FrameTypeId, PrintFrame, ShowFrame};
 use crate::history::Document;
-use crate::walls::{self, Arrange, Hang, PrintSize, Wall, WallId, Walls};
+use crate::walls::{self, Arrange, Hang, Wall, WallId, Walls};
 use crate::{Error, FirstPage, SCHEMA, SectionId, SlotId, VersionId};
 
 id!(
@@ -878,10 +879,22 @@ pub enum EditionOp {
     SetHang {
         hang: Hang,
     },
-    /// A print's frame of its own; none: the show's again.
-    SetPrintSize {
+    /// A frame the exhibition keeps (a copy of one of the library's, or its own).
+    AddShowFrame {
+        frame: ShowFrame,
+    },
+    /// One of the exhibition's frames changed (every print in it hangs anew).
+    SetShowFrame {
+        frame: ShowFrame,
+    },
+    /// One of the exhibition's frames gone: neither the show's nor any print's.
+    RemoveShowFrame {
+        frame: FrameTypeId,
+    },
+    /// How a print is framed, when not as the show frames it; none: as the show does.
+    SetPrintFrame {
         slot: SlotId,
-        size: Option<PrintSize>,
+        print: Option<PrintFrame>,
     },
     /// Keeps `slots` on a wall, in this order, from now on (in place of what it kept: the
     /// offsets of slots it no longer keeps go). None may be kept by another wall.
@@ -920,15 +933,12 @@ impl EditionOp {
             EditionOp::SetPageLayout { layout: Some(l), .. } => l.template != Template::Unknown,
             EditionOp::Insert { insert, .. } => insert.kind != InsertKind::Unknown,
             EditionOp::PinSpread { spread } | EditionOp::SetSpread { spread } => spread_known(spread),
-            EditionOp::AddWall { wall, .. } => {
-                walls::Walls { walls: vec![wall.clone()], ..walls::Walls::default() }.is_known()
+            EditionOp::AddWall { wall: Wall { arrange, .. }, .. } | EditionOp::SetWall { arrange, .. } => {
+                arrange.is_known()
             }
-            EditionOp::SetWall { arrange, .. } => {
-                walls::Walls { walls: vec![Wall { arrange: *arrange, ..Wall::default() }], ..walls::Walls::default() }
-                    .is_known()
-            }
-            EditionOp::SetHang { hang } => walls::Walls { hang: *hang, ..walls::Walls::default() }.is_known(),
-            EditionOp::SetPrintSize { size: Some(size), .. } => *size != PrintSize::Unknown,
+            EditionOp::SetHang { hang } => hang.is_known(),
+            EditionOp::AddShowFrame { frame } | EditionOp::SetShowFrame { frame } => frame.frame.is_known(),
+            EditionOp::SetPrintFrame { print: Some(p), .. } => p.is_known(),
             _ => true,
         }
     }
@@ -969,7 +979,9 @@ impl EditionOp {
             | EditionOp::SetWall { wall, .. }
             | EditionOp::UnpinWall { wall } => wall.to_string(),
             EditionOp::SetHang { .. } => "hang".to_owned(),
-            EditionOp::SetPrintSize { slot, .. } | EditionOp::SetOffset { slot, .. } => slot.to_string(),
+            EditionOp::SetOffset { slot, .. } | EditionOp::SetPrintFrame { slot, .. } => slot.to_string(),
+            EditionOp::AddShowFrame { frame } | EditionOp::SetShowFrame { frame } => frame.frame.id.to_string(),
+            EditionOp::RemoveShowFrame { frame } => frame.to_string(),
             EditionOp::PinWall { .. } => String::new(),
             EditionOp::Unknown => String::new(),
         }
@@ -1261,7 +1273,10 @@ fn apply_one(edition: &mut Edition, op: &EditionOp) -> Result<(), Error> {
         | EditionOp::MoveWall { .. }
         | EditionOp::SetWall { .. }
         | EditionOp::SetHang { .. }
-        | EditionOp::SetPrintSize { .. }
+        | EditionOp::AddShowFrame { .. }
+        | EditionOp::SetShowFrame { .. }
+        | EditionOp::RemoveShowFrame { .. }
+        | EditionOp::SetPrintFrame { .. }
         | EditionOp::PinWall { .. }
         | EditionOp::UnpinWall { .. }
         | EditionOp::SetOffset { .. } => walls::apply_op(edition.walls_mut()?, op),
@@ -1271,7 +1286,7 @@ fn apply_one(edition: &mut Edition, op: &EditionOp) -> Result<(), Error> {
 
 /// The index of the insert `id`.
 fn inserted(inserts: &[Insert], id: InsertId) -> Result<usize, Error> {
-    inserts.iter().position(|i| i.id == id).ok_or(Error::Invalid("no such page of the book's own"))
+    inserts.iter().position(|i| i.id == id).ok_or(Error::Invalid("no such page or break of its own"))
 }
 
 /// Where an insert put before `before` goes among the inserts (at their end for none).

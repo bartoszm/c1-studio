@@ -1,8 +1,9 @@
 //! Walls: a version laid out for an exhibition, print by print, on the walls of a room.
 //!
 //! An edition of this kind keeps the room's walls (their sizes, how each arranges its
-//! prints, and those the user pinned), how the show is hung (its centre line, its frames
-//! and mats), a print's frame where it is not the show's, and breaks of its own (a new
+//! prints, and those the user pinned), how the show is hung (its centre line, the room kept
+//! clear, its default frame), the frames it uses (copies, see [`crate::frames`]), a print's
+//! frame where it is not the show's, and breaks of its own (a new
 //! wall after a slot, an [`Insert`] of kind [`InsertKind::Break`]). Everything else is laid
 //! out from the story each time ([`layout`]): its photos flow across the walls in order, a
 //! wall taking what its arrangement fits and the next wall going on, so a change to the
@@ -13,9 +14,9 @@
 //! flow: the prints that come before it in the order hang on the walls before it, or not
 //! at all (and are listed). Nothing is ever lost: a print with no room is listed with why.
 //!
-//! Sizes are in millimetres: whole ones in the document, any in the layout. A print's
-//! size is the size of its frame's glass (a "50×70 frame"); the frame's face goes around
-//! it, and the mat's opening is cut to the photo's shape inside it.
+//! Sizes are in millimetres: whole ones in the document, any in the layout. Inside a
+//! print's frame the mat's opening is cut to the photo's shape (or the photo is cropped to
+//! the frame's, when the frame fills).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -23,6 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::edition::{Edition, EditionOp, Insert, InsertId, InsertKind, Place};
 use crate::flow::{self, Step, Unit, Why};
+use crate::frames::{Fit, FrameSize, FrameType, FrameTypeId, Framing, PrintFrame, ShowFrame};
 use crate::overlay::{self, Change};
 use crate::{Doc, Error, PlaceholderKind, SlotId, SlotKind, VersionId};
 
@@ -31,20 +33,65 @@ id!(
     WallId
 );
 
-/// An exhibition: how it is hung, the walls of its room in order, its own breaks, and the
-/// frames of prints that do not take the show's.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// An exhibition: how it is hung, the walls of its room in order, its own breaks, the
+/// frames it uses, and how prints are framed that are not framed as the show frames them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Walls {
     pub hang: Hang,
     pub walls: Vec<Wall>,
     /// Breaks of the exhibition's own: the print after one starts a new wall.
     pub inserts: Vec<Insert>,
-    /// A print's frame, where it is not the show's ([`Hang::frame`]).
-    pub sizes: BTreeMap<SlotId, PrintSize>,
+    /// The frames the show uses: its own copies (the default, [`Hang::frame`], among them).
+    pub frames: Vec<ShowFrame>,
+    /// A print's frame or fit, where it is not the show's ([`Hang::frame`], as it fits).
+    pub prints: BTreeMap<SlotId, PrintFrame>,
+}
+
+impl Default for Walls {
+    fn default() -> Self {
+        let frame = default_frame();
+        Walls {
+            hang: Hang { frame: frame.id, ..Hang::default() },
+            walls: Vec::new(),
+            inserts: Vec::new(),
+            frames: vec![ShowFrame { frame, from: None }],
+            prints: BTreeMap::new(),
+        }
+    }
+}
+
+/// The frame an exhibition hangs its prints in at first: 50×70 cm at its outer edge, turned
+/// with the photo, a 5 cm mat.
+fn default_frame() -> FrameType {
+    FrameType {
+        id: FrameTypeId::default(),
+        name: "50×70, mat 5".into(),
+        size: FrameSize::Exact { w_mm: 500, h_mm: 700, turns: true },
+        mat_mm: 50,
+        face_mm: 20,
+        fit: Fit::Fit,
+        outer: true,
+    }
 }
 
 impl Walls {
+    /// The show's frame `id`.
+    pub fn frame(&self, id: FrameTypeId) -> Option<&FrameType> {
+        self.frames.iter().find(|f| f.frame.id == id).map(|f| &f.frame)
+    }
+
+    /// The frame print `slot` hangs in, with what of it is the print's own.
+    pub fn framing_of(&self, slot: SlotId) -> FrameType {
+        self.prints.get(&slot).copied().unwrap_or_default().apply(self.frame_of(slot))
+    }
+
+    /// The show's frame print `slot` hangs in (its own size, mat, face or fit aside).
+    fn frame_of(&self, slot: SlotId) -> FrameType {
+        let own = self.prints.get(&slot).and_then(|p| p.frame);
+        own.and_then(|id| self.frame(id)).or_else(|| self.frame(self.hang.frame)).cloned().unwrap_or_else(default_frame)
+    }
+
     /// The wall `id`.
     pub fn wall(&self, id: WallId) -> Option<&Wall> {
         self.walls.iter().find(|w| w.id == id)
@@ -66,23 +113,20 @@ impl Walls {
     pub fn is_known(&self) -> bool {
         self.hang.is_known()
             && self.walls.iter().all(|w| w.arrange.is_known())
-            && self.sizes.values().all(|s| *s != PrintSize::Unknown)
+            && self.frames.iter().all(|f| f.frame.is_known())
+            && self.prints.values().all(PrintFrame::is_known)
             && self.inserts.iter().all(|i| i.kind == InsertKind::Break)
     }
 }
 
-/// How an exhibition is hung.
+/// How an exhibition is hung: where, what is kept clear, and the frame prints take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Hang {
     /// The height of the centre line from the floor: the centre of what a wall shows.
     pub centre_mm: u32,
-    /// The frame a print takes unless it has one of its own.
-    pub frame: PrintSize,
-    /// The narrowest a mat is around a photo.
-    pub mat_mm: u32,
-    /// The width of a frame's face, around its glass.
-    pub face_mm: u32,
+    /// The show's frame a print takes unless it has one of its own.
+    pub frame: FrameTypeId,
     /// Room kept clear at each end of a wall.
     pub side_mm: u32,
     /// Room kept clear under the ceiling.
@@ -97,9 +141,7 @@ impl Default for Hang {
     fn default() -> Self {
         Self {
             centre_mm: 1450,
-            frame: PrintSize::default(),
-            mat_mm: 50,
-            face_mm: 20,
+            frame: default_frame().id,
             side_mm: 300,
             top_mm: 200,
             floor_mm: 600,
@@ -109,21 +151,12 @@ impl Default for Hang {
 }
 
 impl Hang {
-    fn is_known(&self) -> bool {
-        self.frame != PrintSize::Unknown && self.chapter_start != WallStart::Unknown
+    pub(crate) fn is_known(&self) -> bool {
+        self.chapter_start != WallStart::Unknown
     }
 
     fn problem(&self) -> Option<&'static str> {
-        if self.chapter_start == WallStart::Unknown {
-            return Some("a way to start chapters only a newer C1 Studio knows");
-        }
-        if !(300..=3000).contains(&self.centre_mm) {
-            return Some("the centre line is between 30 cm and 3 m from the floor");
-        }
-        if self.face_mm > 200 || self.mat_mm > 300 {
-            return Some("a frame's face is at most 20 cm, a mat at most 30 cm");
-        }
-        self.frame.problem()
+        (!(300..=3000).contains(&self.centre_mm)).then_some("the centre line is between 30 cm and 3 m from the floor")
     }
 }
 
@@ -137,55 +170,6 @@ pub enum WallStart {
     /// A way a newer build wrote: the edition opens read-only.
     #[serde(other)]
     Unknown,
-}
-
-/// The size of a print's frame, its glass (the face goes around it).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum PrintSize {
-    /// A frame as frames are sold (50×70): it hangs the way the photo is, upright or wide.
-    Standard { w_mm: u32, h_mm: u32 },
-    /// A frame made to measure: as given, width by height.
-    Custom { w_mm: u32, h_mm: u32 },
-    /// A kind a newer build wrote: the edition opens read-only.
-    #[serde(other)]
-    Unknown,
-}
-
-impl Default for PrintSize {
-    fn default() -> Self {
-        PrintSize::Standard { w_mm: 500, h_mm: 700 }
-    }
-}
-
-impl PrintSize {
-    fn problem(&self) -> Option<&'static str> {
-        match self {
-            PrintSize::Standard { w_mm, h_mm } | PrintSize::Custom { w_mm, h_mm } => {
-                let ok = |v: &u32| (50..=5000).contains(v);
-                (!ok(w_mm) || !ok(h_mm)).then_some("a frame is from 5 cm to 5 m a side")
-            }
-            PrintSize::Unknown => Some("a frame only a newer C1 Studio knows"),
-        }
-    }
-
-    /// Its glass, width by height, for a photo `aspect` wide to high.
-    pub fn glass(&self, aspect: f64) -> (f64, f64) {
-        match *self {
-            PrintSize::Standard { w_mm, h_mm } => {
-                let (small, large) = (w_mm.min(h_mm) as f64, w_mm.max(h_mm) as f64);
-                if aspect > 1.0 {
-                    (large, small)
-                } else if aspect < 1.0 {
-                    (small, large)
-                } else {
-                    (w_mm as f64, h_mm as f64)
-                }
-            }
-            PrintSize::Custom { w_mm, h_mm } => (w_mm as f64, h_mm as f64),
-            PrintSize::Unknown => (0.0, 0.0),
-        }
-    }
 }
 
 /// A wall of the room.
@@ -219,9 +203,6 @@ impl Wall {
     fn problem(&self) -> Option<&'static str> {
         if !(500..=50_000).contains(&self.width_mm) || !(1000..=10_000).contains(&self.height_mm) {
             return Some("a wall is from 50 cm to 50 m wide and from 1 m to 10 m high");
-        }
-        if !self.arrange.is_known() {
-            return Some("an arrangement only a newer C1 Studio knows");
         }
         match self.arrange.kind {
             ArrangeKind::Rows { n } if !(1..=10).contains(&n) => Some("a wall has from 1 to 10 rows"),
@@ -260,7 +241,7 @@ impl Default for Arrange {
 }
 
 impl Arrange {
-    fn is_known(&self) -> bool {
+    pub(crate) fn is_known(&self) -> bool {
         self.kind != ArrangeKind::Unknown && self.align != Align::Unknown
     }
 }
@@ -301,7 +282,13 @@ pub enum Align {
 /// The walls a new exhibition starts with.
 pub fn first_walls() -> Walls {
     let wall = |n: u32| Wall { id: WallId::new(), name: format!("Wall {n}"), ..Wall::default() };
-    Walls { walls: vec![wall(1), wall(2)], ..Walls::default() }
+    let frame = FrameType { id: FrameTypeId::new(), ..default_frame() };
+    Walls {
+        hang: Hang { frame: frame.id, ..Hang::default() },
+        walls: vec![wall(1), wall(2)],
+        frames: vec![ShowFrame { frame, from: None }],
+        ..Walls::default()
+    }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -340,8 +327,16 @@ pub struct LaidPrint {
     pub opening: MmRect,
     /// Its frame's glass, width by height, as it hangs.
     pub glass: [f64; 2],
-    /// Its own frame, if it is not the show's.
-    pub own_size: Option<PrintSize>,
+    /// The show's frame it hangs in.
+    pub frame_id: FrameTypeId,
+    /// Whether that frame is its own (not the show's default).
+    pub own_frame: bool,
+    /// What of its frame is its own: "size", "mat", "face", "fit".
+    pub own: Vec<&'static str>,
+    /// The photo fitted in a frame of another shape: the mat (or the paper) wider on a side.
+    pub fitted: bool,
+    /// How much of the photo is cut away to fill a frame of another shape (0 to 1).
+    pub crop: f64,
     /// Whether its photo's shape is known (else it is taken as 3:2).
     pub shape_known: bool,
     /// Whether it reaches past the room kept clear on the wall.
@@ -459,30 +454,21 @@ struct Shape {
     /// Its frame, face included.
     w: f64,
     h: f64,
-    glass: (f64, f64),
-    /// The photo, width by height, centred in the glass.
-    photo: (f64, f64),
+    framing: Framing,
+    frame: FrameTypeId,
     known: bool,
-    too_small: bool,
 }
 
-fn shape_of(hang: &Hang, size: PrintSize, shape: Option<(u32, u32)>) -> Shape {
+/// Print `slot`'s frame round its photo (`shape`, as shown; unknown: taken as 3:2).
+fn shape_of(walls: &Walls, slot: SlotId, shape: Option<(u32, u32)>) -> Shape {
     let (aspect, known) = match shape {
         Some((w, h)) if w > 0 && h > 0 => (w as f64 / h as f64, true),
         _ => (1.5, false),
     };
-    let glass = size.glass(aspect);
-    let mat = hang.mat_mm as f64;
-    let (aw, ah) = (glass.0 - 2.0 * mat, glass.1 - 2.0 * mat);
-    let too_small = aw <= 0.0 || ah <= 0.0;
-    let photo = if too_small {
-        (0.0, 0.0)
-    } else {
-        let w = aw.min(ah * aspect);
-        (w, w / aspect)
-    };
-    let face = hang.face_mm as f64;
-    Shape { w: glass.0 + 2.0 * face, h: glass.1 + 2.0 * face, glass, photo, known, too_small }
+    let frame = walls.framing_of(slot);
+    let framing = frame.framing(aspect);
+    let (w, h) = framing.outer();
+    Shape { w, h, framing, frame: frame.id, known }
 }
 
 /// Where `shapes` go on `wall`, in order: each frame's place, and how much wider and higher
@@ -606,10 +592,8 @@ pub fn layout(edition: &Edition, doc: &Doc, shapes: &HashMap<String, (u32, u32)>
     let Some(walls) = edition.as_walls() else { return WallsLayout::default() };
     let hang = walls.hang;
     let items = items(edition, doc);
-    let shape = |item: &Item| {
-        let size = walls.sizes.get(&item.slot).copied().unwrap_or(hang.frame);
-        shape_of(&hang, size, item.key.as_ref().and_then(|k| shapes.get(k).copied()))
-    };
+    let framed: Vec<Shape> =
+        items.iter().map(|i| shape_of(walls, i.slot, i.key.as_ref().and_then(|k| shapes.get(k).copied()))).collect();
     let ids: Vec<SlotId> = items.iter().map(|i| i.slot).collect();
     let index: HashMap<SlotId, usize> = ids.iter().enumerate().map(|(i, s)| (*s, i)).collect();
     let pinned: Vec<usize> = (0..walls.walls.len()).filter(|&w| walls.walls[w].pin.is_some()).collect();
@@ -660,7 +644,7 @@ pub fn layout(edition: &Edition, doc: &Doc, shapes: &HashMap<String, (u32, u32)>
                 }
             }
             Step::Free(i) => {
-                let s = shape(&items[i]);
+                let s = framed[i];
                 let mut target = next_free(cur, &reached);
                 if let Ok(w) = target
                     && w != cur
@@ -702,7 +686,7 @@ pub fn layout(edition: &Edition, doc: &Doc, shapes: &HashMap<String, (u32, u32)>
         .iter()
         .enumerate()
         .map(|(w, wall)| {
-            let these: Vec<Shape> = held[w].iter().map(|&i| shape(&items[i])).collect();
+            let these: Vec<Shape> = held[w].iter().map(|&i| framed[i]).collect();
             let (places, over_w, over_h) = arrange(&hang, wall, &these);
             let (ww, wh) = (wall.width_mm as f64, wall.height_mm as f64);
             let prints = held[w]
@@ -713,13 +697,14 @@ pub fn layout(edition: &Edition, doc: &Doc, shapes: &HashMap<String, (u32, u32)>
                     let item = &items[i];
                     let offset = wall.pin.as_ref().and_then(|p| p.offsets.get(&item.slot)).copied().unwrap_or([0, 0]);
                     let frame = base.moved(offset);
-                    let face = hang.face_mm as f64;
+                    let f = s.framing;
                     let opening = MmRect {
-                        x: frame.x + face + (s.glass.0 - s.photo.0) / 2.0,
-                        y: frame.y + face + (s.glass.1 - s.photo.1) / 2.0,
-                        w: s.photo.0,
-                        h: s.photo.1,
+                        x: frame.x + f.face + (f.glass.0 - f.opening.0) / 2.0,
+                        y: frame.y + f.face + (f.glass.1 - f.opening.1) / 2.0,
+                        w: f.opening.0,
+                        h: f.opening.1,
                     };
+                    let own = walls.prints.get(&item.slot).copied().unwrap_or_default();
                     let clear = |r: &MmRect| {
                         r.x >= hang.side_mm as f64 - 0.5
                             && r.x + r.w <= ww - hang.side_mm as f64 + 0.5
@@ -734,11 +719,15 @@ pub fn layout(edition: &Edition, doc: &Doc, shapes: &HashMap<String, (u32, u32)>
                         offset,
                         frame,
                         opening,
-                        glass: [s.glass.0, s.glass.1],
-                        own_size: walls.sizes.get(&item.slot).copied(),
+                        glass: [f.glass.0, f.glass.1],
+                        frame_id: s.frame,
+                        own_frame: own.frame.is_some_and(|id| id != hang.frame && walls.frame(id).is_some()),
+                        own: own.own(),
+                        fitted: f.fitted,
+                        crop: f.crop,
                         shape_known: s.known,
                         off_wall: !clear(&frame),
-                        too_small: s.too_small,
+                        too_small: f.too_small,
                     }
                 })
                 .collect();
@@ -772,11 +761,6 @@ pub enum Action {
     /// Another version of the project laid out.
     SetVersion {
         version: VersionId,
-    },
-    /// The alternate a slot shows here (none: the version's again).
-    Choose {
-        slot: SlotId,
-        key: Option<String>,
     },
     /// Slots of the story left out of the exhibition.
     LeaveOut {
@@ -839,10 +823,41 @@ pub enum Action {
     RemoveBreak {
         insert: InsertId,
     },
-    /// The frame of prints of their own (none: the show's again).
-    SetPrintSize {
+    /// A frame the show keeps from now on: a copy of one of the library's (`from`), or one
+    /// of its own.
+    AddFrame {
+        frame: ShowFrame,
+    },
+    /// One of the show's frames changed: every print in it hangs anew.
+    SetFrame {
+        frame: ShowFrame,
+    },
+    /// One of the show's frames taken away: its prints hang in `replace` (none: the
+    /// show's frame).
+    RemoveFrame {
+        frame: FrameTypeId,
+        replace: Option<FrameTypeId>,
+    },
+    /// The frame prints hang in (none: the show's again).
+    SetPrintFrame {
         slots: Vec<SlotId>,
-        size: Option<PrintSize>,
+        frame: Option<FrameTypeId>,
+    },
+    /// A part of their frame made the prints' own (its size, mat, face, fit or fill), or
+    /// their frame's again (none).
+    SetPrintOwn {
+        slots: Vec<SlotId>,
+        own: Own,
+    },
+    /// The prints framed as their frame is again (the frame they hang in kept).
+    ResetPrintOwn {
+        slots: Vec<SlotId>,
+    },
+    /// A frame the show keeps from now on, which the prints then hang in as it is (none of
+    /// it their own): their framing saved as a frame.
+    SaveAsFrame {
+        slots: Vec<SlotId>,
+        frame: ShowFrame,
     },
     /// How the show is hung.
     SetHang {
@@ -909,6 +924,8 @@ fn hung_on(laid: &WallsLayout, slot: SlotId) -> Option<(&LaidWall, Vec<SlotId>)>
     Some((wall, wall.prints.iter().map(|p| p.slot).collect()))
 }
 
+const NOT_LEFT_OUT: &str = "that is not left out of this exhibition";
+
 fn plan_one(
     edition: &Edition,
     doc: &Doc,
@@ -919,48 +936,17 @@ fn plan_one(
     let laid = || layout(edition, doc, shapes);
     Ok(match action {
         Action::SetVersion { version } => vec![EditionOp::SetVersion { version: *version }],
-        Action::Choose { slot, key } => {
-            if let Some(key) = key {
-                let s = doc.sequence.slot(*slot).ok_or(Error::NoSlot(*slot))?;
-                if !s.kind.keys().any(|k| k == key) {
-                    return Err(Error::Invalid("that photo is not in the stack"));
-                }
-            }
-            vec![EditionOp::Choose { slot: *slot, key: key.clone() }]
-        }
         Action::LeaveOut { slots } => {
-            let mut out = Vec::new();
-            for slot in slots {
-                doc.sequence.find(*slot).ok_or(Error::NoSlot(*slot))?;
-                if !edition.left_out.contains(slot) && !out.contains(slot) {
-                    out.push(*slot);
-                }
-            }
-            if out.is_empty() {
-                return Err(Error::Invalid("that is left out of this exhibition already"));
-            }
-            vec![EditionOp::LeaveOut { slots: out }]
+            overlay::leave_out(edition, doc, slots, "that is left out of this exhibition already")?
         }
-        Action::BringBack { slots } => {
-            let back: Vec<SlotId> = slots.iter().copied().filter(|s| edition.left_out.contains(s)).collect();
-            if back.is_empty() {
-                return Err(Error::Invalid("that is not left out of this exhibition"));
-            }
-            vec![EditionOp::BringBack { slots: back }]
-        }
+        Action::BringBack { slots } => overlay::bring_back(edition, slots, NOT_LEFT_OUT)?,
         Action::MoveLocal { slots, anchor, place } => overlay::move_local(edition, doc, slots, *anchor, *place)?,
         Action::FollowStory { change } => match change {
             Change::Moved { slot, .. } => {
-                if !edition.moves.iter().any(|m| m.slot == *slot) {
-                    return Err(Error::Invalid("this exhibition does not put that slot elsewhere"));
-                }
-                vec![EditionOp::FollowOrder { slot: *slot }]
+                overlay::follow_order(edition, *slot, "this exhibition does not put that slot elsewhere")?
             }
-            Change::LeftOut { slot } => plan_one(edition, doc, shapes, &Action::BringBack { slots: vec![*slot] })?,
-            Change::Insert { insert, .. } => {
-                walls.inserts.iter().find(|i| i.id == *insert).ok_or(Error::Invalid("no such break"))?;
-                vec![EditionOp::RemoveInsert { insert: *insert }]
-            }
+            Change::LeftOut { slot } => overlay::bring_back(edition, &[*slot], NOT_LEFT_OUT)?,
+            Change::Insert { insert, .. } => vec![EditionOp::RemoveInsert { insert: *insert }],
             Change::ChapterPage { .. } | Change::PageLayout { .. } => {
                 return Err(Error::Invalid("an exhibition has no pages"));
             }
@@ -975,8 +961,6 @@ fn plan_one(
                     return Err(Error::Invalid("that print hangs on another wall"));
                 }
                 ops.push(EditionOp::PinWall { wall: *wall, slots });
-            } else if !w.pin.as_ref().is_some_and(|p| p.slots.contains(slot)) {
-                return Err(Error::Invalid("that print is not on this wall"));
             }
             let offset = (*offset != [0, 0]).then_some(*offset);
             ops.push(EditionOp::SetOffset { wall: *wall, slot: *slot, offset });
@@ -991,7 +975,7 @@ fn plan_one(
         }
         Action::SwapPrints { a, b } => swap(edition, doc, &laid(), *a, *b)?,
         Action::Step { slot, by } => {
-            if by.abs() != 1 {
+            if !matches!(by, -1 | 1) {
                 return Err(Error::Invalid("a print steps one place"));
             }
             let laid = laid();
@@ -1048,18 +1032,52 @@ fn plan_one(
             };
             vec![EditionOp::Insert { insert, before: None }]
         }
-        Action::RemoveBreak { insert } => {
-            walls.inserts.iter().find(|i| i.id == *insert).ok_or(Error::Invalid("no such break"))?;
-            vec![EditionOp::RemoveInsert { insert: *insert }]
+        Action::RemoveBreak { insert } => vec![EditionOp::RemoveInsert { insert: *insert }],
+        Action::AddFrame { frame } => vec![EditionOp::AddShowFrame { frame: frame.clone() }],
+        Action::SetFrame { frame } => vec![EditionOp::SetShowFrame { frame: frame.clone() }],
+        Action::RemoveFrame { frame, replace } => {
+            let mut ops: Vec<EditionOp> = walls
+                .prints
+                .iter()
+                .filter(|(_, p)| p.frame == Some(*frame))
+                .map(|(slot, p)| {
+                    let next = PrintFrame { frame: replace.filter(|r| *r != walls.hang.frame), ..*p };
+                    EditionOp::SetPrintFrame { slot: *slot, print: (!next.is_empty()).then_some(next) }
+                })
+                .collect();
+            ops.push(EditionOp::RemoveShowFrame { frame: *frame });
+            ops
         }
-        Action::SetPrintSize { slots, size } => {
-            if slots.is_empty() {
-                return Err(Error::Invalid("no print to size"));
+        Action::SetPrintFrame { slots, frame } => {
+            let own = frame.filter(|id| *id != walls.hang.frame);
+            print_ops(walls, slots, |p| PrintFrame { frame: own, ..p })
+        }
+        Action::SetPrintOwn { slots, own } => {
+            let change = |p: PrintFrame| match *own {
+                Own::Size(size) => PrintFrame { size, ..p },
+                Own::Mat(mat_mm) => PrintFrame { mat_mm, ..p },
+                Own::Face(face_mm) => PrintFrame { face_mm, ..p },
+                Own::Fit(fit) => PrintFrame { fit, ..p },
+            };
+            // Each print's frame as it would be, whole: a mat too wide for a print's frame is
+            // refused when set. A frame changed or swapped later is not refused for a print's
+            // own parts: such a print hangs marked (`too_small`, in red) until changed.
+            for slot in slots {
+                let next = change(walls.prints.get(slot).copied().unwrap_or_default());
+                if let Some(why) = next.apply(walls.frame_of(*slot)).problem() {
+                    return Err(Error::Invalid(why));
+                }
             }
-            if let Some(why) = size.and_then(|s| s.problem()) {
-                return Err(Error::Invalid(why));
-            }
-            slots.iter().map(|slot| EditionOp::SetPrintSize { slot: *slot, size: *size }).collect()
+            print_ops(walls, slots, change)
+        }
+        Action::ResetPrintOwn { slots } => {
+            print_ops(walls, slots, |p| PrintFrame { frame: p.frame, ..PrintFrame::default() })
+        }
+        Action::SaveAsFrame { slots, frame } => {
+            let id = frame.frame.id;
+            let mut ops = vec![EditionOp::AddShowFrame { frame: frame.clone() }];
+            ops.extend(print_ops(walls, slots, |_| PrintFrame { frame: Some(id), ..PrintFrame::default() }));
+            ops
         }
         Action::SetHang { hang } => vec![EditionOp::SetHang { hang: *hang }],
         Action::AddWall { before, name, width_mm, height_mm } => {
@@ -1082,6 +1100,30 @@ fn plan_one(
             arrange: *arrange,
         }],
     })
+}
+
+/// A part of a frame a print can make its own (none: its frame's again).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "part", content = "value", rename_all = "snake_case")]
+pub enum Own {
+    Size(Option<FrameSize>),
+    Mat(Option<u32>),
+    Face(Option<u32>),
+    Fit(Option<Fit>),
+}
+
+/// The ops that frame each of `slots` as `change` makes its framing (those it changes).
+fn print_ops(walls: &Walls, slots: &[SlotId], change: impl Fn(PrintFrame) -> PrintFrame) -> Vec<EditionOp> {
+    let mut seen = HashSet::new();
+    slots
+        .iter()
+        .filter(|s| seen.insert(**s))
+        .filter_map(|slot| {
+            let was = walls.prints.get(slot).copied().unwrap_or_default();
+            let next = change(was);
+            (next != was).then(|| EditionOp::SetPrintFrame { slot: *slot, print: (!next.is_empty()).then_some(next) })
+        })
+        .collect()
 }
 
 /// The ops that make prints `a` and `b` trade places: in the exhibition's order (so its
@@ -1210,18 +1252,72 @@ pub(crate) fn apply_op(walls: &mut Walls, op: &EditionOp) -> Result<(), Error> {
             if let Some(why) = hang.problem() {
                 return Err(Error::Invalid(why));
             }
+            if walls.frame(hang.frame).is_none() {
+                return Err(Error::Invalid("no such frame in this show"));
+            }
             walls.hang = *hang;
         }
-        EditionOp::SetPrintSize { slot, size } => match size {
-            Some(PrintSize::Unknown) => return Err(Error::Unknown),
-            Some(size) => {
-                if let Some(why) = size.problem() {
+        EditionOp::AddShowFrame { frame } => {
+            if !frame.frame.is_known() {
+                return Err(Error::Unknown);
+            }
+            if let Some(why) = frame.frame.problem() {
+                return Err(Error::Invalid(why));
+            }
+            if walls.frame(frame.frame.id).is_some() {
+                return Err(Error::Taken(frame.frame.id.to_string()));
+            }
+            let mut frame = frame.clone();
+            frame.frame.name = frame.frame.name.trim().to_owned();
+            walls.frames.push(frame);
+        }
+        EditionOp::SetShowFrame { frame } => {
+            if !frame.frame.is_known() {
+                return Err(Error::Unknown);
+            }
+            if let Some(why) = frame.frame.problem() {
+                return Err(Error::Invalid(why));
+            }
+            let at = walls
+                .frames
+                .iter()
+                .position(|f| f.frame.id == frame.frame.id)
+                .ok_or(Error::Invalid("no such frame in this show"))?;
+            let mut frame = frame.clone();
+            frame.frame.name = frame.frame.name.trim().to_owned();
+            walls.frames[at] = frame;
+        }
+        EditionOp::RemoveShowFrame { frame } => {
+            if walls.hang.frame == *frame {
+                return Err(Error::Invalid("the show's frame stays: make another the show's first"));
+            }
+            if walls.prints.values().any(|p| p.frame == Some(*frame)) {
+                return Err(Error::Invalid("prints hang in that frame: give them another first"));
+            }
+            let at = walls
+                .frames
+                .iter()
+                .position(|f| f.frame.id == *frame)
+                .ok_or(Error::Invalid("no such frame in this show"))?;
+            walls.frames.remove(at);
+        }
+        EditionOp::SetPrintFrame { slot, print } => match print {
+            Some(p) if !p.is_empty() => {
+                if !p.is_known() {
+                    return Err(Error::Unknown);
+                }
+                if let Some(why) = p.problem() {
                     return Err(Error::Invalid(why));
                 }
-                walls.sizes.insert(*slot, *size);
+                if let Some(id) = p.frame
+                    && walls.frame(id).is_none()
+                {
+                    return Err(Error::Invalid("no such frame in this show"));
+                }
+                walls.prints.insert(*slot, *p);
             }
-            None => {
-                walls.sizes.remove(slot);
+            _ => {
+                walls.prints.remove(slot);
             }
         },
         EditionOp::PinWall { wall, slots } => {

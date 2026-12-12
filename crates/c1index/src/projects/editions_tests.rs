@@ -654,7 +654,6 @@ fn walls_are_made_hung_changed_undone_and_listed_as_walls() {
     assert_eq!(listed[0].kind, EditionKind::Walls);
     // Two 5 m walls take five 50×70 frames each; the rest have no room.
     let laid = book.edition_layout(ed, &wide).unwrap();
-    assert_eq!(laid.kind, EditionKind::Walls);
     let hung = laid.walls.as_ref().unwrap();
     assert_eq!(hung.walls.iter().map(|w| w.prints.len()).collect::<Vec<_>>(), [5, 5]);
     assert!(hung.unplaced.iter().all(|u| u.why == NoWall::NoRoom));

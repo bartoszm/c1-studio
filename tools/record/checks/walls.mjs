@@ -3,8 +3,12 @@
 // listed), adds a wall, sets a wall to two rows, drags a print (no call to the backend while
 // it moves, its centre snapped to the centre line, the wall pinned), nudges it on by the
 // arrows and undoes drag and nudges in one Ctrl+Z, trades two prints by Alt+drag (the order
-// is the walls' own: a change vs story, applied to the story from the chip's menu), gives a
-// print a standard frame and another a custom one (the print list says so), puts a break
+// is the walls' own: a change vs story, applied to the story from the chip's menu), adds a
+// library frame by its long edge in Frames ▾ and gives it to a print (copied into the show;
+// one Ctrl+Z takes it back), gives another a square frame of the show's own with no mat that
+// crops (Fit marks and the print list say so), frames two picked prints at once, draws
+// the Dimensions (the centre line, the clear room, a picked print's distances), gives two
+// prints a mat of their own in Adjust (undone, reset, then saved as a frame), puts a break
 // after a print (the next print starts a wall), switches to one wall at a time and steps
 // with the keys, and times opening the walls tab of a 500-slot version. Real mouse and key
 // input on the page; the projects are made through the app's own calls and taken away at
@@ -19,12 +23,13 @@ const PRINT = (slot) => BOX(`.walls-ed .wall [data-slot="${slot}"]`);
 const PATCH = `(() => {
   if (window.__fetch) return;
   const real = (window.__fetch = window.fetch);
-  Object.assign(window, { __calls: 0, __acts: 0, __inflight: 0 });
+  Object.assign(window, { __calls: [], __acts: 0, __inflight: 0 });
   window.fetch = function (url, ...rest) {
     const at = String(url?.url ?? url).match(/^\\w+:\\/\\/ipc\\.localhost\\/([^?#]+)/);
     if (!at) return real.call(this, url, ...rest);
-    window.__calls++;
-    if (decodeURIComponent(at[1]) === "project_edition_act") window.__acts++;
+    const name = decodeURIComponent(at[1]);
+    window.__calls.push(name);
+    if (name === "project_edition_act") window.__acts++;
     window.__inflight++;
     return real.call(this, url, ...rest).finally(() => setTimeout(() => window.__inflight--, 0));
   };
@@ -61,7 +66,9 @@ export default {
     const said = () => d.evaluate(SAID);
     const saidLike = (re) => poll(async () => re.test(await said()));
     const made = [];
-    const ROOM = `["walls-one-wall", "side-off", "project-strip-off", "project-pool-off", "project-view"].forEach((k) => localStorage.removeItem(k))`;
+    /** The library frame the check adds (taken out at the end). */
+    let libMade = null;
+    const ROOM = `["walls-one-wall", "walls-dims", "walls-fit-marks", "side-off", "project-strip-off", "project-pool-off", "project-view"].forEach((k) => localStorage.removeItem(k))`;
     await d.evaluate(ROOM);
     const keptProject = await d.evaluate(`localStorage.getItem("project")`);
     try {
@@ -128,16 +135,18 @@ export default {
       await idle();
       await d.move(at.x, at.y);
       await d.send("Input.dispatchMouseEvent", { type: "mousePressed", x: at.x, y: at.y, button: "left", clickCount: 1 });
-      const calls0 = await d.evaluate(`window.__calls`);
+      await d.evaluate(`void (window.__calls.length = 0)`);
       const [tx, ty] = [at.x + 60, lineY + 4];
       for (let i = 1; i <= 20; i++) {
         await d.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: at.x + ((tx - at.x) * i) / 20, y: at.y + ((ty - at.y) * i) / 20, button: "left", buttons: 1 });
         await d.sleep(16);
       }
-      const mid = (await d.evaluate(`window.__calls`)) - calls0;
+      // Not the drag's: the catalog's own reads (an index still busy after a cold start), and
+      // the tabs' counts, read a while after the last change.
+      const mid = (await d.evaluate(`window.__calls`)).filter((c) => /^(project|library)_/.test(c) && c !== "project_editions");
       const live = await d.evaluate(`({ sel: !!document.querySelector(".walls-ed .print.sel"), moving: !!document.querySelector(".walls-ed .print.moving") })`);
       await d.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: tx, y: ty, button: "left", clickCount: 1 });
-      check("no call to the backend while a print is dragged, the print drawn where it goes", mid === 0 && live.moving, { mid, live, at });
+      check("no call to the backend while a print is dragged, the print drawn where it goes", mid.length === 0 && live.moving, { mid, live, at });
       await idle();
       hung = (await lay()).walls;
       const moved = hung.walls[0].prints.find((x) => x.slot === p.slot);
@@ -171,39 +180,181 @@ export default {
       const story = (await inv("project_doc", { version: setup.version })).doc.sequence.sections[0].slots.map((s) => s.id);
       check("Apply to story makes the order the story's", story[0] === b.slot && story[1] === a.slot, story.slice(0, 2));
 
-      // Frames: a standard one, and a custom one.
+      // Hang ▾ keeps the wall's requirements and picks the show's frame; frames are set apart.
+      await d.click(".walls-ed .top button", "Hang");
+      await d.waitFor(".walls-ed .panel", "Centre line");
+      const hangText = await d.evaluate(`document.querySelector('.walls-ed .panel[aria-label="Hang"]')?.innerText ?? ""`);
+      check("Hang ▾ has no mat or frame face, and picks the show's frame", !/Mat at least|Frame face/.test(hangText) && /The show's frame/.test(hangText), hangText.slice(0, 200));
+      await d.click('.walls-ed .panel[aria-label="Hang"] button', "Cancel");
+
+      // A library frame by its long edge, added in Frames ▾.
+      const typeIn = (label, v) => d.evaluate(`(() => { const el = document.querySelector('.walls-ed .panel.frames input[aria-label="${label}"]'); el.value = ${JSON.stringify(v)}; el.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      await d.click(".walls-ed .top button", "Frames");
+      await d.waitFor('.walls-ed .panel.frames section[aria-label="Library frames"] .item', null);
+      await d.click('.walls-ed .panel.frames section[aria-label="Library frames"] button', "New frame");
+      await d.waitFor(".walls-ed .panel.frames .editor", null);
+      await typeIn("Frame name", "Check long edge 40");
+      await d.click(".walls-ed .panel.frames .editor button", "Long edge");
+      await typeIn("Long edge, cm", "40");
+      await typeIn("Mat, cm", "3");
+      await d.click(".walls-ed .panel.frames .editor button", "Add");
+      await d.waitFor('.walls-ed .panel.frames section[aria-label="Library frames"] .item', "Check long edge 40");
+      const libFrame = (await inv("library_get")).frames.find((f) => f.name === "Check long edge 40");
+      libMade = libFrame?.id ?? null;
+      check("a frame by its long edge is kept in the library", libFrame?.size?.type === "long_edge" && libFrame.size.long_mm === 400 && libFrame.mat_mm === 30, libFrame);
+      await d.click(".walls-ed .panel.frames button", "Close");
+
+      // Used on a print from the print bar: copied into the show, the short side rounded up
+      // to a whole cm; one Ctrl+Z takes both back.
       hung = (await lay()).walls;
       const [f1, f2] = [hung.walls[0].prints[0], hung.walls[0].prints[1]];
-      await d.clickAt(...Object.values(await d.evaluate(`(() => { const r = document.querySelector('.walls-ed .wall [data-slot="${f1.slot}"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`)));
-      await d.waitFor(".walls-ed .pbar button", "30×40");
-      await d.click(".walls-ed .pbar button", "30×40");
-      await idle();
-      const pf2 = await d.evaluate(PRINT(f2.slot));
-      await d.clickAt(pf2.x, pf2.y);
-      await d.waitFor(".walls-ed .pbar", null);
-      await d.evaluate(`(() => { const [w, h] = document.querySelectorAll(".walls-ed .pbar input"); for (const [el, v] of [[w, "40"], [h, "90"]]) { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); } })()`);
-      await d.click(".walls-ed .pbar button", "Custom");
+      const g = (slot) => hung.walls.flatMap((w) => w.prints).find((x) => x.slot === slot);
+      const useLib = async () => {
+        const at = await d.evaluate(PRINT(f1.slot));
+        await d.clickAt(at.x, at.y);
+        await d.waitFor(".walls-ed .pbar button", "Library");
+        await d.click(".walls-ed .pbar button", "Library");
+        await d.waitFor(".menu button", "Check long edge 40");
+        await d.click(".menu button", "Check long edge 40");
+        await idle();
+        hung = (await lay()).walls;
+      };
+      await useLib();
+      const p1 = g(f1.slot);
+      const [lo, sh] = [Math.max(p1.frame.w, p1.frame.h), Math.min(p1.frame.w, p1.frame.h)];
+      check("a library frame on a print: its own, the outer long edge 40 cm, the short side whole cm, the face inside", p1.own_frame && lo === 400 && sh % 10 === 0 && sh >= Math.round(300 / 1.5 + 100) && Math.max(...p1.glass) === 360, { frame: [p1.frame.w, p1.frame.h], glass: p1.glass });
+      await d.evaluate(`document.querySelector(".walls-ed .wall").focus()`);
+      await d.key("z", { modifiers: 2 });
       await idle();
       hung = (await lay()).walls;
-      const g = (slot) => hung.walls.flatMap((w) => w.prints).find((x) => x.slot === slot);
-      check("a print takes a standard frame of its own, turned with the photo", g(f1.slot).own_size?.type === "standard" && Math.min(...g(f1.slot).glass) === 300, g(f1.slot).glass);
-      check("a print takes a custom frame, as given", g(f2.slot).own_size?.type === "custom" && g(f2.slot).glass[0] === 400 && g(f2.slot).glass[1] === 900, g(f2.slot).glass);
+      check("one Ctrl+Z takes the frame off the print and out of the show", !g(f1.slot).own_frame && !(await lay()).walls.walls.flatMap((w) => w.prints).some((x) => x.frame_id === p1.frame_id), g(f1.slot).frame_id);
+      await useLib();
+
+      // A frame of the show's own, square with no mat, filled: the photo cropped, and so marked.
+      const at2 = await d.evaluate(PRINT(f2.slot));
+      await d.clickAt(at2.x, at2.y);
+      await d.waitFor(".walls-ed .pbar button", "New frame");
+      await d.click(".walls-ed .pbar button", "New frame");
+      await d.waitFor(".walls-ed .panel.frames .editor", null);
+      await typeIn("Frame name", "Check square");
+      await typeIn("Frame width, cm", "40");
+      await typeIn("Frame height, cm", "40");
+      await typeIn("Mat, cm", "0");
+      await d.click(".walls-ed .panel.frames .editor button", "Fill");
+      await d.click(".walls-ed .panel.frames .editor button", "Add");
+      await idle();
+      hung = (await lay()).walls;
+      const p2 = g(f2.slot);
+      check("a new frame for the print: 40 cm square outside (the face inside, as Settings has it), no mat, the photo fills it, cropped", p2.own_frame && p2.frame.w === 400 && p2.frame.h === 400 && p2.glass[0] === 360 && p2.opening.w === 360 && p2.crop > 0.2, { frame: [p2.frame.w, p2.frame.h], glass: p2.glass, crop: p2.crop });
+      const mixed = hung.walls[0].prints;
+      check("frames mix on one wall: with a mat and without", mixed.some((x) => x.opening.w === x.glass[0]) && mixed.some((x) => x.opening.w < x.glass[0] - 10), mixed.slice(0, 4).map((x) => [x.glass, [x.opening.w, x.opening.h]]));
+      if (await d.evaluate(`!!document.querySelector(".walls-ed .panel.frames")`)) await d.click(".walls-ed .panel.frames button", "Close");
+      // Settings › Walls: new frames take the glass's size instead; back again.
+      const flipOuter = async () => {
+        await d.click('button[aria-label="Settings"]');
+        await d.waitFor("#tab-walls", null);
+        await d.click("#tab-walls");
+        await d.click("#panel-walls label", "outer edge");
+        await d.key("Escape");
+      };
+      await flipOuter();
+      await d.click(".walls-ed .top button", "Frames");
+      await d.click('.walls-ed .panel.frames section[aria-label="Library frames"] button', "New frame");
+      await d.waitFor(".walls-ed .panel.frames .editor", null);
+      const glassOn = await d.evaluate(`[...document.querySelectorAll('.walls-ed .panel.frames .editor [aria-label="The size is"] button')].find((b) => b.classList.contains("on"))?.innerText ?? ""`);
+      check("with Settings › Walls off, a new frame's size is the glass's", glassOn === "Glass", glassOn);
+      await d.click(".walls-ed .panel.frames .editor button", "Cancel");
+      await d.click(".walls-ed .panel.frames button", "Close");
+      await flipOuter();
+      await d.click(".walls-ed .top button", "Fit marks");
+      await d.waitFor(`.walls-ed .wall [data-slot="${f2.slot}"] .fitmark`, "cropped");
+      check("Fit marks: the cropped print says so", true);
       await d.click(".walls-ed .top button", "Print list");
       await d.waitFor(".walls-ed .panel.list", null);
       const list = await d.evaluate(`document.querySelector(".walls-ed .panel.list")?.innerText ?? ""`);
-      check("the print list says the frames, the custom one marked", /40 × 90 cm/.test(list) && /own/.test(list), list.slice(0, 200));
+      check("the print list names the frames and says the crop", /Check square/.test(list) && /Check long edge 40/.test(list) && /cropped \d+%/.test(list), list.slice(0, 300));
       await d.click(".walls-ed .panel.list button", "Close");
+      await d.click(".walls-ed .top button", "Fit marks");
 
-      // Several prints picked (Ctrl+click): the print bar sizes them all at once.
+      // Several prints picked (Ctrl+click): the print bar frames them all at once.
       const pf1m = await d.evaluate(PRINT(f1.slot));
       await d.clickAt(pf1m.x, pf1m.y);
       const pf2m = await d.evaluate(PRINT(f2.slot));
       await d.clickAt(pf2m.x, pf2m.y, { modifiers: 2 });
       await d.waitFor(".walls-ed .pbar b", "2 prints picked");
-      await d.click(".walls-ed .pbar button", "50×70");
+      await d.click(".walls-ed .pbar button", "★");
       await idle();
       hung = (await lay()).walls;
-      check("Ctrl+click picks two prints, and the bar gives both a 50×70 frame", [f1.slot, f2.slot].every((sl) => g(sl).own_size?.type === "standard" && Math.max(...g(sl).glass) === 700), [g(f1.slot).glass, g(f2.slot).glass]);
+      check("Ctrl+click picks two prints, and the bar gives both the show's frame", [f1.slot, f2.slot].every((sl) => !g(sl).own_frame && Math.max(g(sl).frame.w, g(sl).frame.h) === 700), [g(f1.slot).glass, g(f2.slot).glass]);
+      await d.key("Escape");
+
+      // Dimensions: the centre line says what it measures; the toggle draws the wall's size,
+      // the hang's rules and the picked print's distances.
+      const centreLabel = await d.evaluate(`document.querySelector(".walls-ed .centre-label")?.innerText ?? ""`);
+      check("the centre line is labelled on the line, not in a corner", /145 cm above the floor/.test(centreLabel) && !(await d.evaluate(`!!document.querySelector(".walls-ed .floor-label")`)), centreLabel);
+      const dimTexts = () => d.evaluate(`[...document.querySelectorAll(".walls-ed .dims text")].map((t) => t.textContent)`);
+      await d.click(".walls-ed .top button", "Dimensions");
+      await d.waitFor(".walls-ed .dims text", "centre 145 cm");
+      const rules = await dimTexts();
+      check("Dimensions draw the wall's size, the centre line above the floor and the room kept clear", rules.includes("centre 145 cm") && rules.filter((t) => /^clear /.test(t)).length >= 2 && rules.includes(`${hung.walls[0].width_mm / 10} cm`), rules);
+      const pd = await d.evaluate(PRINT(f1.slot));
+      await d.clickAt(pd.x, pd.y);
+      const top = `top ${Math.round(hung.walls[0].height_mm - g(f1.slot).frame.y) / 10} cm`;
+      await d.waitFor(".walls-ed .dims text", "top ");
+      const withPick = await dimTexts();
+      check("a picked print shows its size and its top above the floor", withPick.includes(top) && withPick.includes(`${Math.round(g(f1.slot).frame.w) / 10} cm`), { top, withPick });
+      await d.click(".walls-ed .top button", "Dimensions");
+      await d.key("Escape");
+
+      // Adjust: two prints get a narrower mat of their own, with no new frame; one Ctrl+Z
+      // takes it back; Reset to frame; then their framing saved as a frame they hang in.
+      const was = [g(f1.slot), g(f2.slot)];
+      const pickTwo = async () => {
+        const a1 = await d.evaluate(PRINT(f1.slot));
+        await d.clickAt(a1.x, a1.y);
+        const a2 = await d.evaluate(PRINT(f2.slot));
+        await d.clickAt(a2.x, a2.y, { modifiers: 2 });
+        await d.waitFor(".walls-ed .pbar b", "2 prints picked");
+      };
+      const typeMat = async (v) => {
+        await d.evaluate(`(() => { const el = document.querySelector('.walls-ed [aria-label="Adjust framing"] input[aria-label="Mat, cm"]'); el.value = ${JSON.stringify(v)}; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); })()`);
+        await idle();
+        hung = (await lay()).walls;
+      };
+      await pickTwo();
+      await d.click(".walls-ed .pbar button", "Adjust");
+      await d.waitFor('.walls-ed [aria-label="Adjust framing"]', null);
+      await typeMat("2");
+      const frames0 = new Set(hung.walls.flatMap((w) => w.prints).map((x) => x.frame_id)).size;
+      check("Adjust: a mat of their own for two prints, the glass kept, the opening bigger, no frame made", [0, 1].every((i) => { const n = g([f1, f2][i].slot); return n.own.includes("mat") && n.glass.join() === was[i].glass.join() && n.opening.w > was[i].opening.w && !n.own_frame; }) && frames0 <= 3, [g(f1.slot).own, g(f1.slot).opening.w, was[0].opening.w]);
+      await d.evaluate(`document.querySelector(".walls-ed .wall").focus()`);
+      await d.key("z", { modifiers: 2 });
+      await idle();
+      hung = (await lay()).walls;
+      check("one Ctrl+Z takes the two mats back", !g(f1.slot).own.length && !g(f2.slot).own.length, [g(f1.slot).own, g(f2.slot).own]);
+      await pickTwo();
+      if (!(await d.evaluate(`!!document.querySelector('.walls-ed [aria-label="Adjust framing"]')`))) await d.click(".walls-ed .pbar button", "Adjust");
+      await d.waitFor('.walls-ed [aria-label="Adjust framing"]', null);
+      await typeMat("2");
+      await d.click('.walls-ed [aria-label="Adjust framing"] button', "Reset to frame");
+      await idle();
+      hung = (await lay()).walls;
+      check("Reset to frame: framed as their frame again", !g(f1.slot).own.length && !g(f2.slot).own.length);
+      // The face is being typed while the mat's change is made: what is typed stays.
+      const faceField = (v) => `(() => { const el = document.querySelector('.walls-ed [aria-label="Adjust framing"] input[aria-label="Face, cm"]'); const was = el.value; ${v === undefined ? "" : `el.value = ${JSON.stringify(v)}; el.dispatchEvent(new Event("input", { bubbles: true }));`} return was; })()`;
+      const typing = typeMat("2");
+      const face0 = await d.evaluate(faceField("1.5"));
+      await typing;
+      const typed = await d.evaluate(faceField(face0));
+      check("a mat made leaves the face being typed as it is", typed === "1.5" && g(f1.slot).own.join() === "mat", { typed, own: g(f1.slot).own });
+      await d.click('.walls-ed [aria-label="Adjust framing"] button', "Save as frame");
+      const autoNamed = await d.evaluate(`document.querySelector('.walls-ed [aria-label="Adjust framing"] input[aria-label="Frame name"]')?.value ?? ""`);
+      await d.click('.walls-ed [aria-label="Adjust framing"] button', "Save");
+      await idle();
+      hung = (await lay()).walls;
+      const s1 = g(f1.slot), s2 = g(f2.slot);
+      check("Save as frame: named from what it is, both prints in it, nothing of their own", autoNamed === "50×70, mat 2" && s1.own_frame && s1.frame_id === s2.frame_id && !s1.own.length && !s2.own.length && s1.opening.w > was[0].opening.w, { autoNamed, own: s1.own });
+      await d.evaluate(`document.querySelector('.walls-ed [aria-label="Adjust framing"] button[aria-label="Close"]')?.click()`);
       await d.key("Escape");
 
       // A photo of the pool dropped on the (pinned) wall, right of the first print: into the
@@ -234,7 +385,9 @@ export default {
       // the next in its row (a grid leaves the smaller one more room).
       const small = await d.evaluate(PRINT(f1.slot));
       await d.clickAt(small.x, small.y);
-      await d.click(".walls-ed .pbar button", "30×40");
+      await d.click(".walls-ed .pbar button", "Library");
+      await d.waitFor(".menu button", "30×40, mat 5");
+      await d.click(".menu button", "30×40, mat 5");
       await idle();
       await d.choose(".walls-ed .ebar select", "even");
       await idle();
@@ -316,6 +469,8 @@ export default {
       check(`500 slots: the walls tab opens (budget ${BUDGET_MS} ms, fails past 3×)`, openMs !== null && openMs < 3 * BUDGET_MS, { openMs, withinBudget: openMs !== null && openMs < BUDGET_MS });
     } finally {
       await d.evaluate(UNPATCH).catch(() => {});
+      if (libMade) await inv("library_remove_frame", { id: libMade }).catch(() => {});
+      await d.evaluate(`localStorage.removeItem("walls-fit-marks")`).catch(() => {});
       for (const id of made) await d.evaluate(`window.__TAURI_INTERNALS__.invoke("project_delete", { id: ${JSON.stringify(id)} }).catch(() => {})`).catch(() => {});
       await d.evaluate(`${ROOM}; ${keptProject === null ? `localStorage.removeItem("project")` : `localStorage.setItem("project", ${JSON.stringify(keptProject)})`}`).catch(() => {});
       // The projects made are gone: the window leaves them (the Photos tab), so nothing is

@@ -1376,6 +1376,8 @@ fn set_layout(
     Ok(ops)
 }
 
+const NOT_LEFT_OUT: &str = "that is not left out of this book";
+
 fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Result<Vec<EditionOp>, Error> {
     let book = edition.as_book().ok_or(Error::Unknown)?;
     let laid = || layout(edition, doc, pairs).spreads;
@@ -1507,26 +1509,8 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
             ops
         }
         Action::SetVersion { version } => vec![EditionOp::SetVersion { version: *version }],
-        Action::LeaveOut { slots } => {
-            let mut out = Vec::new();
-            for slot in slots {
-                doc.sequence.find(*slot).ok_or(Error::NoSlot(*slot))?;
-                if !edition.left_out.contains(slot) && !out.contains(slot) {
-                    out.push(*slot);
-                }
-            }
-            if out.is_empty() {
-                return Err(Error::Invalid("that is left out of this book already"));
-            }
-            vec![EditionOp::LeaveOut { slots: out }]
-        }
-        Action::BringBack { slots } => {
-            let back: Vec<SlotId> = slots.iter().copied().filter(|s| edition.left_out.contains(s)).collect();
-            if back.is_empty() {
-                return Err(Error::Invalid("that is not left out of this book"));
-            }
-            vec![EditionOp::BringBack { slots: back }]
-        }
+        Action::LeaveOut { slots } => overlay::leave_out(edition, doc, slots, "that is left out of this book already")?,
+        Action::BringBack { slots } => overlay::bring_back(edition, slots, NOT_LEFT_OUT)?,
         Action::MoveLocal { slots, anchor, place } => overlay::move_local(edition, doc, slots, *anchor, *place)?,
         Action::InsertPage { near, place, kind, text } => {
             if !matches!(kind, InsertKind::Blank | InsertKind::Text) {
@@ -1567,12 +1551,9 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
         }
         Action::FollowStory { change } => match change {
             Change::Moved { slot, .. } => {
-                if !edition.moves.iter().any(|m| m.slot == *slot) {
-                    return Err(Error::Invalid("this book does not put that slot elsewhere"));
-                }
-                vec![EditionOp::FollowOrder { slot: *slot }]
+                overlay::follow_order(edition, *slot, "this book does not put that slot elsewhere")?
             }
-            Change::LeftOut { slot } => plan_one(edition, doc, pairs, &Action::BringBack { slots: vec![*slot] })?,
+            Change::LeftOut { slot } => overlay::bring_back(edition, &[*slot], NOT_LEFT_OUT)?,
             Change::Insert { insert, .. } => take_insert(book, *insert, None)?,
             Change::ChapterPage { section } => {
                 plan_one(edition, doc, pairs, &Action::RestoreChapterPage { section: *section })?

@@ -54,6 +54,22 @@ fn hung(doc: &Doc, widths: &[u32]) -> Edition {
     e
 }
 
+/// A frame of the show's own: `w_mm` × `h_mm` glass, turned with the photo or not.
+fn show_frame(w_mm: u32, h_mm: u32, turns: bool, mat_mm: u32, fit: Fit) -> ShowFrame {
+    ShowFrame {
+        frame: FrameType {
+            id: crate::frames::FrameTypeId::new(),
+            name: format!("{w_mm}x{h_mm}"),
+            size: crate::frames::FrameSize::Exact { w_mm, h_mm, turns },
+            mat_mm,
+            face_mm: 20,
+            fit,
+            outer: false,
+        },
+        from: None,
+    }
+}
+
 fn counts(laid: &WallsLayout) -> Vec<usize> {
     laid.walls.iter().map(|w| w.prints.len()).collect()
 }
@@ -82,9 +98,10 @@ fn a_new_exhibition_reads_back_and_one_of_a_newer_kind_is_read_only() {
     assert_eq!(bare.as_walls().unwrap().hang, Hang::default());
     for newer in [
         r#"{"layout":{"type":"walls","walls":[{"arrange":{"kind":{"type":"salon"}}}]}}"#,
-        r#"{"layout":{"type":"walls","hang":{"frame":{"type":"oval"}}}}"#,
         r#"{"layout":{"type":"walls","hang":{"chapter_start":"spiral"}}}"#,
         r#"{"layout":{"type":"walls","inserts":[{"kind":"text"}]}}"#,
+        r#"{"layout":{"type":"walls","frames":[{"frame":{"id":"00000000-0000-0000-0000-000000000009","name":"o","size":{"type":"oval"}}}]}}"#,
+        r#"{"layout":{"type":"walls","prints":{"00000000-0000-0000-0000-000000000001":{"fit":"stretch"}}}}"#,
     ] {
         let e: Edition = serde_json::from_str(newer).unwrap();
         assert!(e.unreadable().is_some(), "{newer}");
@@ -108,10 +125,10 @@ fn a_row_hangs_on_the_centre_line_centred_across_with_mats_cut_to_the_photo() {
     let w = &laid.walls[0];
     assert_eq!(w.prints.len(), 3);
     let face = 20.0;
-    // A 50×70 frame turns with the photo.
-    assert_eq!(w.prints[0].glass, [700.0, 500.0]);
-    assert_eq!(w.prints[1].glass, [500.0, 700.0]);
-    assert_eq!((w.prints[0].frame.w, w.prints[0].frame.h), (700.0 + 2.0 * face, 500.0 + 2.0 * face));
+    // A new show's 50×70 frame is its outer edge, the face inside it, and turns with the photo.
+    assert_eq!((w.prints[0].frame.w, w.prints[0].frame.h), (700.0, 500.0));
+    assert_eq!(w.prints[0].glass, [700.0 - 2.0 * face, 500.0 - 2.0 * face]);
+    assert_eq!(w.prints[1].glass, [500.0 - 2.0 * face, 700.0 - 2.0 * face]);
     // Centres on the line 145 cm from the floor of a 3 m wall.
     for p in &w.prints {
         assert!((p.frame.y + p.frame.h / 2.0 - (3000.0 - 1450.0)).abs() < 1e-6);
@@ -127,21 +144,24 @@ fn a_row_hangs_on_the_centre_line_centred_across_with_mats_cut_to_the_photo() {
     assert!((left - (5000.0 - right)).abs() < 1e-6);
     assert!((w.prints[1].frame.x - (w.prints[0].frame.x + w.prints[0].frame.w) - 80.0).abs() < 1e-6);
     assert!(w.over_w < 0.0 && w.over_h < 0.0);
-    // A custom frame is as given; one whose mat leaves no room says so.
+    // A frame of the print's own, not turned, is as given; one an earlier build gave whose
+    // mat leaves no room says so.
     let mut e = e;
+    let given = show_frame(400, 900, false, 50, Fit::Fit);
     act(
         &mut e,
         &doc,
-        &[Action::SetPrintSize { slots: vec![ids(&doc)[0]], size: Some(PrintSize::Custom { w_mm: 400, h_mm: 900 }) }],
+        &[
+            Action::AddFrame { frame: given.clone() },
+            Action::SetPrintFrame { slots: vec![ids(&doc)[0]], frame: Some(given.frame.id) },
+        ],
     );
-    act(
-        &mut e,
-        &doc,
-        &[Action::SetPrintSize { slots: vec![ids(&doc)[2]], size: Some(PrintSize::Custom { w_mm: 90, h_mm: 90 }) }],
-    );
+    let size = Some(FrameSize::Exact { w_mm: 90, h_mm: 90, turns: false });
+    let tiny = PrintFrame { size, ..PrintFrame::default() };
+    apply(&mut e, &[EditionOp::SetPrintFrame { slot: ids(&doc)[2], print: Some(tiny) }]).unwrap();
     let laid = layout(&e, &doc, &shapes);
     assert_eq!(laid.walls[0].prints[0].glass, [400.0, 900.0]);
-    assert_eq!(laid.walls[0].prints[0].own_size, Some(PrintSize::Custom { w_mm: 400, h_mm: 900 }));
+    assert!(laid.walls[0].prints[0].own_frame && laid.walls[0].prints[0].frame_id == given.frame.id);
     assert!(laid.walls[0].prints[2].too_small);
     // An unknown shape is taken as 3:2, and said to be.
     let laid = layout(&e, &doc, &HashMap::new());
@@ -517,8 +537,15 @@ fn even_gaps_keep_every_print_the_gap_from_the_next_whatever_its_size() {
     let arrange = Arrange { kind: ArrangeKind::Even { cols: 4 }, align: Align::Bottom, gap_mm: 100 };
     act(&mut e, &doc, &[Action::SetWall { wall, name: "W".into(), width_mm: 7000, height_mm: 3000, arrange }]);
     // Two prints in their own larger frames, the rest in the show's.
-    let big = PrintSize::Standard { w_mm: 700, h_mm: 1000 };
-    act(&mut e, &doc, &[Action::SetPrintSize { slots: vec![s[2], s[3]], size: Some(big) }]);
+    let big = show_frame(700, 1000, true, 50, Fit::Fit);
+    act(
+        &mut e,
+        &doc,
+        &[
+            Action::AddFrame { frame: big.clone() },
+            Action::SetPrintFrame { slots: vec![s[2], s[3]], frame: Some(big.frame.id) },
+        ],
+    );
     let laid = layout(&e, &doc, &wide(&doc));
     let p = &laid.walls[0].prints;
     assert_eq!(p.len(), 6);
@@ -551,4 +578,91 @@ fn even_gaps_keep_every_print_the_gap_from_the_next_whatever_its_size() {
     let wide_open = Arrange { kind: ArrangeKind::Even { cols: 21 }, ..arrange };
     let bad = Action::SetWall { wall, name: "W".into(), width_mm: 7000, height_mm: 3000, arrange: wide_open };
     assert!(plan(&e, &doc, &wide(&doc), &[bad]).is_err());
+}
+
+#[test]
+fn frames_mix_on_a_wall_and_one_taken_away_gives_its_prints_another() {
+    let doc = story(&[3]);
+    let s = ids(&doc);
+    let mut e = hung(&doc, &[6000]);
+    let bare = show_frame(500, 700, true, 0, Fit::Fill);
+    let square = show_frame(500, 500, false, 50, Fit::Fit);
+    act(
+        &mut e,
+        &doc,
+        &[
+            Action::AddFrame { frame: bare.clone() },
+            Action::AddFrame { frame: square.clone() },
+            Action::SetPrintFrame { slots: vec![s[0]], frame: Some(bare.frame.id) },
+            Action::SetPrintFrame { slots: vec![s[1]], frame: Some(square.frame.id) },
+            Action::SetPrintOwn { slots: vec![s[1]], own: Own::Fit(Some(Fit::Fill)) },
+        ],
+    );
+    let laid = layout(&e, &doc, &wide(&doc));
+    let p = &laid.walls[0].prints;
+    // No mat: the photo fills the glass. The square, filled at the print's wish: cropped.
+    assert_eq!((p[0].opening.w, p[0].opening.h), (700.0, 500.0));
+    assert!(p[1].crop > 0.3 && !p[1].fitted && p[1].own == ["fit"]);
+    // The show's frame: a 3:2 photo in 70×50 (outer) with a 5 cm mat is fitted, not cropped.
+    assert!(!p[2].own_frame && p[2].fitted && p[2].crop == 0.0);
+    // The square back to fitting: fitted, the mat wider above and below.
+    act(&mut e, &doc, &[Action::SetPrintOwn { slots: vec![s[1]], own: Own::Fit(None) }]);
+    assert!(layout(&e, &doc, &wide(&doc)).walls[0].prints[1].fitted);
+    // The show's frame stays; another taken away gives its prints the one named.
+    let show = e.as_walls().unwrap().hang.frame;
+    assert!(plan(&e, &doc, &wide(&doc), &[Action::RemoveFrame { frame: show, replace: None }]).is_err());
+    act(&mut e, &doc, &[Action::RemoveFrame { frame: bare.frame.id, replace: Some(square.frame.id) }]);
+    let laid = layout(&e, &doc, &wide(&doc));
+    assert_eq!(laid.walls[0].prints[0].frame_id, square.frame.id);
+    assert_eq!(e.as_walls().unwrap().frames.len(), 2);
+    // Changed, the frame reflows every print in it.
+    let mut bigger = square.clone();
+    bigger.frame.size = crate::frames::FrameSize::Exact { w_mm: 600, h_mm: 600, turns: false };
+    act(&mut e, &doc, &[Action::SetFrame { frame: bigger }]);
+    let laid = layout(&e, &doc, &wide(&doc));
+    assert_eq!(laid.walls[0].prints[0].glass, [600.0, 600.0]);
+    assert_eq!(laid.walls[0].prints[1].glass, [600.0, 600.0]);
+}
+
+#[test]
+fn a_print_makes_part_of_its_frame_its_own_without_a_frame_of_its_own() {
+    let doc = story(&[3]);
+    let s = ids(&doc);
+    let mut e = hung(&doc, &[6000]);
+    let was = layout(&e, &doc, &wide(&doc)).walls[0].prints[0].clone();
+    // A narrower mat on two prints: the same glass, a bigger opening; the frame stays shared.
+    act(&mut e, &doc, &[Action::SetPrintOwn { slots: vec![s[0], s[1]], own: Own::Mat(Some(20)) }]);
+    let laid = layout(&e, &doc, &wide(&doc));
+    let p = &laid.walls[0].prints;
+    assert_eq!(p[0].glass, was.glass);
+    assert!(p[0].opening.w > was.opening.w && p[1].opening.w > was.opening.w);
+    assert_eq!((p[0].frame_id, p[0].own_frame, p[0].own.clone()), (was.frame_id, false, vec!["mat"]));
+    assert!(p[2].own.is_empty());
+    assert_eq!(e.as_walls().unwrap().frames.len(), 1, "no frame made");
+    // By its long edge, on a print of an exact frame.
+    act(
+        &mut e,
+        &doc,
+        &[Action::SetPrintOwn { slots: vec![s[0]], own: Own::Size(Some(FrameSize::LongEdge { long_mm: 400 })) }],
+    );
+    let p0 = layout(&e, &doc, &wide(&doc)).walls[0].prints[0].clone();
+    assert_eq!(p0.frame.w, 400.0, "the long edge is the outer edge, as its frame's size is");
+    assert_eq!(p0.own, vec!["size", "mat"]);
+    // A mat leaving the photo no room is refused, not drawn empty.
+    let small = plan(&e, &doc, &wide(&doc), &[Action::SetPrintOwn { slots: vec![s[0]], own: Own::Mat(Some(200)) }]);
+    assert!(small.is_err());
+    // Back to its frame as it is; then its framing saved as a frame, in one step.
+    act(&mut e, &doc, &[Action::ResetPrintOwn { slots: vec![s[0]] }]);
+    let p0 = layout(&e, &doc, &wide(&doc)).walls[0].prints[0].clone();
+    assert!(p0.own.is_empty() && p0.glass == was.glass);
+    let saved = show_frame(400, 400, false, 20, Fit::Fill);
+    act(&mut e, &doc, &[Action::SaveAsFrame { slots: vec![s[1]], frame: saved.clone() }]);
+    let p1 = layout(&e, &doc, &wide(&doc)).walls[0].prints[1].clone();
+    assert!(p1.own_frame && p1.frame_id == saved.frame.id && p1.own.is_empty());
+    assert_eq!(e.as_walls().unwrap().frames.len(), 2);
+    // An earlier build's print framing (no parts of its own) reads as it was.
+    let old: crate::frames::PrintFrame = serde_json::from_str(r#"{"fit":"fill"}"#).unwrap();
+    assert_eq!(old.own(), vec!["fit"]);
+    let newer: crate::frames::PrintFrame = serde_json::from_str(r#"{"size":{"type":"oval"}}"#).unwrap();
+    assert!(!newer.is_known());
 }

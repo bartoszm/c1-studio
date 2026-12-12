@@ -73,6 +73,7 @@
     { key: "analysis", label: "Analysis" },
     { key: "cull", label: "Culling" },
     { key: "history", label: "History" },
+    { key: "walls", label: "Walls" },
     { key: "ai", label: "AI" },
   ] as const;
   type Tab = (typeof TABS)[number]["key"];
@@ -344,6 +345,21 @@
       </span>
     </label>
     <p class="muted small">Kept with this {source.noun}'s index, so the command line (c1cat) follows it too; another {source.noun} has its own.</p>
+    </div>
+
+    <div role="tabpanel" id="panel-walls" aria-labelledby="tab-walls" hidden={tab !== "walls"}>
+    <h3>Walls</h3>
+    <label class="option">
+      <input type="checkbox" bind:checked={settings.wallsOuter} />
+      <span>
+        A frame's size includes its face (the outer edge)
+        <small class="muted">
+          New frames you make (in a show's Frames ▾, or saved from a print's Adjust) take their size as the frame's outer edge,
+          the face (moulding) inside it, so 50 × 70 cm is what hangs on the wall. Off, a size is the glass's, and the face goes
+          round it. Each frame keeps what it was made with, so a show never changes size when this is changed.
+        </small>
+      </span>
+    </label>
     </div>
 
     <div role="tabpanel" id="panel-ai" aria-labelledby="tab-ai" hidden={tab !== "ai"}>

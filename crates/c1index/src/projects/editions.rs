@@ -93,8 +93,6 @@ pub struct EditionLayout {
     /// edition's was deleted (`version_gone`).
     pub version: VersionId,
     pub version_gone: bool,
-    /// A book or walls.
-    pub kind: EditionKind,
     /// The book laid out (none of it for walls).
     pub book: BookLayout,
     /// The walls hung (none for a book).
@@ -352,8 +350,7 @@ impl ProjectBook {
         };
         let changes = overlay::changes(&view.doc, &laid.doc);
         let order = overlay::effective(&view.doc, &laid.doc);
-        let kind = view.doc.kind();
-        Ok(EditionLayout { version: laid.version, version_gone: laid.gone, kind, book, walls, view, changes, order })
+        Ok(EditionLayout { version: laid.version, version_gone: laid.gone, book, walls, view, changes, order })
     }
 
     /// Makes the edition's `change` (an order, or a slot left out) in the story of the
@@ -428,9 +425,6 @@ impl ProjectBook {
         });
         let coalesce = joined(actions.iter().map(Action::coalesce));
         self.act_with(id, versions.collect(), label, coalesce, at, |view, laid| {
-            if view.doc.as_walls().is_some() {
-                bail!("those are a book's changes, and this is an exhibition");
-            }
             Ok(book::plan(&view.doc, &laid.doc, laid.pairs, actions)?)
         })
     }
@@ -453,9 +447,6 @@ impl ProjectBook {
         });
         let coalesce = joined(actions.iter().map(walls::Action::coalesce));
         self.act_with(id, versions.collect(), label, coalesce, at, |view, laid| {
-            if view.doc.as_walls().is_none() {
-                bail!("those are an exhibition's changes, and this is not one");
-            }
             let shapes = shapes(&walls::keys(&view.doc, &laid.doc))?;
             Ok(walls::plan(&view.doc, &laid.doc, &shapes, actions)?)
         })

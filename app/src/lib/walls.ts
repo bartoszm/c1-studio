@@ -3,21 +3,12 @@
 // sizes in cm as typed, and the print list. Everything is in mm from a wall's top-left
 // corner, as `walls::layout` gives it.
 
-import type { Arrange, ArrangeKind, Hang, LaidWall, MmRect, PrintSize, WallsLayout } from "./api";
+import type { ArrangeKind, FrameSize, FrameType, FrameTypeId, Hang, LaidPrint, LaidWall, MmRect, ShowFrame, SlotId, WallsAction, WallsLayout } from "./api";
 
 /** The grid a print's offset snaps to where no line is near, mm. */
 export const GRID_MM = 10;
 /** How near a line pulls a print, in screen pixels (turned into mm at the wall's scale). */
 export const SNAP_PX = 7;
-/** Frames a print or the show takes in one click, glass w × h mm (each turns with the photo). */
-export const STANDARD_SIZES: [number, number][] = [
-  [240, 300],
-  [300, 400],
-  [400, 500],
-  [500, 700],
-  [600, 800],
-  [700, 1000],
-];
 
 /** A guide drawn while snapped: a vertical line at x, or a horizontal one at y (mm). */
 export type WallGuide = { x: number } | { y: number };
@@ -75,20 +66,83 @@ export function parseCm(text: string): number | null {
   return Number.isFinite(v) && v > 0 ? Math.round(v * 10) : null;
 }
 
-/** A frame in words: "50 × 70 cm", custom ones so marked. */
-export function sizeText(s: PrintSize): string {
-  if (s.type === "unknown") return "a frame only a newer C1 Studio knows";
-  const t = `${cm(s.w_mm)} × ${cm(s.h_mm)} cm`;
-  return s.type === "custom" ? `${t} (custom)` : t;
+/** The same where 0 is a size too (no mat, no gap). */
+export const parseCm0 = (text: string): number | null => (text.trim() === "0" ? 0 : parseCm(text));
+
+/** A frame's size rule in words: "50 × 70 cm", "50 × 70 cm as given", "long edge 50 cm";
+ *  " glass" after a size that is the glass's (`outer` false), not the outer edge. */
+export function sizeText(s: FrameSize, outer = true): string {
+  if (s.type === "unknown") return "a size only a newer C1 Studio knows";
+  const glass = outer ? "" : " glass";
+  if (s.type === "long_edge") return `long edge ${cm(s.long_mm)} cm${glass}`;
+  const t = `${cm(s.w_mm)} × ${cm(s.h_mm)} cm${glass}`;
+  return s.turns ? t : `${t} as given`;
 }
 
-/** Whether two frames are the same. */
-export const sameSize = (a: PrintSize | null | undefined, b: PrintSize | null | undefined) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** A frame in a line: its size, mat, face and (exact ones) fit or fill. */
+export function frameText(f: FrameType): string {
+  const mat = f.mat_mm ? `mat ${cm(f.mat_mm)}` : "no mat";
+  const fit = f.size.type === "exact" ? (f.fit === "fill" ? ", fills (crops)" : ", fits") : "";
+  return `${sizeText(f.size, f.outer)}, ${mat}, face ${cm(f.face_mm)}${fit}`;
+}
+
+/** A frame's name made from what it is: "40×50, mat 3", "Long edge 40, no mat",
+ *  "40×90 as given, mat 5". */
+export function autoName(f: Pick<FrameType, "size" | "mat_mm" | "outer">): string {
+  const mat = f.mat_mm ? `mat ${cm(f.mat_mm)}` : "no mat";
+  const glass = f.outer ? "" : " glass";
+  if (f.size.type === "long_edge") return `Long edge ${cm(f.size.long_mm)}${glass}, ${mat}`;
+  if (f.size.type === "exact") return `${cm(f.size.w_mm)}×${cm(f.size.h_mm)}${glass}${f.size.turns ? "" : " as given"}, ${mat}`;
+  return "Frame";
+}
+
+/** A print's frame in a few words: its name, and what of it is the print's own. */
+export const frameWords = (name: string, own: readonly string[]) => (own.length ? `${name} (own ${own.join(", ")})` : name);
+
+/** Whether a print's photo was fitted or cropped by a frame of another shape, in words
+ *  ("" when it matches). */
+export function fitNote(p: Pick<LaidPrint, "fitted" | "crop">): string {
+  if (p.crop > 0.005) return `cropped ${Math.max(1, Math.round(p.crop * 100))}%`;
+  return p.fitted ? "fitted" : "";
+}
+
+/** A new frame to edit: 50 × 70 cm (its outer edge, or the glass's), turned with the
+ *  photo, a 5 cm mat, a 2 cm face. */
+export const newFrame = (id: string, outer: boolean, name = "New frame"): FrameType => ({
+  id,
+  name,
+  size: { type: "exact", w_mm: 500, h_mm: 700, turns: true },
+  mat_mm: 50,
+  face_mm: 20,
+  fit: "fit",
+  outer,
+});
+
+/** The show's copy of the library frame `f`: the one it has, or a new one (`id`) and the
+ *  action that adds it. */
+export function copyOf(f: FrameType, frames: ShowFrame[], id: FrameTypeId): { id: FrameTypeId; add: WallsAction[] } {
+  const have = frames.find((sf) => sf.from === f.id);
+  return have ? { id: have.frame.id, add: [] } : { id, add: [{ action: "add_frame", frame: { frame: { ...f, id }, from: f.id } }] };
+}
+
+/** What is wrong with a frame as typed (as `FrameType::problem` says), or null. */
+export function frameProblem(f: FrameType): string | null {
+  if (!f.name.trim() || f.name.length > 80) return "A frame has a name of up to 80 letters";
+  if (f.mat_mm > 300 || f.face_mm > 200) return "A mat is at most 30 cm, a frame's face at most 20 cm";
+  const side = (v: number) => v >= 50 && v <= 5000;
+  let shortest: number;
+  if (f.size.type === "exact") {
+    if (!side(f.size.w_mm) || !side(f.size.h_mm)) return "A frame is from 5 cm to 5 m a side";
+    shortest = Math.min(f.size.w_mm, f.size.h_mm);
+  } else if (f.size.type === "long_edge") {
+    if (!side(f.size.long_mm)) return "A frame's long edge is from 5 cm to 5 m";
+    shortest = f.size.long_mm;
+  } else return "A frame only a newer C1 Studio knows";
+  if (f.outer) return 2 * f.mat_mm + 2 * f.face_mm + 10 > shortest ? "The face and the mat leave no room for the photo" : null;
+  return 2 * f.mat_mm + 10 > shortest ? "The mat leaves no room for the photo" : null;
+}
 
 /** How a wall arranges its prints, in words. */
-export function arrangeText(a: Arrange): string {
-  return kindText(a.kind);
-}
 export function kindText(k: ArrangeKind): string {
   switch (k.type) {
     case "row":
@@ -139,35 +193,96 @@ export const clearRoom = (w: { width_mm: number; height_mm: number }, h: Hang): 
   h: Math.max(0, w.height_mm - h.top_mm - h.floor_mm),
 });
 
-/** The print list: every print hung, wall by wall, as lines of tab-separated cells (a
- *  header first) that paste into a spreadsheet: wall, number, photo, frame (glass) and the
- *  mat's opening in cm, and whether the frame is the print's own. */
-export function printList(laid: WallsLayout, nameOf: (key: string) => string): string {
-  const lines = [["Wall", "No.", "Photo", "Frame (cm)", "Opening (cm)", "Frame of its own"].join("\t")];
-  for (const w of laid.walls) {
-    for (const p of w.prints) {
-      lines.push(
-        [
-          w.name,
-          String(p.number),
-          p.key ? nameOf(p.key) : "(wanted)",
-          `${cm(p.glass[0])} × ${cm(p.glass[1])}`,
-          `${cm(p.opening.w)} × ${cm(p.opening.h)}`,
-          p.own_size ? sizeText(p.own_size) : "",
-        ].join("\t"),
-      );
-    }
-  }
-  return lines.join("\n");
+/** A print in the print list, in words: its frame (its name, and what of it is its own), its
+ *  outer size, its glass and the mat's opening in cm, and whether the photo is fitted or
+ *  cropped. */
+export type PrintRow = { slot: SlotId; wall: string; number: number; photo: string; frame: string; outer: string; glass: string; opening: string; fit: string; own: boolean; bad: boolean };
+/** The print list: every print hung, wall by wall. */
+export function printRows(laid: WallsLayout, nameOf: (key: string) => string, frameName: (id: string) => string): PrintRow[] {
+  const size = (w: number, h: number) => `${cm(w)} × ${cm(h)}`;
+  return laid.walls.flatMap((w) =>
+    w.prints.map((p) => ({
+      slot: p.slot,
+      wall: w.name,
+      number: p.number,
+      photo: p.key ? nameOf(p.key) : "(wanted)",
+      frame: frameWords(frameName(p.frame_id), p.own),
+      outer: size(p.frame.w, p.frame.h),
+      glass: size(p.glass[0], p.glass[1]),
+      opening: size(p.opening.w, p.opening.h),
+      fit: fitNote(p),
+      own: p.own_frame || p.own.length > 0,
+      bad: p.too_small,
+    })),
+  );
 }
+/** A name as a cell of a pasted table: on one line, with no tab, and never a formula. */
+const cell = (text: string) => text.replace(/\s+/g, " ").replace(/^ ?(?=[=+\-@])/, "'");
+/** The print list as lines of tab-separated cells (a header first) that paste into a
+ *  spreadsheet. */
+export const printList = (rows: PrintRow[]): string =>
+  [
+    ["Wall", "No.", "Photo", "Frame", "Outer (cm)", "Glass (cm)", "Opening (cm)", "Fit"],
+    ...rows.map((r) => [cell(r.wall), r.number, cell(r.photo), cell(r.frame), r.outer, r.glass, r.opening, r.fit]),
+  ]
+    .map((cells) => cells.join("\t"))
+    .join("\n");
 
-/** How many prints of each frame the show needs, largest first: "4 × 50 × 70 cm". */
+/** How many prints of each frame the show needs (by the outer edge), largest first:
+ *  "4 × 50 × 70 cm". */
 export function frameCounts(laid: WallsLayout): string[] {
   const n = new Map<string, { n: number; area: number }>();
   for (const p of laid.walls.flatMap((w: LaidWall) => w.prints)) {
-    const [a, b] = [Math.min(p.glass[0], p.glass[1]), Math.max(p.glass[0], p.glass[1])];
+    const [a, b] = [Math.min(p.frame.w, p.frame.h), Math.max(p.frame.w, p.frame.h)];
     const k = `${cm(a)} × ${cm(b)} cm`;
     n.set(k, { n: (n.get(k)?.n ?? 0) + 1, area: a * b });
   }
   return [...n].sort((x, y) => y[1].area - x[1].area).map(([k, v]) => `${v.n} × ${k}`);
+}
+
+/** A measurement drawn on a wall, mm from its top-left corner (y down): from (x1, y1) to
+ *  (x2, y2), with its length in words. `wall` its size (drawn outside it), `rule` what the
+ *  hang keeps (the centre line, the room kept clear), `print` the picked print's. */
+export type Dim = { x1: number; y1: number; x2: number; y2: number; label: string; kind: "wall" | "rule" | "print" };
+
+/** The measurements of a wall (`out` mm: how far outside it its own are drawn, and apart
+ *  from each other): its width and height; the centre line's height above the floor, the
+ *  room kept clear under the ceiling, above the floor and at the sides; and with a print
+ *  picked (`pick`, its frame), its size, its bottom and top above the floor, and how far it
+ *  is left and right from the next print in line (`others`, overlapping it up and down)
+ *  or the wall's edge, and above and below from the next print over or under it. */
+export function wallDims(wall: { width_mm: number; height_mm: number }, hang: Hang, pick: MmRect | null, others: MmRect[], out: number): Dim[] {
+  const [W, H] = [wall.width_mm, wall.height_mm];
+  const len = (mm: number) => `${cm(mm)} cm`;
+  const dims: Dim[] = [
+    { x1: 0, y1: -out, x2: W, y2: -out, label: len(W), kind: "wall" },
+    { x1: -out, y1: 0, x2: -out, y2: H, label: len(H), kind: "wall" },
+    { x1: W - out, y1: H, x2: W - out, y2: H - hang.centre_mm, label: `centre ${len(hang.centre_mm)}`, kind: "rule" },
+  ];
+  const rx = W - 3 * out;
+  if (hang.top_mm > 0) dims.push({ x1: rx, y1: 0, x2: rx, y2: hang.top_mm, label: `clear ${len(hang.top_mm)}`, kind: "rule" });
+  if (hang.floor_mm > 0) dims.push({ x1: rx, y1: H - hang.floor_mm, x2: rx, y2: H, label: `clear ${len(hang.floor_mm)}`, kind: "rule" });
+  if (hang.side_mm > 0) {
+    const y = Math.min(H - out, hang.top_mm + out);
+    dims.push({ x1: 0, y1: y, x2: hang.side_mm, y2: y, label: `clear ${len(hang.side_mm)}`, kind: "rule" });
+  }
+  if (!pick) return dims;
+  const p = pick;
+  const [cx, cy, right, bottom] = [p.x + p.w / 2, p.y + p.h / 2, p.x + p.w, p.y + p.h];
+  const rows = others.filter((o) => o.y < bottom && o.y + o.h > p.y);
+  const cols = others.filter((o) => o.x < right && o.x + o.w > p.x);
+  const left = Math.max(0, ...rows.map((o) => o.x + o.w).filter((x) => x <= p.x + 0.5));
+  const rightTo = Math.min(W, ...rows.map((o) => o.x).filter((x) => x >= right - 0.5));
+  const above = Math.max(-Infinity, ...cols.map((o) => o.y + o.h).filter((y) => y <= p.y + 0.5));
+  const below = Math.min(H, ...cols.map((o) => o.y).filter((y) => y >= bottom - 0.5));
+  dims.push(
+    { x1: p.x, y1: p.y - out, x2: right, y2: p.y - out, label: len(p.w), kind: "print" },
+    { x1: p.x - out, y1: p.y, x2: p.x - out, y2: bottom, label: len(p.h), kind: "print" },
+    { x1: right + out, y1: H, x2: right + out, y2: p.y, label: `top ${len(H - p.y)}`, kind: "print" },
+  );
+  if (p.x - left > 0.5) dims.push({ x1: left, y1: cy, x2: p.x, y2: cy, label: len(p.x - left), kind: "print" });
+  if (rightTo - right > 0.5) dims.push({ x1: right, y1: cy, x2: rightTo, y2: cy, label: len(rightTo - right), kind: "print" });
+  if (Number.isFinite(above) && p.y - above > 0.5) dims.push({ x1: cx, y1: above, x2: cx, y2: p.y, label: len(p.y - above), kind: "print" });
+  if (below - bottom > 0.5) dims.push({ x1: cx, y1: bottom, x2: cx, y2: below, label: below === H ? `floor ${len(H - bottom)}` : len(below - bottom), kind: "print" });
+  return dims;
 }

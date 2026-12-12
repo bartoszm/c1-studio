@@ -115,7 +115,7 @@ fn strict_ops(sent: Vec<Value>) -> anyhow::Result<Vec<Op>> {
 
 /// The first field `sent` has that `read` (the same value read, then written back) has
 /// not, as a path.
-fn unknown_field(sent: &Value, read: &Value) -> Option<String> {
+pub(crate) fn unknown_field(sent: &Value, read: &Value) -> Option<String> {
     match (sent, read) {
         (Value::Object(sent), Value::Object(read)) => sent.iter().find_map(|(name, value)| match read.get(name) {
             None => Some(name.clone()),
@@ -604,7 +604,7 @@ pub(crate) async fn project_edition_act(
     blocking(app, move |s| {
         let projects = s.library.projects();
         if projects.edition_kind(edition)? == EditionKind::Walls {
-            let actions = strict_wall_actions(actions)?;
+            let actions: Vec<walls::Action> = strict(actions)?;
             return projects.act_walls(edition, &actions, label, now_ms(), &|keys| s.library.shapes(keys));
         }
         let actions = strict_actions(actions)?;
@@ -616,14 +616,13 @@ pub(crate) async fn project_edition_act(
     .await
 }
 
-/// An exhibition's actions the window sent, read as strictly as a book's (see
-/// [`strict_actions`]): a frame, arrangement or setting this build does not know is refused
-/// when it is made.
-fn strict_wall_actions(sent: Vec<Value>) -> anyhow::Result<Vec<walls::Action>> {
+/// The actions the window sent, read strictly: an unknown action, or a field one does not
+/// have, is an error that names it.
+fn strict<A: serde::de::DeserializeOwned + serde::Serialize>(sent: Vec<Value>) -> anyhow::Result<Vec<A>> {
     sent.into_iter()
         .enumerate()
         .map(|(i, value)| {
-            let action: walls::Action =
+            let action: A =
                 serde_json::from_value(value.clone()).with_context(|| format!("action {i} does not read"))?;
             if let Some(field) = unknown_field(&value, &serde_json::to_value(&action)?) {
                 bail!("action {i} has no field {field}: {value}");
@@ -633,28 +632,23 @@ fn strict_wall_actions(sent: Vec<Value>) -> anyhow::Result<Vec<walls::Action>> {
         .collect()
 }
 
-/// The actions the window sent, read strictly: an unknown action or template, or a field
-/// one does not have, is an error that names it.
+/// A book's actions, read strictly ([`strict`]); a template or layout this build does not
+/// know is an error too.
 fn strict_actions(sent: Vec<Value>) -> anyhow::Result<Vec<Action>> {
-    sent.into_iter()
-        .enumerate()
-        .map(|(i, value)| {
-            let action: Action =
-                serde_json::from_value(value.clone()).with_context(|| format!("action {i} does not read"))?;
-            if let Action::SetTemplate { template: Template::Unknown, .. }
-            | Action::SetLayout { template: Some(Template::Unknown), .. } = action
-            {
-                bail!("action {i}: not a template this build knows: {value}");
+    let actions: Vec<Action> = strict(sent)?;
+    for (i, action) in actions.iter().enumerate() {
+        match action {
+            Action::SetTemplate { template: Template::Unknown, .. }
+            | Action::SetLayout { template: Some(Template::Unknown), .. } => {
+                bail!("action {i}: not a template this build knows");
             }
-            if let Action::SetDefaultLayout { layout: PageDefault::Unknown } = action {
-                bail!("action {i}: not a default layout this build knows: {value}");
+            Action::SetDefaultLayout { layout: PageDefault::Unknown } => {
+                bail!("action {i}: not a default layout this build knows");
             }
-            if let Some(field) = unknown_field(&value, &serde_json::to_value(&action)?) {
-                bail!("action {i} has no field {field}: {value}");
-            }
-            Ok(action)
-        })
-        .collect()
+            _ => {}
+        }
+    }
+    Ok(actions)
 }
 
 /// Makes an edition's `change` (an order of its own, or a slot it leaves out) in the story

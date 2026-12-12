@@ -24,6 +24,8 @@ export type Settings = {
   neighbours: Neighbours;
   /** Choosing the best of alike photos: what becomes of the rest, and how the kept are marked. */
   cull: CullSettings;
+  /** New wall frames take their size as the outer edge (the face inside), else the glass's. */
+  wallsOuter: boolean;
 };
 
 /** How the map shows positions AI Locate gave, accepted as approximate. */
@@ -58,6 +60,7 @@ function load(): Settings {
     sessionGap: typeof saved.sessionGap === "number" ? (sessionGap(saved.sessionGap) ?? SESSION_GAP) : SESSION_GAP,
     neighbours: neighbours(saved.neighbours),
     cull: cullSettings(saved.cull),
+    wallsOuter: saved.wallsOuter !== false,
   };
 }
 
