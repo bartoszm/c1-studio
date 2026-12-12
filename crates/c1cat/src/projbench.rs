@@ -75,11 +75,11 @@ const HISTORY_PAGE: usize = 100;
 const TIMES: usize = 30;
 /// Edits made to the copy compared with the version.
 const COPY_EDITS: usize = 300;
-/// The bench's own file: never `projects.redb`, so a library folder given as `--dir`
-/// keeps its projects.
 /// An exhibition's walls: as many, each this wide (mm), hung in two rows.
 const WALLS: usize = 20;
 const WALL_W: u32 = 25_000;
+/// The bench's own file: never `projects.redb`, so a library folder given as `--dir`
+/// keeps its projects.
 const FILE: &str = "bench-projects.redb";
 /// Every so many slots is a stack of this many photos.
 const STACK_EVERY: usize = 5;

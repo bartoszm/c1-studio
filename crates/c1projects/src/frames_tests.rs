@@ -21,12 +21,12 @@ fn close(a: f64, b: f64) -> bool {
 #[test]
 fn an_exact_frame_fits_a_photo_of_another_shape_with_the_mat_wider_on_one_side() {
     // 50×70 turned wide (70×50) for a 3:2 photo: the opening 60 × 40 in, the photo 60 wide.
-    let f = exact(500, 700, 50, Fit::Fit).framing(1.5, None);
+    let f = exact(500, 700, 50, Fit::Fit).framing(1.5);
     assert_eq!(f.glass, (700.0, 500.0));
     assert!(close(f.opening.0, 600.0) && close(f.opening.1, 400.0));
     assert!(!f.fitted && f.crop == 0.0);
     // A square photo in it: 40 × 40, the mat 15 cm at the sides.
-    let f = exact(500, 700, 50, Fit::Fit).framing(1.0, None);
+    let f = exact(500, 700, 50, Fit::Fit).framing(1.0);
     assert_eq!(f.glass, (500.0, 700.0));
     assert!(close(f.opening.0, 400.0) && close(f.opening.1, 400.0) && f.fitted);
     assert_eq!(f.outer(), (540.0, 740.0));
@@ -35,14 +35,15 @@ fn an_exact_frame_fits_a_photo_of_another_shape_with_the_mat_wider_on_one_side()
 #[test]
 fn an_exact_frame_that_fills_crops_the_photo_to_the_frames_shape() {
     // A square opening (40 × 40 in a 50×50) and a 3:2 photo: a third of its width is cut.
-    let f = exact(500, 500, 50, Fit::Fill).framing(1.5, None);
+    let f = exact(500, 500, 50, Fit::Fill).framing(1.5);
     assert_eq!(f.opening, (400.0, 400.0));
     assert!(close(f.crop, 1.0 / 3.0), "{}", f.crop);
     // A print's own choice over the frame's.
-    let fitted = exact(500, 500, 50, Fit::Fill).framing(1.5, Some(Fit::Fit));
+    let own = PrintFrame { fit: Some(Fit::Fit), ..PrintFrame::default() };
+    let fitted = own.apply(exact(500, 500, 50, Fit::Fill)).framing(1.5);
     assert!(fitted.fitted && fitted.crop == 0.0);
     // With no mat the photo fills the glass.
-    let bare = exact(500, 700, 0, Fit::Fill).framing(1.5, None);
+    let bare = exact(500, 700, 0, Fit::Fill).framing(1.5);
     assert_eq!(bare.opening, (700.0, 500.0));
     assert!(bare.crop > 0.0);
 }
@@ -59,14 +60,14 @@ fn a_frame_by_its_long_edge_matches_the_photo_rounded_up_to_a_centimetre() {
         outer: false,
     };
     // A 3:2 photo: 40 wide, 26.67 high; the glass 50 × 36.67, up to 37 cm.
-    let wide = f.framing(1.5, None);
+    let wide = f.framing(1.5);
     assert_eq!(wide.glass, (500.0, 370.0));
     assert!(close(wide.opening.0, 400.0) && close(wide.opening.1, 400.0 / 1.5));
     assert!(!wide.fitted && wide.crop == 0.0, "never fitted nor cropped, whatever its fit");
     // Upright, it turns; a side already whole stays.
-    let upright = f.framing(2.0 / 3.0, None);
+    let upright = f.framing(2.0 / 3.0);
     assert_eq!(upright.glass, (370.0, 500.0));
-    let square = f.framing(1.0, None);
+    let square = f.framing(1.0);
     assert_eq!(square.glass, (500.0, 500.0));
 }
 
@@ -81,18 +82,6 @@ fn a_frame_says_what_is_wrong_with_it() {
         serde_json::from_str(r#"{"id":"00000000-0000-0000-0000-000000000001","name":"n","size":{"type":"oval"}}"#)
             .unwrap();
     assert!(!newer.is_known() && newer.problem().is_some());
-}
-
-#[test]
-fn an_earlier_builds_frame_reads_as_the_same_frame_each_time() {
-    let a = FrameType::legacy(PrintSize::Standard { w_mm: 500, h_mm: 700 }, 50, 20);
-    let b = FrameType::legacy(PrintSize::Standard { w_mm: 500, h_mm: 700 }, 50, 20);
-    assert_eq!(a, b);
-    assert_eq!(a.name, "50×70, mat 5");
-    let custom = FrameType::legacy(PrintSize::Custom { w_mm: 400, h_mm: 900 }, 0, 20);
-    assert_ne!(custom.id, a.id);
-    assert_eq!(custom.size, FrameSize::Exact { w_mm: 400, h_mm: 900, turns: false });
-    assert_eq!(custom.name, "40×90 as given, no mat");
 }
 
 #[test]
@@ -119,13 +108,13 @@ fn an_outer_size_has_the_face_inside_it() {
     let glass = exact(500, 700, 50, Fit::Fit);
     let outer =
         FrameType { outer: true, size: FrameSize::Exact { w_mm: 540, h_mm: 740, turns: true }, ..glass.clone() };
-    let (a, b) = (glass.framing(1.5, None), outer.framing(1.5, None));
+    let (a, b) = (glass.framing(1.5), outer.framing(1.5));
     // 54×74 outer with a 2 cm face is 50×70 glass: the same frame.
     assert_eq!((a.glass, a.opening, a.outer()), (b.glass, b.opening, b.outer()));
     assert_eq!(b.outer(), (740.0, 540.0));
     // By its long edge: the outer edge 50 cm, the outer short side up to a whole cm.
     let long = FrameType { outer: true, size: FrameSize::LongEdge { long_mm: 500 }, ..glass.clone() };
-    let f = long.framing(1.5, None);
+    let f = long.framing(1.5);
     assert_eq!(f.outer().0, 500.0);
     assert!(close(f.outer().1 % 10.0, 0.0) && f.outer().1 >= (500.0 - 140.0) / 1.5 + 140.0);
     assert!(close(f.opening.0, 500.0 - 140.0) && close(f.opening.0 / f.opening.1, 1.5));

@@ -6,8 +6,9 @@
   // made when typed (Enter, or leaving the field) for every print picked, one step to undo.
   // *Save as frame…* keeps the framing as a frame of the show's (and of the library, if
   // asked), named from what it is unless named otherwise.
+  import { untrack } from "svelte";
   import type { Fit, FrameSize, FrameType, PrintFrame, PrintOwn } from "./lib/api";
-  import { autoName, cm, parseCm } from "./lib/walls";
+  import { autoName, cm, parseCm, parseCm0 } from "./lib/walls";
 
   let {
     prints,
@@ -50,24 +51,34 @@
   const own = (part: "size" | "mat_mm" | "face_mm" | "fit") => prints.some((p) => p.own[part] !== undefined);
   let owned = $derived(prints.some((p) => p.own.size || p.own.mat_mm !== undefined || p.own.face_mm !== undefined || p.own.fit));
 
-  // What is typed, read again whenever what the prints have changes.
+  // What is typed. A field is read again when other prints are picked, or when what it shows
+  // changes: a change made in one field leaves what is being typed in the next.
   let t = $state({ w: "", h: "", long: "", mat: "", face: "" });
+  let picks = $derived(prints.map((p) => p.number).join());
+  let sizeNow = $derived(JSON.stringify(size));
+  $effect(() => {
+    void [picks, sizeNow];
+    const s = untrack(() => size);
+    t.w = s?.type === "exact" ? cm(s.w_mm) : "";
+    t.h = s?.type === "exact" ? cm(s.h_mm) : "";
+    t.long = s?.type === "long_edge" ? cm(s.long_mm) : "";
+  });
+  $effect(() => {
+    void picks;
+    t.mat = mat === undefined ? "" : cm(mat);
+  });
+  $effect(() => {
+    void picks;
+    t.face = face === undefined ? "" : cm(face);
+  });
   /** The change sent last, until the prints are read again: Enter and then leaving the
    *  field send it once. */
   let sent = "";
   $effect(() => {
+    void prints;
     sent = "";
-    const s = size;
-    t = {
-      w: s?.type === "exact" ? cm(s.w_mm) : "",
-      h: s?.type === "exact" ? cm(s.h_mm) : "",
-      long: s?.type === "long_edge" ? cm(s.long_mm) : "",
-      mat: mat === undefined ? "" : cm(mat),
-      face: face === undefined ? "" : cm(face),
-    };
   });
 
-  const mm0 = (v: string) => (v.trim() === "0" ? 0 : parseCm(v));
   function send(own: PrintOwn) {
     const k = JSON.stringify(own);
     if (k === sent) return;
@@ -98,7 +109,7 @@
     }
   }
   function numTyped(part: "mat" | "face", text: string, was: number | undefined) {
-    const v = mm0(text);
+    const v = parseCm0(text);
     if (v == null) return say(`The ${part} is in cm (0: none)`);
     if (v !== was) send({ part, value: v });
   }

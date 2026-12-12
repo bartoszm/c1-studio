@@ -10,7 +10,7 @@
   import type { FrameLibrary, FrameType, FrameTypeId, ShowFrame, SlotId, WallsAction } from "./lib/api";
   import { newId } from "./lib/storyboard";
   import { settings } from "./lib/settings.svelte";
-  import { autoName, cm, frameProblem, frameText, newFrame, parseCm } from "./lib/walls";
+  import { autoName, cm, frameProblem, frameText, newFrame, parseCm, parseCm0 } from "./lib/walls";
 
   let {
     frames,
@@ -62,8 +62,7 @@
   });
   /** The frame as typed, or what is wrong with it. */
   function frameOf(id: FrameTypeId, f: Form): FrameType | string {
-    const mm = (t: string) => (t.trim() === "0" ? 0 : parseCm(t));
-    const [mat, face] = [mm(f.mat), mm(f.face)];
+    const [mat, face] = [parseCm0(f.mat), parseCm0(f.face)];
     if (mat == null || face == null) return "The mat and the face are in cm (0: none)";
     let size: FrameType["size"];
     if (f.kind === "exact") {
@@ -79,12 +78,6 @@
     const frame: FrameType = { id, name, size, mat_mm: mat, face_mm: face, fit: f.fill ? "fill" : "fit", outer: f.outer };
     return frameProblem(frame) ?? frame;
   }
-
-  /** The name a frame not named yet goes by (what it is). */
-  const shownName = (id: FrameTypeId, f: Form) => {
-    const made = frameOf(id, f);
-    return typeof made === "string" ? f.name : made.name;
-  };
 
   $effect(() => {
     if (start && !readOnly) {
@@ -188,15 +181,16 @@
   <b>Frames</b>
   {#if editing}
     {@const f = editing.form}
+    {@const made = frameOf(editing.id, f)}
     <div class="editor" role="group" aria-label={editing.isNew ? "New frame" : "Edit frame"}>
       <span class="row">
         <span class="muted">{editing.isNew ? "New frame" : "Frame"} {editing.where === "library" ? "in the library" : "of this show"}</span>
-        <input class="name" value={f.named ? f.name : shownName(editing.id, f)} oninput={(e) => { f.name = e.currentTarget.value; f.named = true; }} onkeydown={keys} aria-label="Frame name" />
+        <input class="name" value={f.named || typeof made === "string" ? f.name : made.name} oninput={(e) => { f.name = e.currentTarget.value; f.named = true; }} onkeydown={keys} aria-label="Frame name" />
         {#if !f.named}<span class="muted small">named from its size until you name it</span>{/if}
       </span>
       <span class="row">
         <span class="seg" role="group" aria-label="Size">
-          <button class="toggle" class:on={f.kind === "exact"} title="The glass as given: a photo of another shape is fitted or cropped" onclick={() => (f.kind = "exact")}>Exact size</button>
+          <button class="toggle" class:on={f.kind === "exact"} title="The size as given: a photo of another shape is fitted or cropped" onclick={() => (f.kind = "exact")}>Exact size</button>
           <button class="toggle" class:on={f.kind === "long_edge"} title="Only the long edge: the short side follows the photo, rounded up to a whole cm (the mat takes the rest)" onclick={() => (f.kind = "long_edge")}>Long edge</button>
         </span>
         <span class="seg" role="group" aria-label="The size is">
@@ -220,7 +214,7 @@
           </span>
         {/if}
       </span>
-      {#if typeof frameOf(editing.id, f) === "string"}<span class="bad small">{frameOf(editing.id, f)}</span>{/if}
+      {#if typeof made === "string"}<span class="bad small">{made}</span>{/if}
       <span class="row end">
         <button onclick={() => (editing = null)}>Cancel</button>
         <button class="primary" disabled={editing.where === "show" && readOnly} onclick={save}>{editing.isNew ? "Add" : "Save"}</button>

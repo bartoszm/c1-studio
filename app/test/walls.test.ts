@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { LaidPrint, WallsLayout } from "../src/lib/api";
-import { arrangeHint, autoName, cm, fitNote, frameCounts, frameProblem, frameText, kindText, movedPrint, newFrame, parseCm, printList, sizeText, wallDims } from "../src/lib/walls";
+import { arrangeHint, autoName, cm, copyOf, fitNote, frameCounts, frameProblem, frameText, kindText, movedPrint, newFrame, parseCm, parseCm0, printList, printRows, sizeText, wallDims } from "../src/lib/walls";
 
 const wall = { width_mm: 5000, height_mm: 3000 };
 const base = { x: 1000, y: 1180, w: 740, h: 540 };
@@ -83,7 +83,6 @@ test("the print list has a line for each print hung, and the frames counted", ()
     glass,
     frame_id: n === 3 ? "small" : "show",
     own_frame: n === 3,
-    own_fit: null,
     own: n === 1 ? ["mat"] : [],
     fitted: n === 2,
     crop: 0,
@@ -99,12 +98,17 @@ test("the print list has a line for each print hung, and the frames counted", ()
     ],
     unplaced: [],
   } satisfies WallsLayout;
-  const lines = printList(laid, (k) => `${k}.raf`, (id) => (id === "show" ? "50×70, mat 5" : "30×40")).split("\n");
+  const frameName = (id: string) => (id === "show" ? "50×70, mat 5" : "30×40");
+  const lines = printList(printRows(laid, (k) => `${k}.raf`, frameName)).split("\n");
   assert.equal(lines.length, 4);
   assert.deepEqual(lines[1].split("\t"), ["North", "1", "a.raf", "50×70, mat 5 (own mat)", "74 × 54", "70 × 50", "60 × 40", ""]);
   assert.equal(lines[2].split("\t")[2], "(wanted)");
   assert.equal(lines[2].split("\t")[7], "fitted");
   assert.equal(lines[3].split("\t")[3], "30×40");
+  // A name keeps to its cell, and is never a formula.
+  const odd = printList(printRows(laid, () => "=HYPERLINK(1)\tx\ny", frameName)).split("\n");
+  assert.equal(odd.length, 4);
+  assert.equal(odd[1].split("\t")[2], "'=HYPERLINK(1) x y");
   assert.deepEqual(frameCounts(laid), ["2 × 54 × 74 cm", "1 × 34 × 44 cm"]);
 });
 
@@ -116,6 +120,15 @@ test("every arrangement has words and a hint; even gaps says the columns do not 
   assert.match(arrangeHint({ type: "even", cols: 4 }), /exactly a gap/);
   assert.match(arrangeHint({ type: "grid", cols: 4 }), /size of the largest/);
   assert.equal(arrangeHint({ type: "unknown" }), "");
+});
+
+test("a library frame is copied into the show once, and a size may be 0 where it means none", () => {
+  const f = newFrame("lib", true);
+  const { id, add } = copyOf(f, [], "new");
+  assert.equal(id, "new");
+  assert.deepEqual(add, [{ action: "add_frame", frame: { frame: { ...f, id: "new" }, from: "lib" } }]);
+  assert.deepEqual(copyOf(f, [{ frame: { ...f, id: "kept" }, from: "lib" }], "new"), { id: "kept", add: [] });
+  assert.deepEqual([parseCm0(" 0 "), parseCm0("2,5"), parseCm0("-1"), parseCm("0")], [0, 25, null, null]);
 });
 
 test("a frame's name follows what it is", () => {

@@ -129,6 +129,17 @@
     clearTimeout(countLater);
     countLater = setTimeout(() => void readEditions(), 400);
   }
+  /** The tab's book or walls changed (`undone`: by an undo or redo; `withStory`: with the story). */
+  function onchanged(undone: boolean, withStory?: boolean) {
+    if (!undone && withStory) {
+      did("story");
+      did("book", true);
+    } else if (!undone) did("book", joining);
+    joining = false;
+    recount();
+    // A change made from the strip (a drop, a key) keeps the keys on its tile.
+    if (fromStrip) void refocus();
+  }
   // A book tab's own Ctrl+Z and Ctrl+Y (see lib/trail.ts): the changes made from the tab,
   // the story's, the book's or both as one step. With none of its own, Ctrl+Z goes through
   // the book's history.
@@ -1603,7 +1614,6 @@
               bind:canUndo={bookUndo}
               bind:canRedo={bookRedo}
               bind:layout
-              {project}
               info={bookInfo}
               doc={view.doc}
               docVersion={view.version}
@@ -1614,15 +1624,7 @@
               onstory={storyChanged}
               {dragged}
               onadd={wallAdd}
-              onchanged={(undone, withStory) => {
-                if (!undone && withStory) {
-                  did("story");
-                  did("book", true);
-                } else if (!undone) did("book", joining);
-                joining = false;
-                recount();
-                if (fromStrip) void refocus();
-              }}
+              {onchanged}
               onslot={framePicked}
             />
             {:else}
@@ -1641,16 +1643,7 @@
               {onerror}
               {onqueued}
               onstory={storyChanged}
-              onchanged={(undone, withStory) => {
-                if (!undone && withStory) {
-                  did("story");
-                  did("book", true);
-                } else if (!undone) did("book", joining);
-                joining = false;
-                recount();
-                // A change made from the strip (a drop, a key) keeps the keys on its tile.
-                if (fromStrip) void refocus();
-              }}
+              {onchanged}
               onslot={framePicked}
             />
             {/if}
@@ -1990,11 +1983,11 @@
           {/if}
         {/if}
         {#if !leftOut.has(m.id) && isWalls}
-          <button role="menuitem" title="The next print starts a new wall, on these walls only" onclick={closeAnd(() => book?.perform([{ action: "break_after", near }], "Break", "Break: the next print starts a new wall, on these walls only"))}>Break after<span class="scope own">{here1}</span></button>
+          <button role="menuitem" title="The next print starts a new wall, on these walls only" onclick={closeAnd(() => wallsEd?.perform([{ action: "break_after", slot: m.id }], "Break", "Break: the next print starts a new wall, on these walls only"))}>Break after<span class="scope own">{here1}</span></button>
         {:else if !leftOut.has(m.id)}
-          <button role="menuitem" onclick={closeAnd(() => book?.perform([{ action: "insert_page", near, place: "after", kind: "blank" }], "Insert a blank page", "Blank page after it, in this book only"))}>Insert blank page after<span class="scope own">{here1}</span></button>
-          <button role="menuitem" onclick={closeAnd(() => book?.perform([{ action: "insert_page", near, place: "after", kind: "text" }], "Insert a text page", "Text page after it, in this book only: double-click it on its spread to type"))}>Insert text page after<span class="scope own">{here1}</span></button>
-          <button role="menuitem" title="The next page starts a new spread, in this book only" onclick={closeAnd(() => book?.perform([{ action: "break_after", near }], "Break", "Break: the next page starts a new spread, in this book only"))}>Break after<span class="scope own">{here1}</span></button>
+          <button role="menuitem" onclick={closeAnd(() => bookEd?.perform([{ action: "insert_page", near, place: "after", kind: "blank" }], "Insert a blank page", "Blank page after it, in this book only"))}>Insert blank page after<span class="scope own">{here1}</span></button>
+          <button role="menuitem" onclick={closeAnd(() => bookEd?.perform([{ action: "insert_page", near, place: "after", kind: "text" }], "Insert a text page", "Text page after it, in this book only: double-click it on its spread to type"))}>Insert text page after<span class="scope own">{here1}</span></button>
+          <button role="menuitem" title="The next page starts a new spread, in this book only" onclick={closeAnd(() => bookEd?.perform([{ action: "break_after", near }], "Break", "Break: the next page starts a new spread, in this book only"))}>Break after<span class="scope own">{here1}</span></button>
         {/if}
       {/if}
       {#if !readOnly}
@@ -2019,7 +2012,7 @@
         {#if own.kind === "break"}
           <button role="menuitem" class="danger" onclick={closeAnd(() => book?.removeBreaks([own.id]))}>Remove break<span class="scope own">{here1}</span></button>
         {:else}
-          <button role="menuitem" class="danger" onclick={closeAnd(() => book?.deletePage(own.id))}>Delete page<span class="scope own">this book</span></button>
+          <button role="menuitem" class="danger" onclick={closeAnd(() => bookEd?.deletePage(own.id))}>Delete page<span class="scope own">this book</span></button>
         {/if}
       {/if}
     </Menu>

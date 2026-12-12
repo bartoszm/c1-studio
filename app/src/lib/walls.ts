@@ -3,7 +3,7 @@
 // sizes in cm as typed, and the print list. Everything is in mm from a wall's top-left
 // corner, as `walls::layout` gives it.
 
-import type { Arrange, ArrangeKind, FrameSize, FrameType, Hang, LaidPrint, LaidWall, MmRect, WallsLayout } from "./api";
+import type { ArrangeKind, FrameSize, FrameType, FrameTypeId, Hang, LaidPrint, LaidWall, MmRect, ShowFrame, SlotId, WallsAction, WallsLayout } from "./api";
 
 /** The grid a print's offset snaps to where no line is near, mm. */
 export const GRID_MM = 10;
@@ -66,6 +66,9 @@ export function parseCm(text: string): number | null {
   return Number.isFinite(v) && v > 0 ? Math.round(v * 10) : null;
 }
 
+/** The same where 0 is a size too (no mat, no gap). */
+export const parseCm0 = (text: string): number | null => (text.trim() === "0" ? 0 : parseCm(text));
+
 /** A frame's size rule in words: "50 × 70 cm", "50 × 70 cm as given", "long edge 50 cm";
  *  " glass" after a size that is the glass's (`outer` false), not the outer edge. */
 export function sizeText(s: FrameSize, outer = true): string {
@@ -115,6 +118,13 @@ export const newFrame = (id: string, outer: boolean, name = "New frame"): FrameT
   outer,
 });
 
+/** The show's copy of the library frame `f`: the one it has, or a new one (`id`) and the
+ *  action that adds it. */
+export function copyOf(f: FrameType, frames: ShowFrame[], id: FrameTypeId): { id: FrameTypeId; add: WallsAction[] } {
+  const have = frames.find((sf) => sf.from === f.id);
+  return have ? { id: have.frame.id, add: [] } : { id, add: [{ action: "add_frame", frame: { frame: { ...f, id }, from: f.id } }] };
+}
+
 /** What is wrong with a frame as typed (as `FrameType::problem` says), or null. */
 export function frameProblem(f: FrameType): string | null {
   if (!f.name.trim() || f.name.length > 80) return "A frame has a name of up to 80 letters";
@@ -133,9 +143,6 @@ export function frameProblem(f: FrameType): string | null {
 }
 
 /** How a wall arranges its prints, in words. */
-export function arrangeText(a: Arrange): string {
-  return kindText(a.kind);
-}
 export function kindText(k: ArrangeKind): string {
   switch (k.type) {
     case "row":
@@ -186,29 +193,40 @@ export const clearRoom = (w: { width_mm: number; height_mm: number }, h: Hang): 
   h: Math.max(0, w.height_mm - h.top_mm - h.floor_mm),
 });
 
-/** The print list: every print hung, wall by wall, as lines of tab-separated cells (a
- *  header first) that paste into a spreadsheet: wall, number, photo, frame (its name), its
- *  glass and the mat's opening in cm, and whether the photo is fitted or cropped. */
-export function printList(laid: WallsLayout, nameOf: (key: string) => string, frameName: (id: string) => string): string {
-  const lines = [["Wall", "No.", "Photo", "Frame", "Outer (cm)", "Glass (cm)", "Opening (cm)", "Fit"].join("\t")];
-  for (const w of laid.walls) {
-    for (const p of w.prints) {
-      lines.push(
-        [
-          w.name,
-          String(p.number),
-          p.key ? nameOf(p.key) : "(wanted)",
-          frameWords(frameName(p.frame_id), p.own ?? []),
-          `${cm(p.frame.w)} × ${cm(p.frame.h)}`,
-          `${cm(p.glass[0])} × ${cm(p.glass[1])}`,
-          `${cm(p.opening.w)} × ${cm(p.opening.h)}`,
-          fitNote(p),
-        ].join("\t"),
-      );
-    }
-  }
-  return lines.join("\n");
+/** A print in the print list, in words: its frame (its name, and what of it is its own), its
+ *  outer size, its glass and the mat's opening in cm, and whether the photo is fitted or
+ *  cropped. */
+export type PrintRow = { slot: SlotId; wall: string; number: number; photo: string; frame: string; outer: string; glass: string; opening: string; fit: string; own: boolean; bad: boolean };
+/** The print list: every print hung, wall by wall. */
+export function printRows(laid: WallsLayout, nameOf: (key: string) => string, frameName: (id: string) => string): PrintRow[] {
+  const size = (w: number, h: number) => `${cm(w)} × ${cm(h)}`;
+  return laid.walls.flatMap((w) =>
+    w.prints.map((p) => ({
+      slot: p.slot,
+      wall: w.name,
+      number: p.number,
+      photo: p.key ? nameOf(p.key) : "(wanted)",
+      frame: frameWords(frameName(p.frame_id), p.own),
+      outer: size(p.frame.w, p.frame.h),
+      glass: size(p.glass[0], p.glass[1]),
+      opening: size(p.opening.w, p.opening.h),
+      fit: fitNote(p),
+      own: p.own_frame || p.own.length > 0,
+      bad: p.too_small,
+    })),
+  );
 }
+/** A name as a cell of a pasted table: on one line, with no tab, and never a formula. */
+const cell = (text: string) => text.replace(/\s+/g, " ").replace(/^ ?(?=[=+\-@])/, "'");
+/** The print list as lines of tab-separated cells (a header first) that paste into a
+ *  spreadsheet. */
+export const printList = (rows: PrintRow[]): string =>
+  [
+    ["Wall", "No.", "Photo", "Frame", "Outer (cm)", "Glass (cm)", "Opening (cm)", "Fit"],
+    ...rows.map((r) => [cell(r.wall), r.number, cell(r.photo), cell(r.frame), r.outer, r.glass, r.opening, r.fit]),
+  ]
+    .map((cells) => cells.join("\t"))
+    .join("\n");
 
 /** How many prints of each frame the show needs (by the outer edge), largest first:
  *  "4 × 50 × 70 cm". */

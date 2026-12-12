@@ -351,6 +351,46 @@ pub fn move_local(
     Ok(ops)
 }
 
+/// The op that leaves `slots` out of `edition` (those not out of it yet); with none,
+/// `already` is the error.
+pub(crate) fn leave_out(
+    edition: &Edition,
+    doc: &Doc,
+    slots: &[SlotId],
+    already: &'static str,
+) -> Result<Vec<EditionOp>, Error> {
+    let mut out = Vec::new();
+    for slot in slots {
+        doc.sequence.find(*slot).ok_or(Error::NoSlot(*slot))?;
+        if !edition.left_out.contains(slot) && !out.contains(slot) {
+            out.push(*slot);
+        }
+    }
+    if out.is_empty() {
+        return Err(Error::Invalid(already));
+    }
+    Ok(vec![EditionOp::LeaveOut { slots: out }])
+}
+
+/// The op that brings back those of `slots` that `edition` leaves out; with none, `not_out`
+/// is the error.
+pub(crate) fn bring_back(edition: &Edition, slots: &[SlotId], not_out: &'static str) -> Result<Vec<EditionOp>, Error> {
+    let back: Vec<SlotId> = slots.iter().copied().filter(|s| edition.left_out.contains(s)).collect();
+    if back.is_empty() {
+        return Err(Error::Invalid(not_out));
+    }
+    Ok(vec![EditionOp::BringBack { slots: back }])
+}
+
+/// The op that puts `slot` back where the story has it; `not_moved` is the error when the
+/// edition does not move it.
+pub(crate) fn follow_order(edition: &Edition, slot: SlotId, not_moved: &'static str) -> Result<Vec<EditionOp>, Error> {
+    if !edition.moves.iter().any(|m| m.slot == slot) {
+        return Err(Error::Invalid(not_moved));
+    }
+    Ok(vec![EditionOp::FollowOrder { slot }])
+}
+
 /// Whether `kind` is a blank page or a pause: what a book lays out now, not the story.
 fn legacy(kind: &SlotKind) -> bool {
     matches!(kind, SlotKind::Placeholder { kind: PlaceholderKind::BlankPage | PlaceholderKind::Pause, .. })

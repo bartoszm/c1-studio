@@ -1,13 +1,15 @@
 //! Frames: how a print is framed on a wall, and the user's library of them.
 //!
 //! A frame ([`FrameType`]) is a size rule, a mat and a face:
-//! - **Exact** W × H: the frame's glass is that size (turned with the photo when it
-//!   `turns`). A photo of another shape is either **fitted** inside the mat's opening (the
+//! - **Exact** W × H: the frame is that size (turned with the photo when it `turns`). A photo of another shape is either **fitted** inside the mat's opening (the
 //!   mat, or the bare paper, wider on one side) or **fills** an opening of the frame's own
 //!   shape (the photo cropped).
-//! - **Long edge** L: the glass's long side is L; the short side follows the photo, plus the
+//! - **Long edge** L: the frame's long side is L; the short side follows the photo, plus the
 //!   mat, rounded up to a whole centimetre (the mat takes up what rounding adds). It always
 //!   matches the photo.
+//!
+//! A size is the frame's outer edge, the face inside it, or ([`FrameType::outer`] unset) the
+//! glass's, the face round it.
 //!
 //! The user keeps frames in a [`Library`] (one per user, shared by every catalog). An
 //! exhibition keeps copies of the frames it uses ([`ShowFrame`]): a library frame used in a
@@ -16,8 +18,6 @@
 //! request. Sizes are whole millimetres.
 
 use serde::{Deserialize, Serialize};
-
-use crate::walls::PrintSize;
 
 id!(
     /// A frame: of the library, or an exhibition's copy (which keeps its own id).
@@ -28,9 +28,9 @@ id!(
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FrameSize {
-    /// The glass is `w_mm` × `h_mm`; turned to the photo's way (upright or wide) when `turns`.
+    /// `w_mm` × `h_mm`; turned to the photo's way (upright or wide) when `turns`.
     Exact { w_mm: u32, h_mm: u32, turns: bool },
-    /// The glass's long side is `long_mm`; the short side follows the photo.
+    /// The long side is `long_mm`; the short side follows the photo.
     LongEdge { long_mm: u32 },
     /// A way a newer build wrote: such a frame is shown, not changed.
     #[serde(other)]
@@ -74,6 +74,28 @@ pub struct FrameType {
 /// A side of a frame, in mm.
 const SIDE_MM: std::ops::RangeInclusive<u32> = 50..=5000;
 
+const NEWER: &str = "a frame only a newer C1 Studio knows";
+
+impl FrameSize {
+    /// Its shortest side given; an error that says what is wrong with it, if anything.
+    fn shortest(&self) -> Result<u32, &'static str> {
+        match *self {
+            FrameSize::Exact { w_mm, h_mm, .. } if SIDE_MM.contains(&w_mm) && SIDE_MM.contains(&h_mm) => {
+                Ok(w_mm.min(h_mm))
+            }
+            FrameSize::Exact { .. } => Err("a frame is from 5 cm to 5 m a side"),
+            FrameSize::LongEdge { long_mm } if SIDE_MM.contains(&long_mm) => Ok(long_mm),
+            FrameSize::LongEdge { .. } => Err("a frame's long edge is from 5 cm to 5 m"),
+            FrameSize::Unknown => Err(NEWER),
+        }
+    }
+}
+
+/// What is wrong with a mat or a face this wide, if anything.
+fn margins_problem(mat_mm: u32, face_mm: u32) -> Option<&'static str> {
+    (mat_mm > 300 || face_mm > 200).then_some("a mat is at most 30 cm, a frame's face at most 20 cm")
+}
+
 impl FrameType {
     /// Whether this build knows everything in it.
     pub fn is_known(&self) -> bool {
@@ -83,28 +105,17 @@ impl FrameType {
     /// What is wrong with it, if anything.
     pub fn problem(&self) -> Option<&'static str> {
         if !self.is_known() {
-            return Some("a frame only a newer C1 Studio knows");
+            return Some(NEWER);
         }
         if self.name.trim().is_empty() || self.name.chars().count() > 80 {
             return Some("a frame has a name of up to 80 letters");
         }
-        if self.mat_mm > 300 || self.face_mm > 200 {
-            return Some("a mat is at most 30 cm, a frame's face at most 20 cm");
+        if let Some(why) = margins_problem(self.mat_mm, self.face_mm) {
+            return Some(why);
         }
-        let shortest = match self.size {
-            FrameSize::Exact { w_mm, h_mm, .. } => {
-                if !SIDE_MM.contains(&w_mm) || !SIDE_MM.contains(&h_mm) {
-                    return Some("a frame is from 5 cm to 5 m a side");
-                }
-                w_mm.min(h_mm)
-            }
-            FrameSize::LongEdge { long_mm } => {
-                if !SIDE_MM.contains(&long_mm) {
-                    return Some("a frame's long edge is from 5 cm to 5 m");
-                }
-                long_mm
-            }
-            FrameSize::Unknown => return Some("a frame only a newer C1 Studio knows"),
+        let shortest = match self.size.shortest() {
+            Ok(mm) => mm,
+            Err(why) => return Some(why),
         };
         let face = if self.outer { 2 * self.face_mm } else { 0 };
         (2 * self.mat_mm + face + 10 > shortest).then_some(if self.outer {
@@ -114,9 +125,8 @@ impl FrameType {
         })
     }
 
-    /// The frame round a photo `aspect` wide to high, `fit` in place of its own (a print's
-    /// choice).
-    pub fn framing(&self, aspect: f64, fit: Option<Fit>) -> Framing {
+    /// The frame round a photo `aspect` wide to high.
+    pub fn framing(&self, aspect: f64) -> Framing {
         let mat = self.mat_mm as f64;
         let face = self.face_mm as f64;
         // How much of the size the face takes (an outer size has it inside).
@@ -159,7 +169,7 @@ impl FrameType {
                 if inner.0 <= 0.0 || inner.1 <= 0.0 {
                     return Framing::empty(glass.0, glass.1, face);
                 }
-                match fit.unwrap_or(self.fit) {
+                match self.fit {
                     Fit::Fill => {
                         // The photo scaled to cover the opening; what falls outside is cut.
                         let cover = if inner.0 / inner.1 > aspect {
@@ -179,35 +189,6 @@ impl FrameType {
                 }
             }
             FrameSize::Unknown => Framing::empty(500.0, 700.0, face),
-        }
-    }
-
-    /// The frame an exhibition of an earlier build had (a size, and the show's mat and
-    /// face): the same each time it is read, so a history written then replays the same.
-    pub fn legacy(size: PrintSize, mat_mm: u32, face_mm: u32) -> FrameType {
-        let (kind, w_mm, h_mm, turns) = match size {
-            PrintSize::Standard { w_mm, h_mm } => (1u128, w_mm, h_mm, true),
-            PrintSize::Custom { w_mm, h_mm } => (2u128, w_mm, h_mm, false),
-            PrintSize::Unknown => (3u128, 500, 700, true),
-        };
-        let id = (0xC1F2u128 << 112)
-            | (kind << 104)
-            | ((w_mm as u128 & 0xFFFFF) << 72)
-            | ((h_mm as u128 & 0xFFFFF) << 44)
-            | ((mat_mm as u128 & 0xFFFF) << 20)
-            | (face_mm as u128 & 0xFFFF);
-        let cm = |mm: u32| {
-            if mm.is_multiple_of(10) { format!("{}", mm / 10) } else { format!("{:.1}", mm as f64 / 10.0) }
-        };
-        let mat = if mat_mm == 0 { ", no mat".to_owned() } else { format!(", mat {}", cm(mat_mm)) };
-        FrameType {
-            id: FrameTypeId(uuid::Uuid::from_u128(id)),
-            name: format!("{}×{}{}{mat}", cm(w_mm), cm(h_mm), if turns { "" } else { " as given" }),
-            size: FrameSize::Exact { w_mm, h_mm, turns },
-            mat_mm,
-            face_mm,
-            fit: Fit::Fit,
-            outer: false,
         }
     }
 }
@@ -283,18 +264,8 @@ impl PrintFrame {
 
     /// What is wrong with what is its own, if anything (as [`FrameType::problem`] says).
     pub fn problem(&self) -> Option<&'static str> {
-        if self.mat_mm.is_some_and(|m| m > 300) || self.face_mm.is_some_and(|f| f > 200) {
-            return Some("a mat is at most 30 cm, a frame's face at most 20 cm");
-        }
-        match self.size {
-            Some(FrameSize::Exact { w_mm, h_mm, .. }) if !SIDE_MM.contains(&w_mm) || !SIDE_MM.contains(&h_mm) => {
-                Some("a frame is from 5 cm to 5 m a side")
-            }
-            Some(FrameSize::LongEdge { long_mm }) if !SIDE_MM.contains(&long_mm) => {
-                Some("a frame's long edge is from 5 cm to 5 m")
-            }
-            _ => None,
-        }
+        margins_problem(self.mat_mm.unwrap_or(0), self.face_mm.unwrap_or(0))
+            .or_else(|| self.size.and_then(|size| size.shortest().err()))
     }
 
     /// What of its framing is its own, in words: "size", "mat", "face", "fit".
@@ -311,13 +282,13 @@ impl PrintFrame {
     }
 
     /// `frame` as this print has it: its own size, mat, face and fit in place of the frame's.
-    pub fn apply(&self, frame: &FrameType) -> FrameType {
+    pub fn apply(&self, frame: FrameType) -> FrameType {
         FrameType {
             size: self.size.unwrap_or(frame.size),
             mat_mm: self.mat_mm.unwrap_or(frame.mat_mm),
             face_mm: self.face_mm.unwrap_or(frame.face_mm),
             fit: self.fit.unwrap_or(frame.fit),
-            ..frame.clone()
+            ..frame
         }
     }
 }
@@ -333,12 +304,6 @@ pub struct Library {
 
 /// The library's own schema.
 pub const LIBRARY_SCHEMA: u32 = 1;
-
-impl Default for Library {
-    fn default() -> Self {
-        Library::seeded()
-    }
-}
 
 impl Library {
     /// The library a user starts with: standard frames with a 5 cm mat, one with none, and
@@ -384,12 +349,7 @@ impl Library {
         }
         let frame = FrameType { name: frame.name.trim().to_owned(), ..frame };
         match self.frames.iter_mut().find(|f| f.id == frame.id) {
-            Some(kept) => {
-                if !kept.is_known() {
-                    return Err(crate::Error::Invalid("that frame was made by a newer C1 Studio"));
-                }
-                *kept = frame;
-            }
+            Some(kept) => *kept = frame,
             None => self.frames.push(frame),
         }
         Ok(())

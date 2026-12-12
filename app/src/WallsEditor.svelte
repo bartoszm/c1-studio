@@ -27,7 +27,7 @@
   import { SvelteSet } from "svelte/reactivity";
   import * as api from "./lib/api";
   import type {
-    Align, ArrangeKind, BookAction, BookPhoto, EditionInfo, EditionLayout, FrameLibrary, PrintOwn, FrameType, FrameTypeId, Hang, InsertId, LaidPrint, LaidWall, MmRect, Project, ShowFrame,
+    Align, ArrangeKind, BookPhoto, EditionInfo, EditionLayout, FrameLibrary, PrintOwn, FrameType, FrameTypeId, Hang, InsertId, LaidPrint, LaidWall, MmRect, ShowFrame,
     Place, ProjectDoc, SectionId, Slot, SlotId, StoryChange, VersionId, WallId, WallStart, WallsAction,
   } from "./lib/api";
   import Menu from "./Menu.svelte";
@@ -40,7 +40,7 @@
   import { pickAt } from "./lib/selection";
   import { newId, slotName, type Dragged } from "./lib/storyboard";
   import {
-    GRID_MM, SNAP_PX, arrangeHint, clearRoom, cm, fitNote, frameCounts, frameText, frameWords, kindText, movedPrint, parseCm, printList, unplacedText, wallDims,
+    GRID_MM, SNAP_PX, arrangeHint, clearRoom, cm, copyOf, fitNote, frameCounts, frameText, frameWords, kindText, movedPrint, parseCm, parseCm0, printList, printRows, unplacedText, wallDims,
     wallReviewText, type WallGuide,
   } from "./lib/walls";
 
@@ -61,8 +61,6 @@
     dragged,
     onadd,
   }: {
-    /** The project (taken as a book's editor takes it). */
-    project?: Project;
     /** The exhibition shown (the tab's). */
     info: EditionInfo;
     /** The version open in the tab. */
@@ -77,8 +75,6 @@
     canRedo?: boolean;
     say: (text: string) => void;
     onerror: (text: string) => void;
-    /** Not used by walls (no captions yet); taken as a book's editor takes it. */
-    onqueued?: () => Promise<void> | void;
     /** The story was changed from here (Apply to story): the tab reads it again. */
     onstory?: () => void;
     /** The walls were changed (`undone`: by an undo or redo; `withStory`: with the story). */
@@ -182,8 +178,7 @@
   /** The breaks of its own, by the slot they come after. */
   let breaksAfter = $derived.by(() => {
     const out = new Map<SlotId, InsertId>();
-    const d = layout?.view.doc.layout;
-    for (const i of d?.type === "walls" ? (d.inserts ?? []) : []) {
+    for (const i of wallsDoc?.inserts ?? []) {
       if (i.kind === "break") out.set(i.anchor, i.id);
     }
     return out;
@@ -342,25 +337,9 @@
   }
 
   // The tab's ways in (the story strip's changes of these walls only, its tile menu).
-  /** Makes `actions` on the walls, one revision called `label`; `text`, said once done. A
-   *  book's action the walls have no like of is refused, and said. */
-  export function perform(actions: (BookAction | WallsAction)[], label: string, text?: string): Promise<boolean> {
-    const out: WallsAction[] = [];
-    for (const a of actions) {
-      if (a.action === "break_after" && "near" in a) {
-        if (a.near.type !== "slot") return refuse("A wall's break comes after a print");
-        out.push({ action: "break_after", slot: a.near.slot });
-      } else if (a.action === "insert_page" || a.action === "delete_page" || a.action === "set_page_text") {
-        return refuse("An exhibition takes breaks, not pages");
-      } else if (["move_local", "follow_story", "leave_out", "bring_back", "choose", "set_version", "remove_break", "break_after", "hang_on"].includes(a.action)) {
-        out.push(a as WallsAction);
-      } else return refuse("That is a book's change");
-    }
-    return act(out, label, () => text?.replace(/this book/g, "these walls"));
-  }
-  function refuse(text: string): Promise<boolean> {
-    say(text);
-    return Promise.resolve(false);
+  /** Makes `actions` on the walls, one revision called `label`; `text`, said once done. */
+  export function perform(actions: WallsAction[], label: string, text?: string): Promise<boolean> {
+    return act(actions, label, () => text);
   }
   /** Shows the wall holding the slot `id`, its print picked; false when no wall has it. */
   export function show(id: SlotId): boolean {
@@ -372,8 +351,7 @@
   }
   /** Shows the wall a break of its own starts (the one after its slot's). */
   export function showInsert(id: InsertId): boolean {
-    const d = layout?.view.doc.layout;
-    const b = d?.type === "walls" ? (d.inserts ?? []).find((i) => i.id === id) : undefined;
+    const b = wallsDoc?.inserts?.find((i) => i.id === id);
     if (!b) return false;
     const at = walls.findIndex((w) => w.prints.some((p) => p.slot === b.anchor));
     if (at < 0) return false;
@@ -382,9 +360,6 @@
   }
   export function removeBreaks(ids: InsertId[]) {
     void act(ids.map((insert) => ({ action: "remove_break" as const, insert })), "Remove break", () => (ids.length === 1 ? "Break removed: the walls run on" : `${ids.length} breaks removed`));
-  }
-  export function deletePage(insert: InsertId) {
-    removeBreaks([insert]);
   }
   export function leaveOut(ids: SlotId[]) {
     if (!ids.length) return;
@@ -546,10 +521,12 @@
     if (!d.on && Math.hypot(dx, dy) < 3) return;
     d.on = true;
     if (d.kind === "move" && hang) {
-      const others = d.wall.prints.filter((x) => x.slot !== d.p.slot).map(frameOf);
-      const got = movedPrint(d.wall, d.p.base, d.start, dx / scale, dy / scale, others, d.wall.height_mm - hang.centre_mm, SNAP_PX / scale);
-      d.offset = got.offset;
+      const line = d.wall.height_mm - hang.centre_mm;
+      // Worked out once a frame, however often the pointer moves.
       paint(() => {
+        const others = d.wall.prints.filter((x) => x.slot !== d.p.slot).map(frameOf);
+        const got = movedPrint(d.wall, d.p.base, d.start, dx / scale, dy / scale, others, line, SNAP_PX / scale);
+        d.offset = got.offset;
         live = { slot: d.p.slot, rect: got.rect };
         guides = got.guides;
       });
@@ -750,7 +727,7 @@
     if (!w || readOnly) return;
     const width = parseCm(wallW);
     const height = parseCm(wallH);
-    const gap = wallGap.trim() === "0" ? 0 : parseCm(wallGap);
+    const gap = parseCm0(wallGap);
     if (width == null || height == null || gap == null) {
       say("Width, height and gap are in cm");
       return;
@@ -814,7 +791,7 @@
   const whoChosen = (ps: LaidPrint[]) => (ps.length === 1 ? `Print ${ps[0].number}` : plural(ps.length, "print"));
   function setFrame(frame: FrameTypeId) {
     const ps = chosen;
-    if (!ps.length || !hang) return;
+    if (!hang) return;
     const own = frame === hang.frame ? null : frame;
     void act([{ action: "set_print_frame", slots: ps.map((p) => p.slot), frame: own }], "Print frame", () =>
       own ? `${whoChosen(ps)} in “${frameName(own)}”` : `${whoChosen(ps)} in the show's frame again`,
@@ -824,13 +801,12 @@
    *  the show first, unless it has a copy. One step to undo. */
   function useLibrary(f: FrameType, slots: SlotId[] | null) {
     if (!hang) return;
-    const have = showFrames.find((sf) => sf.from === f.id);
-    const id = have?.frame.id ?? newId();
-    const actions: WallsAction[] = have ? [] : [{ action: "add_frame", frame: { frame: { ...f, id }, from: f.id } }];
-    if (slots) actions.push({ action: "set_print_frame", slots, frame: id === hang.frame ? null : id });
-    else actions.push({ action: "set_hang", hang: { ...hang, frame: id } });
-    return act(actions, "Frame from library", () =>
-      `${slots ? `${slots.length === 1 ? "The print hangs" : `${plural(slots.length, "print")} hang`} in` : "The show's frame is"} “${f.name}”${have ? "" : " (copied into the show)"}`,
+    const { id, add } = copyOf(f, showFrames, newId());
+    const use: WallsAction = slots
+      ? { action: "set_print_frame", slots, frame: id === hang.frame ? null : id }
+      : { action: "set_hang", hang: { ...hang, frame: id } };
+    return act([...add, use], "Frame from library", () =>
+      `${slots ? `${slots.length === 1 ? "The print hangs" : `${plural(slots.length, "print")} hang`} in` : "The show's frame is"} “${f.name}”${add.length ? " (copied into the show)" : ""}`,
     );
   }
   /** The frame every print chosen hangs in (undefined: they differ). */
@@ -841,8 +817,8 @@
   /** A part of the picked prints' frame made their own (or their frame's again). */
   function setOwn(own: PrintOwn): Promise<boolean> {
     const ps = chosen;
+    // A field left because the pick went: nothing to change.
     if (!ps.length) return Promise.resolve(false);
-    const what = own.part === "size" ? "size" : own.part === "mat" ? "mat" : own.part === "face" ? "face" : "fit";
     const value =
       own.value == null
         ? null
@@ -852,17 +828,15 @@
             ? own.value === "fill" ? "fills (cropped)" : "fits"
             : own.value.type === "long_edge" ? `long edge ${cm(own.value.long_mm)} cm` : own.value.type === "exact" ? `${cm(own.value.w_mm)} × ${cm(own.value.h_mm)} cm` : "";
     return act([{ action: "set_print_own", slots: ps.map((p) => p.slot), own }], "Print framing", () =>
-      value == null ? `${whoChosen(ps)}: the ${what} of ${ps.length === 1 ? "its frame" : "their frames"} again` : `${whoChosen(ps)}: ${what} ${value} (${ps.length === 1 ? "its" : "their"} own)`,
+      value == null ? `${whoChosen(ps)}: the ${own.part} of ${ps.length === 1 ? "its frame" : "their frames"} again` : `${whoChosen(ps)}: ${own.part} ${value} (${ps.length === 1 ? "its" : "their"} own)`,
     );
   }
   function resetOwn() {
     const ps = chosen;
-    if (!ps.length) return;
     void act([{ action: "reset_print_own", slots: ps.map((p) => p.slot) }], "Print framing", () => `${whoChosen(ps)} framed as ${ps.length === 1 ? "its frame is" : "their frames are"} again`);
   }
   async function saveAsFrame(frame: FrameType, toLibrary: boolean) {
     const ps = chosen;
-    if (!ps.length) return;
     const id = newId();
     let from: string | null = null;
     if (toLibrary) {
@@ -879,7 +853,10 @@
   }
   /** The picked prints as the Adjust card takes them: their frame, what of it is theirs. */
   let framingOf = $derived(
-    chosen.map((p) => ({ number: p.number, frame: frameById.get(p.frame_id) ?? null, own: ownPrints[p.slot] ?? {} })).filter((x): x is { number: number; frame: FrameType; own: api.PrintFrame } => !!x.frame),
+    chosen.flatMap((p) => {
+      const frame = frameById.get(p.frame_id);
+      return frame ? [{ number: p.number, frame, own: ownPrints[p.slot] ?? {} }] : [];
+    }),
   );
   let adjusting = $derived(adjustOpen && framingOf.length > 0);
   let ownCount = $derived(chosen.filter((p) => p.own.length).length);
@@ -933,23 +910,19 @@
   async function applyHang() {
     const f = hangForm;
     if (!f || readOnly || !hang) return;
-    const mm = (t: string) => (t.trim() === "0" ? 0 : parseCm(t));
-    const v = { centre: mm(f.centre), side: mm(f.side), top: mm(f.top), floor: mm(f.floor) };
+    const v = { centre: parseCm0(f.centre), side: parseCm0(f.side), top: parseCm0(f.top), floor: parseCm0(f.floor) };
     if (Object.values(v).some((x) => x == null)) return void say("The hang's sizes are in cm");
     const lib = f.frame.startsWith("lib:") ? library?.frames.find((x) => x.id === f.frame.slice(4)) : undefined;
-    const have = lib && showFrames.find((sf) => sf.from === lib.id);
-    const frame = lib ? (have?.frame.id ?? newId()) : f.frame;
-    const actions: WallsAction[] = lib && !have ? [{ action: "add_frame", frame: { frame: { ...lib, id: frame }, from: lib.id } }] : [];
+    const { id: frame, add } = lib ? copyOf(lib, showFrames, newId()) : { id: f.frame, add: [] };
     const next: Hang = { centre_mm: v.centre!, side_mm: v.side!, top_mm: v.top!, floor_mm: v.floor!, chapter_start: f.start, frame };
-    actions.push({ action: "set_hang", hang: next });
     const name = lib?.name ?? frameName(frame);
-    if (await act(actions, "Hang", () => `Hung on a line ${cm(next.centre_mm)} cm from the floor; the show's frame is “${name}”`)) hangOpen = false;
+    if (await act([...add, { action: "set_hang", hang: next }], "Hang", () => `Hung on a line ${cm(next.centre_mm)} cm from the floor; the show's frame is “${name}”`)) hangOpen = false;
   }
 
   async function copyList() {
     if (!hung) return;
     try {
-      await navigator.clipboard.writeText(printList(hung, nameOf, frameName));
+      await navigator.clipboard.writeText(printList(printRows(hung, nameOf, frameName)));
       say("The print list is copied: it pastes into a spreadsheet");
     } catch (e) {
       fail(e);
@@ -1032,9 +1005,9 @@
         bind:library
         {readOnly}
         start={framesStart}
-        act={(actions, label, done) => act(actions, label, done && (() => done()))}
+        {act}
         {say}
-        onerror={(t) => onerror(t)}
+        {onerror}
         onclose={() => (framesOpen = false)}
       />
     {/if}
@@ -1043,16 +1016,14 @@
         <b>Print list <span class="muted">· {frameCounts(hung).join(", ") || "nothing hung"}</span></b>
         <div class="table" role="table">
           <div class="tr th" role="row"><span role="columnheader">Wall</span><span role="columnheader">No.</span><span role="columnheader">Photo</span><span role="columnheader">Frame</span><span role="columnheader">Outer</span><span role="columnheader">Glass</span><span role="columnheader">Opening</span></div>
-          {#each walls as w (w.id)}
-            {#each w.prints as p (p.slot)}
-              <div class="tr" role="row">
-                <span role="cell">{w.name}</span><span role="cell">{p.number}</span><span role="cell">{p.key ? nameOf(p.key) : "(wanted)"}</span>
-                <span role="cell" class:own={p.own_frame || p.own.length > 0}>{frameWords(frameName(p.frame_id), p.own)}</span>
-                <span role="cell">{cm(p.frame.w)} × {cm(p.frame.h)} cm</span>
-                <span role="cell">{cm(p.glass[0])} × {cm(p.glass[1])} cm</span>
-                <span role="cell" class:bad={p.too_small}>{cm(p.opening.w)} × {cm(p.opening.h)} cm{#if fitNote(p)}<i class="own"> {fitNote(p)}</i>{/if}</span>
-              </div>
-            {/each}
+          {#each printRows(hung, nameOf, frameName) as r (r.slot)}
+            <div class="tr" role="row">
+              <span role="cell">{r.wall}</span><span role="cell">{r.number}</span><span role="cell">{r.photo}</span>
+              <span role="cell" class:own={r.own}>{r.frame}</span>
+              <span role="cell">{r.outer} cm</span>
+              <span role="cell">{r.glass} cm</span>
+              <span role="cell" class:bad={r.bad}>{r.opening} cm{#if r.fit}<i class="own"> {r.fit}</i>{/if}</span>
+            </div>
           {/each}
         </div>
         <span class="row end">

@@ -1888,7 +1888,7 @@ export type PrintFrame = { frame?: FrameTypeId; fit?: Fit; size?: FrameSize; mat
 /** A part of a frame a print makes its own (value null: its frame's again). */
 export type PrintOwn = { part: "size"; value: FrameSize | null } | { part: "mat"; value: number | null } | { part: "face"; value: number | null } | { part: "fit"; value: Fit | null };
 /** The user's library (one per user, every catalog); `problem`: what went wrong reading it. */
-export type FrameLibrary = { schema: number; frames: FrameType[]; problem: string | null };
+export type FrameLibrary = { frames: FrameType[]; problem: string | null };
 export type WallStart = "new_wall" | "continue" | "unknown";
 /** How an exhibition is hung, in mm: the line prints centre on (from the floor), the show's
  *  frame (one of its frames), and the room kept clear at a wall's sides, top and floor. */
@@ -1924,7 +1924,6 @@ export type LaidPrint = {
   /** The show's frame it hangs in; `own_frame`: not the show's default. */
   frame_id: FrameTypeId;
   own_frame: boolean;
-  own_fit: Fit | null;
   /** What of its frame is its own. */
   own: ("size" | "mat" | "face" | "fit")[];
   /** Fitted in a frame of another shape (the mat or paper wider on a side), or cropped to
@@ -2033,7 +2032,6 @@ export type EditionLayout = {
   view: EditionView;
   version: VersionId;
   version_gone: boolean;
-  kind: EditionKind;
   /** Empty for walls. */
   book: {
     format: BookFormat;
@@ -2090,7 +2088,6 @@ export type BookAction =
  *  print moved by hand, or traded, pins its wall. */
 export type WallsAction =
   | { action: "set_version"; version: VersionId }
-  | { action: "choose"; slot: SlotId; key: string | null }
   | { action: "leave_out"; slots: SlotId[] }
   | { action: "bring_back"; slots: SlotId[] }
   | { action: "move_local"; slots: SlotId[]; anchor: SlotId; place: Place }
@@ -2107,7 +2104,6 @@ export type WallsAction =
   | { action: "hang_on"; wall: WallId; slots: SlotId[]; anchor: SlotId | null; place: Place }
   | { action: "break_after"; slot: SlotId }
   | { action: "remove_break"; insert: InsertId }
-  /** null: the show's frame again. */
   | { action: "add_frame"; frame: ShowFrame }
   | { action: "set_frame"; frame: ShowFrame }
   /** Its prints hang in `replace` (null: the show's frame). */
@@ -2147,12 +2143,12 @@ export const projectEditionRename = (edition: EditionId, name: string) =>
   invoke<EditionView>("project_edition_rename", { edition, name });
 export const projectEditionDelete = (edition: EditionId) => invoke<void>("project_edition_delete", { edition });
 export const projectEditionLayout = (edition: EditionId) => invoke<EditionLayout>("project_edition_layout", { edition });
-/** One revision called `label`, all or nothing. A run of one kind of small change (frames
- *  moved, a crop, a caption, a text), each within 2 s of the last, joins into one; a pin and
- *  the drag that made it are one step. A caption equal to the catalog's follows it again. */
 export const libraryGet = () => invoke<FrameLibrary>("library_get");
 export const librarySaveFrame = (frame: FrameType) => invoke<FrameLibrary>("library_save_frame", { frame });
 export const libraryRemoveFrame = (id: FrameTypeId) => invoke<FrameLibrary>("library_remove_frame", { id });
+/** One revision called `label`, all or nothing. A run of one kind of small change (frames
+ *  moved, a crop, a caption, a text), each within 2 s of the last, joins into one; a pin and
+ *  the drag that made it are one step. A caption equal to the catalog's follows it again. */
 export const projectEditionAct = (edition: EditionId, actions: BookAction[] | WallsAction[], label: string) =>
   invoke<EditionView>("project_edition_act", { edition, actions, label });
 /** An order or a slot left out made in the story instead (one revision in the version, and

@@ -23,12 +23,13 @@ const PRINT = (slot) => BOX(`.walls-ed .wall [data-slot="${slot}"]`);
 const PATCH = `(() => {
   if (window.__fetch) return;
   const real = (window.__fetch = window.fetch);
-  Object.assign(window, { __calls: 0, __acts: 0, __inflight: 0 });
+  Object.assign(window, { __calls: [], __acts: 0, __inflight: 0 });
   window.fetch = function (url, ...rest) {
     const at = String(url?.url ?? url).match(/^\\w+:\\/\\/ipc\\.localhost\\/([^?#]+)/);
     if (!at) return real.call(this, url, ...rest);
-    window.__calls++;
-    if (decodeURIComponent(at[1]) === "project_edition_act") window.__acts++;
+    const name = decodeURIComponent(at[1]);
+    window.__calls.push(name);
+    if (name === "project_edition_act") window.__acts++;
     window.__inflight++;
     return real.call(this, url, ...rest).finally(() => setTimeout(() => window.__inflight--, 0));
   };
@@ -134,16 +135,18 @@ export default {
       await idle();
       await d.move(at.x, at.y);
       await d.send("Input.dispatchMouseEvent", { type: "mousePressed", x: at.x, y: at.y, button: "left", clickCount: 1 });
-      const calls0 = await d.evaluate(`window.__calls`);
+      await d.evaluate(`void (window.__calls.length = 0)`);
       const [tx, ty] = [at.x + 60, lineY + 4];
       for (let i = 1; i <= 20; i++) {
         await d.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: at.x + ((tx - at.x) * i) / 20, y: at.y + ((ty - at.y) * i) / 20, button: "left", buttons: 1 });
         await d.sleep(16);
       }
-      const mid = (await d.evaluate(`window.__calls`)) - calls0;
+      // Not the drag's: the catalog's own reads (an index still busy after a cold start), and
+      // the tabs' counts, read a while after the last change.
+      const mid = (await d.evaluate(`window.__calls`)).filter((c) => /^(project|library)_/.test(c) && c !== "project_editions");
       const live = await d.evaluate(`({ sel: !!document.querySelector(".walls-ed .print.sel"), moving: !!document.querySelector(".walls-ed .print.moving") })`);
       await d.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: tx, y: ty, button: "left", clickCount: 1 });
-      check("no call to the backend while a print is dragged, the print drawn where it goes", mid === 0 && live.moving, { mid, live, at });
+      check("no call to the backend while a print is dragged, the print drawn where it goes", mid.length === 0 && live.moving, { mid, live, at });
       await idle();
       hung = (await lay()).walls;
       const moved = hung.walls[0].prints.find((x) => x.slot === p.slot);
@@ -337,7 +340,13 @@ export default {
       await idle();
       hung = (await lay()).walls;
       check("Reset to frame: framed as their frame again", !g(f1.slot).own.length && !g(f2.slot).own.length);
-      await typeMat("2");
+      // The face is being typed while the mat's change is made: what is typed stays.
+      const faceField = (v) => `(() => { const el = document.querySelector('.walls-ed [aria-label="Adjust framing"] input[aria-label="Face, cm"]'); const was = el.value; ${v === undefined ? "" : `el.value = ${JSON.stringify(v)}; el.dispatchEvent(new Event("input", { bubbles: true }));`} return was; })()`;
+      const typing = typeMat("2");
+      const face0 = await d.evaluate(faceField("1.5"));
+      await typing;
+      const typed = await d.evaluate(faceField(face0));
+      check("a mat made leaves the face being typed as it is", typed === "1.5" && g(f1.slot).own.join() === "mat", { typed, own: g(f1.slot).own });
       await d.click('.walls-ed [aria-label="Adjust framing"] button', "Save as frame");
       const autoNamed = await d.evaluate(`document.querySelector('.walls-ed [aria-label="Adjust framing"] input[aria-label="Frame name"]')?.value ?? ""`);
       await d.click('.walls-ed [aria-label="Adjust framing"] button', "Save");

@@ -1668,15 +1668,15 @@ A frame is:
   mat, or the paper with no mat, is wider on two sides) or **fills** the opening (the
   opening is the frame's shape and the photo is cropped). The frame says which; a print can
   say otherwise (*Frame's*, *Fit*, *Fill* in its bar).
-- **Long edge** (cm): the glass's long side as given, the short side following the photo,
+- **Long edge** (cm): the long side as given, the short side following the photo,
   rounded up to a whole cm, the mat a little wider there. It always matches the photo.
 - **Mat** (0 for none) and **face** (the moulding's width).
 - **Outer** or **Glass**: whether its size is the frame's outer edge, the face inside it
   (50 × 70 cm is what hangs on the wall), or the glass's, the face round it. New frames are
   outer unless *Settings › Walls* says otherwise; each frame keeps what it was made with, so a
-  show never changes size with the setting. The library's first frames are outer; a show from
-  before keeps its frames as the glass's (marked *glass*). The print list gives each print's
-  outer size, glass and opening, and counts the frames to order by their outer size.
+  show never changes size with the setting. A frame sized by its
+  glass is marked *glass*. The print list gives each print's outer size, glass and opening,
+  and counts the frames to order by their outer size.
 
 **A print's own framing.** *Adjust ▾* in the print bar opens a card beside the wall for the
 print picked (or all those picked): its size (exact or long edge), mat, face and fit. A part

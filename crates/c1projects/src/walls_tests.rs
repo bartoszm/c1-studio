@@ -98,7 +98,6 @@ fn a_new_exhibition_reads_back_and_one_of_a_newer_kind_is_read_only() {
     assert_eq!(bare.as_walls().unwrap().hang, Hang::default());
     for newer in [
         r#"{"layout":{"type":"walls","walls":[{"arrange":{"kind":{"type":"salon"}}}]}}"#,
-        r#"{"layout":{"type":"walls","hang":{"frame":{"type":"oval"}}}}"#,
         r#"{"layout":{"type":"walls","hang":{"chapter_start":"spiral"}}}"#,
         r#"{"layout":{"type":"walls","inserts":[{"kind":"text"}]}}"#,
         r#"{"layout":{"type":"walls","frames":[{"frame":{"id":"00000000-0000-0000-0000-000000000009","name":"o","size":{"type":"oval"}}}]}}"#,
@@ -157,11 +156,9 @@ fn a_row_hangs_on_the_centre_line_centred_across_with_mats_cut_to_the_photo() {
             Action::SetPrintFrame { slots: vec![ids(&doc)[0]], frame: Some(given.frame.id) },
         ],
     );
-    apply(
-        &mut e,
-        &[EditionOp::SetPrintSize { slot: ids(&doc)[2], size: Some(PrintSize::Custom { w_mm: 90, h_mm: 90 }) }],
-    )
-    .unwrap();
+    let size = Some(FrameSize::Exact { w_mm: 90, h_mm: 90, turns: false });
+    let tiny = PrintFrame { size, ..PrintFrame::default() };
+    apply(&mut e, &[EditionOp::SetPrintFrame { slot: ids(&doc)[2], print: Some(tiny) }]).unwrap();
     let laid = layout(&e, &doc, &shapes);
     assert_eq!(laid.walls[0].prints[0].glass, [400.0, 900.0]);
     assert!(laid.walls[0].prints[0].own_frame && laid.walls[0].prints[0].frame_id == given.frame.id);
@@ -584,39 +581,6 @@ fn even_gaps_keep_every_print_the_gap_from_the_next_whatever_its_size() {
 }
 
 #[test]
-fn an_earlier_builds_exhibition_reads_its_frames_as_the_shows() {
-    // One frame size for the show with its mat and face, and a print's own size.
-    let slot = SlotId::new();
-    let old = format!(
-        r#"{{"layout":{{"type":"walls","hang":{{"frame":{{"type":"standard","w_mm":400,"h_mm":500}},"mat_mm":30,"face_mm":15}},"sizes":{{"{slot}":{{"type":"custom","w_mm":400,"h_mm":900}}}}}}}}"#
-    );
-    let e: Edition = serde_json::from_str(&old).unwrap();
-    assert!(e.unreadable().is_none());
-    let w = e.as_walls().unwrap();
-    let show = w.frame(w.hang.frame).unwrap();
-    assert_eq!(show.size, crate::frames::FrameSize::Exact { w_mm: 400, h_mm: 500, turns: true });
-    assert_eq!((show.mat_mm, show.face_mm), (30, 15));
-    let own = w.framing_of(slot);
-    assert_eq!(own.size, crate::frames::FrameSize::Exact { w_mm: 400, h_mm: 900, turns: false });
-    assert_eq!(own.mat_mm, 30);
-    // Written again, it reads back the same; an earlier build's ops replay onto it.
-    let back: Edition = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
-    assert_eq!(back, e);
-    let mut e = e;
-    let old_hang: EditionOp = serde_json::from_str(
-        r#"{"op":"set_hang","hang":{"frame":{"type":"standard","w_mm":600,"h_mm":800},"mat_mm":50,"face_mm":20}}"#,
-    )
-    .unwrap();
-    apply(&mut e, &[old_hang]).unwrap();
-    let w = e.as_walls().unwrap();
-    assert_eq!(
-        w.frame(w.hang.frame).unwrap().size,
-        crate::frames::FrameSize::Exact { w_mm: 600, h_mm: 800, turns: true }
-    );
-    assert_eq!(w.frames.len(), 3);
-}
-
-#[test]
 fn frames_mix_on_a_wall_and_one_taken_away_gives_its_prints_another() {
     let doc = story(&[3]);
     let s = ids(&doc);
@@ -638,7 +602,7 @@ fn frames_mix_on_a_wall_and_one_taken_away_gives_its_prints_another() {
     let p = &laid.walls[0].prints;
     // No mat: the photo fills the glass. The square, filled at the print's wish: cropped.
     assert_eq!((p[0].opening.w, p[0].opening.h), (700.0, 500.0));
-    assert!(p[1].crop > 0.3 && !p[1].fitted && p[1].own_fit == Some(Fit::Fill));
+    assert!(p[1].crop > 0.3 && !p[1].fitted && p[1].own == ["fit"]);
     // The show's frame: a 3:2 photo in 70×50 (outer) with a 5 cm mat is fitted, not cropped.
     assert!(!p[2].own_frame && p[2].fitted && p[2].crop == 0.0);
     // The square back to fitting: fitted, the mat wider above and below.
