@@ -2362,4 +2362,4 @@ Chosen on a clickable mock-up: the bars keep what is always wanted, the rest is 
 - New walls (a new exhibition's two, and *+ Wall*) are as *Settings › Walls › New walls* has
   them: `walls::NewWall`, checked as any wall is.
 - Checks: `walls.mjs` (the steps above in the app) and `book.mjs` ALL OK; a 500-slot walls
-  tab opens in 72 to 78 ms (budget 300).
+  tab opens in 71 to 149 ms (278 ms just after the PC started; budget 300).

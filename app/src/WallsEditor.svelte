@@ -691,11 +691,11 @@
     }
     // Keys typed in a field (a size, the layout's list) are the field's.
     if (typingIn(e)) return false;
-    // A menu open: its keys are its own (the browser's, Enter and Tab), and Esc closes it.
+    // A menu open: Esc closes it, the browser's keys work its items, and no other key acts
+    // under it.
     if (menu) {
-      if (e.key !== "Escape") return false;
-      closeMenu();
-      return true;
+      if (e.key === "Escape") closeMenu();
+      return !["Enter", " ", "Tab"].includes(e.key);
     }
     const arrow = e.key.startsWith("Arrow");
     if (selPrint && wall && !readOnly && arrow && (e.altKey || e.ctrlKey || e.metaKey) && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
@@ -948,6 +948,11 @@
       fail(e);
     }
   }
+  // What an open menu is about can go (an undo under it takes the print off the wall): the
+  // menu goes too, so the keys are the wall's again.
+  $effect(() => {
+    if (menu && ((["frame", "print"].includes(menu.what) && !chosen.length) || (menu.what === "layout" && !wall))) closeMenu();
+  });
   const openAt = (e: MouseEvent, what: MenuOf) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     menu = { x: r.left, y: r.bottom + 2, what };

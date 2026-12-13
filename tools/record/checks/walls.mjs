@@ -482,6 +482,19 @@ export default {
       }
       await d.key("Escape");
       check("Esc closes the menu", !(await menuText()));
+      // An undo under an open menu takes its print off the wall: the menu goes with it, and
+      // the keys are the wall's again.
+      const gone = (await lay()).walls.walls[0].prints[1].slot;
+      const onWall = async () => (await lay()).walls.walls.flatMap((w) => w.prints).some((x) => x.slot === gone);
+      await inv("project_edition_act", { edition, actions: [{ action: "leave_out", slots: [gone] }], label: "setup" });
+      await inv("project_edition_act", { edition, actions: [{ action: "bring_back", slots: [gone] }], label: "setup" });
+      await rightClick(gone);
+      await d.key("z", { modifiers: 2 });
+      const closed = await when(`!document.querySelector(".menu") && !!document.activeElement?.closest(".walls-ed")`, 3000);
+      check("an undo that takes the menu's print away closes the menu", closed && !(await onWall()), { closed });
+      await d.key("z", { modifiers: 2 });
+      await poll(onWall);
+      await idle();
 
       // A double-click opens Adjust for the print.
       const dbl = await d.evaluate(PRINT(f1.slot));
