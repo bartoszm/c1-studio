@@ -399,7 +399,7 @@ fn a_text_pages_own_layout_is_kept_by_its_number_and_dropped_when_no_photo_page_
     let l = layout(&e, &doc, LEFT);
     assert_eq!(pages(&l)[4].2.chapter, Some(doc.sequence.sections[1].id), "page 5 is Two's title");
     act(&mut e, &doc, LEFT, Action::SetLayout { pages: vec![3], template: Some(Template::Text) });
-    let changes = overlay::changes(&e, &doc);
+    let changes = overlay::changes(&e, &doc, LEFT);
     assert!(changes.contains(&Change::PageLayout { page: 3, template: Template::Text }), "{changes:?}");
     // A photo taken out before it: page 3 is still Text (kept by number).
     doc.sequence.sections[0].slots.remove(0);
@@ -456,7 +456,7 @@ fn a_pages_own_layout_stays_with_its_photo_when_a_blank_page_comes_before() {
     assert!(!ops.iter().any(|op| matches!(op, EditionOp::SetSlotLayout { .. })), "{ops:?}");
     assert_eq!(e.as_book().unwrap().slots.len(), 2);
     // Both are still listed against the story, by their photo.
-    let changes = overlay::changes(&e, &doc);
+    let changes = overlay::changes(&e, &doc, LEFT);
     assert!(changes.contains(&Change::SlotLayout { slot: ids[0], template: Template::TwoWide }));
     assert!(changes.contains(&Change::SlotLayout { slot: ids[4], template: Template::Four }));
 }
@@ -476,12 +476,34 @@ fn a_pages_own_layout_is_kept_not_used_while_its_photo_is_out_of_the_story() {
     let ops = act(&mut e, &doc, LEFT, Action::SetFirstPage { page: FirstPage::Left });
     assert!(!ops.iter().any(|op| matches!(op, EditionOp::SetSlotLayout { .. })), "{ops:?}");
     assert!(e.as_book().unwrap().slots.contains_key(&ids[4]));
-    let changes = overlay::changes(&e, &doc);
+    let changes = overlay::changes(&e, &doc, LEFT);
     assert!(!changes.iter().any(|c| matches!(c, Change::SlotLayout { slot, .. } if *slot == ids[4])));
     // The story's undo: the photo is back, and its layout with it.
     let l = layout(&e, &was, LEFT);
     assert_eq!(lead_page(&l, ids[4]), (4, Template::Four, true));
     assert_eq!(lead_page(&l, ids[0]), (1, Template::TwoWide, true));
+}
+
+#[test]
+fn a_layout_of_a_photo_another_page_covers_is_kept_but_not_listed_until_it_leads_again() {
+    let doc = story(&[("", 12)]);
+    let mut e = plain(&doc, LEFT);
+    let ids: Vec<SlotId> = doc.sequence.slots().map(|s| s.id).collect();
+    let key_of = |e: &Edition, slot: SlotId| {
+        pages(&layout(e, &doc, LEFT)).into_iter().find(|(_, _, p)| p.lead == Some(slot)).unwrap().2.key.unwrap()
+    };
+    let key = key_of(&e, ids[2]);
+    act(&mut e, &doc, LEFT, Action::SetLayout { pages: vec![key], template: Some(Template::TwoWide) });
+    assert_eq!(overlay::changes(&e, &doc, LEFT).len(), 1);
+    // The first page 4 grid: it takes the photos 2 to 4, the third's page is no more.
+    act(&mut e, &doc, LEFT, Action::SetLayout { pages: vec![1], template: Some(Template::Four) });
+    let changes = overlay::changes(&e, &doc, LEFT);
+    assert_eq!(changes, [Change::SlotLayout { slot: ids[0], template: Template::Four }], "one change, one page");
+    assert!(e.as_book().unwrap().slots.contains_key(&ids[2]), "the covered layout is kept");
+    // The first page back to the default: the kept one leads its page again, and is listed.
+    act(&mut e, &doc, LEFT, Action::SetLayout { pages: vec![1], template: None });
+    let changes = overlay::changes(&e, &doc, LEFT);
+    assert_eq!(changes, [Change::SlotLayout { slot: ids[2], template: Template::TwoWide }]);
 }
 
 #[test]
@@ -524,7 +546,7 @@ fn follow_story_drops_a_pages_own_layout() {
     let lead = doc.sequence.slots().next().unwrap().id;
     act(&mut e, &doc, LEFT, Action::SetLayout { pages: vec![1], template: Some(Template::TwoWide) });
     let change = Change::SlotLayout { slot: lead, template: Template::TwoWide };
-    assert!(overlay::changes(&e, &doc).contains(&change));
+    assert!(overlay::changes(&e, &doc, LEFT).contains(&change));
     assert!(!change.applies(), "a page's layout is the book's alone");
     assert!(overlay::apply_to_story(&e, &doc, &change).is_err());
     act(&mut e, &doc, LEFT, Action::FollowStory { change: change.clone() });

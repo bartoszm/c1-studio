@@ -661,6 +661,61 @@ fn a_pages_own_layout_stays_with_its_photo_as_the_story_changes_and_comes_back_w
 }
 
 #[test]
+fn a_book_with_layouts_by_page_number_gets_them_by_photo_on_the_first_story_edit_that_moves_pages() {
+    use c1projects::edition::{EditionOp, PageLayout};
+    let dir = tempfile::tempdir().unwrap();
+    let book = open(&dir);
+    let (id, version) = project(&book, 12);
+    let ed = book.create_edition(id, "Print", None, 10).unwrap().edition;
+    let plain = book.create_edition(id, "Plain", None, 11).unwrap().edition;
+    let slots: Vec<SlotId> = book.doc(version).unwrap().doc.sequence.slots().map(|s| s.id).collect();
+    let key = book
+        .book_layout(ed)
+        .unwrap()
+        .book
+        .spreads
+        .iter()
+        .flat_map(|s| s.sides.iter())
+        .find(|p| p.lead == Some(slots[4]))
+        .and_then(|p| p.key)
+        .unwrap();
+    // As an older build kept it: by the number of the page.
+    let own = PageLayout { template: Template::Four, text: String::new() };
+    let ops = vec![EditionOp::SetPageLayout { page: key, layout: Some(own) }];
+    book.edit_edition(ed, Batch { ops, label: "Old".into(), coalesce: None, at: 20 }).unwrap();
+    assert!(slot_layouts(&book, ed).is_empty());
+    assert_eq!(shown(&book, ed)[&slots[4]], (Template::Four, true));
+    let (rev, plain_rev) = (book.edition(ed).unwrap().rev, book.edition(plain).unwrap().rev);
+    // A note moves no page: nothing is migrated yet.
+    let note = vec![Op::NoteSlot { id: slots[0], note: "dawn".into() }];
+    book.edit(version, Batch { ops: note, label: "Note".into(), coalesce: None, at: 25 }).unwrap();
+    assert_eq!(book.edition(ed).unwrap().rev, rev);
+    // A blank page in front: the layout goes to its photo in a revision of the book's own, and
+    // the book with no layouts keeps none.
+    let section = book.doc(version).unwrap().doc.sequence.sections[0].id;
+    let blank = Slot {
+        id: SlotId::new(),
+        kind: SlotKind::Placeholder { kind: PlaceholderKind::BlankPage, label: String::new() },
+        note: String::new(),
+    };
+    let ops = vec![Op::InsertSlots { section, after: None, slots: vec![blank] }];
+    book.edit(version, Batch { ops, label: "Blank".into(), coalesce: None, at: 30 }).unwrap();
+    assert_eq!(slot_layouts(&book, ed), [(slots[4], Template::Four)]);
+    assert!(book.edition(ed).unwrap().doc.as_book().unwrap().pages.is_empty());
+    assert_eq!(shown(&book, ed)[&slots[4]], (Template::Four, true), "with its photo, a page on");
+    assert_eq!(book.edition(ed).unwrap().rev, rev + 1);
+    assert_eq!(book.edition(plain).unwrap().rev, plain_rev);
+    // The story's undo: the layout stays with the photo.
+    book.undo(version).unwrap();
+    assert_eq!(shown(&book, ed)[&slots[4]], (Template::Four, true));
+    assert_eq!(slot_layouts(&book, ed), [(slots[4], Template::Four)]);
+    // The book's own undo of the step: back by number, laid out as it was, migrated again later.
+    book.undo_edition(ed).unwrap();
+    assert!(slot_layouts(&book, ed).is_empty());
+    assert_eq!(shown(&book, ed)[&slots[4]], (Template::Four, true));
+}
+
+#[test]
 fn a_story_edit_passes_over_books_with_no_page_layouts_of_their_own() {
     let dir = tempfile::tempdir().unwrap();
     let book = open(&dir);

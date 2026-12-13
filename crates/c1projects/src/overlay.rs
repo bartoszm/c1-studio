@@ -15,6 +15,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::book::Pairs;
 use crate::edition::{
     Edition, EditionOp, Insert, InsertId, InsertKind, LocalMove, PageLayout, Place, Spread, Template,
 };
@@ -133,8 +134,8 @@ impl Change {
 
 /// How `edition` differs from the story of `doc`: its moves that count, its slots left out
 /// (in its order), its pages and breaks whose anchors the story has (in its order), the
-/// chapters whose title pages it took out, and its pages' own layouts (by page).
-pub fn changes(edition: &Edition, doc: &Doc) -> Vec<Change> {
+/// chapters whose title pages it took out, and its pages' own layouts (by page, or by the photo that leads it).
+pub fn changes(edition: &Edition, doc: &Doc, pairs: Pairs) -> Vec<Change> {
     let story = story_order(doc);
     let mut out: Vec<Change> = moves_that_count(edition, &story)
         .into_iter()
@@ -165,9 +166,11 @@ pub fn changes(edition: &Edition, doc: &Doc) -> Vec<Change> {
                 .map(|s| Change::ChapterPage { section: s.id }),
         );
         out.extend(book.pages.iter().map(|(page, l)| Change::PageLayout { page: *page, template: l.template }));
-        // Those of slots the story has (and the book shows), in the book's order.
+        // Those of slots that lead a page now, in the book's order: one of a slot out of the
+        // story or covered by another page's layout is kept, but is on no page to see.
+        let leads = if book.slots.is_empty() { HashSet::new() } else { crate::book::leads(edition, doc, pairs) };
         let mut own: Vec<(&SlotId, &PageLayout)> =
-            book.slots.iter().filter(|(slot, _)| at.contains_key(slot) && !edition.left_out.contains(slot)).collect();
+            book.slots.iter().filter(|(slot, _)| at.contains_key(slot) && leads.contains(slot)).collect();
         own.sort_by_key(|(slot, _)| at[slot]);
         out.extend(own.into_iter().map(|(slot, l)| Change::SlotLayout { slot: *slot, template: l.template }));
     }
@@ -195,7 +198,8 @@ pub fn apply_to_story(edition: &Edition, doc: &Doc, change: &Change) -> Result<(
     let keep = keep_order(&rest, &after, &target).ok_or(DEPENDS)?;
     // The book's order kept only by making the same move again: the story cannot take it alone.
     crate::edition::apply(&mut rest, &keep)?;
-    if changes(&rest, &after).contains(change) {
+    // (Only orders and slots left out are asked for here: the pages' layouts need no pairs.)
+    if changes(&rest, &after, Pairs::default()).contains(change) {
         return Err(DEPENDS);
     }
     own.extend(keep);

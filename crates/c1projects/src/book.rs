@@ -1344,6 +1344,12 @@ fn by_slot(page: &PageInfo) -> bool {
     page.lead.is_some() && !page.slots.is_empty()
 }
 
+/// The slots that lead a photo page of `edition` laid out on `doc`.
+pub fn leads(edition: &Edition, doc: &Doc, pairs: Pairs) -> HashSet<SlotId> {
+    let laid = layout(edition, doc, pairs);
+    laid.spreads.iter().flat_map(|s| s.sides.iter()).filter(|p| by_slot(p)).filter_map(|p| p.lead).collect()
+}
+
 /// The ops that move the photo pages' own layouts a book from before layouts by photo keeps
 /// by page number to the slots that lead those pages now (so as pages move, they stay with
 /// their photos). A page number that leads no page is left to [`drop_stale`].
