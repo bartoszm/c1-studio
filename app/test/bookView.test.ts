@@ -299,14 +299,17 @@ test("own layouts a change dropped by itself, not those it named or a pinned spr
   assert.equal(droppedText([3, 9]), "the own layouts of pp.3, 9 were dropped: no photo pages there now");
   assert.equal(changeText({ type: "page_layout", page: 7, template: "four" }, String, String), "Layout of p.7: 4 grid");
   assert.equal(appliesToStory({ type: "page_layout", page: 7, template: "four" }), false);
+  assert.equal(changeText({ type: "slot_layout", slot: "s9", template: "four" }, (id) => `photo ${id}`, String), "Layout of the page of photo s9: 4 grid");
+  assert.equal(appliesToStory({ type: "slot_layout", slot: "s9", template: "four" }), false);
   assert.equal(defaultLayoutName("varied"), "Varied");
   assert.deepEqual(DEFAULT_LAYOUTS.map((d) => d.id), ["margin", "full", "window", "varied", "rhythm"]);
 });
 
-test("own layouts kept by their page numbers that a change left on other photos", () => {
-  // p.3 takes 2 tall: b and c on it; p.6's own Full, on e before, starts with f now.
-  const before = layoutPages([sp(pg(2, ["a"]), pg(3, ["b"])), sp(pg(4, ["c"]), pg(5, ["d"])), sp(pg(6, ["e"], { own: true }), pg(7, ["f"]))]);
-  const after = layoutPages([sp(pg(2, ["a"]), pg(3, ["b", "c"], { own: true }), ["margin", "two_tall"]), sp(pg(4, ["d"]), pg(5, ["e"])), sp(pg(6, ["f"], { own: true }), noPage)]);
+test("own layouts of no photo, kept by their page numbers, that a change left on other photos", () => {
+  // p.3 takes 2 tall: b and c on it; p.6's own text page pushed e on before, f now. A photo
+  // page's own layout (p.4 before, p.5 after) is kept by its photo: it never shifts.
+  const before = layoutPages([sp(pg(2, ["a"]), pg(3, ["b"])), sp(pg(4, ["c"], { own: true }), pg(5, ["d"])), sp(pg(6, [], { own: true, lead: "e" }), pg(7, ["e"]))]);
+  const after = layoutPages([sp(pg(2, ["a"]), pg(3, ["b", "c"], { own: true }), ["margin", "two_tall"]), sp(pg(4, ["d"]), pg(5, ["e"], { own: true })), sp(pg(6, [], { own: true, lead: "f" }), pg(7, ["f"]))]);
   assert.deepEqual(shiftedLayouts(before, after, [3]), [6]);
   assert.deepEqual(shiftedLayouts(before, before, []), []);
   assert.equal(shiftedText([6]), "the own layout of p.6 stays on its page, now with another photo");

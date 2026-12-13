@@ -970,7 +970,7 @@ fn plan_one(
             }
             Change::LeftOut { slot } => overlay::bring_back(edition, &[*slot], NOT_LEFT_OUT)?,
             Change::Insert { insert, .. } => vec![EditionOp::RemoveInsert { insert: *insert }],
-            Change::ChapterPage { .. } | Change::PageLayout { .. } => {
+            Change::ChapterPage { .. } | Change::PageLayout { .. } | Change::SlotLayout { .. } => {
                 return Err(Error::Invalid("an exhibition has no pages"));
             }
         },

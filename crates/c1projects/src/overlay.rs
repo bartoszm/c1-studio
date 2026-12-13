@@ -15,7 +15,9 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::edition::{Edition, EditionOp, Insert, InsertId, InsertKind, LocalMove, Place, Spread, Template};
+use crate::edition::{
+    Edition, EditionOp, Insert, InsertId, InsertKind, LocalMove, PageLayout, Place, Spread, Template,
+};
 use crate::{Doc, Error, Op, PlaceholderKind, SectionId, SlotId, SlotKind};
 
 /// A slot as an edition orders it, with the index (in the story) of the section it is in
@@ -114,9 +116,11 @@ pub enum Change {
     Insert { insert: InsertId, kind: InsertKind, anchor: SlotId, place: Place },
     /// A chapter's title page taken out of the book.
     ChapterPage { section: SectionId },
-    /// A page's layout of its own (by the number it is kept by), in place of the book's
+    /// A layout of its own of a page that holds no photo (by the number it is kept by), in place of the book's
     /// default.
     PageLayout { page: u32, template: Template },
+    /// The layout of its own of the photo page `slot` leads, in place of the book's default.
+    SlotLayout { slot: SlotId, template: Template },
 }
 
 impl Change {
@@ -161,6 +165,11 @@ pub fn changes(edition: &Edition, doc: &Doc) -> Vec<Change> {
                 .map(|s| Change::ChapterPage { section: s.id }),
         );
         out.extend(book.pages.iter().map(|(page, l)| Change::PageLayout { page: *page, template: l.template }));
+        // Those of slots the story has (and the book shows), in the book's order.
+        let mut own: Vec<(&SlotId, &PageLayout)> =
+            book.slots.iter().filter(|(slot, _)| at.contains_key(slot) && !edition.left_out.contains(slot)).collect();
+        own.sort_by_key(|(slot, _)| at[slot]);
+        out.extend(own.into_iter().map(|(slot, l)| Change::SlotLayout { slot: *slot, template: l.template }));
     }
     out
 }
@@ -257,9 +266,11 @@ fn story_ops(edition: &Edition, doc: &Doc, change: &Change) -> Result<(Vec<Op>, 
             doc.sequence.find(*slot).ok_or(Error::NoSlot(*slot))?;
             Ok((vec![Op::RemoveSlots { ids: vec![*slot] }], vec![EditionOp::BringBack { slots: vec![*slot] }]))
         }
-        Change::Insert { .. } | Change::ChapterPage { .. } | Change::PageLayout { .. } => Err(Error::Invalid(
-            "a page, a break, a chapter page or a page's layout is the book's alone: it cannot go to the story",
-        )),
+        Change::Insert { .. } | Change::ChapterPage { .. } | Change::PageLayout { .. } | Change::SlotLayout { .. } => {
+            Err(Error::Invalid(
+                "a page, a break, a chapter page or a page's layout is the book's alone: it cannot go to the story",
+            ))
+        }
     }
 }
 

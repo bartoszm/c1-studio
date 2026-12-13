@@ -3,7 +3,7 @@
 use c1projects::book::{LaidFrame, Side};
 use c1projects::crop::Crop;
 use c1projects::edition::{Content, Format, Rect, SpreadId, Template};
-use c1projects::{FirstPage, Op, PhotoRef, Slot, SlotId, SlotKind};
+use c1projects::{FirstPage, Op, PhotoRef, PlaceholderKind, Slot, SlotId, SlotKind};
 
 use super::*;
 use crate::db::OpenControl;
@@ -551,10 +551,12 @@ fn a_story_edit_drops_the_page_layouts_whose_page_holds_no_photo_page_then() {
     let keys: Vec<u32> = laid.book.spreads.iter().flat_map(|s| s.sides.iter().filter_map(|p| p.key)).collect();
     let (first, last) = (keys[0], *keys.last().unwrap());
     let pages = vec![first, last];
-    book.act(ed, &[Action::SetLayout { pages, template: Some(Template::Window) }], "Layout".into(), 20).unwrap();
+    book.act(ed, &[Action::SetLayout { pages, template: Some(Template::Text) }], "Layout".into(), 20).unwrap();
     let own =
         |book: &ProjectBook| book.edition(ed).unwrap().doc.as_book().unwrap().pages.keys().copied().collect::<Vec<_>>();
-    assert_eq!(own(&book), [first, last]);
+    // The first page's Text pushes a photo on: the last page is numbered one on.
+    let (first, last) = (own(&book)[0], own(&book)[1]);
+    assert_eq!((first, own(&book).len()), (1, 2));
     // A note moves no page: the book stays as it is.
     let rev = book.edition(ed).unwrap().rev;
     let slots: Vec<SlotId> = book.doc(version).unwrap().doc.sequence.slots().map(|s| s.id).collect();
@@ -574,6 +576,88 @@ fn a_story_edit_drops_the_page_layouts_whose_page_holds_no_photo_page_then() {
     assert_eq!(own(&book), [first]);
     book.undo_edition(ed).unwrap();
     assert_eq!(own(&book), [first, last], "the book's own undo brings it back");
+}
+
+/// The slots whose own layouts the book keeps, with their templates.
+fn slot_layouts(book: &ProjectBook, ed: EditionId) -> Vec<(SlotId, Template)> {
+    let view = book.edition(ed).unwrap();
+    let mut own: Vec<_> = view.doc.as_book().unwrap().slots.iter().map(|(s, l)| (*s, l.template)).collect();
+    own.sort_by_key(|(s, _)| *s);
+    own
+}
+
+/// The template of the page each photo leads, in the book as laid out now.
+fn shown(book: &ProjectBook, ed: EditionId) -> HashMap<SlotId, (Template, bool)> {
+    let laid = book.book_layout(ed).unwrap();
+    laid.book
+        .spreads
+        .iter()
+        .flat_map(|s| s.sides.iter().enumerate().map(move |(i, p)| (p, s.template[i])))
+        .filter(|(p, _)| !p.slots.is_empty())
+        .filter_map(|(p, t)| Some((p.lead?, (t, p.own))))
+        .collect()
+}
+
+#[test]
+fn a_pages_own_layout_stays_with_its_photo_as_the_story_changes_and_comes_back_with_an_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let book = open(&dir);
+    let (id, version) = project(&book, 12);
+    let ed = book.create_edition(id, "Print", None, 10).unwrap().edition;
+    let slots: Vec<SlotId> = book.doc(version).unwrap().doc.sequence.slots().map(|s| s.id).collect();
+    // Two layouts, on the pages led by the 2nd photo and the 9th.
+    let key_of = |lead: SlotId| {
+        let laid = book.book_layout(ed).unwrap();
+        laid.book
+            .spreads
+            .iter()
+            .flat_map(|s| s.sides.iter())
+            .find(|p| p.lead == Some(lead))
+            .and_then(|p| p.key)
+            .unwrap()
+    };
+    for (slot, template) in [(slots[1], Template::TwoWide), (slots[8], Template::Four)] {
+        let pages = vec![key_of(slot)];
+        book.act(ed, &[Action::SetLayout { pages, template: Some(template) }], "Layout".into(), 20).unwrap();
+    }
+    let own = slot_layouts(&book, ed);
+    assert_eq!(own.len(), 2);
+    let changes = |ed: EditionId| book.book_layout(ed).unwrap().changes.len();
+    let before = changes(ed);
+    assert_eq!(before, 2, "two layouts differ from the story");
+    // A blank page comes into the story early: both layouts stay with their photos.
+    let section = book.doc(version).unwrap().doc.sequence.sections[0].id;
+    let blank = Slot {
+        id: SlotId::new(),
+        kind: SlotKind::Placeholder { kind: PlaceholderKind::BlankPage, label: String::new() },
+        note: String::new(),
+    };
+    let ops = vec![Op::InsertSlots { section, after: None, slots: vec![blank] }];
+    book.edit(version, Batch { ops, label: "Blank".into(), coalesce: None, at: 30 }).unwrap();
+    assert_eq!(slot_layouts(&book, ed), own, "none dropped");
+    let laid = shown(&book, ed);
+    assert_eq!(laid[&slots[1]], (Template::TwoWide, true));
+    assert_eq!(laid[&slots[8]], (Template::Four, true));
+    // A photo out of the story: the layouts of the others stay, the count of changes too.
+    let ops = vec![Op::RemoveSlots { ids: vec![slots[3]] }];
+    book.edit(version, Batch { ops, label: "Remove".into(), coalesce: None, at: 40 }).unwrap();
+    assert_eq!(slot_layouts(&book, ed), own, "none dropped");
+    assert_eq!(changes(ed), before);
+    assert_eq!(shown(&book, ed)[&slots[8]], (Template::Four, true));
+    // The photo that leads a layout out of the story: the layout is kept, not shown...
+    let ops = vec![Op::RemoveSlots { ids: vec![slots[8]] }];
+    book.edit(version, Batch { ops, label: "Remove".into(), coalesce: None, at: 50 }).unwrap();
+    assert_eq!(slot_layouts(&book, ed), own, "kept, not used");
+    assert!(!shown(&book, ed).contains_key(&slots[8]));
+    assert_eq!(changes(ed), before - 1, "not listed while its photo is out");
+    // ...and the story's undo brings it back.
+    book.undo(version).unwrap();
+    assert_eq!(shown(&book, ed)[&slots[8]], (Template::Four, true));
+    assert_eq!(changes(ed), before);
+    book.undo(version).unwrap();
+    book.undo(version).unwrap();
+    assert_eq!(slot_layouts(&book, ed), own);
+    assert_eq!(shown(&book, ed)[&slots[1]], (Template::TwoWide, true));
 }
 
 #[test]
@@ -597,7 +681,7 @@ fn a_story_edit_passes_over_books_with_no_page_layouts_of_their_own() {
         .flat_map(|s| s.sides.iter().filter_map(|p| p.key))
         .last()
         .unwrap();
-    book.act(laid, &[Action::SetLayout { pages: vec![key], template: Some(Template::Window) }], "Layout".into(), 20)
+    book.act(laid, &[Action::SetLayout { pages: vec![key], template: Some(Template::Text) }], "Layout".into(), 20)
         .unwrap();
     assert_eq!(noted(laid), Some(true));
     let copy = book.duplicate_edition(laid, "Copy", 21).unwrap().edition;

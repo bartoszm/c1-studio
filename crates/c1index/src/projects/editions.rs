@@ -646,7 +646,7 @@ fn laying(
 /// to `after`) in every edition of it, one revision in each that changes: the pages and
 /// breaks anchored to slots the story lost go to their neighbours, and (`moved`: the change
 /// may have moved pages) the pages' own layouts whose numbers no longer hold a photo page
-/// go. Makes `then`'s ops in its edition too (in the same revision). Within `tx`.
+/// go (layouts of photo pages are kept by their slots: they stay, and the story's undo brings them back). Makes `then`'s ops in its edition too (in the same revision). Within `tx`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reanchor_in(
     tx: &redb::WriteTransaction,
@@ -680,6 +680,12 @@ pub(super) fn reanchor_in(
         if let Some(pairs) = pairs
             && view.doc.as_book().is_some_and(|b| !b.pages.is_empty())
         {
+            // A book from before layouts by photo gets them first, on the pages the story
+            // had; then the layouts of pages with no photo that lose their page go.
+            if let Some(before) = before {
+                let migrated = book::migrate_layouts(&view.doc, before, pairs);
+                ops.splice(0..0, migrated);
+            }
             let mut next = view.doc.clone();
             c1projects::edition::apply(&mut next, &ops)?;
             ops.extend(book::drop_stale(&next, after, pairs));

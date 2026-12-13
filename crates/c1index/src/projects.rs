@@ -1043,8 +1043,9 @@ fn story_edit_in(
     };
     let moved = !batch.ops.iter().all(still);
     let read;
+    // (Pages that move need it too: a book from before layouts by photo is laid out on it.)
     let before = match before {
-        _ if batch.ops.iter().all(keeps) => None,
+        _ if batch.ops.iter().all(keeps) && !moved => None,
         Some(doc) => Some(doc),
         None => {
             read = open_in(tx, version)?.1.doc;

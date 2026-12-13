@@ -374,12 +374,20 @@ pub struct Book {
     /// none for a book from before page layouts, which keeps its rhythm
     /// ([`PageDefault::Rhythm`]).
     pub default_layout: Option<PageDefault>,
-    /// The pages with a layout of their own, by page number (the page where the layout
-    /// starts: before a blank the layout puts in front of it). Kept by number, not by what
-    /// the page shows: a page whose number holds no photo page any more loses it
-    /// (`book::stale_layouts`).
+    /// The pages with a layout of their own that holds no photo (text, blank), by page
+    /// number (the page where the layout starts: before a blank the layout puts in front
+    /// of it). A page that leads no photo has nothing else to be kept by: one whose number
+    /// holds no such page any more loses it (`book::stale_layouts`). A book from before
+    /// layouts by photo may have photo layouts here too: they are moved to `slots` once
+    /// the book is laid out (`book::migrate_layouts`) and read from here until then.
     #[serde(with = "page_numbers")]
     pub pages: BTreeMap<u32, PageLayout>,
+    /// The photo pages with a layout of their own, by the slot that leads the page (its
+    /// first photo), as a print's frame on a wall is kept by its slot: they follow their
+    /// photo when pages move. One whose slot is not in the story (or leads no page now) is
+    /// kept and not used, so the story's undo brings it back.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub slots: BTreeMap<SlotId, PageLayout>,
 }
 
 /// A book's own page layouts in JSON: an object by page number, its keys as text, as JSON
@@ -418,6 +426,7 @@ impl Default for Book {
             layout_taken: false,
             default_layout: None,
             pages: BTreeMap::new(),
+            slots: BTreeMap::new(),
         }
     }
 }
@@ -848,10 +857,17 @@ pub enum EditionOp {
     SetDefaultLayout {
         layout: PageDefault,
     },
-    /// The layout of the page `page` of its own (its page number, see [`Book::pages`]);
-    /// none: the book's default again.
+    /// The layout of the page `page` of its own that holds no photo (its page number, see
+    /// [`Book::pages`]); none: the book's default again.
     SetPageLayout {
         page: u32,
+        #[serde(default)]
+        layout: Option<PageLayout>,
+    },
+    /// The layout of the photo page `slot` leads, of its own (see [`Book::slots`]); none:
+    /// the book's default again.
+    SetSlotLayout {
+        slot: SlotId,
         #[serde(default)]
         layout: Option<PageLayout>,
     },
@@ -931,7 +947,9 @@ impl EditionOp {
             | EditionOp::SetChapterStart { start: ChapterOpening::Unknown }
             | EditionOp::SetPairing { pairing: Pairing::Unknown }
             | EditionOp::SetDefaultLayout { layout: PageDefault::Unknown } => false,
-            EditionOp::SetPageLayout { layout: Some(l), .. } => l.template != Template::Unknown,
+            EditionOp::SetPageLayout { layout: Some(l), .. } | EditionOp::SetSlotLayout { layout: Some(l), .. } => {
+                l.template != Template::Unknown
+            }
             EditionOp::Insert { insert, .. } => insert.kind != InsertKind::Unknown,
             EditionOp::PinSpread { spread } | EditionOp::SetSpread { spread } => spread_known(spread),
             EditionOp::AddWall { wall: Wall { arrange, .. }, .. } | EditionOp::SetWall { arrange, .. } => {
@@ -974,6 +992,7 @@ impl EditionOp {
             EditionOp::SetPairing { .. } => "pairing".to_owned(),
             EditionOp::SetDefaultLayout { .. } => "default layout".to_owned(),
             EditionOp::SetPageLayout { page, .. } => format!("page {page}"),
+            EditionOp::SetSlotLayout { slot, .. } => format!("page of {slot}"),
             EditionOp::AddWall { wall, .. } => wall.id.to_string(),
             EditionOp::RemoveWall { wall }
             | EditionOp::MoveWall { wall, .. }
@@ -1013,7 +1032,7 @@ impl Document for Edition {
             || book.chapter_start == Some(ChapterOpening::Unknown)
             || book.pairing == Some(Pairing::Unknown)
             || book.default_layout == Some(PageDefault::Unknown)
-            || book.pages.values().any(|l| l.template == Template::Unknown)
+            || book.pages.values().chain(book.slots.values()).any(|l| l.template == Template::Unknown)
             || book.inserts.iter().any(|i| i.kind == InsertKind::Unknown)
             || book.spreads.iter().any(|s| !EditionOp::PinSpread { spread: s.clone() }.is_known());
         unknown.then(|| "holds a template, frame or setting only a newer C1 Studio knows".to_owned())
@@ -1266,6 +1285,15 @@ fn apply_one(edition: &mut Edition, op: &EditionOp) -> Result<(), Error> {
                 Some(l) if l.template == Template::Unknown => return Err(Error::Unknown),
                 Some(l) => book.pages.insert(*page, l.clone()),
                 None => book.pages.remove(page),
+            };
+            Ok(())
+        }
+        EditionOp::SetSlotLayout { slot, layout } => {
+            let book = edition.book_mut()?;
+            match layout {
+                Some(l) if l.template == Template::Unknown => return Err(Error::Unknown),
+                Some(l) => book.slots.insert(*slot, l.clone()),
+                None => book.slots.remove(slot),
             };
             Ok(())
         }
