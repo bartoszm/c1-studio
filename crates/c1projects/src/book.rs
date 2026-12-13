@@ -26,8 +26,8 @@ use uuid::Uuid;
 use crate::crop::Crop;
 use crate::edition::{
     Book, CaptionMode, ChapterOpening, ChapterPages, Content, Edition, EditionOp, Format, Frame, FrameId, Insert,
-    InsertId, InsertKind, PageDefault, PageLayout, Pairing, Place, Rect, Spread, SpreadId, Template, VARIED,
-    default_rhythm,
+    InsertId, InsertKind, PageDefault, PageLayout, PageMargins, Pairing, Place, Rect, Spread, SpreadId, Template,
+    VARIED, default_rhythm,
 };
 use crate::flow::{self, Step, Unit, Why};
 use crate::overlay::{self, Change, Placed};
@@ -71,36 +71,42 @@ pub enum Kind {
 /// the one frame across both pages, whatever the side.
 ///
 /// With `captions`, a template of more than one photo keeps room under each photo frame for
-/// its caption ([`caption_rect`]), inside the margins: the frames are that much lower.
+/// its caption ([`caption_rect`]), inside the margins: the frames are that much lower. So
+/// do *Margin* and *Window* when the bottom margin is too small for a caption (none with the
+/// usual margins). *Full* and *Spread* run to the edge: their captions go over the photo.
 pub fn template_frames(template: Template, side: usize, format: &Format, captions: bool) -> Vec<(Kind, Rect)> {
+    #[cfg(test)]
+    let captions = captions && !page_tests::NO_ROOM.get();
     let m = format.page_margins(side);
     let (gx, gy) = (GAP_MM / format.width, GAP_MM / format.height);
     let (bw, bh) = (1.0 - m.left - m.right, 1.0 - m.top - m.bottom);
-    let room = if captions && photos_in(template) > 1 { CAPTION_H + CAPTION_GAP } else { 0.0 };
+    let multi = if captions && photos_in(template) > 1 { CAPTION_H + CAPTION_GAP } else { 0.0 };
+    // One photo inside the margins: only what a small bottom margin lacks ([`caption_below`]).
+    let lacks = if captions { (1.0 - m.bottom - caption_below(&m)).max(0.0) } else { 0.0 };
     let at = |x: f64, y: f64, w: f64, h: f64| Rect { x: x + side as f64, y, w, h };
     let photo = |r: Rect| (Kind::Photo, r);
     match template {
         Template::Blank | Template::Unknown => Vec::new(),
         Template::Full => vec![photo(at(0.0, 0.0, 1.0, 1.0))],
-        Template::Margin => vec![photo(at(m.left, m.top, bw, bh))],
+        Template::Margin => vec![photo(at(m.left, m.top, bw, bh - lacks))],
         Template::Window => {
-            let w = bw * 0.84;
+            let (w, bh) = (bw * 0.84, bh - lacks);
             let h = (w * format.width / format.height / 1.5).min(bh);
             vec![photo(at(m.left + (bw - w) / 2.0, m.top + (bh - h) * 0.42, w, h))]
         }
         Template::TwoTall => {
             let w = (bw - gx) / 2.0;
-            let h = bh - room;
+            let h = bh - multi;
             vec![photo(at(m.left, m.top, w, h)), photo(at(m.left + w + gx, m.top, w, h))]
         }
         Template::TwoWide => {
             let row = (bh - gy) / 2.0;
-            let h = row - room;
+            let h = row - multi;
             vec![photo(at(m.left, m.top, bw, h)), photo(at(m.left, m.top + row + gy, bw, h))]
         }
         Template::Four => {
             let (w, row) = ((bw - gx) / 2.0, (bh - gy) / 2.0);
-            let h = row - room;
+            let h = row - multi;
             [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
                 .into_iter()
                 .map(|(a, b)| photo(at(m.left + a * (w + gx), m.top + b * (row + gy), w, h)))
@@ -121,6 +127,16 @@ pub fn photos_in(template: Template) -> usize {
     }
 }
 
+/// The lowest a caption below a photo may end: the margin box, or a hair from the page edge.
+fn caption_limit(m: &PageMargins) -> f64 {
+    (1.0 - m.bottom).max(0.99)
+}
+
+/// The lowest a photo can end for its caption to go below it.
+fn caption_below(m: &PageMargins) -> f64 {
+    caption_limit(m) - CAPTION_H - CAPTION_GAP
+}
+
 /// Where the caption of the `number`th photo of a spread goes when the user has not moved
 /// it: below the photo when there is room (inside the margins, or on the page up to a
 /// hair from its edge), else in the bottom margin of its page.
@@ -128,7 +144,7 @@ pub fn caption_rect(photo: &Rect, number: u32, format: &Format) -> Rect {
     let side = photo.side();
     let m = format.page_margins(side);
     let below = photo.y + photo.h + CAPTION_GAP;
-    if below + CAPTION_H <= (1.0 - m.bottom + 1e-9).max(0.99) && photo.w <= 1.01 {
+    if below + CAPTION_H <= caption_limit(&m) + 1e-9 && photo.w <= 1.01 {
         return Rect { x: photo.x, y: below, w: photo.w.min(0.5), h: CAPTION_H };
     }
     let y = (1.0 - m.bottom + 0.01 + f64::from(number.saturating_sub(1)) * 0.03).min(0.94);
@@ -1429,7 +1445,7 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
             if !s.frames.iter().any(|f| f.id == *frame) {
                 return Err(Error::Invalid("the spread has no such frame"));
             }
-            let mut ops = pin(s);
+            let mut ops = pin(s, book);
             ops.push(EditionOp::SetFrame { spread: *spread, frame: *frame, rect: within(rect, &book.format)? });
             ops
         }
@@ -1446,7 +1462,7 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
             if a == b || !photo(fa) || !photo(fb) {
                 return Err(Error::Invalid("only two photo frames swap their photos"));
             }
-            let mut ops = pin(s);
+            let mut ops = pin(s, book);
             ops.push(EditionOp::SwapFrames { spread: *spread, a: *a, b: *b });
             // Each caption goes with its photo, to where a caption of the frame goes.
             for (from, to) in [(fa, fb), (fb, fa)] {
@@ -1475,7 +1491,7 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
                 let layout = Some(PageLayout { text: text.clone(), ..own.clone() });
                 return Ok(vec![EditionOp::SetPageLayout { page: key, layout }]);
             }
-            let mut ops = pin(s);
+            let mut ops = pin(s, book);
             ops.push(EditionOp::SetText { spread: *spread, frame: *frame, text: text.clone() });
             ops
         }
@@ -1671,11 +1687,23 @@ fn take_insert(book: &Book, id: InsertId, breaks: Option<bool>) -> Result<Vec<Ed
 
 /// The ops that pin a spread laid out from the sequence, with what it shows; none for one
 /// pinned already.
-fn pin(laid: &Laid) -> Vec<EditionOp> {
+fn pin(laid: &Laid, book: &Book) -> Vec<EditionOp> {
     if laid.pinned {
         return Vec::new();
     }
-    let mut ops = vec![EditionOp::PinSpread { spread: kept(laid) }];
+    let mut spread = kept(laid);
+    if book.captions == CaptionMode::None {
+        // No caption frames are laid out, but the pinned spread keeps them for when they are
+        // shown again.
+        let photos = laid.frames.iter().filter(|f| f.key.is_some() && f.number.is_some());
+        for f in photos {
+            if let Content::Slot { slot } = f.content {
+                let rect = caption_rect(&f.rect, f.number.unwrap_or(1), &book.format);
+                spread.frames.push(Frame { id: FrameId::new(), rect, content: Content::Caption { slot } });
+            }
+        }
+    }
+    let mut ops = vec![EditionOp::PinSpread { spread }];
     ops.extend(absorb(laid));
     ops
 }
@@ -1814,7 +1842,7 @@ fn rebuild(
     let mut captions = Vec::new();
     for (n, (i, rect)) in photos_now.iter().enumerate() {
         let Content::Slot { slot } = out[*i].content else { continue };
-        if !with_captions || doc.sequence.slot(slot).is_some_and(|s| !matches!(s.kind, SlotKind::Photo { .. })) {
+        if doc.sequence.slot(slot).is_some_and(|s| !matches!(s.kind, SlotKind::Photo { .. })) {
             continue;
         }
         let kept = s.frames.iter().find(|f| f.content == Content::Caption { slot });

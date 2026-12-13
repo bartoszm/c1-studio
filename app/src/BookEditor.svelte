@@ -701,20 +701,31 @@
   const trimEnd = (t: string) => t.replace(/\s+$/, "");
   /** A caption frame whose words do not fit it is marked (`over`): the page would show them
    *  cut off. Measured on the element, again as it is resized, typed in or its words change. */
+  /** The font of a caption, in cqw: 1.2, or less on a page so low that two lines of it would
+   *  not fit the caption frame (4% of the page's height, less its padding). */
+  const captionFont = (f: { width: number; height: number }) =>
+    Math.min(1.2, +((0.04 * 50 * f.height / f.width - 0.6) / 2.6).toFixed(3));
   function overflows(node: HTMLElement, _o: { h: number; text: string }) {
+    // One measure a frame, however many captions change at once.
+    let queued = 0;
+    const later = () => {
+      cancelAnimationFrame(queued);
+      queued = requestAnimationFrame(check);
+    };
     const check = () => {
       const over = node.scrollHeight > node.clientHeight + 1;
       node.classList.toggle("over", over);
       node.title = over ? "The text does not fit this frame: shorten it, or make the frame bigger" : "";
     };
-    const ro = new ResizeObserver(check);
+    const ro = new ResizeObserver(later);
     ro.observe(node);
     node.addEventListener("input", check);
     check();
     return {
-      update: () => queueMicrotask(check),
+      update: later,
       destroy() {
         ro.disconnect();
+        cancelAnimationFrame(queued);
         node.removeEventListener("input", check);
       },
     };
@@ -1512,7 +1523,12 @@
               {@const slot = fr.content.slot}
               {@const p = fr.key ? photos.get(fr.key) : undefined}
               {@const own = !!layout && captionSource(layout.view.doc, slot, p, captionMode ?? undefined) === "own"}
-              <div class="capf" class:sel={sel === fr.id} data-frame={fr.id} use:overflows={{ h: r.h, text: layout ? captionText(layout.view.doc, slot, p, captionMode ?? undefined) : "" }} style="left:{pct(r.x / 2)};top:{pct(r.y)};width:{pct(r.w / 2)};height:{pct(r.h)}">
+              {@const onPhoto = spread.frames.some((g) => {
+                if (g.content.type !== "slot") return false;
+                const q = rectOf(g);
+                return r.x < q.x + q.w && q.x < r.x + r.w && r.y < q.y + q.h && q.y < r.y + r.h;
+              })}
+              <div class="capf" class:sel={sel === fr.id} class:onphoto={onPhoto} data-frame={fr.id} use:overflows={{ h: r.h, text: layout ? captionText(layout.view.doc, slot, p, captionMode ?? undefined) : "" }} style="left:{pct(r.x / 2)};top:{pct(r.y)};width:{pct(r.w / 2)};height:{pct(r.h)};font-size:{captionFont(f)}cqw">
                 <button class="grip" data-grip={fr.id} aria-label="Move the caption of photo {fr.number ?? ''} (or select it and use the arrows)" title="Drag to move the caption" disabled={readOnly} onclick={() => (sel = fr.id)}>⠿</button>
                 {#if fr.number}<i class="num" aria-hidden="true">{fr.number}</i>{/if}
                 <span
@@ -1867,6 +1883,7 @@
   .ppi.bad { background: #ff7b7bee; }
   .count { position: absolute; right: 4px; bottom: 4px; z-index: 3; font: 600 11px/1 "Segoe UI", sans-serif; background: #000b; color: #fff; padding: 3px 6px; border-radius: 10px; font-style: normal; }
   .capf { position: absolute; z-index: 6; font: 1.2cqw/1.3 Georgia, serif; color: #3a352f; display: flex; gap: 0.6cqw; align-items: baseline; padding: 0.3cqw; border: 1px dashed #0000; border-radius: 2px; overflow: hidden; }
+  .capf.onphoto { background: #fffc; }
   .capf:focus-within { overflow: visible; }
   .capf:global(.over) { border-color: #ff7b7b; box-shadow: inset 0 -3px 0 #ff7b7b; }
   .capf:hover, .capf.sel { border-color: #6ea8ffaa; }

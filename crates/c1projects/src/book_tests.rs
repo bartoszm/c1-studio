@@ -1134,6 +1134,8 @@ fn captions_fit_between_the_photos_of_every_template_at_every_page_size() {
         for margins in [
             Margins { outer: 15.0, inner: 20.0, top: 18.0, bottom: 26.0 },
             Margins { outer: 8.0, inner: 8.0, top: 8.0, bottom: 8.0 },
+            Margins { outer: 8.0, inner: 8.0, top: 8.0, bottom: 3.0 },
+            Margins { outer: 0.0, inner: 0.0, top: 0.0, bottom: 0.0 },
         ] {
             let format = Format { width, height, bleed: 3.0, margins };
             for side in 0..2 {
@@ -1160,9 +1162,8 @@ fn captions_fit_between_the_photos_of_every_template_at_every_page_size() {
                             assert!(!overlap(c, c2), "{at}: captions {i} and {j} overlap");
                         }
                         for (j, p) in photos.iter().enumerate() {
-                            // A single photo up to the page's edge, or with hardly a margin under
-                            // it, has no room: its caption is put in the margin as far as it goes.
-                            if many || (template != Template::Full && m.bottom >= 0.07) {
+                            // Only a photo up to the page's edge has its caption over it.
+                            if template != Template::Full {
                                 assert!(!overlap(c, p), "{at}: caption {i} over photo {j}");
                             }
                         }
@@ -1171,6 +1172,48 @@ fn captions_fit_between_the_photos_of_every_template_at_every_page_size() {
             }
         }
     }
+}
+
+#[test]
+fn a_single_photo_keeps_room_for_its_caption_only_when_the_margin_has_none() {
+    let usual = Format::default();
+    for template in [Template::Margin, Template::Window] {
+        let (with, without) = (template_frames(template, 0, &usual, true), template_frames(template, 0, &usual, false));
+        assert_eq!(with, without, "{template:?} keeps its size with the usual margins");
+        let tight = Format { margins: Margins { outer: 8.0, inner: 8.0, top: 8.0, bottom: 2.0 }, ..Format::default() };
+        let (with, without) = (template_frames(template, 0, &tight, true), template_frames(template, 0, &tight, false));
+        assert!(
+            with[0].1.y + with[0].1.h < without[0].1.y + without[0].1.h,
+            "{template:?} is lifted off a tiny margin"
+        );
+    }
+}
+
+#[test]
+fn a_spread_pinned_or_rebuilt_with_captions_off_keeps_its_caption_frames_for_later() {
+    use crate::edition::CaptionMode;
+    let doc = story(&[("", 4)]);
+    let mut edition = legacy_book();
+    act(&mut edition, &doc, RIGHT, Action::SetCaptions { mode: CaptionMode::None });
+    let first = layout(&edition, &doc, RIGHT).spreads[0].clone();
+    assert!(!first.frames.iter().any(|f| matches!(f.content, Content::Caption { .. })));
+    // Nudge a photo while captions are off, which pins the spread, then show them again.
+    let photo = first.frames.iter().find(|f| matches!(f.content, Content::Slot { .. })).unwrap();
+    let rect = Rect { x: photo.rect.x + 0.01, ..photo.rect };
+    act(&mut edition, &doc, RIGHT, Action::MoveFrame { spread: first.id, frame: photo.id, rect });
+    // Re-template it while captions are off: its caption frames stay.
+    act(
+        &mut edition,
+        &doc,
+        RIGHT,
+        Action::SetTemplate { spread: first.id, side: Side::Right, template: Template::Four },
+    );
+    act(&mut edition, &doc, RIGHT, Action::SetCaptions { mode: CaptionMode::FromC1 });
+    let shown = layout(&edition, &doc, RIGHT).spreads[0].clone();
+    assert!(shown.pinned);
+    let captions = shown.frames.iter().filter(|f| matches!(f.content, Content::Caption { .. })).count();
+    let photos = shown.frames.iter().filter(|f| matches!(f.content, Content::Slot { .. })).count();
+    assert!(photos > 0 && captions == photos, "a caption frame for each photo again: {captions} of {photos}");
 }
 
 #[test]
