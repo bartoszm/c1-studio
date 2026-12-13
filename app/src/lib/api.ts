@@ -1787,6 +1787,8 @@ export type ChapterOpening = "continue" | "title_page" | "title_spread" | "unkno
 /** How a book lays its photos on spreads (its Pairs): facing pages (what a book from before
  *  the setting lays out), or one photo to a spread, on its right page. */
 export type Pairing = "facing" | "one_per_spread" | "unknown";
+/** Which captions a book shows: Capture One's unless typed, only those typed, none. */
+export type CaptionMode = "from_c1" | "typed" | "none" | "unknown";
 /** A book's Default layout: the layout of its photo pages that have none of their own.
  *  "rhythm": a book from before page layouts, laid out as it was (spread by spread, on the
  *  rhythm of templates); new books start on "margin"; "varied" gives Margin, Window,
@@ -1858,6 +1860,7 @@ export type Edition = {
         first_page?: FirstPage | null;
         /** null: a book from before the setting (facing pages). */
         pairing?: Pairing | null;
+        captions?: CaptionMode;
         /** null: a book from before page layouts (its rhythm). */
         default_layout?: PageDefault | null;
         /** Its pages' own layouts, by page number (as text: JSON's keys). */
@@ -2041,6 +2044,7 @@ export type EditionLayout = {
     first_page: FirstPage;
     chapter_start: ChapterOpening;
     pairing: Pairing;
+    captions: CaptionMode;
     default_layout: PageDefault;
   };
   /** The walls hung; null for a book. */
@@ -2080,6 +2084,7 @@ export type BookAction =
   | { action: "set_chapter_start"; start: Exclude<ChapterOpening, "unknown"> }
   | { action: "set_first_page"; page: FirstPage }
   | { action: "set_pairing"; pairing: Exclude<Pairing, "unknown"> }
+  | { action: "set_captions"; mode: Exclude<CaptionMode, "unknown"> }
   /** Pages' own layouts (by `PageInfo.key`), several at once in one change, each page
    *  following the photo it started with; null: the book's default again. */
   | { action: "set_layout"; pages: number[]; template: BookTemplate | null }
