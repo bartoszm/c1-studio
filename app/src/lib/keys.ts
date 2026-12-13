@@ -47,3 +47,13 @@ export function viewerKey(
   if (k === "o") return "turn";
   return null;
 }
+
+/** Whether a key pressed on the Projects tab is the tab's rather than the photo grid's: its
+ *  target is inside the tab, or nothing has the focus (the page body, as after the focused
+ *  tile went). The grid's own cells and the strip under the sequence stay the grid's. */
+export function projectsKey(tab: string, target: EventTarget | null): boolean {
+  if (tab !== "projects") return false;
+  const t = target as (Element & { closest?: (s: string) => unknown }) | null;
+  if (!t || t.tagName === "BODY" || t.tagName === "HTML") return true;
+  return !!t.closest?.(".projects");
+}

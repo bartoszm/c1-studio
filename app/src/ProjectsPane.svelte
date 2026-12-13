@@ -35,7 +35,7 @@
   import { tileZoom } from "./lib/tiles.svelte";
   import { conflicted, copyName, outcomeText, reachedCount, scopeText, statusLabel, versionNames } from "./lib/projects";
   import {
-    PLACEHOLDERS, cycled, fills, fitSize, flatten, isMissing, movedText, movesNothing, newId, nextUnused, otherUses, placeAt, placeholderSlot, positionOf,
+    PLACEHOLDERS, cycled, fills, fitSize, flatten, isMissing, movedText, movesNothing, neighbourOf, newId, nextUnused, otherUses, placeAt, placeholderSlot, positionOf,
     photoSlot, pos, slotName, stackOp, stepPlace, textSlot, maxTile, unstackOp, usageOf, type Dragged, type Place, type Target,
   } from "./lib/storyboard";
   import { editionInserts, stripStep, type StripDrop } from "./lib/strip";
@@ -53,7 +53,7 @@
     onerror: (text: string) => void;
     /** What of the window around the tab to hide, for room: the sidebar, the photo strip;
      *  `rail`: the strip hidden on its own, with a bar left to bring it back. */
-    onhide: (hide: { side: boolean; strip: boolean; rail: boolean }) => void;
+    onhide: (hide: { side: boolean; strip: boolean; rail: boolean; info: boolean }) => void;
     /** Edits were queued for the source (an export): the window reads the queue again. */
     onqueued: () => Promise<void> | void;
     /** Opens the Write window. */
@@ -153,6 +153,10 @@
   }
   /** An undo or redo on its way: another (a key held down) waits for none and does nothing. */
   let travelling = false;
+  /** Undo or redo from outside the tab (App.svelte: the focus on the page body). */
+  export function history(back: boolean) {
+    void travel(back);
+  }
   const undoHere = () => travel(true);
   const redoHere = () => travel(false);
   async function travel(back: boolean) {
@@ -233,7 +237,7 @@
       edits: (ranges) => api.projectSessionRevisions(v, ranges),
     };
   });
-  $effect(() => onhide({ side: focused, strip: focused || stripOff, rail: stripOff && !focused }));
+  $effect(() => onhide({ side: focused, strip: focused || stripOff, rail: stripOff && !focused, info: focused }));
   /** Shows or hides the photo strip (kept); the window's splitter and the bar left in its
    *  place call this too. Showing it ends focus. */
   export function showStrip(on: boolean) {
@@ -432,13 +436,14 @@
    *  while it was on its way) is not shown: false then. */
   async function shown(next: DocView): Promise<boolean> {
     if (view?.version !== next.version) return false;
+    const before = flat.map((p) => p.slot.id);
     view = next;
     look = null;
     looking.drop();
     edits++;
     const there = new Set(flatten(next.doc).map((p) => p.slot.id));
     for (const id of [...picked]) if (!there.has(id)) picked.delete(id);
-    if (focus && !there.has(focus)) focus = null;
+    if (focus && !there.has(focus)) focus = neighbourOf(before, focus, there);
     readPhotos();
     // The books' changes against the story are counted again (their tabs say how many).
     if (editions.length) recount();
@@ -451,6 +456,8 @@
     await tick();
     const at = document.activeElement;
     if (focus && (!at || at === document.body || at.closest("[data-slot]"))) reveal(focus);
+    // Nothing left to focus: the board has the keys, not the page body (the grid's).
+    else if (!focus && story && (!at || at === document.body)) storyboard?.home();
   }
   // The strip drawn in a new order (the book laid out again after a story change): a tile
   // that went to another chapter is drawn anew, and the keys stay on it.
