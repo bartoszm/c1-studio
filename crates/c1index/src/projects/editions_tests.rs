@@ -648,7 +648,8 @@ fn walls_are_made_hung_changed_undone_and_listed_as_walls() {
     let book = open(&dir);
     let (id, version) = project(&book, 12);
     let s = story(&book, version);
-    let ed = book.create_edition_of(id, "Show", None, EditionKind::Walls, 10).unwrap().edition;
+    let ed =
+        book.create_edition_of(id, "Show", None, EditionKind::Walls, &walls::NewWall::default(), 10).unwrap().edition;
     assert_eq!(book.edition_kind(ed).unwrap(), EditionKind::Walls);
     let listed = book.editions(id, None).unwrap();
     assert_eq!(listed[0].kind, EditionKind::Walls);

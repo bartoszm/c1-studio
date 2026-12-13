@@ -2344,3 +2344,22 @@ The book's act gate (p95 < 20 ms) fails on this machine today on the base build 
 | `checks/walls.mjs`, release, the fuji copy | budget | measured |
 |---|---|---|
 | a walls tab of 500 slots (14 walls, 286 hung) opened | < 300 ms | 168 to 192 ms |
+
+### P5d: a simpler walls screen
+
+Chosen on a clickable mock-up: the bars keep what is always wanted, the rest is a click away.
+
+- The bar over the walls: *View ▾* (Room / One wall, Dimensions, Fit marks), *Hang ▾*,
+  *Frames ▾*, *Print list ▾*. The wall's bar: its name, size, layout ▾ and ⚙, which opens
+  `WallPopover.svelte` (name, size, layout, align, gap, its place in the room) over the wall.
+  The print's bar: name, outer size, *Frame ▾*, *Adjust*.
+- A right-click on a print (or Shift+F10) has the rest, with `Submenu.svelte` (*Frame ▸*: by
+  hover, click or →; `fitSub` puts it on the side with room). `Menu.svelte` takes ↑ ↓. A menu
+  or a card closed gives the focus back to the wall: on nothing, Ctrl+Z and Delete would be
+  the photo grid's.
+- The frame used last comes first in the Frame menu (`frameUsed`, read from the actions made,
+  however a print was given it), and one item gives it to every print of the wall.
+- New walls (a new exhibition's two, and *+ Wall*) are as *Settings › Walls › New walls* has
+  them: `walls::NewWall`, checked as any wall is.
+- Checks: `walls.mjs` (the steps above in the app) and `book.mjs` ALL OK; a 500-slot walls
+  tab opens in 71 to 149 ms (278 ms just after the PC started; budget 300).

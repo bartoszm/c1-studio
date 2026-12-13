@@ -3,7 +3,7 @@
 // sizes in cm as typed, and the print list. Everything is in mm from a wall's top-left
 // corner, as `walls::layout` gives it.
 
-import type { ArrangeKind, FrameSize, FrameType, FrameTypeId, Hang, LaidPrint, LaidWall, MmRect, ShowFrame, SlotId, WallsAction, WallsLayout } from "./api";
+import type { Align, ArrangeKind, FrameSize, FrameType, FrameTypeId, Hang, LaidPrint, LaidWall, MmRect, NewWall, ShowFrame, SlotId, WallsAction, WallsLayout } from "./api";
 
 /** The grid a print's offset snaps to where no line is near, mm. */
 export const GRID_MM = 10;
@@ -125,6 +125,20 @@ export function copyOf(f: FrameType, frames: ShowFrame[], id: FrameTypeId): { id
   return have ? { id: have.frame.id, add: [] } : { id, add: [{ action: "add_frame", frame: { frame: { ...f, id }, from: f.id } }] };
 }
 
+/** A show's *Frame* menu: its own frames, the one used last first, and the library's it has
+ *  no copy of yet. */
+export function frameMenu(frames: ShowFrame[], library: readonly FrameType[], last: FrameTypeId | undefined): { show: ShowFrame[]; library: FrameType[] } {
+  return {
+    show: [...frames.filter((sf) => sf.frame.id === last), ...frames.filter((sf) => sf.frame.id !== last)],
+    library: library.filter((f) => !frames.some((sf) => sf.from === f.id)),
+  };
+}
+/** The frame `actions` hang prints in (the last, when several), if any does; `show`: the
+ *  show's frame, which a print given none hangs in. */
+export function frameUsed(actions: readonly WallsAction[], show: FrameTypeId): FrameTypeId | undefined {
+  return actions.flatMap((a) => (a.action === "set_print_frame" ? [a.frame ?? show] : a.action === "save_as_frame" ? [a.frame.frame.id] : [])).at(-1);
+}
+
 /** What is wrong with a frame as typed (as `FrameType::problem` says), or null. */
 export function frameProblem(f: FrameType): string | null {
   if (!f.name.trim() || f.name.length > 80) return "A frame has a name of up to 80 letters";
@@ -140,6 +154,61 @@ export function frameProblem(f: FrameType): string | null {
   } else return "A frame only a newer C1 Studio knows";
   if (f.outer) return 2 * f.mat_mm + 2 * f.face_mm + 10 > shortest ? "The face and the mat leave no room for the photo" : null;
   return 2 * f.mat_mm + 10 > shortest ? "The mat leaves no room for the photo" : null;
+}
+
+/** A change of a wall's own settings: the parts given. */
+export type WallChange = Partial<{ name: string; width_mm: number; height_mm: number; kind: ArrangeKind; align: Align; gap_mm: number }>;
+
+/** What a wall can be, in mm (as `Wall::problem` has it). */
+export const WALL_LIMITS = { width: [500, 50_000], height: [1000, 10_000], gap: [0, 2000] } as const;
+
+export type LayoutType = Exclude<ArrangeKind["type"], "unknown">;
+/** The layouts a wall can have, by name. */
+export const LAYOUTS: readonly (readonly [LayoutType, string])[] = [
+  ["row", "One row"],
+  ["rows", "Rows"],
+  ["grid", "Grid"],
+  ["even", "Even gaps"],
+  ["symmetric", "Symmetric"],
+];
+/** The number a layout takes, and what it counts; none for one that takes none. */
+export function countOf(k: ArrangeKind): { n: number; max: number; of: "rows" | "across" } | null {
+  if (k.type === "rows") return { n: k.n, max: 10, of: "rows" };
+  return k.type === "grid" || k.type === "even" ? { n: k.cols, max: 20, of: "across" } : null;
+}
+/** The layout `type`, keeping the count of the one there `was` where both count the same. */
+export function kindOf(type: LayoutType, was: ArrangeKind): ArrangeKind {
+  const c = countOf(was);
+  if (type === "rows") return { type, n: c?.of === "rows" ? c.n : 2 };
+  if (type === "grid" || type === "even") return { type, cols: c?.of === "across" ? c.n : 3 };
+  return { type };
+}
+/** The layout with the count `n`, brought within what it can be; as it was for no number. */
+export function withCount(k: ArrangeKind, n: number): ArrangeKind {
+  const c = countOf(k);
+  if (!c || !Number.isFinite(n)) return k;
+  const to = Math.max(1, Math.min(c.max, Math.round(n)));
+  return c.of === "rows" ? { type: "rows", n: to } : { type: k.type as "grid" | "even", cols: to };
+}
+
+/** The new walls' size, layout and gap as kept in the settings, each part that is not (or
+ *  is none a wall can have) as walls start: 500 × 300 cm, one row, 8 cm apart. */
+export function newWall(saved: unknown): NewWall {
+  const part = (v: unknown) => (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const mm = (v: unknown, [min, max]: readonly [number, number], or: number) => (Number.isInteger(v) && (v as number) >= min && (v as number) <= max ? (v as number) : or);
+  const s = part(saved);
+  const arrange = part(s.arrange);
+  const kind = part(arrange.kind);
+  const type = LAYOUTS.find(([t]) => t === kind.type)?.[0] ?? "row";
+  return {
+    width_mm: mm(s.width_mm, WALL_LIMITS.width, 5000),
+    height_mm: mm(s.height_mm, WALL_LIMITS.height, 3000),
+    arrange: {
+      kind: withCount(kindOf(type, { type: "row" }), Number(kind.n ?? kind.cols ?? NaN)),
+      align: (["top", "bottom"] as const).find((a) => a === arrange.align) ?? "centre",
+      gap_mm: mm(arrange.gap_mm, WALL_LIMITS.gap, 80),
+    },
+  };
 }
 
 /** How a wall arranges its prints, in words. */

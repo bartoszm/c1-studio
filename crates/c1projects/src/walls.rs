@@ -279,16 +279,40 @@ pub enum Align {
     Unknown,
 }
 
-/// The walls a new exhibition starts with.
-pub fn first_walls() -> Walls {
-    let wall = |n: u32| Wall { id: WallId::new(), name: format!("Wall {n}"), ..Wall::default() };
+/// What a new wall is like: its size and arrangement, as the user's settings have them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewWall {
+    pub width_mm: u32,
+    pub height_mm: u32,
+    pub arrange: Arrange,
+}
+
+impl Default for NewWall {
+    fn default() -> Self {
+        let Wall { width_mm, height_mm, arrange, .. } = Wall::default();
+        Self { width_mm, height_mm, arrange }
+    }
+}
+
+impl NewWall {
+    fn named(&self, name: &str) -> Wall {
+        let NewWall { width_mm, height_mm, arrange } = *self;
+        Wall { id: WallId::new(), name: name.trim().to_owned(), width_mm, height_mm, arrange, pin: None }
+    }
+}
+
+/// The walls a new exhibition starts with, each `like` the settings' new wall.
+pub fn first_walls(like: &NewWall) -> Result<Walls, Error> {
     let frame = FrameType { id: FrameTypeId::new(), ..default_frame() };
-    Walls {
+    let mut walls = Walls {
         hang: Hang { frame: frame.id, ..Hang::default() },
-        walls: vec![wall(1), wall(2)],
         frames: vec![ShowFrame { frame, from: None }],
         ..Walls::default()
+    };
+    for name in ["Wall 1", "Wall 2"] {
+        apply_op(&mut walls, &EditionOp::AddWall { wall: like.named(name), before: None })?;
     }
+    Ok(walls)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -867,8 +891,7 @@ pub enum Action {
     AddWall {
         before: Option<WallId>,
         name: String,
-        width_mm: u32,
-        height_mm: u32,
+        like: NewWall,
     },
     RemoveWall {
         wall: WallId,
@@ -1080,15 +1103,8 @@ fn plan_one(
             ops
         }
         Action::SetHang { hang } => vec![EditionOp::SetHang { hang: *hang }],
-        Action::AddWall { before, name, width_mm, height_mm } => {
-            let wall = Wall {
-                id: WallId::new(),
-                name: name.trim().to_owned(),
-                width_mm: *width_mm,
-                height_mm: *height_mm,
-                ..Wall::default()
-            };
-            vec![EditionOp::AddWall { wall, before: *before }]
+        Action::AddWall { before, name, like } => {
+            vec![EditionOp::AddWall { wall: like.named(name), before: *before }]
         }
         Action::RemoveWall { wall } => vec![EditionOp::RemoveWall { wall: *wall }],
         Action::MoveWall { wall, before } => vec![EditionOp::MoveWall { wall: *wall, before: *before }],

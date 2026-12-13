@@ -9,6 +9,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import * as api from "./lib/api";
+  import { settings } from "./lib/settings.svelte";
   import type { Comparison, DocView, EditionId, EditionInfo, EditionLayout, InsertId, PhotoUsage, PoolEdited, PoolScope, Project, ProjectOp, ProjectPhoto, Scope, Section, SlotId, VersionId } from "./lib/api";
   import Ask from "./Ask.svelte";
   import ExportAlbum from "./ExportAlbum.svelte";
@@ -1297,7 +1298,7 @@
       verb: "Create",
       ok: async (name) => {
         try {
-          const made = await api.projectEditionCreate(project!.id, name.trim() || (walls ? "Exhibition" : "Book"), v, kind);
+          const made = await api.projectEditionCreate(project!.id, name.trim() || (walls ? "Exhibition" : "Book"), v, kind, walls ? $state.snapshot(settings.newWall) : undefined);
           await readEditions();
           setTab(made.edition);
           say(`Made ${walls ? "the exhibition" : "the book"} “${made.meta.name}”, ${walls ? "hanging" : "laying out"} “${names.get(v) ?? ""}”`);
@@ -1806,10 +1807,10 @@
   {/if}
   <footer class="hints">
     {#if !story}
-    <span><kbd>←</kbd><kbd>→</kbd> spreads</span>
-    <span>double-click crop</span>
-    <span>strip: drag the story, <kbd>Alt</kbd>+drag this book</span>
-    <span><kbd>Ctrl</kbd>+<kbd>←</kbd><kbd>→</kbd> story, +<kbd>Shift</kbd> this book</span>
+    <span><kbd>←</kbd><kbd>→</kbd> {isWalls ? "walls" : "spreads"}</span>
+    <span>double-click {isWalls ? "adjust" : "crop"}</span>
+    <span>strip: drag the story, <kbd>Alt</kbd>+drag {here1}</span>
+    <span><kbd>Ctrl</kbd>+<kbd>←</kbd><kbd>→</kbd> story, +<kbd>Shift</kbd> {here1}</span>
     <span><kbd>Del</kbd> leave out</span>
     <span><kbd>F</kbd> focus</span>
     {:else}

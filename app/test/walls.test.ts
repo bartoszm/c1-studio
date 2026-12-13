@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { LaidPrint, WallsLayout } from "../src/lib/api";
-import { arrangeHint, autoName, cm, copyOf, fitNote, frameCounts, frameProblem, frameText, kindText, movedPrint, newFrame, parseCm, parseCm0, printList, printRows, sizeText, wallDims } from "../src/lib/walls";
+import type { FrameType, LaidPrint, ShowFrame, WallsLayout } from "../src/lib/api";
+import { arrangeHint, autoName, cm, copyOf, countOf, fitNote, frameCounts, frameMenu, frameProblem, frameText, frameUsed, kindOf, kindText, movedPrint, newFrame, newWall, parseCm, parseCm0, printList, printRows, sizeText, wallDims, withCount } from "../src/lib/walls";
 
 const wall = { width_mm: 5000, height_mm: 3000 };
 const base = { x: 1000, y: 1180, w: 740, h: 540 };
@@ -157,4 +157,41 @@ test("a wall's measurements: its size, the hang's rules, and the picked print's 
   assert.ok(labels.includes("top 170 cm") && labels.includes("floor 120 cm"), labels.join());
   assert.ok(labels.includes("100 cm"), "from the wall's left edge");
   assert.ok(labels.includes("8 cm"), "the gap to the next print");
+});
+
+test("a Frame menu has the frame used last first, and only the library's the show has no copy of", () => {
+  const f = (id: string): FrameType => newFrame(id, true, id);
+  const show: ShowFrame[] = [{ frame: f("a"), from: null }, { frame: f("b"), from: "lib1" }, { frame: f("c"), from: null }];
+  const library = [f("lib1"), f("lib2")];
+  const ids = (m: ReturnType<typeof frameMenu>) => [m.show.map((x) => x.frame.id), m.library.map((x) => x.id)];
+  assert.deepEqual(ids(frameMenu(show, library, "c")), [["c", "a", "b"], ["lib2"]]);
+  // None used yet, or one that has left the show: as the show has them.
+  assert.deepEqual(ids(frameMenu(show, library, undefined)), [["a", "b", "c"], ["lib2"]]);
+  assert.deepEqual(ids(frameMenu(show, [], "gone")), [["a", "b", "c"], []]);
+});
+
+test("the frame prints were given, however they were given it", () => {
+  const frame = newFrame("new", true);
+  assert.equal(frameUsed([{ action: "set_print_frame", slots: ["s"], frame: "x" }], "show"), "x");
+  assert.equal(frameUsed([{ action: "set_print_frame", slots: ["s"], frame: null }], "show"), "show");
+  assert.equal(frameUsed([{ action: "save_as_frame", slots: ["s"], frame: { frame, from: null } }], "show"), "new");
+  assert.equal(frameUsed([{ action: "add_frame", frame: { frame, from: null } }], "show"), undefined);
+});
+
+test("a wall's layout keeps its count where the next one counts the same", () => {
+  assert.deepEqual(kindOf("even", { type: "grid", cols: 5 }), { type: "even", cols: 5 });
+  assert.deepEqual(kindOf("grid", { type: "rows", n: 4 }), { type: "grid", cols: 3 });
+  assert.deepEqual(kindOf("rows", { type: "row" }), { type: "rows", n: 2 });
+  assert.deepEqual(withCount({ type: "rows", n: 2 }, 40), { type: "rows", n: 10 });
+  assert.deepEqual(withCount({ type: "even", cols: 3 }, 0), { type: "even", cols: 1 });
+  assert.deepEqual(withCount({ type: "even", cols: 3 }, NaN), { type: "even", cols: 3 });
+  assert.equal(countOf({ type: "symmetric" }), null);
+});
+
+test("new walls are as the settings have them, anything unreadable as walls start", () => {
+  const start = { width_mm: 5000, height_mm: 3000, arrange: { kind: { type: "row" }, align: "centre", gap_mm: 80 } };
+  for (const bad of [undefined, null, "x", {}, { width_mm: "400", height_mm: 5, arrange: { kind: { type: "spiral" }, align: 3, gap_mm: -1 } }]) assert.deepEqual(newWall(bad), start);
+  const kept = { width_mm: 4000, height_mm: 2800, arrange: { kind: { type: "even", cols: 4 }, align: "top", gap_mm: 0 } };
+  assert.deepEqual(newWall(kept), kept);
+  assert.deepEqual(newWall({ ...kept, arrange: { kind: { type: "rows", n: 99 } } }).arrange.kind, { type: "rows", n: 10 });
 });

@@ -293,7 +293,16 @@ pub fn run(c: &Config) -> anyhow::Result<()> {
     let shapes = |keys: &[String]| -> anyhow::Result<HashMap<String, (u32, u32)>> {
         Ok(keys.iter().map(|k| (k.clone(), if k.len() % 3 == 0 { (2000, 3000) } else { (3000, 2000) })).collect())
     };
-    let show = book.create_edition_of(project.id, "bench walls", Some(version), EditionKind::Walls, at)?.edition;
+    let show = book
+        .create_edition_of(
+            project.id,
+            "bench walls",
+            Some(version),
+            EditionKind::Walls,
+            &walls::NewWall::default(),
+            at,
+        )?
+        .edition;
     let mut hung = book.edition_layout(show, &shapes)?;
     let mut setup = Vec::new();
     for (i, w) in hung.walls.as_ref().into_iter().flat_map(|w| &w.walls).enumerate() {
@@ -305,8 +314,7 @@ pub fn run(c: &Config) -> anyhow::Result<()> {
         setup.push(walls::Action::AddWall {
             before: None,
             name: format!("Wall {}", i + 1),
-            width_mm: WALL_W,
-            height_mm: 3000,
+            like: walls::NewWall { width_mm: WALL_W, ..Default::default() },
         });
     }
     book.act_walls(show, &setup, "walls".into(), at, &shapes)?;

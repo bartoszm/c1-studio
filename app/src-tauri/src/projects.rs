@@ -16,7 +16,7 @@ use c1projects::book::Action;
 use c1projects::edition::{EditionId, EditionKind, PageDefault, Template};
 use c1projects::history::{Batch, Rev};
 use c1projects::overlay::Change;
-use c1projects::walls;
+use c1projects::walls::{self, NewWall};
 use c1projects::{Op, Project, ProjectId, SectionId, Slot, SlotId, SlotKind, Status, VersionId};
 use serde_json::Value;
 use tauri::State;
@@ -544,7 +544,7 @@ pub(crate) async fn project_editions(
 }
 
 /// A new book of a project (or walls, as `kind` says), laying out `version` (the current
-/// one for none).
+/// one for none); walls start `like` that one.
 #[tauri::command]
 pub(crate) async fn project_edition_create(
     app: State<'_, App>,
@@ -552,9 +552,10 @@ pub(crate) async fn project_edition_create(
     name: String,
     version: Option<VersionId>,
     kind: Option<EditionKind>,
+    like: Option<NewWall>,
 ) -> Result<EditionView, String> {
-    let kind = kind.unwrap_or_default();
-    blocking(app, move |s| s.library.projects().create_edition_of(id, &name, version, kind, now_ms())).await
+    let (kind, like) = (kind.unwrap_or_default(), like.unwrap_or_default());
+    blocking(app, move |s| s.library.projects().create_edition_of(id, &name, version, kind, &like, now_ms())).await
 }
 
 /// A copy of an edition as it is now, called `name`, with a history of its own from there.
