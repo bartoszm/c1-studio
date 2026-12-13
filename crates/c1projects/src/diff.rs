@@ -9,10 +9,10 @@
 //! are matched by id, and by place when they share none.
 //!
 //! A slot in both is *moved* when it is in another chapter, or out of the longest run of
-//! the slots of its chapter that keep their order in both (a chapter moved takes its slots
-//! along: they are not moved too; their longest common subsequence: as each slot is
-//! once in each version, that is the longest increasing run of their places in `a`, found
-//! in `n log n`). What fills it may have changed too: the photo chosen, its alternates, its
+//! the slots of its chapter that keep their order in both (a chapter that moved takes its
+//! slots along, so they are not moved too). The longest run is their longest common
+//! subsequence: as each slot is once in each version, that is the longest increasing run
+//! of their places in `a`, found in `n log n`. What fills it may have changed too: the photo chosen, its alternates, its
 //! text or placeholder, its note. Chapters are added, removed, moved, renamed and noted.
 //!
 //! [`Diff::to_ops`] turns the changes picked into ops on `a`, to apply as one batch (one
@@ -195,15 +195,17 @@ pub fn diff(a: &Doc, b: &Doc) -> Diff {
         }
     }
     // Which slots kept their order, chapter by chapter: a chapter that moved took its slots with
-    // it. A slot that is in another chapter than before is moved whatever its place.
+    // it. Only slots in their matched chapter count, so a slot in another chapter than before is
+    // never in `kept` and is moved whatever its place.
     let mut kept: HashSet<usize> = HashSet::new();
     for bs in &b.sequence.sections {
+        let home = sections.get(&bs.id);
         let order: Vec<usize> = bs
             .slots
             .iter()
             .filter_map(|s| slots.get(&s.id))
             .map(|a| a_slots[a])
-            .filter(|(_, section, _)| sections.get(&bs.id) == Some(section))
+            .filter(|(_, section, _)| home == Some(section))
             .map(|(at, _, _)| at)
             .collect();
         kept.extend(in_order(&order));
@@ -215,8 +217,8 @@ pub fn diff(a: &Doc, b: &Doc) -> Diff {
                 changes.push(Change::Added { b: slot.id, section: bs.id, after: before });
                 continue;
             };
-            let (at, section, theirs) = a_slots[&id];
-            if sections.get(&bs.id) != Some(&section) || !kept.contains(&at) {
+            let (at, _, theirs) = a_slots[&id];
+            if !kept.contains(&at) {
                 changes.push(Change::Moved { a: id, b: slot.id, section: bs.id, after: before });
             }
             let (a, b) = (id, slot.id);
@@ -851,12 +853,11 @@ mod tests {
         (doc, sections, ids)
     }
 
-    #[test]
-    fn a_chapter_moved_to_the_front_is_one_move_and_its_photos_stay() {
+    /// Three chapters of photos abc, def, ghi in `a`; in `b` the last first, one photo moved
+    /// inside the first, one taken out of the second, one added to the third.
+    fn moved_to_the_front() -> (Doc, Doc, Vec<SectionId>, Vec<Vec<SlotId>>) {
         let (a, sections, ids) = chapters(&["abc", "def", "ghi"]);
         let mut b = a.clone();
-        // The last chapter first; one photo moved inside the first, one taken out of the second,
-        // one added to the third.
         apply(
             &mut b,
             &[
@@ -871,11 +872,51 @@ mod tests {
             ],
         )
         .unwrap();
+        (a, b, sections, ids)
+    }
+
+    /// The photos of each chapter, in order.
+    fn by_chapter(doc: &Doc) -> Vec<String> {
+        doc.sequence
+            .sections
+            .iter()
+            .map(|s| {
+                s.slots
+                    .iter()
+                    .map(|s| match &s.kind {
+                        SlotKind::Photo { chosen, .. } => chosen.clone(),
+                        _ => "?".into(),
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_chapter_moved_to_the_front_is_one_move_and_its_photos_stay() {
+        let (a, b, _, ids) = moved_to_the_front();
         let d = diff(&a, &b);
         assert_eq!(keys(&d.changes), ["section_moved", "added", "moved", "removed"], "{:?}", d.changes);
         assert!(matches!(d.changes[2], Change::Moved { a, .. } if a == ids[0][0]));
         assert!(matches!(d.changes[3], Change::Removed { a } if a == ids[1][1]));
         assert_eq!(shape(&carried(&a, &b, |_| true), true), shape(&b, true));
+    }
+
+    #[test]
+    fn carrying_only_the_photo_moves_leaves_the_chapters_where_they_were() {
+        let (a, b, _, _) = moved_to_the_front();
+        let out = carried(&a, &b, |c| matches!(c, Change::Moved { .. }));
+        // The chapters in a's order; the photo moved to the end of the first.
+        assert_eq!(by_chapter(&out), ["bca", "def", "ghi"]);
+    }
+
+    #[test]
+    fn carrying_only_the_chapter_move_keeps_the_photos_in_order() {
+        let (a, b, sections, _) = moved_to_the_front();
+        let out = carried(&a, &b, |c| matches!(c, Change::SectionMoved { .. }));
+        let order: Vec<SectionId> = out.sequence.sections.iter().map(|s| s.id).collect();
+        assert_eq!(order, [sections[2], sections[0], sections[1]]);
+        assert_eq!(by_chapter(&out), ["ghi", "abc", "def"]);
     }
 
     #[test]
@@ -899,6 +940,43 @@ mod tests {
         let d = diff(&a, &b);
         assert_eq!(d.changes, [Change::Moved { a: ids[1][2], b: ids[1][2], section: sections[1], after: None }]);
         assert_eq!(shape(&carried(&a, &b, |_| true), true), shape(&b, true));
+    }
+
+    #[test]
+    fn a_chapter_removed_whose_slots_went_to_another_is_moved_not_kept() {
+        let (a, sections, ids) = chapters(&["abc", "def"]);
+        let mut b = a.clone();
+        // d and e go to the first chapter, f goes with the chapter that is removed.
+        apply(
+            &mut b,
+            &[
+                Op::MoveSlots { ids: vec![ids[1][0], ids[1][1]], section: sections[0], after: Some(ids[0][2]) },
+                Op::RemoveSlots { ids: vec![ids[1][2]] },
+                Op::RemoveSection { id: sections[1] },
+            ],
+        )
+        .unwrap();
+        let d = diff(&a, &b);
+        assert_eq!(keys(&d.changes), ["section_removed", "moved", "moved", "removed"], "{:?}", d.changes);
+        assert_eq!(shape(&carried(&a, &b, |_| true), true), shape(&b, true));
+    }
+
+    #[test]
+    fn a_chapter_split_is_a_new_chapter_and_a_move_for_each_slot_that_went() {
+        let (a, sections, ids) = chapters(&["abcd"]);
+        let mut b = a.clone();
+        let new = SectionId::new();
+        apply(
+            &mut b,
+            &[
+                Op::AddSection { id: new, title: "New".into(), after: Some(sections[0]) },
+                Op::MoveSlots { ids: vec![ids[0][2], ids[0][3]], section: new, after: None },
+            ],
+        )
+        .unwrap();
+        let d = diff(&a, &b);
+        assert_eq!(keys(&d.changes), ["section_added", "moved", "moved"], "{:?}", d.changes);
+        assert_eq!(by_chapter(&carried(&a, &b, |_| true)), ["ab", "cd"]);
     }
 
     #[test]
