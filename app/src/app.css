@@ -595,6 +595,9 @@ footer .edit-error { padding: 0; color: var(--error); text-align: left; }
   border-radius: 4px;
   box-shadow: 0 8px 24px rgb(0 0 0 / 50%);
 }
+/* One that may hold many items scrolls in place of leaving the window. */
+.menu.long { max-height: calc(100vh - 16px); overflow-y: auto; align-content: start; }
+.menu button:disabled { color: var(--muted); opacity: 0.6; cursor: default; }
 .menu-title { padding: 4px 12px 6px; color: var(--muted); border-bottom: 1px solid var(--line); margin-bottom: 4px; overflow-wrap: anywhere; }
 .menu button { padding: 4px 12px; text-align: left; }
 .menu button:hover { background: var(--hover); }

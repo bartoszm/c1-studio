@@ -2,6 +2,8 @@
   import type { Place as DropPlace, SlotId as DropSlot, WallId as DropWall } from "./lib/api";
   /** The wall each exhibition showed last, by edition: its tab opens on it again. */
   const lastWall = new Map<string, string>();
+  /** The frame each exhibition's prints were given last: first in its Frame menus. */
+  const lastFrames = new Map<string, string>();
   /** Photos dropped on a wall: where in the story they go, and whether the wall keeps them. */
   export type WallDrop = { wall: DropWall; name: string; pinned: boolean; anchor: DropSlot | null; place: DropPlace };
 </script>
@@ -20,28 +22,33 @@
   // (Hang ▾), or another of the show's frames (Frames ▾: copies of the library's, or its
   // own), and may fit or fill it its own way; the print list says what to frame. Ctrl+click
   // and Shift+click pick several prints (Ctrl+A every print of the wall): the print bar
-  // frames them all. Photos dragged from the pool onto a wall go into the story where they are
+  // frames them all. The bars hold the little that is always wanted; the rest is in the
+  // print's right-click menu, the wall's settings (⚙) and View ▾. Photos dragged from
+  // the pool onto a wall go into the story where they are
   // dropped (a pinned wall keeps them). The tab docks the story strip under it and reaches
   // the walls through the functions this exports, as a book's.
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import * as api from "./lib/api";
   import type {
-    Align, ArrangeKind, BookPhoto, EditionInfo, EditionLayout, FrameLibrary, PrintOwn, FrameType, FrameTypeId, Hang, InsertId, LaidPrint, LaidWall, MmRect, ShowFrame,
+    BookPhoto, EditionInfo, EditionLayout, FrameLibrary, PrintOwn, FrameType, FrameTypeId, Hang, InsertId, LaidPrint, LaidWall, MmRect, ShowFrame,
     Place, ProjectDoc, SectionId, Slot, SlotId, StoryChange, VersionId, WallId, WallStart, WallsAction,
   } from "./lib/api";
   import Menu from "./Menu.svelte";
   import FramesPanel from "./FramesPanel.svelte";
   import PrintFraming from "./PrintFraming.svelte";
+  import Submenu from "./Submenu.svelte";
+  import WallPopover from "./WallPopover.svelte";
   import { appliesToStory, chapterName, changeText } from "./lib/bookView";
   import { typingIn } from "./lib/keys";
+  import { settings } from "./lib/settings.svelte";
   import { keepFlag, readFlag } from "./lib/stored";
   import { dropHint } from "./lib/drag";
   import { pickAt } from "./lib/selection";
   import { newId, slotName, type Dragged } from "./lib/storyboard";
   import {
-    GRID_MM, SNAP_PX, arrangeHint, clearRoom, cm, copyOf, fitNote, frameCounts, frameText, frameWords, kindText, movedPrint, parseCm, parseCm0, printList, printRows, unplacedText, wallDims,
-    wallReviewText, type WallGuide,
+    GRID_MM, LAYOUTS, SNAP_PX, arrangeHint, clearRoom, cm, copyOf, fitNote, frameCounts, frameMenu, frameText, frameUsed, frameWords, kindOf, kindText, movedPrint, parseCm0, printList,
+    printRows, unplacedText, wallDims, wallReviewText, type WallChange, type WallGuide,
   } from "./lib/walls";
 
   let {
@@ -147,9 +154,24 @@
   let dimsOn = $state(readFlag("walls-dims"));
   /** The picked prints' framing card (Adjust). */
   let adjustOpen = $state(false);
+  /** The wall's settings, over the wall. */
+  let wallOpen = $state(false);
   /** The user's library of frames (read once a tab opens). */
   let library = $state<FrameLibrary | null>(null);
-  let menu = $state.raw<{ x: number; y: number; what: "changes" | "out" | "unplaced" } | null>(null);
+  type MenuOf = "changes" | "out" | "unplaced" | "view" | "layout" | "frame" | "print";
+  let menu = $state.raw<{ x: number; y: number; what: MenuOf; byKey?: boolean } | null>(null);
+  /** The wall has the keys again: what had them is going, and with the focus on nothing
+   *  they would be the photo grid's (a Ctrl+Z, a Delete). */
+  const toWall = () => wallEl?.focus({ preventScroll: true });
+  function closeMenu() {
+    menu = null;
+    toWall();
+  }
+  /** A menu item's click: the menu goes, and `run` is done. */
+  const item = (run: () => void) => () => {
+    closeMenu();
+    run();
+  };
 
   let edoc = $derived(layout ? (layout.version === docVersion ? doc : ownDoc?.version === layout.version ? ownDoc.doc : null) : null);
   let slots = $derived(new Map<SlotId, Slot>((edoc?.sequence.sections ?? []).flatMap((s) => s.slots.map((x) => [x.id, x] as const))));
@@ -282,6 +304,11 @@
         const view = await api.projectEditionAct(id, actions, label);
         await relayout();
         if (view.rev !== was) onchanged?.(false);
+        const used = hang && frameUsed(actions, hang.frame);
+        if (used) {
+          lastFrames.set(id, used);
+          lastFrame = used;
+        }
         const text = done?.(before);
         if (text) say(text);
         return true;
@@ -294,6 +321,8 @@
     chain = made;
     return made;
   }
+  /** The frame this show's prints were given last. */
+  let lastFrame = $state<FrameTypeId | undefined>(untrack(() => lastFrames.get(info.id)));
   const pinNote = (before: LaidWall | null) => (before && !before.pinned ? "; the wall is pinned now" : "");
 
   export function undo(): Promise<boolean> {
@@ -660,8 +689,14 @@
       say("Drag cancelled");
       return true;
     }
-    // Keys typed in a field (a size, the arrangement's list) are the field's.
+    // Keys typed in a field (a size, the layout's list) are the field's.
     if (typingIn(e)) return false;
+    // A menu open: its keys are its own (the browser's, Enter and Tab), and Esc closes it.
+    if (menu) {
+      if (e.key !== "Escape") return false;
+      closeMenu();
+      return true;
+    }
     const arrow = e.key.startsWith("Arrow");
     if (selPrint && wall && !readOnly && arrow && (e.altKey || e.ctrlKey || e.metaKey) && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
       const p = selPrint;
@@ -691,11 +726,11 @@
       return true;
     }
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "a" && wall?.prints.length) {
-      picked.clear();
-      for (const p of wall.prints) picked.add(p.slot);
-      sel ??= wall.prints[0].slot;
-      anchor = 0;
-      say(`${plural(picked.size, "print")} of ${wall.name} picked: the print bar sizes them all`);
+      pickAll();
+      return true;
+    }
+    if (e.key === "Escape" && wallOpen) {
+      closeWall();
       return true;
     }
     if (e.key === "Escape" && (sel || picked.size)) {
@@ -705,66 +740,41 @@
     return false;
   }
 
+  /** Every print of the wall shown, picked. */
+  function pickAll() {
+    if (!wall?.prints.length) return;
+    picked.clear();
+    for (const p of wall.prints) picked.add(p.slot);
+    sel ??= wall.prints[0].slot;
+    anchor = 0;
+    say(`${plural(picked.size, "print")} of ${wall.name} picked: the print bar frames them all`);
+  }
+
   // The wall's own settings, and the room's walls.
-  let wallName = $state("");
-  let wallW = $state("");
-  let wallH = $state("");
-  let wallGap = $state("");
-  let seenWall = "";
-  $effect(() => {
-    const w = wall;
-    const now = w ? `${w.id}|${w.name}|${w.width_mm}|${w.height_mm}|${w.arrange.gap_mm}` : "";
-    if (now === seenWall) return;
-    seenWall = now;
-    if (!w) return;
-    wallName = w.name;
-    wallW = cm(w.width_mm);
-    wallH = cm(w.height_mm);
-    wallGap = cm(w.arrange.gap_mm);
-  });
-  function setWall(change: { kind?: ArrangeKind; align?: Align } = {}) {
+  function setWall(change: WallChange) {
     const w = wall;
     if (!w || readOnly) return;
-    const width = parseCm(wallW);
-    const height = parseCm(wallH);
-    const gap = parseCm0(wallGap);
-    if (width == null || height == null || gap == null) {
-      say("Width, height and gap are in cm");
-      return;
-    }
-    const arrange = { kind: change.kind ?? w.arrange.kind, align: change.align ?? w.arrange.align, gap_mm: gap };
-    const name = wallName.trim() || w.name;
-    if (name === w.name && width === w.width_mm && height === w.height_mm && JSON.stringify(arrange) === JSON.stringify(w.arrange)) return;
-    void act([{ action: "set_wall", wall: w.id, name, width_mm: width, height_mm: height, arrange }], "Wall", () =>
-      `${name}: ${cm(width)} × ${cm(height)} cm, ${kindText(arrange.kind).toLowerCase()}${w.pinned ? `; pinned, it keeps its ${plural(w.prints.length, "print")} (Reset wall lets the story fill it)` : ""}`,
+    const { name = w.name, width_mm = w.width_mm, height_mm = w.height_mm, ...of } = change;
+    const arrange = { ...w.arrange, ...of };
+    if (name === w.name && width_mm === w.width_mm && height_mm === w.height_mm && JSON.stringify(arrange) === JSON.stringify(w.arrange)) return;
+    void act([{ action: "set_wall", wall: w.id, name, width_mm, height_mm, arrange }], "Wall", () =>
+      `${name}: ${cm(width_mm)} × ${cm(height_mm)} cm, ${kindText(arrange.kind).toLowerCase()}${w.pinned ? `; pinned, it keeps its ${plural(w.prints.length, "print")} (Reset wall lets the story fill it)` : ""}`,
     );
+  }
+  /** Closes the wall's settings, once what was being typed is taken (a field left sets it). */
+  function closeWall() {
+    if (document.activeElement?.closest(".wall-pop")) toWall();
+    wallOpen = false;
   }
   const enter = (e: KeyboardEvent) => {
     if (e.key === "Enter") (e.currentTarget as HTMLElement).blur();
     e.stopPropagation();
   };
-  function setKind(type: string) {
-    const w = wall;
-    if (!w) return;
-    const k = w.arrange.kind;
-    const kind: ArrangeKind =
-      type === "rows" ? { type: "rows", n: k.type === "rows" ? k.n : 2 }
-      : type === "grid" || type === "even" ? { type, cols: k.type === "grid" || k.type === "even" ? k.cols : 3 }
-      : type === "symmetric" ? { type: "symmetric" }
-      : { type: "row" };
-    setWall({ kind });
-  }
-  function setCount(n: number) {
-    const k = wall?.arrange.kind;
-    if (!k || !Number.isFinite(n) || n < 1) return;
-    if (k.type === "rows") setWall({ kind: { type: "rows", n: Math.min(10, n) } });
-    else if (k.type === "grid" || k.type === "even") setWall({ kind: { type: k.type, cols: Math.min(20, n) } });
-  }
   function addWall() {
-    const w = wall;
-    const before = w ? (walls[cur + 1]?.id ?? null) : null;
+    const before = wall ? (walls[cur + 1]?.id ?? null) : null;
     const name = `Wall ${walls.length + 1}`;
-    void act([{ action: "add_wall", before, name, width_mm: w?.width_mm ?? 5000, height_mm: w?.height_mm ?? 3000 }], "Add wall", () => `${name} added after ${w?.name ?? "the last wall"}: the story flows onto it`).then((ok) => {
+    const like = $state.snapshot(settings.newWall);
+    void act([{ action: "add_wall", before, name, like }], "Add wall", (w) => `${name} added after ${w?.name ?? "the last wall"}: the story flows onto it`).then((ok) => {
       if (ok) go(cur + 1);
     });
   }
@@ -789,9 +799,8 @@
 
   // The frame prints hang in, and how it takes a photo of another shape.
   const whoChosen = (ps: LaidPrint[]) => (ps.length === 1 ? `Print ${ps[0].number}` : plural(ps.length, "print"));
-  function setFrame(frame: FrameTypeId) {
-    const ps = chosen;
-    if (!hang) return;
+  function setFrame(frame: FrameTypeId, ps: LaidPrint[] = chosen) {
+    if (!hang || !ps.length) return;
     const own = frame === hang.frame ? null : frame;
     void act([{ action: "set_print_frame", slots: ps.map((p) => p.slot), frame: own }], "Print frame", () =>
       own ? `${whoChosen(ps)} in “${frameName(own)}”` : `${whoChosen(ps)} in the show's frame again`,
@@ -864,15 +873,26 @@
     dimsOn = on;
     keepFlag("walls-dims", on);
   }
-  let libMenu = $state<{ x: number; y: number; slots: SlotId[] } | null>(null);
-  function openLibMenu(e: MouseEvent) {
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    libMenu = { x: r.left, y: r.bottom + 2, slots: chosen.map((p) => p.slot) };
-  }
   function openFrames(start: { assign: SlotId[] } | null = null) {
     hangOpen = listOpen = false;
     framesStart = start;
-    framesOpen = start ? true : !framesOpen;
+    framesOpen = true;
+  }
+  let frames = $derived(frameMenu(showFrames, library?.frames ?? [], lastFrame));
+  /** A right-click on the wall, or its menu key: a print's menu. One of several picked keeps
+   *  them all, another is picked alone. */
+  function printMenu(e: MouseEvent) {
+    e.preventDefault();
+    cancelDrag();
+    const byKey = e.button !== 2;
+    const slot = byKey ? chosen[0]?.slot : (e.target as Element).closest<HTMLElement>("[data-slot]")?.dataset.slot;
+    if (!slot) return;
+    if (!chosen.some((p) => p.slot === slot)) {
+      pickOnly(slot);
+      onslot?.(slot);
+    }
+    const r = byKey ? wallEl?.querySelector(`[data-slot="${slot}"]`)?.getBoundingClientRect() : null;
+    menu = { x: r ? r.left + 12 : e.clientX, y: r ? r.top + 12 : e.clientY, what: "print", byKey };
   }
   function setFitMarks(on: boolean) {
     fitMarks = on;
@@ -928,7 +948,7 @@
       fail(e);
     }
   }
-  const openAt = (e: MouseEvent, what: "changes" | "out" | "unplaced") => {
+  const openAt = (e: MouseEvent, what: MenuOf) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     menu = { x: r.left, y: r.bottom + 2, what };
   };
@@ -953,14 +973,9 @@
         <button class="chip out" aria-haspopup="menu" title="Prints no wall has room for: add a wall, make one wider, or let a pinned wall go" onclick={(e) => openAt(e, "unplaced")}>{hung.unplaced.length} without a wall ▾</button>
       {/if}
       <span class="tools">
-        <span class="seg" role="group" aria-label="View">
-          <button class="toggle" class:on={!oneWall} aria-pressed={!oneWall} title="The room's walls in a strip on top, the wall picked big below" onclick={() => setOneWall(false)}>Room</button>
-          <button class="toggle" class:on={oneWall} aria-pressed={oneWall} title="One wall at a time, with tabs (← → or Page Up/Down go between walls)" onclick={() => setOneWall(true)}>One wall</button>
-        </span>
-        <button class="toggle" class:on={dimsOn} aria-pressed={dimsOn} title="Measurements on the wall: its size, the centre line above the floor, the room kept clear, and the picked print's distances" onclick={() => setDims(!dimsOn)}>Dimensions</button>
-        <button class="toggle" class:on={fitMarks} aria-pressed={fitMarks} title="Mark prints whose frame is of another shape than the photo: ↔ fitted (the mat wider on a side), ✂ cropped to fill" onclick={() => setFitMarks(!fitMarks)}>Fit marks</button>
+        <button class="toggle" aria-haspopup="menu" title="The whole room or one wall, the measurements, and marks where a frame is of another shape than its photo" onclick={(e) => openAt(e, "view")}>View ▾</button>
         <button class="toggle" class:on={hangOpen} aria-expanded={hangOpen} aria-haspopup="dialog" title="The centre line, the room kept clear, the show's frame, and how chapters start" onclick={openHang}>Hang ▾</button>
-        <button class="toggle" class:on={framesOpen} aria-expanded={framesOpen} aria-haspopup="dialog" title="The show's frames and your library of frames: sizes, mats, faces, fit or fill" onclick={() => openFrames()}>Frames ▾</button>
+        <button class="toggle" class:on={framesOpen} aria-expanded={framesOpen} aria-haspopup="dialog" title="The show's frames and your library of frames: sizes, mats, faces, fit or fill" onclick={() => (framesOpen ? (framesOpen = false) : openFrames())}>Frames ▾</button>
         <button class="toggle" class:on={listOpen} aria-expanded={listOpen} aria-haspopup="dialog" title="What to frame: every print with its frame and mat opening" onclick={() => { hangOpen = framesOpen = false; listOpen = !listOpen; }}>Print list ▾</button>
       </span>
     </div>
@@ -1068,28 +1083,10 @@
       {@const k = w.arrange.kind}
       {@const room = clearRoom(w, hang)}
       <div class="ebar" aria-label="Wall">
-        <input class="wname" bind:value={wallName} onblur={() => setWall()} onkeydown={enter} disabled={readOnly} aria-label="Wall name" />
-        <label class="muted">W <input class="n" bind:value={wallW} onblur={() => setWall()} onkeydown={enter} disabled={readOnly} aria-label="Wall width, cm" /></label>
-        <label class="muted">H <input class="n" bind:value={wallH} onblur={() => setWall()} onkeydown={enter} disabled={readOnly} aria-label="Wall height, cm" /> cm</label>
-        <span class="sep" aria-hidden="true"></span>
-        <select aria-label="Arrangement" value={k.type} disabled={readOnly} onchange={(e) => setKind(e.currentTarget.value)}>
-          <option value="row">One row</option>
-          <option value="rows">Rows</option>
-          <option value="grid">Grid</option>
-          <option value="even">Even gaps</option>
-          <option value="symmetric">Symmetric</option>
-        </select>
-        {#if k.type === "rows" || k.type === "grid" || k.type === "even"}
-          <input class="n" type="number" min="1" max={k.type === "rows" ? 10 : 20} value={k.type === "rows" ? k.n : k.cols} disabled={readOnly} aria-label={k.type === "rows" ? "Rows" : "Columns"} onkeydown={(e) => e.stopPropagation()} onchange={(e) => setCount(Number(e.currentTarget.value))} />
-          <span class="muted">{k.type === "rows" ? "rows" : "across"}</span>
-        {/if}
-        {#if arrangeHint(k)}<span class="muted hint" title={arrangeHint(k)}>{arrangeHint(k)}</span>{/if}
-        <span class="seg" role="group" aria-label="Align">
-          {#each [["top", "Tops"], ["centre", "Centres"], ["bottom", "Bottoms"]] as [a, label] (a)}
-            <button class="toggle" class:on={w.arrange.align === a} disabled={readOnly} onclick={() => setWall({ align: a as Align })}>{label}</button>
-          {/each}
-        </span>
-        <label class="muted">gap <input class="n" bind:value={wallGap} onblur={() => setWall()} onkeydown={enter} disabled={readOnly} aria-label="Gap, cm" /> cm</label>
+        <button class="wlink" aria-expanded={wallOpen} aria-haspopup="dialog" title="Wall settings: its name, size, layout, gap, and its place in the room" onclick={() => (wallOpen = !wallOpen)}>{w.name}</button>
+        <span class="muted">· {cm(w.width_mm)} × {cm(w.height_mm)} cm ·</span>
+        <button class="toggle" aria-haspopup="menu" disabled={readOnly} title={arrangeHint(k) || "How the wall arranges its prints"} onclick={(e) => openAt(e, "layout")}>{kindText(k)} ▾</button>
+        <button class="toggle" class:on={wallOpen} aria-expanded={wallOpen} aria-haspopup="dialog" aria-label="Wall settings" title="Wall settings: its name, size, layout, gap, and its place in the room" onclick={() => (wallOpen = !wallOpen)}>⚙&#xFE0E;</button>
         {#if w.pinned}
           <span class="chip pin" title="Keeps its prints whatever the story does: Reset wall lets it follow again">pinned</span>
           {#if !readOnly}<button class="toggle" onclick={() => resetWall()}>Reset wall</button>{/if}
@@ -1098,21 +1095,14 @@
         {#if w.over_w > 0 || w.over_h > 0}
           <span class="chip out" title="The prints reach past the wall's clear room">{w.over_w > 0 ? `${cm(w.over_w)} cm too wide` : ""}{w.over_w > 0 && w.over_h > 0 ? ", " : ""}{w.over_h > 0 ? `${cm(w.over_h)} cm too high` : ""}</span>
         {/if}
-        {#if !readOnly}
-          <span class="tools">
-            <button class="mini" title="Move this wall back in the room" disabled={cur <= 0} onclick={() => moveWall(-1)}>← Move</button>
-            <button class="mini" title="Move this wall on in the room" disabled={cur >= walls.length - 1} onclick={() => moveWall(1)}>Move →</button>
-            <button class="mini danger" title="Take this wall away: its prints flow onto the walls after it" disabled={walls.length < 2} onclick={removeWall}>Remove</button>
-          </span>
-        {/if}
       </div>
 
-      <div class="stage" class:adjusting role="region" aria-label="The wall" bind:clientWidth={stageW} bind:clientHeight={stageH} ondragover={dragOver} ondragleave={dragLeave} ondrop={dropped}>
+      <div class="stage" class:adjusting role="region" aria-label="The wall" onpointerdown={(e) => { if (wallOpen && !(e.target as Element).closest(".wall-pop")) closeWall(); }} bind:clientWidth={stageW} bind:clientHeight={stageH} ondragover={dragOver} ondragleave={dragLeave} ondrop={dropped}>
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (the wall takes the keys: arrows, Delete) -->
         <div
           class="wall"
           role="application"
-          aria-label="{w.name}, {cm(w.width_mm)} by {cm(w.height_mm)} cm: drag a print to move it, Alt and drag to trade places, Ctrl+click to pick several"
+          aria-label="{w.name}, {cm(w.width_mm)} by {cm(w.height_mm)} cm: drag a print to move it, Alt and drag to trade places, Ctrl+click to pick several, double-click to adjust one's framing, right-click for more"
           tabindex="0"
           bind:this={wallEl}
           class:drop-on={dropMark && !dropMark.slot}
@@ -1122,6 +1112,8 @@
           onpointerup={up}
           onpointercancel={() => cancelDrag()}
           onlostpointercapture={() => drag && cancelDrag()}
+          oncontextmenu={printMenu}
+          ondblclick={(e) => { if (selPrint && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) adjustOpen = true; }}
         >
           <span class="clear" style="left:{px(room.x)}px;top:{px(room.y)}px;width:{px(room.w)}px;height:{px(room.h)}px"></span>
           <span class="centre" style="top:{px(w.height_mm - hang.centre_mm)}px" title="Centre line, {cm(hang.centre_mm)} cm above the floor"></span>
@@ -1184,111 +1176,133 @@
             <span class="empty muted">{w.pinned ? "Pinned, and nothing left on it: Reset wall lets the story flow onto it again" : "Nothing hangs here: the story ends before this wall"}</span>
           {/if}
         </div>
+        {#if wallOpen}
+          <WallPopover wall={w} at={cur} count={walls.length} {readOnly} onset={setWall} onmove={moveWall} onremove={removeWall} onclose={closeWall} {say} />
+        {/if}
         {#if adjusting}
-          <PrintFraming prints={framingOf} {readOnly} onown={setOwn} onreset={resetOwn} onsave={(f, lib) => void saveAsFrame(f, lib)} onclose={() => (adjustOpen = false)} {say} />
+          <PrintFraming prints={framingOf} {readOnly} onown={setOwn} onreset={resetOwn} onsave={(f, lib) => void saveAsFrame(f, lib)} onclose={() => { adjustOpen = false; toWall(); }} {say} />
         {/if}
       </div>
 
-      {#if chosen.length > 1}
-        <div class="ebar pbar" aria-label="Prints">
-          <b>{plural(chosen.length, "print")} picked</b>
-          <span class="sep" aria-hidden="true"></span>
-          {@render frameChips()}
-          {#if !readOnly}
-            <span class="tools">
-              <button class="mini" title="Out of these walls only: the story keeps them" onclick={() => leaveOut(chosen.map((p) => p.slot))}>Leave out</button>
-            </span>
+      <!-- Always there, so picking a print does not shrink the wall under the pointer. -->
+      <div class="ebar pbar" aria-label={chosen.length > 1 ? "Prints" : "Print"}>
+        {#if chosen.length}
+          {#if selPrint}
+            {@const p = selPrint}
+            <b>{p.number}. {p.key ? nameOf(p.key) : "Wanted photo"}</b>
+            <span class="muted" title="{frameWords(frameName(p.frame_id), p.own)}: glass {cm(p.glass[0])} × {cm(p.glass[1])} cm, opening {cm(p.opening.w)} × {cm(p.opening.h)} cm{fitNote(p) ? `, ${fitNote(p)}` : ''}">{cm(p.frame.w)}×{cm(p.frame.h)}</span>
+          {:else}
+            <b>{plural(chosen.length, "print")} picked</b>
           {/if}
-        </div>
-      {:else if selPrint}
-        {@const p = selPrint}
-        <div class="ebar pbar" aria-label="Print">
-          <b>{p.number}. {p.key ? nameOf(p.key) : "Wanted photo"}</b>
-          <span class="muted">{cm(p.glass[0])} × {cm(p.glass[1])} cm, opening {cm(p.opening.w)} × {cm(p.opening.h)}{fitNote(p) ? `, ${fitNote(p)}` : ""}</span>
           <span class="sep" aria-hidden="true"></span>
-          {@render frameChips()}
-          {#if !readOnly}
-            <span class="tools">
-              {#if p.offset[0] !== 0 || p.offset[1] !== 0}<button class="mini" onclick={resetPrint}>Reset print</button>{/if}
-              <button class="mini" class:on={breaksAfter.has(p.slot)} title="The next print starts a new wall, on these walls only" onclick={() => breakAfter(p)}>{breaksAfter.has(p.slot) ? "Remove break" : "Break after"}</button>
-              <button class="mini" title="Out of these walls only: the story keeps it" onclick={() => leaveOut([p.slot])}>Leave out</button>
-            </span>
-          {/if}
-        </div>
-      {:else}
-        <!-- Always there, so picking a print does not shrink the wall under the pointer. -->
-        <div class="ebar pbar" aria-label="Print">
-          <span class="muted">{w.prints.length ? "Pick a print: drag to move it, Alt+drag onto another to trade places, the arrows nudge it; Ctrl+click picks several. Drag photos from the pool onto the wall to add them" : "Drag photos from the pool onto the wall to add them to the story here"}</span>
-        </div>
-      {/if}
+          <button class="toggle" aria-haspopup="menu" disabled={readOnly} title={chosenFrame ? `Now in “${frameName(chosenFrame)}”` : "The prints picked are in different frames"} onclick={(e) => openAt(e, "frame")}>Frame ▾</button>
+          <button class="toggle" class:on={adjustOpen} aria-expanded={adjustOpen} title="Change the size, mat, face or fit of {selPrint ? 'this print' : 'these prints'} only, without a new frame (or double-click a print)" onclick={() => (adjustOpen = !adjustOpen)}>Adjust{ownCount ? ` · ${ownCount} own` : ""}</button>
+          <span class="more muted">Right-click a print for more</span>
+        {:else}
+          <span class="muted">{w.prints.length ? "Pick a print: drag to move it, Alt+drag onto another to trade places, the arrows nudge it; Ctrl+click picks several, a right-click shows more. Drag photos from the pool onto the wall to add them" : "Drag photos from the pool onto the wall to add them to the story here"}</span>
+        {/if}
+      </div>
     {/if}
   {:else if layout}
     <p class="note">These walls cannot be shown: {layout.view.read_only ?? "they were laid out by a newer C1 Studio"}.</p>
   {/if}
 </div>
 
-{#snippet frameChips()}
-  {#if hang}
-    <span class="muted">Frame</span>
-    {#each showFrames as sf (sf.frame.id)}
+{#snippet frameItems()}
+  {#if hang && wall}
+    {@const others = chosenFrame ? wall.prints.filter((p) => p.frame_id !== chosenFrame) : []}
+    <div class="menu-note">This show</div>
+    {#each frames.show as sf (sf.frame.id)}
       {@const f = sf.frame}
-      <button class="toggle" class:on={chosenFrame === f.id} disabled={readOnly} title="{frameText(f)}{f.id === hang.frame ? ' · the show\'s frame' : ''}" onclick={() => setFrame(f.id)}>{f.name}{f.id === hang.frame ? " ★" : ""}</button>
+      <button role="menuitemradio" aria-checked={chosenFrame === f.id} title="{frameText(f)}{f.id === hang.frame ? ' · the show\'s frame' : ''}" onclick={item(() => setFrame(f.id))}>
+        {f.name}{f.id === hang.frame ? " ★" : ""}<span class="key">{f.id === lastFrame ? "last used" : ""}{chosenFrame === f.id ? " ✓" : ""}</span>
+      </button>
     {/each}
-    {#if chosenFrame === undefined}<span class="muted">(frames differ)</span>{/if}
-    {#if !readOnly}
-      <button class="toggle" aria-haspopup="menu" title="A frame from your library: copied into the show" disabled={!library?.frames.length} onclick={openLibMenu}>Library ▾</button>
-      <button class="toggle" title="A frame of the show's own, for these prints" onclick={() => openFrames({ assign: chosen.map((p) => p.slot) })}>New frame…</button>
+    {#if frames.library.length}
+      <div class="menu-note">Library (copied in on use)</div>
+      {#each frames.library as f (f.id)}
+        <button role="menuitem" title={frameText(f)} onclick={item(() => void useLibrary(f, chosen.map((p) => p.slot)))}>{f.name}</button>
+      {/each}
     {/if}
-    <span class="sep" aria-hidden="true"></span>
-    <button class="toggle" class:on={adjustOpen} aria-expanded={adjustOpen} title="Change the size, mat, face or fit of {chosen.length === 1 ? 'this print' : 'these prints'} only, without a new frame" onclick={() => (adjustOpen = !adjustOpen)}>Adjust ▾{ownCount ? ` · ${ownCount} own` : ""}</button>
+    <div class="menu-sep" role="separator"></div>
+    {#if chosenFrame && others.length}
+      {@const id = chosenFrame}
+      <button role="menuitem" title="The {plural(others.length, 'print')} of this wall in another frame: {others.length === 1 ? 'it hangs' : 'they hang'} in this one too" onclick={item(() => setFrame(id, others))}>Apply “{frameName(id)}” to every print on this wall</button>
+    {/if}
+    <button role="menuitem" title="A frame of the show's own, for {selPrint ? 'this print' : 'these prints'}" onclick={item(() => openFrames({ assign: chosen.map((p) => p.slot) }))}>New frame…</button>
+    <button role="menuitem" title="The show's frames and your library's" onclick={item(() => openFrames())}>Edit frames…</button>
   {/if}
 {/snippet}
 
-{#if libMenu}
-  {@const m = libMenu}
-  <Menu x={m.x} y={m.y} title="Frames in your library" onclose={() => (libMenu = null)}>
-    {#each library?.frames ?? [] as f (f.id)}
-      <button role="menuitem" title={frameText(f)} onclick={() => { const slots = m.slots; libMenu = null; void useLibrary(f, slots); }}>{f.name}{showFrames.some((sf) => sf.from === f.id) ? " (in the show)" : ""}</button>
-    {/each}
-  </Menu>
-{/if}
-
 {#if menu?.what === "changes" && layout}
-  <Menu x={menu.x} y={menu.y} class="changes" title="“{info.meta.name}”: {plural(changes.length, 'change')} vs story" onclose={() => (menu = null)}>
+  <Menu x={menu.x} y={menu.y} class="changes" title="“{info.meta.name}”: {plural(changes.length, 'change')} vs story" onclose={closeMenu}>
     {#each changes as c, i (i)}
       <div class="menu-note">{changeText(c, slotLabel, (s: SectionId) => titles.get(s) ?? "")}</div>
       {#if appliesToStory(c)}
-        <button role="menuitem" disabled={readOnly} title="Make it the story's: every book and exhibition that follows the story gets it" onclick={() => { menu = null; applyToStory(c); }}>Apply to story</button>
+        <button role="menuitem" disabled={readOnly} title="Make it the story's: every book and exhibition that follows the story gets it" onclick={item(() => applyToStory(c))}>Apply to story</button>
       {/if}
-      <button role="menuitem" disabled={readOnly} title="Drop it from these walls: they show the story there again" onclick={() => { menu = null; followStory([c]); }}>Follow story</button>
+      <button role="menuitem" disabled={readOnly} title="Drop it from these walls: they show the story there again" onclick={item(() => followStory([c]))}>Follow story</button>
     {/each}
     {#if changes.length > 1}
       <div class="menu-sep" role="separator"></div>
-      <button role="menuitem" disabled={readOnly} onclick={() => { menu = null; followStory(changes); }}>Follow story everywhere ({changes.length})</button>
+      <button role="menuitem" disabled={readOnly} onclick={item(() => followStory(changes))}>Follow story everywhere ({changes.length})</button>
     {/if}
   </Menu>
 {:else if menu?.what === "out"}
-  <Menu x={menu.x} y={menu.y} title="Left out of these walls" onclose={() => (menu = null)}>
+  <Menu x={menu.x} y={menu.y} title="Left out of these walls" onclose={closeMenu}>
     {#each leftOut as id (id)}
-      <button role="menuitem" disabled={readOnly} onclick={() => { menu = null; bringBack([id]); }}>Restore {slotLabel(id)}</button>
+      <button role="menuitem" disabled={readOnly} onclick={item(() => bringBack([id]))}>Restore {slotLabel(id)}</button>
     {/each}
     {#if leftOut.length > 1}
       <div class="menu-sep" role="separator"></div>
-      <button role="menuitem" disabled={readOnly} onclick={() => { menu = null; bringBack(leftOut); }}>Restore all ({leftOut.length})</button>
+      <button role="menuitem" disabled={readOnly} onclick={item(() => bringBack(leftOut))}>Restore all ({leftOut.length})</button>
     {/if}
   </Menu>
 {:else if menu?.what === "unplaced" && hung}
-  <Menu x={menu.x} y={menu.y} title="{plural(hung.unplaced.length, 'print')} without a wall" onclose={() => (menu = null)}>
+  <Menu x={menu.x} y={menu.y} title="{plural(hung.unplaced.length, 'print')} without a wall" onclose={closeMenu}>
     {#each hung.unplaced as u (u.slot)}
       <div class="menu-note">{slotLabel(u.slot)}: {unplacedText(u.why)}</div>
     {/each}
     {#if !readOnly}
       <div class="menu-sep" role="separator"></div>
-      <button role="menuitem" onclick={() => { menu = null; go(walls.length - 1); addWall(); }}>Add a wall at the end</button>
+      <button role="menuitem" onclick={item(() => { go(walls.length - 1); addWall(); })}>Add a wall at the end</button>
       {#each walls.filter((w) => w.pinned) as w (w.id)}
-        <button role="menuitem" onclick={() => { menu = null; resetWall(w); }}>Reset {w.name} (let it follow the story)</button>
+        <button role="menuitem" onclick={item(() => resetWall(w))}>Reset {w.name} (let it follow the story)</button>
       {/each}
     {/if}
+  </Menu>
+{:else if menu?.what === "view"}
+  <Menu x={menu.x} y={menu.y} onclose={closeMenu}>
+    <button role="menuitemradio" aria-checked={!oneWall} title="The room's walls in a strip on top, the wall picked big below" onclick={item(() => setOneWall(false))}>Room<span class="key">{oneWall ? "" : "✓"}</span></button>
+    <button role="menuitemradio" aria-checked={oneWall} title="One wall at a time, with tabs (← → or Page Up/Down go between walls)" onclick={item(() => setOneWall(true))}>One wall<span class="key">{oneWall ? "✓" : ""}</span></button>
+    <div class="menu-sep" role="separator"></div>
+    <button role="menuitemcheckbox" aria-checked={dimsOn} title="Measurements on the wall: its size, the centre line above the floor, the room kept clear, and the picked print's distances" onclick={item(() => setDims(!dimsOn))}>Dimensions<span class="key">{dimsOn ? "✓" : ""}</span></button>
+    <button role="menuitemcheckbox" aria-checked={fitMarks} title="Mark prints whose frame is of another shape than the photo: ↔ fitted (the mat wider on a side), ✂ cropped to fill" onclick={item(() => setFitMarks(!fitMarks))}>Fit marks<span class="key">{fitMarks ? "✓" : ""}</span></button>
+  </Menu>
+{:else if menu?.what === "layout" && wall}
+  {@const k = wall.arrange.kind}
+  <Menu x={menu.x} y={menu.y} onclose={closeMenu}>
+    {#each LAYOUTS as [type, name] (type)}
+      <button role="menuitemradio" aria-checked={k.type === type} title={arrangeHint(kindOf(type, k))} onclick={item(() => setWall({ kind: kindOf(type, k) }))}>{name}<span class="key">{k.type === type ? "✓" : ""}</span></button>
+    {/each}
+  </Menu>
+{:else if menu?.what === "frame" && chosen.length}
+  <Menu x={menu.x} y={menu.y} class="long" title="Frame for {selPrint ? `print ${selPrint.number}` : plural(chosen.length, 'print')}" onclose={closeMenu}>
+    {@render frameItems()}
+  </Menu>
+{:else if menu?.what === "print" && chosen.length}
+  {@const p = selPrint}
+  <Menu x={menu.x} y={menu.y} byKey={menu.byKey} title={p ? `${p.number}. ${p.key ? nameOf(p.key) : "Wanted photo"}` : plural(chosen.length, "print")} onclose={closeMenu}>
+    <Submenu label="Frame" disabled={readOnly}>{@render frameItems()}</Submenu>
+    <button role="menuitem" title="The size, mat, face or fit of {p ? 'this print' : 'these prints'} only, without a new frame" onclick={item(() => (adjustOpen = true))}>Adjust…<span class="key">Double-click</span></button>
+    <div class="menu-sep" role="separator"></div>
+    <button role="menuitem" disabled={readOnly || !p} title="The next print starts a new wall, on these walls only" onclick={item(() => p && breakAfter(p))}>{p && breaksAfter.has(p.slot) ? "Remove break" : "Break after"}</button>
+    <button role="menuitem" disabled={readOnly} title="Out of these walls only: the story keeps {p ? 'it' : 'them'}" onclick={item(() => leaveOut(chosen.map((x) => x.slot)))}>Leave out<span class="key">Delete</span></button>
+    {#if p && (p.offset[0] !== 0 || p.offset[1] !== 0)}
+      <button role="menuitem" disabled={readOnly} title="Back where the wall's layout puts it" onclick={item(resetPrint)}>Reset print</button>
+    {/if}
+    <div class="menu-sep" role="separator"></div>
+    <button role="menuitem" onclick={item(pickAll)}>Pick all on this wall<span class="key">Ctrl+A</span></button>
   </Menu>
 {/if}
 
@@ -1298,7 +1312,7 @@
   .small { font-size: 11px; margin: 0; }
   .top, .ebar, .tabs { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 5px 12px; border-bottom: 1px solid var(--line); }
   .ebar { min-height: 37px; font-size: 12px; }
-  .top .tools, .ebar .tools { margin-left: auto; display: flex; gap: 6px; }
+  .top .tools { margin-left: auto; display: flex; gap: 6px; }
   .name { font-size: 13px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sep { width: 1px; height: 18px; background: var(--line); }
   .chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 99px; font-size: 11px; color: var(--muted); white-space: nowrap; }
@@ -1312,13 +1326,10 @@
   .note { margin: 0; padding: 4px 12px; color: #f0c674; background: #2a2618; font-size: 12px; }
   .toggle, .mini { padding: 2px 9px; font-size: 12px; }
   .toggle:disabled, .mini:disabled { opacity: 0.45; cursor: default; }
-  .toggle:focus-visible, .mini:focus-visible, .chip:focus-visible, .wtab:focus-visible, .rwall:focus-visible { outline: 2px solid var(--queued); outline-offset: 1px; }
-  .seg { display: inline-flex; gap: 2px; }
-  .danger { color: #ff9b9b; }
-  input.n { width: 46px; }
-  input.wname { width: 120px; }
+  .toggle:focus-visible, .mini:focus-visible, .chip:focus-visible, .wtab:focus-visible, .rwall:focus-visible, .wlink:focus-visible { outline: 2px solid var(--queued); outline-offset: 1px; }
+  .wlink { padding: 2px 0; background: none; border: 0; font-size: 13px; font-weight: 600; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+  .wlink:hover { text-decoration: underline; }
   select { font-size: 12px; }
-  .hint { font-size: 11px; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .panel { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: #1c1c1c; font-size: 12px; }
   .panel .grid { display: flex; flex-direction: column; gap: 6px; }
@@ -1381,5 +1392,7 @@
   .empty { position: absolute; inset: 0; display: grid; place-items: center; font-size: 12px; padding: 12px; text-align: center; }
   /* One line whatever is picked: the wall keeps its size. */
   .pbar { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; height: 37px; box-sizing: border-box; }
+  /* Given way to when there is no room for all. */
+  .pbar .more { margin-left: auto; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .pbar b { flex: none; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

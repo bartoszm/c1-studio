@@ -1572,7 +1572,7 @@ caption sent with *Save to C1*.
 
 **Walls: an exhibition.** *+ Walls* beside *+ Book* makes an exhibition: the version's story
 hung on the walls of a room, drawn to scale (its tab says *Walls:*). It starts with two walls
-of 5 × 3 m. The story flows across them as across a book's pages: each wall takes what its
+of 5 × 3 m (*Settings › Walls › New walls* sets their size, layout and gap). The story flows across them as across a book's pages: each wall takes what its
 arrangement fits inside its clear room (30 cm at the sides, 20 cm under the ceiling, 60 cm
 above the floor), and the next wall goes on; a new chapter starts a wall (*Hang ▾ › Chapters*,
 or *Run on*), and so do a pause in the story and a *Break after* of the walls' own. Prints
@@ -1580,22 +1580,33 @@ that fit on no wall are counted in the bar (*N without a wall ▾*, which says w
 wall, make one wider, or let a pinned wall go.
 
 - **The room and the wall.** A strip of the whole room sits on top, every wall at one scale;
-  a click picks the wall drawn big below. *One wall* shows the walls one at a time, with
-  tabs; ← → (nothing picked), Page Up/Down, Home and End go between walls either way. *+ Wall*
-  adds a wall after the one picked; the wall bar names it, sizes it (cm), moves it in the
-  room or removes it (its prints flow onto the walls after it).
-- **Arrangement.** Each wall hangs its prints in one of five layouts (the wall bar's picker;
-  the line beside it says what the one picked does). See *Wall layouts* below.
+  a click picks the wall drawn big below. *View ▾ › One wall* shows the walls one at a time,
+  with tabs (*Room* goes back); ← → (nothing picked), Page Up/Down, Home and End go between
+  walls either way. *+ Wall* adds a wall after the one picked, as *Settings › Walls › New
+  walls* has it.
+- **The wall's settings.** The bar over the wall says its name, size and layout, and warns
+  when it is pinned or its prints do not fit. A click on its name or ⚙ opens its settings
+  over the wall: name, size (cm), layout, how a row lines up, gap, *Move back* / *Move on* in
+  the room, *Remove wall* (its prints flow onto the walls after it). Each is set as you change
+  it; Esc, ✕ or a press on the wall closes them.
+- **Arrangement.** Each wall hangs its prints in one of five layouts (the layout's button in
+  the bar over the wall, *One row ▾*, or its settings). See *Wall layouts* below.
 - **Frames.** Every print hangs in the show's frame (picked in *Hang ▾*; *50×70, mat 5*
   unless set) or in another of the show's frames, and a show may mix them (with a mat and
-  without, of any size). A print picked gives it another from its bar: a chip for each of
-  the show's frames (★ the show's own), *Library ▾* for one of your library's (copied into
-  the show), *New frame…* for one made there; *Adjust ▾* changes the print's own size, mat,
-  face or fit without a new frame (see *Frames* below). Ctrl+click adds a print to those picked
+  without, of any size). *Frame ▾* in the bar under the wall gives the print picked another:
+  one of the show's (★ the show's own, ✓ the one it has, the one you used last first), one of
+  your library's (copied into the show) or a *New frame…*; *Apply “…” to every print on this
+  wall* gives its frame to the whole wall at once. *Adjust*, or a double-click on the print,
+  changes its own size, mat, face or fit without a new frame (see *Frames* below).
+  Ctrl+click adds a print to those picked
   (Shift+click the prints between, Ctrl+A every print of the wall): the bar then frames them
   all at once, and Delete leaves them all out. See *Frames* below. *Print list ▾* lists
   every print with its frame, glass and opening (and whether the photo is fitted or
   cropped), and the frames to order; *Copy* puts it on the clipboard for a spreadsheet.
+- **More for a print.** A right-click on a print (or Shift+F10, with one picked) opens its
+  menu: *Frame ▸* (the same list), *Adjust…*, *Break after*, *Leave out*, *Reset print* when
+  it was moved by hand, *Pick all on this wall*. On one of several prints picked it acts on
+  them all.
 - **Moving prints.** Gestures are the book's: a drag moves the picked print, snapping its
   centre to the centre line first, then to the wall's middle and to the other prints' edges
   and centres (pink lines), else to a 1 cm grid; the arrows nudge it 1 cm (Shift 5 cm); Alt
@@ -1643,7 +1654,7 @@ Grid                          Even gaps
 ### Dimensions
 
 The centre line is labelled where it runs (*centre line · 145 cm above the floor*).
-*Dimensions* in the walls bar draws the measurements on the wall: its width and height
+*View ▾ › Dimensions* draws the measurements on the wall: its width and height
 (outside it), the centre line's height above the floor, and the room kept clear under the
 ceiling, above the floor and at the sides (in blue, as *Hang ▾* sets them). With a print
 picked it adds what an installer measures (in pink): the frame's width and height, its top
@@ -1667,7 +1678,7 @@ A frame is:
   photo, else it hangs as given. A photo of another shape is **fitted** (all of it shows; the
   mat, or the paper with no mat, is wider on two sides) or **fills** the opening (the
   opening is the frame's shape and the photo is cropped). The frame says which; a print can
-  say otherwise (*Frame's*, *Fit*, *Fill* in its bar).
+  say otherwise (*Frame's*, *Fit*, *Fill* in *Adjust*).
 - **Long edge** (cm): the long side as given, the short side following the photo,
   rounded up to a whole cm, the mat a little wider there. It always matches the photo.
 - **Mat** (0 for none) and **face** (the moulding's width).
@@ -1678,7 +1689,7 @@ A frame is:
   glass is marked *glass*. The print list gives each print's outer size, glass and opening,
   and counts the frames to order by their outer size.
 
-**A print's own framing.** *Adjust ▾* in the print bar opens a card beside the wall for the
+**A print's own framing.** *Adjust* in the print bar (or a double-click on the print) opens a card beside the wall for the
 print picked (or all those picked): its size (exact or long edge), mat, face and fit. A part
 changed there is the print's own, the rest stays its frame's, and the frame stays shared: a
 dot marks what is the print's own and ↺ gives back the frame's; with several prints that
@@ -1687,8 +1698,8 @@ all the print's own parts; *Save as frame…* keeps the framing as a frame of th
 of the library if ticked), named from what it is (*50×70, mat 2*) unless you name it, and
 the prints then hang in it. New frames in *Frames ▾* are named the same way until named.
 
-*Fit marks* in the walls bar marks the prints a frame fits (↔ *fitted*) or crops (✂ *cropped
-12%*: the share of the photo cut away); the print bar and the print list always say so.
+*View ▾ › Fit marks* marks the prints a frame fits (↔ *fitted*) or crops (✂ *cropped
+12%*: the share of the photo cut away); the print's tooltip and the print list always say so.
 
 ## Keyboard
 

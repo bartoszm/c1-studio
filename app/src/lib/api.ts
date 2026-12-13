@@ -1905,6 +1905,8 @@ export type Align = "centre" | "top" | "bottom" | "unknown";
 export type Arrange = { kind: ArrangeKind; align: Align; gap_mm: number };
 /** What a wall keeps from now on, in order, and how far a print was moved by hand (x right, y down). */
 export type WallPin = { slots: SlotId[]; offsets: Record<SlotId, [number, number]> };
+/** What a new wall is like: its size and arrangement. */
+export type NewWall = { width_mm: number; height_mm: number; arrange: Arrange };
 export type Wall = { id: WallId; name: string; width_mm: number; height_mm: number; arrange: Arrange; pin?: WallPin };
 export type Walls = { hang: Hang; walls: Wall[]; inserts?: BookInsert[]; frames: ShowFrame[]; prints?: Record<SlotId, PrintFrame> };
 /** mm from a wall's top-left corner. */
@@ -2116,7 +2118,7 @@ export type WallsAction =
   /** Their framing as a frame of the show's, which they then hang in. */
   | { action: "save_as_frame"; slots: SlotId[]; frame: ShowFrame }
   | { action: "set_hang"; hang: Hang }
-  | { action: "add_wall"; before: WallId | null; name: string; width_mm: number; height_mm: number }
+  | { action: "add_wall"; before: WallId | null; name: string; like: NewWall }
   | { action: "remove_wall"; wall: WallId }
   | { action: "move_wall"; wall: WallId; before: WallId | null }
   | { action: "set_wall"; wall: WallId; name: string; width_mm: number; height_mm: number; arrange: Arrange };
@@ -2134,8 +2136,8 @@ export type BookPhoto = {
 /** A project's books; their changes against the story counted for those laying out `count` (every one for none). */
 export const projectEditions = (id: ProjectId, count?: VersionId) => invoke<EditionInfo[]>("project_editions", { id, count: count ?? null });
 /** A new book (or walls) laying out `version` (the project's current one for none). */
-export const projectEditionCreate = (id: ProjectId, name: string, version?: VersionId, kind: EditionKind = "book") =>
-  invoke<EditionView>("project_edition_create", { id, name, version: version ?? null, kind });
+export const projectEditionCreate = (id: ProjectId, name: string, version?: VersionId, kind: EditionKind = "book", like?: NewWall) =>
+  invoke<EditionView>("project_edition_create", { id, name, version: version ?? null, kind, like: like ?? null });
 /** A copy of a book as it is now, with a history of its own from there. */
 export const projectEditionDuplicate = (edition: EditionId, name: string) =>
   invoke<EditionView>("project_edition_duplicate", { edition, name });

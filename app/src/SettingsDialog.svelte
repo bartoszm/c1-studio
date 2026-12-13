@@ -29,6 +29,9 @@
   };
   import ClassSettings from "./ClassSettings.svelte";
   import AiProviderSettings from "./AiProviderSettings.svelte";
+  import ArrangeFields from "./ArrangeFields.svelte";
+  import CmInput from "./CmInput.svelte";
+  import { WALL_LIMITS } from "./lib/walls";
 
   // The app's preferences, applied as they are changed: the sidebar's sections (which,
   // in what order), whether the map may use the internet, how photos are described. The
@@ -360,6 +363,19 @@
         </small>
       </span>
     </label>
+    <h3>New walls</h3>
+    <p class="new-wall">
+      <CmInput value={settings.newWall.width_mm} range={WALL_LIMITS.width} label="New wall width" onset={(v) => (settings.newWall.width_mm = v)} />
+      ×
+      <CmInput value={settings.newWall.height_mm} range={WALL_LIMITS.height} label="New wall height" onset={(v) => (settings.newWall.height_mm = v)} />
+      cm, wide × high
+    </p>
+    <p class="new-wall">
+      <ArrangeFields kind={settings.newWall.arrange.kind} onset={(kind) => (settings.newWall.arrange.kind = kind)} />
+      <CmInput value={settings.newWall.arrange.gap_mm} range={WALL_LIMITS.gap} label="New wall gap" onset={(v) => (settings.newWall.arrange.gap_mm = v)} />
+      cm gap between prints
+    </p>
+    <p class="muted small">The walls a new exhibition starts with, and each one <b>+ Wall</b> adds. Walls there are already stay as they are.</p>
     </div>
 
     <div role="tabpanel" id="panel-ai" aria-labelledby="tab-ai" hidden={tab !== "ai"}>
@@ -432,6 +448,7 @@
   li button { width: 24px; padding: 1px 0; border: 1px solid var(--line); border-radius: 3px; }
   li button:hover:not(:disabled) { background: var(--panel); }
   button:disabled { opacity: 0.35; cursor: default; }
+  .new-wall { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
   .option { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
   .option input { margin-top: 3px; }
   .option small { display: block; margin-top: 2px; font-size: 12px; }

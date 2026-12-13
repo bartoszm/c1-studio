@@ -14,7 +14,7 @@ use c1projects::book::{self, Action, BookLayout, Pairs};
 use c1projects::edition::{Content, Edition, EditionId, EditionKind, EditionMeta, EditionOp};
 use c1projects::history::{self, Batch, Head, Rev, Revision, Revisions};
 use c1projects::overlay::{self, Change};
-use c1projects::walls::{self, WallsLayout};
+use c1projects::walls::{self, NewWall, WallsLayout};
 use c1projects::{Doc, ProjectId, SlotId, VersionId};
 use redb::{ReadableDatabase, ReadableTable, Table, TableDefinition};
 use serde::{Deserialize, Serialize};
@@ -205,18 +205,19 @@ impl ProjectBook {
         version: Option<VersionId>,
         at: i64,
     ) -> anyhow::Result<EditionView> {
-        self.create_edition_of(project, name, version, EditionKind::Book, at)
+        self.create_edition_of(project, name, version, EditionKind::Book, &NewWall::default(), at)
     }
 
     /// A new book or walls, as `kind` says, of the project `project`, called `name`,
     /// laying out `version` (the project's current one for none), all of it laid out from
-    /// its sequence.
+    /// its sequence. Walls start `like` that one (a book has none).
     pub fn create_edition_of(
         &self,
         project: ProjectId,
         name: &str,
         version: Option<VersionId>,
         kind: EditionKind,
+        like: &NewWall,
         at: i64,
     ) -> anyhow::Result<EditionView> {
         let tx = self.begin_write()?;
@@ -230,7 +231,7 @@ impl ProjectBook {
             }
             let doc = match kind {
                 EditionKind::Book => Edition::book(version),
-                EditionKind::Walls => Edition::walls(version),
+                EditionKind::Walls => Edition::walls(version, like)?,
                 EditionKind::Unknown => bail!("this build makes books and walls"),
             };
             let (write, head) = history::start(doc, at, "Made");

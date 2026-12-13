@@ -4,6 +4,7 @@
   // the look is app.css's `.menu`.
   import type { Snippet } from "svelte";
   import { fitted } from "./lib/fitted";
+  import { firstItem, menuKeys } from "./lib/menu";
 
   let {
     x,
@@ -11,12 +12,19 @@
     onclose,
     title,
     class: extra = "",
+    byKey = false,
     children,
-  }: { x: number; y: number; onclose: () => void; title?: string; class?: string; children: Snippet } = $props();
+  }: { x: number; y: number; onclose: () => void; title?: string; class?: string; /** Opened from the keyboard: its first item takes the focus. */ byKey?: boolean; children: Snippet } = $props();
+
+  let menu = $state<HTMLElement>();
+  $effect(() => {
+    if (byKey) firstItem(menu)?.focus();
+  });
 </script>
 
 <div class="menu-shield" role="presentation" onclick={onclose} oncontextmenu={(e) => { e.preventDefault(); onclose(); }}></div>
-<div class="menu {extra}" role="menu" use:fitted={{ x, y }}>
+<!-- svelte-ignore a11y_interactive_supports_focus (its items take the focus) -->
+<div class="menu {extra}" role="menu" bind:this={menu} use:fitted={{ x, y }} onkeydown={menuKeys}>
   {#if title}<div class="menu-title">{title}</div>{/if}
   {@render children()}
 </div>

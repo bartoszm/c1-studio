@@ -42,7 +42,7 @@ fn ids(doc: &Doc) -> Vec<SlotId> {
 
 /// An exhibition of `doc` on walls of these widths (3 m high), chapters running on.
 fn hung(doc: &Doc, widths: &[u32]) -> Edition {
-    let mut e = Edition::walls(VersionId::new());
+    let mut e = Edition::walls(VersionId::new(), &NewWall::default()).unwrap();
     let Layout::Walls(w) = &mut e.layout else { unreachable!() };
     w.walls = widths
         .iter()
@@ -88,7 +88,7 @@ use crate::edition::Layout;
 
 #[test]
 fn a_new_exhibition_reads_back_and_one_of_a_newer_kind_is_read_only() {
-    let e = Edition::walls(VersionId::new());
+    let e = Edition::walls(VersionId::new(), &NewWall::default()).unwrap();
     assert_eq!(e.kind(), crate::edition::EditionKind::Walls);
     assert_eq!(e.as_walls().unwrap().walls.len(), 2);
     assert!(e.unreadable().is_none());
@@ -111,7 +111,7 @@ fn a_new_exhibition_reads_back_and_one_of_a_newer_kind_is_read_only() {
     // A book's change is refused on walls, and an exhibition's on a book.
     let mut book = Edition::book(VersionId::new());
     assert!(apply(&mut book, &[EditionOp::UnpinWall { wall: WallId::new() }]).is_err());
-    let mut walls = Edition::walls(VersionId::new());
+    let mut walls = Edition::walls(VersionId::new(), &NewWall::default()).unwrap();
     assert!(apply(&mut walls, &[EditionOp::TakeLayout]).is_err());
 }
 
@@ -441,7 +441,11 @@ fn walls_are_added_moved_resized_and_taken_away() {
     act(
         &mut e,
         &doc,
-        &[Action::AddWall { before: Some(first), name: " Entrance ".into(), width_mm: 3000, height_mm: 3000 }],
+        &[Action::AddWall {
+            before: Some(first),
+            name: " Entrance ".into(),
+            like: NewWall { width_mm: 3000, ..NewWall::default() },
+        }],
     );
     let w = wall_ids(&e);
     assert_eq!(w[1], first);
@@ -665,4 +669,31 @@ fn a_print_makes_part_of_its_frame_its_own_without_a_frame_of_its_own() {
     assert_eq!(old.own(), vec!["fit"]);
     let newer: crate::frames::PrintFrame = serde_json::from_str(r#"{"size":{"type":"oval"}}"#).unwrap();
     assert!(!newer.is_known());
+}
+
+#[test]
+fn new_walls_are_as_the_settings_have_them() {
+    let like = NewWall {
+        width_mm: 4000,
+        height_mm: 2800,
+        arrange: Arrange { kind: ArrangeKind::Even { cols: 2 }, align: Align::Top, gap_mm: 100 },
+    };
+    let is_like = |w: &Wall| (w.width_mm, w.height_mm, w.arrange) == (4000, 2800, like.arrange) && w.pin.is_none();
+    let doc = story(&[3]);
+    let mut e = Edition::walls(VersionId::new(), &like).unwrap();
+    assert_eq!(e.as_walls().unwrap().walls.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), ["Wall 1", "Wall 2"]);
+    act(&mut e, &doc, &[Action::AddWall { before: None, name: "Wall 3".into(), like }]);
+    let walls = &e.as_walls().unwrap().walls;
+    assert!(walls.len() == 3 && walls.iter().all(is_like));
+
+    // Settings no wall can have make no show, and add no wall.
+    for bad in [
+        NewWall { width_mm: 10, ..like },
+        NewWall { arrange: Arrange { gap_mm: 9000, ..like.arrange }, ..like },
+        NewWall { arrange: Arrange { kind: ArrangeKind::Unknown, ..like.arrange }, ..like },
+    ] {
+        assert!(Edition::walls(VersionId::new(), &bad).is_err());
+        let add = Action::AddWall { before: None, name: "x".into(), like: bad };
+        assert!(plan(&e, &doc, &wide(&doc), &[add]).is_err());
+    }
 }

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Collection } from "../src/lib/api";
-import { findAlbums, fitMenu } from "../src/lib/menu";
+import { findAlbums, fitMenu, fitSub } from "../src/lib/menu";
 
 const window = { width: 1000, height: 700 };
 
@@ -24,4 +24,13 @@ test("the album finder finds albums only, by any part of the path", () => {
   assert.deepEqual(findAlbums(all, " japan ").map((a) => a.id), ["1", "4"]);
   assert.deepEqual(findAlbums(all, "").map((a) => a.id), ["1", "4"]);
   assert.deepEqual(findAlbums(all, "", 1).map((a) => a.id), ["1"]);
+});
+
+test("an item's own menu opens beside it, on the left when only there is there room", () => {
+  const menu = { width: 250, height: 300 };
+  assert.deepEqual(fitSub({ left: 100, right: 300, top: 200 }, menu, window), { left: 298, top: 195 });
+  assert.deepEqual(fitSub({ left: 700, right: 900, top: 200 }, menu, window), { left: 452, top: 195 });
+  // Low in the window it moves up; with room on neither side it stays inside.
+  assert.deepEqual(fitSub({ left: 100, right: 300, top: 600 }, menu, window), { left: 298, top: 392 });
+  assert.deepEqual(fitSub({ left: 20, right: 190, top: 50 }, menu, { width: 300, height: 700 }), { left: 42, top: 45 });
 });

@@ -101,9 +101,10 @@ impl Edition {
         Self { version, layout: Layout::Book(book), ..Self::default() }
     }
 
-    /// New walls for an exhibition of `version`, its photos flowing across them.
-    pub fn walls(version: VersionId) -> Self {
-        Self { version, layout: Layout::Walls(walls::first_walls()), ..Self::default() }
+    /// New walls for an exhibition of `version`, each `like` that one, its photos flowing
+    /// across them.
+    pub fn walls(version: VersionId, like: &walls::NewWall) -> Result<Self, Error> {
+        Ok(Self { version, layout: Layout::Walls(walls::first_walls(like)?), ..Self::default() })
     }
 
     /// The book it lays out; none for walls, or a layout of a kind only a newer build knows.
