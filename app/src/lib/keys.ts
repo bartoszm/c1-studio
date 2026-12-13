@@ -57,3 +57,12 @@ export function projectsKey(tab: string, target: EventTarget | null): boolean {
   if (!t || t.tagName === "BODY" || t.tagName === "HTML") return true;
   return !!t.closest?.(".projects");
 }
+
+/** Whether Ctrl+Z, Ctrl+Y on the Projects tab belong to the project: anywhere but a grid cell
+ *  (the strip under the sequence), so the focus left on a header button or the page body
+ *  never reaches the library's undo from this tab. */
+export function projectsHistory(tab: string, target: EventTarget | null): boolean {
+  if (tab !== "projects") return false;
+  const t = target as (Element & { closest?: (s: string) => unknown }) | null;
+  return !t?.closest?.(".cell");
+}

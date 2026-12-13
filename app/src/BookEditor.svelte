@@ -316,6 +316,10 @@
     chain = made;
     return made;
   }
+  /** The spread takes the keyboard focus (no strip tile left to give it to). */
+  export function home() {
+    spreadEl?.focus({ preventScroll: true });
+  }
   // Undo and redo go after the changes still on their way (a drop, a nudge), and ask the
   // book itself: what the window last read may not know of them yet.
   /** Resolve to whether a change was undone (redone): the tab's own Ctrl+Z moves its step

@@ -151,11 +151,16 @@
     if (story) return;
     trail = record(trail, kind, join);
   }
+  const PAST = "Looking at a past revision, read-only: Esc goes back to the version as it is now, Restore makes this one it";
   /** An undo or redo on its way: another (a key held down) waits for none and does nothing. */
   let travelling = false;
   /** Undo or redo from outside the tab (App.svelte: the focus on the page body). */
   export function history(back: boolean) {
-    void travel(back);
+    if (stopped() || menu) return;
+    if (!story && !book) return;
+    if (story && preview) say(PAST);
+    else if (story && (comparing || promoting)) void (back ? undo() : redo());
+    else void travel(back);
   }
   const undoHere = () => travel(true);
   const redoHere = () => travel(false);
@@ -457,7 +462,7 @@
     const at = document.activeElement;
     if (focus && (!at || at === document.body || at.closest("[data-slot]"))) reveal(focus);
     // Nothing left to focus: the board has the keys, not the page body (the grid's).
-    else if (!focus && story && (!at || at === document.body)) storyboard?.home();
+    else if (!focus && (!at || at === document.body)) (story ? storyboard : bookEd)?.home();
   }
   // The strip drawn in a new order (the book laid out again after a story change): a tile
   // that went to another chapter is drawn anew, and the keys stay on it.
@@ -1383,8 +1388,11 @@
     setTab(b.id);
   }
 
+  /** Something covers the sequence or the book (a viewer, a dialog, the versions popover): no key edits. */
+  const stopped = () => !view || viewing || (comparing && compareViewing) || asking || exporting || versionsAt;
+
   function key(e: KeyboardEvent) {
-    if (!view || viewing || (comparing && compareViewing) || asking || exporting || versionsAt) return;
+    if (stopped()) return;
     // The History's tree and its menu have their own keys (Esc in the menu closes it and no
     // more); only Ctrl+Z, Ctrl+Y reach the version from the tree.
     if (e.target instanceof Element && e.target.closest(".history, .history-menu") && !((e.ctrlKey || e.metaKey) && "zy".includes(e.key.toLowerCase()))) return;
@@ -1440,7 +1448,7 @@
           ? e.key.startsWith("Arrow")
           : ["[", "]", "s", "n", "delete", "backspace"].includes(k);
       if (edits) {
-        say("Looking at a past revision, read-only: Esc goes back to the version as it is now, Restore makes this one it");
+        say(PAST);
         e.preventDefault();
         return;
       }

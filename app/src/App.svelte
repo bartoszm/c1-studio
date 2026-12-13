@@ -58,7 +58,7 @@
   import { FIELDS, effectiveField, matchAvailable, restore, toSort, words, type SortField } from "./lib/sorting";
   import SortControl from "./SortControl.svelte";
   import { LOCK_HELP, isLockError, ownerUnknown, waitingText } from "./lib/lock";
-  import { activatesCell, projectsKey, typingIn } from "./lib/keys";
+  import { activatesCell, projectsHistory, projectsKey, typingIn } from "./lib/keys";
   import { opensVariants } from "./lib/variants";
   import SettingsDialog from "./SettingsDialog.svelte";
   import ShortcutsDialog from "./ShortcutsDialog.svelte";
@@ -2595,14 +2595,16 @@
     // In the Projects tab, keys are the tab's own: they act on its slots, not the grid's photos.
     // With the focus on the page body (the tile that had it went) the keys are still the
     // tab's: Ctrl+Z, Ctrl+Y go to the project, and no key acts on photos out of sight.
-    if (projectsKey(tab, e.target)) {
-      const k = e.key.toLowerCase();
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && (k === "z" || k === "y") && !(e.target as Element | null)?.closest?.(".projects")) {
+    const k = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (k === "z" || k === "y") && projectsHistory(tab, e.target)) {
+      // Anywhere but a grid cell, so a focus left on the body or a header button is covered too.
+      if (!(e.target as Element | null)?.closest?.(".projects")) {
         projectsPane?.history(k === "z" && !e.shiftKey);
         e.preventDefault();
       }
       return;
     }
+    if (projectsKey(tab, e.target)) return;
     /** A comparison or the choosing of a group's best covers the grid. */
     const covered = !!comparing || !!culling;
     // Choosing the best of a group: the edits and Delete reach the photo active there.
