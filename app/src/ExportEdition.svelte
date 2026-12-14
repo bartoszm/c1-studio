@@ -232,7 +232,7 @@
   .goals label:focus-within { outline: 2px solid var(--queued); outline-offset: 1px; }
   .goals input { position: absolute; opacity: 0; pointer-events: none; }
   .goals b, .goals span { display: block; }
-  .wide .body { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; }
+  .wide .body { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 20px; }
   .option { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; cursor: pointer; }
   .option input { margin: 2px 0 0; }
   .option small { display: block; color: var(--muted); font-size: 12px; }
@@ -243,7 +243,8 @@
   details { margin: 6px 0; color: var(--muted); }
   progress { width: 100%; height: 8px; accent-color: var(--queued); }
   .error { padding: 0; color: var(--error); }
-  .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+  /* In reach in a low window too, where the rest scrolls under them. */
+  .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; position: sticky; bottom: -18px; margin-bottom: -18px; padding: 10px 0 18px; background: var(--panel); }
   .buttons button { padding: 3px 10px; border: 1px solid var(--line); border-radius: 4px; }
   .buttons button:hover:not(:disabled) { background: var(--hover); }
   button:disabled { opacity: 0.4; cursor: default; }
