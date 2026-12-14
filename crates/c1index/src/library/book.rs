@@ -8,7 +8,8 @@ use anyhow::{anyhow, bail};
 use c1model::{Op, Photo};
 use c1projects::SlotId;
 use c1projects::book::Action;
-use c1projects::edition::{Content, EditionId};
+use c1projects::edition::{Content, EditionId, EditionKind};
+use c1projects::publish::{self, Made, Shown};
 use serde::Serialize;
 
 use super::Library;
@@ -54,6 +55,31 @@ impl Library {
                 }
             })
             .collect())
+    }
+
+    /// The book `edition` as a publication: its pages in millimetres, what the library knows
+    /// of each photo used to crop it as the editor does, and what had to be left out. Only
+    /// books are made into one.
+    pub fn book_publication(&self, edition: EditionId) -> anyhow::Result<Made> {
+        let (laid, story) = self.projects().edition_laid(edition, &|keys| self.shapes(keys))?;
+        match laid.view.doc.kind() {
+            EditionKind::Book => {}
+            EditionKind::Walls => bail!("Walls cannot be exported yet: only books can."),
+            EditionKind::Unknown => bail!("This edition is of a kind only a newer C1 Studio knows."),
+        }
+        let mut keys: Vec<String> =
+            laid.book.spreads.iter().flat_map(|s| &s.frames).filter_map(|f| f.key.clone()).collect();
+        keys.sort();
+        keys.dedup();
+        let photos: HashMap<String, BookPhoto> =
+            self.book_photos(&keys)?.into_iter().map(|p| (p.key.clone(), p)).collect();
+        let shown = |key: &str| {
+            let p = photos.get(key).filter(|p| p.row.is_some())?;
+            Some(Shown { size: p.shown, subject: p.subject, caption: p.caption.clone() })
+        };
+        let name = &laid.view.meta.name;
+        let title = if name.is_empty() { self.projects().project(laid.view.project)?.meta.name } else { name.clone() };
+        Ok(publish::from_book(&laid.book, &story, &laid.view.doc, &title, &shown))
     }
 
     /// The shapes of the photos `keys` as shown (turned and cropped in the source), width by

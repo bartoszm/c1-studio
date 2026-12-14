@@ -116,6 +116,11 @@ pub fn encode_jpeg(image: &RgbImage, quality: u8) -> Vec<u8> {
     out
 }
 
+/// The pixels of a JPEG (or PNG or TIFF) held in memory, turned as its EXIF orientation says.
+pub fn decode(bytes: &[u8]) -> Result<RgbImage> {
+    jpeg(bytes, Path::new(""), true)
+}
+
 /// A JPEG file's pixels.
 pub fn load_jpeg_file(path: &Path) -> Result<RgbImage> {
     load_jpeg(path)

@@ -19,9 +19,10 @@ use c1projects::overlay::Change;
 use c1projects::walls::{self, NewWall};
 use c1projects::{Op, Project, ProjectId, SectionId, Slot, SlotId, SlotKind, Status, VersionId};
 use serde_json::Value;
-use tauri::State;
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
 
-use crate::{App, Session, text_of};
+use crate::{App, Session, text, text_of};
 
 /// Runs `work` on the open session off the async runtime: a change waits for the disk.
 async fn blocking<T: Send + 'static>(
@@ -705,6 +706,66 @@ pub(crate) async fn project_edition_caption_to_source(
         s.library.caption_to_source(edition, slot, now_ms())
     })
     .await
+}
+
+/// Asks for the folder a book is exported to, with the system's dialog.
+#[tauri::command]
+pub(crate) async fn project_export_pick_folder(app: AppHandle) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = app.dialog().file().set_title("Export to a folder").blocking_pick_folder();
+        picked.map(|p| p.into_path().map(|p| p.display().to_string())).transpose().map_err(text)
+    })
+    .await
+    .map_err(text)?
+}
+
+/// Writes the book `edition` into the folder `dir` as an online zine, a print file and a
+/// booklet file (`c1publish`), with its pictures cut from the large previews the window
+/// shows. A folder that holds anything an export did not make is refused.
+#[tauri::command]
+pub(crate) async fn project_edition_export(
+    app: State<'_, App>,
+    edition: EditionId,
+    dir: String,
+    options: c1publish::Options,
+) -> Result<c1publish::Report, String> {
+    blocking(app, move |s| {
+        let dir = std::path::Path::new(&dir);
+        if !dir.is_absolute() {
+            bail!("Pick a folder to export to.");
+        }
+        let made = s.library.book_publication(edition)?;
+        c1publish::claim(dir)?;
+        let mut picture = |key: &str| -> anyhow::Result<Option<c1image::RgbImage>> {
+            let Some(row) = s.library.project_photos(&[key.to_owned()])?.first().and_then(|p| p.row) else {
+                return Ok(None);
+            };
+            let Some(id) = s.library.photo_id(row) else { return Ok(None) };
+            let Some(large) = s.previews.get(s.source.as_ref(), &id, true)? else { return Ok(None) };
+            Ok(Some(c1image::decode(&large.jpeg)?))
+        };
+        let mut report = c1publish::write_html(&made.publication, dir, &mut picture, options)?;
+        report.warnings.splice(0..0, made.warnings);
+        c1publish::mark(dir, &report)?;
+        Ok(report)
+    })
+    .await
+}
+
+/// Opens a file of an export, or its folder, in the system's viewer. Only a folder an
+/// export made, and only the pages it writes.
+#[tauri::command]
+pub(crate) async fn project_export_open(dir: String, file: Option<String>) -> Result<(), String> {
+    let dir = std::path::PathBuf::from(dir);
+    if !dir.join(c1publish::MARKER).is_file() {
+        return Err(format!("{} holds no export.", dir.display()));
+    }
+    let target = match file {
+        None => dir,
+        Some(name) if ["index.html", "print.html", "booklet.html"].contains(&name.as_str()) => dir.join(name),
+        Some(name) => return Err(format!("{name} is not a page of an export.")),
+    };
+    crate::events::open_in_system(&target).map_err(|e| format!("Could not open {}: {e}", target.display()))
 }
 
 #[cfg(test)]

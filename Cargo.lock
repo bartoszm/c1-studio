@@ -684,6 +684,7 @@ dependencies = [
  "c1index",
  "c1model",
  "c1projects",
+ "c1publish",
  "c1sources",
  "chrono",
  "serde",

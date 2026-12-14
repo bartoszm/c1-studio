@@ -329,6 +329,11 @@ impl ProjectBook {
     /// An edition laid out from the head of the version it lays out: a book as the
     /// project's settings say, walls with the photos' shapes `shapes` gives.
     pub fn edition_layout(&self, id: EditionId, shapes: Shapes<'_>) -> anyhow::Result<EditionLayout> {
+        Ok(self.edition_laid(id, shapes)?.0)
+    }
+
+    /// [`ProjectBook::edition_layout`], and the story it laid out.
+    pub fn edition_laid(&self, id: EditionId, shapes: Shapes<'_>) -> anyhow::Result<(EditionLayout, Doc)> {
         let tx = self.db.begin_read()?;
         let stored = read_edition(&tx.open_table(EDITIONS)?, id)?;
         let (revs, snaps) = (tx.open_table(EDITION_REVS)?, tx.open_table(EDITION_SNAPS)?);
@@ -351,7 +356,9 @@ impl ProjectBook {
         };
         let changes = overlay::changes(&view.doc, &laid.doc);
         let order = overlay::effective(&view.doc, &laid.doc);
-        Ok(EditionLayout { version: laid.version, version_gone: laid.gone, book, walls, view, changes, order })
+        let layout =
+            EditionLayout { version: laid.version, version_gone: laid.gone, book, walls, view, changes, order };
+        Ok((layout, laid.doc))
     }
 
     /// Makes the edition's `change` (an order, or a slot left out) in the story of the

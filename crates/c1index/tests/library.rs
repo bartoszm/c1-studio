@@ -3762,6 +3762,55 @@ fn a_projects_photos_say_what_became_of_them() {
     assert_eq!(library.projects().list().unwrap(), [made]);
 }
 
+#[test]
+fn a_book_becomes_a_publication_of_what_the_library_has() {
+    use c1projects::edition::EditionKind;
+    use c1projects::history::Batch;
+    use c1projects::publish::{Item, Role};
+    use c1projects::walls::NewWall;
+    use c1projects::{Op as P, PhotoRef, Slot, SlotId, SlotKind};
+
+    let dir = tempfile::tempdir().unwrap();
+    let library = Library::open(dir.path()).unwrap();
+    // 7 is a captioned photo, whose shape the library does not know.
+    let source = MemorySource::new("mem", (1..=7).map(photo).collect(), vec![]);
+    library.sync(&source).unwrap();
+    let sid = SourceId("mem".into());
+    let key = |n: u32| PhotoId::new(&sid, n.to_string()).key();
+
+    let project = library.projects().create("Story", 1).unwrap();
+    let version = project.current;
+    let section = library.projects().doc(version).unwrap().doc.sequence.sections[0].id;
+    let wanted = [7, 99];
+    let pool = wanted.iter().map(|&n| PhotoRef { key: key(n), name: format!("DSCF{n:04}.RAF") }).collect();
+    let slots = wanted.iter().map(|&n| Slot { id: SlotId::new(), kind: SlotKind::photo(key(n)), note: String::new() });
+    let ops = vec![P::AddPhotos { photos: pool }, P::InsertSlots { section, after: None, slots: slots.collect() }];
+    library.projects().edit(version, Batch { ops, label: "Add".into(), coalesce: None, at: 2 }).unwrap();
+
+    let book = library.projects().create_edition(project.id, "", None, 3).unwrap();
+    let made = library.book_publication(book.edition).unwrap();
+    // With no name of its own, the book is called as the project is.
+    assert_eq!(made.publication.title, "Story");
+    let items: Vec<&Item> = made.publication.pages.iter().flat_map(|p| &p.items).collect();
+    let photos: Vec<&str> =
+        items.iter().filter_map(|i| if let Item::Photo { key, .. } = i { Some(key.as_str()) } else { None }).collect();
+    assert_eq!(photos, [key(7)]);
+    let captions: Vec<&str> = items
+        .iter()
+        .filter_map(|i| if let Item::Text { text, role: Role::Caption, .. } = i { Some(text.as_str()) } else { None })
+        .collect();
+    assert_eq!(captions, ["Rynek we Wrocławiu"], "the catalog's caption");
+    assert_eq!(made.warnings.len(), 1, "{:?}", made.warnings);
+    assert!(made.warnings[0].ends_with("photo missing (DSCF0099.RAF)"), "{:?}", made.warnings);
+
+    let walls = library
+        .projects()
+        .create_edition_of(project.id, "Hung", None, EditionKind::Walls, &NewWall::default(), 4)
+        .unwrap();
+    let error = library.book_publication(walls.edition).unwrap_err().to_string();
+    assert!(error.contains("Walls cannot be exported yet"), "{error}");
+}
+
 /// Writes the queue to `source` as the app does: album changes, then photo edits; the
 /// source's album order comes after its photos whatever their place.
 fn write_queue(library: &Library, source: &MemorySource) {
