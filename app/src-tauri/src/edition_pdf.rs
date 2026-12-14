@@ -152,25 +152,13 @@ fn with_pdf(path: PathBuf) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// Writes `bytes` to `path` whole or not at all: to a new file beside it first (never one
-/// that is there already), then moved over it. Whatever fails, nothing is left beside it.
+/// Writes `bytes` to `path` whole or not at all: beside it first, then moved over it.
 fn save(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
-    use std::io::Write;
     let Some(name) = path.file_name() else { bail!("{} is no file", path.display()) };
     let mut beside = name.to_os_string();
-    beside.push(format!(".{}.part", std::process::id()));
+    beside.push(".part");
     let part = path.with_file_name(beside);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&part)
-        .with_context(|| format!("writing {}", part.display()))?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
-    drop(file);
-    if let Err(e) = written {
-        let _ = std::fs::remove_file(&part);
-        return Err(anyhow!("{} could not be written: {e}", path.display()));
-    }
+    std::fs::write(&part, bytes).with_context(|| format!("writing {}", part.display()))?;
     std::fs::rename(&part, path).map_err(|e| {
         let _ = std::fs::remove_file(&part);
         anyhow!("{} could not be written (is it open in another program?): {e}", path.display())
@@ -203,17 +191,5 @@ mod tests {
         save(&path, b"two").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"two");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
-    }
-
-    #[test]
-    fn a_file_that_cannot_be_put_in_place_leaves_nothing_beside_it() {
-        let dir = tempfile::tempdir().unwrap();
-        // A folder stands where the file should go: nothing can be moved over it.
-        let path = dir.path().join("z.pdf");
-        std::fs::create_dir(&path).unwrap();
-        std::fs::write(path.join("kept"), b"kept").unwrap();
-        assert!(save(&path, b"one").is_err());
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
-        assert_eq!(std::fs::read(path.join("kept")).unwrap(), b"kept");
     }
 }

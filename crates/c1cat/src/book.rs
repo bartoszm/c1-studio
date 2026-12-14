@@ -77,7 +77,7 @@ pub fn pdf(session: &Session, book: &str, out: &Path, preset: &PdfPreset) -> any
     let written = session.library.edition_pdf(edition, preset, &mut picture, &mut progress)?;
     eprintln!();
     let Some(written) = written else { bail!("the export was stopped") };
-    save(out, &written.pdf)?;
+    std::fs::write(out, &written.pdf).with_context(|| format!("writing {}", out.display()))?;
     for problem in &written.problems {
         let level = if problem.level == Level::Warning { "warning" } else { "note" };
         let page = problem.page.map(|p| format!("page {p}: ")).unwrap_or_default();
@@ -85,22 +85,4 @@ pub fn pdf(session: &Session, book: &str, out: &Path, preset: &PdfPreset) -> any
     }
     println!("Wrote {} ({:.1} MB)", out.display(), written.pdf.len() as f64 / 1e6);
     Ok(())
-}
-
-/// Writes `bytes` to `path` whole or not at all: to a new file beside it first, then moved
-/// over it, so a PDF that was there is replaced only by a whole one.
-fn save(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-    let Some(name) = path.file_name() else { bail!("{} is no file", path.display()) };
-    let mut beside = name.to_os_string();
-    beside.push(format!(".{}.part", std::process::id()));
-    let part = path.with_file_name(beside);
-    let named = || format!("writing {}", path.display());
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&part).with_context(named)?;
-    let done = file.write_all(bytes).and_then(|()| file.sync_all());
-    drop(file);
-    let done = done.and_then(|()| std::fs::rename(&part, path));
-    if done.is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
-    done.with_context(named)
 }
