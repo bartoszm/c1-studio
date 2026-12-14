@@ -1,0 +1,91 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { ExportPlan, ExportProblem, PrintRun } from "../src/lib/api";
+import { DEFAULT_CHOICE, cellsOf, choiceFrom, foldingSteps, lineText, pagesText, planText, presetOf, printText, problemLines, runText, sizeText } from "../src/lib/exportEdition";
+
+const plan: ExportPlan = {
+  name: "Zine",
+  format: { width: 148, height: 210, bleed: 3, margins: { outer: 10, inner: 12, top: 12, bottom: 16 } },
+  pages: 36,
+  sheets: 19,
+  size: { w: 296, h: 210 },
+  photos: 40,
+  problems: [],
+  run: null,
+  preview: null,
+};
+const run: PrintRun = { papers: 9, flip: "short", scale: 0.952, blanks_first: 0, blanks_last: 0, folded: 9, spare_half: false };
+
+test("a plan says the file's pages, or the paper it takes", () => {
+  assert.equal(planText(plan), "36 pages, 40 photos: a PDF of 19 pages, 296 × 210 mm");
+  assert.equal(planText({ ...plan, pages: 1, photos: 1, sheets: 1 }), "1 page, 1 photo: a PDF of 1 page, 296 × 210 mm");
+  assert.equal(planText({ ...plan, run }), "36 pages, 40 photos: 9 sheets of A4");
+});
+
+test("what was chosen is read back, and anything else is the default", () => {
+  const chosen = { ...DEFAULT_CHOICE, goal: "home", home: "booklet_four", clearEdge: false, steps: false } as const;
+  assert.deepEqual(choiceFrom(JSON.parse(JSON.stringify(chosen))), chosen);
+  assert.deepEqual(choiceFrom({ goal: "walls", home: "spreads", clearEdge: "no" }), DEFAULT_CHOICE);
+  assert.deepEqual(choiceFrom(null), DEFAULT_CHOICE);
+});
+
+test("only what the goal offers counts", () => {
+  const all = { ...DEFAULT_CHOICE, bleed: true, clearEdge: false };
+  const screen = presetOf({ ...all, goal: "screen", screen: "singles" });
+  assert.deepEqual([screen.layout, screen.bleed, screen.clear_edge], ["singles", false, true]);
+  const home = presetOf({ ...all, goal: "home", home: "booklet_four" });
+  assert.deepEqual([home.layout, home.bleed, home.clear_edge], ["booklet_four", false, false]);
+  const shop = presetOf({ ...all, goal: "shop", screen: "spreads" });
+  assert.deepEqual([shop.layout, shop.bleed], ["singles", true]);
+});
+
+test("how to print says the edge to flip on, the size and the blanks", () => {
+  assert.equal(printText(run), "Print on both sides, flip on the short edge, at actual size (100%).");
+  assert.equal(runText(run), "Pages at 95% of the book's size.");
+  assert.equal(runText({ ...run, blanks_first: 1, blanks_last: 1 }), "Pages at 95% of the book's size. A blank page comes first, so that facing pages stay facing. 1 blank page added at the end, to fold.");
+});
+
+test("the steps after printing are the layout's", () => {
+  const ids = (layout: Parameters<typeof foldingSteps>[0]) => foldingSteps(layout, run).map((s) => s.id);
+  assert.deepEqual(ids("one_up"), ["print", "bind"]);
+  assert.deepEqual(ids("booklet"), ["print", "fold", "staple"]);
+  assert.deepEqual(ids("booklet_four"), ["print", "cut", "stack", "fold", "staple"]);
+  const cut = (spare_half: boolean) => foldingSteps("booklet_four", { ...run, spare_half })[1].text;
+  assert.ok(cut(true).includes("leave it out") && !cut(false).includes("leave it out"));
+});
+
+test("a page is drawn where the paper has it, at its scale", () => {
+  const side = { size: { w: 297, h: 210 }, placed: [{ page: 1, x: 148.5, y: 5, scale: 0.5 }] };
+  const pages = [{ trim: { w: 1, h: 1 } }, { trim: { w: 148, h: 210 } }];
+  assert.deepEqual(cellsOf(side, pages), [{ page: 1, at: { x: 148.5, y: 5, w: 74, h: 105 }, scale: 0.5 }]);
+});
+
+test("pages are listed shortly", () => {
+  assert.equal(pagesText([3]), "3");
+  assert.equal(pagesText([4, 3]), "3 and 4");
+  assert.equal(pagesText([9, 3, 4, 5, 6, 3]), "3–6 and 9");
+  assert.equal(pagesText([1, 3, 5]), "1, 3 and 5");
+});
+
+test("a problem is said once with its pages, warnings first", () => {
+  const soft = "A photo prints at 169 ppi, which may look soft";
+  const problems: ExportProblem[] = [
+    { level: "note", page: 2, what: soft },
+    { level: "note", page: 3, what: soft },
+    { level: "warning", page: 7, what: "The library no longer has the photo k" },
+    { level: "note", page: 3, what: soft },
+    { level: "warning", page: null, what: "No page" },
+  ];
+  const lines = problemLines(problems);
+  assert.deepEqual(lines.map((l) => l.level), ["warning", "warning", "note"]);
+  assert.equal(lineText(lines[0]), "Page 7: The library no longer has the photo k");
+  assert.equal(lineText(lines[1]), "No page");
+  assert.equal(lineText(lines[2]), `Pages 2 and 3: ${soft}`);
+});
+
+test("a file's size is said in kB or MB", () => {
+  assert.equal(sizeText(400), "1 kB");
+  assert.equal(sizeText(532_000), "532 kB");
+  assert.equal(sizeText(1_840_000), "1.8 MB");
+  assert.equal(sizeText(18_215_730), "18 MB");
+});

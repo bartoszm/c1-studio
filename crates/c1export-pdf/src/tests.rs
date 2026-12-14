@@ -181,3 +181,20 @@ fn writing_stops_when_told_to() {
     assert!(out.is_none());
     assert_eq!(asked, 3);
 }
+
+#[test]
+fn a_booklet_is_the_papers_size_with_four_pages_on_a_side() {
+    let doc = zine(7, PageDefault::Full);
+    let (pdf, _, _) = written(&doc, Imposition::Booklet, false);
+    assert_eq!(pdf.get_pages().len(), 2 * doc.pages.len().div_ceil(4), "a front and a back for each paper");
+    for media in page_boxes(&pdf, b"MediaBox") {
+        assert!(close(media[2] - media[0], 297.0) && close(media[3] - media[1], 210.0), "{media:?}");
+    }
+    let (pdf, _, _) = written(&doc, Imposition::BookletFour, false);
+    assert_eq!(pdf.get_pages().len(), 2 * doc.pages.len().div_ceil(8));
+    for media in page_boxes(&pdf, b"MediaBox") {
+        assert!(close(media[2] - media[0], 210.0) && close(media[3] - media[1], 297.0), "{media:?}");
+    }
+    let (pdf, _, _) = written(&doc, Imposition::OneUp, false);
+    assert_eq!(pdf.get_pages().len(), doc.pages.len().next_multiple_of(2));
+}

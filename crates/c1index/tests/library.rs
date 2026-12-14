@@ -4039,7 +4039,7 @@ fn a_books_captions_follow_the_catalog_until_set_and_are_written_back_through_th
 fn a_book_is_planned_and_written_as_a_pdf_with_what_is_wrong_said_first() {
     use c1export::Level;
     use c1export::impose::Imposition;
-    use c1index::library::PdfPreset;
+    use c1index::library::ExportPreset;
     use c1projects::history::Batch;
     use c1projects::{Op as P, PhotoRef, Slot, SlotId, SlotKind};
 
@@ -4060,8 +4060,8 @@ fn a_book_is_planned_and_written_as_a_pdf_with_what_is_wrong_said_first() {
     library.projects().edit(version, Batch { ops, label: "Add".into(), coalesce: None, at: 2 }).unwrap();
     let edition = library.projects().create_edition(project.id, "Print", None, 3).unwrap().edition;
 
-    let preset = PdfPreset { imposition: Imposition::Singles, ..PdfPreset::default() };
-    let plan = library.edition_pdf_plan(edition, &preset).unwrap();
+    let preset = ExportPreset { layout: Imposition::Singles, ..ExportPreset::default() };
+    let plan = library.edition_export_plan(edition, &preset).unwrap();
     assert_eq!((plan.name.as_str(), plan.photos), ("Print", 3));
     assert_eq!(plan.sheets, plan.pages);
     assert!(plan.pages >= 4);
@@ -4069,8 +4069,19 @@ fn a_book_is_planned_and_written_as_a_pdf_with_what_is_wrong_said_first() {
     assert!(lost.len() == 1 && lost[0].what.contains("mem:nope"), "{:?}", plan.problems);
     assert!(lost[0].page.is_some());
     assert_eq!(plan.problems[0].level, Level::Warning, "the worst first");
-    let spreads = library.edition_pdf_plan(edition, &PdfPreset::default()).unwrap();
+    let spreads = library.edition_export_plan(edition, &ExportPreset::default()).unwrap();
     assert!(spreads.sheets < spreads.pages);
+    assert!(spreads.run.is_none() && spreads.preview.is_none());
+
+    // On paper: a front and a back for each sheet, and the photos to look at by their rows.
+    let booklet =
+        library.edition_export_plan(edition, &ExportPreset { layout: Imposition::Booklet, ..preset }).unwrap();
+    let run = booklet.run.unwrap();
+    assert_eq!((booklet.sheets, run.papers), (2 * run.papers, booklet.pages.div_ceil(4)));
+    assert_eq!((booklet.size.w, booklet.size.h), (297.0, 210.0));
+    let preview = booklet.preview.unwrap();
+    assert_eq!((preview.sides.len(), preview.pages.len()), (booklet.sheets, booklet.pages));
+    assert_eq!(preview.pages.iter().map(|p| p.photos.len()).sum::<usize>(), 3);
 
     // Written: each photo asked for once, by its row; one that cannot be had is said.
     let jpeg = {
@@ -4084,7 +4095,7 @@ fn a_book_is_planned_and_written_as_a_pdf_with_what_is_wrong_said_first() {
     let mut asked = Vec::new();
     let mut steps = Vec::new();
     let written = library
-        .edition_pdf(
+        .edition_export(
             edition,
             &preset,
             &mut |row| {
@@ -4108,7 +4119,7 @@ fn a_book_is_planned_and_written_as_a_pdf_with_what_is_wrong_said_first() {
 
     // Stopped: nothing comes back.
     let stopped =
-        library.edition_pdf(edition, &preset, &mut |_| Ok(Some(jpeg.clone())), &mut |done, _| done < 1).unwrap();
+        library.edition_export(edition, &preset, &mut |_| Ok(Some(jpeg.clone())), &mut |done, _| done < 1).unwrap();
     assert!(stopped.is_none());
 
     // Walls are no book.
@@ -4117,5 +4128,5 @@ fn a_book_is_planned_and_written_as_a_pdf_with_what_is_wrong_said_first() {
         .projects()
         .create_edition_of(project.id, "Show", None, c1projects::edition::EditionKind::Walls, &like, 4)
         .unwrap();
-    assert!(library.edition_pdf_plan(walls.edition, &preset).is_err());
+    assert!(library.edition_export_plan(walls.edition, &preset).is_err());
 }

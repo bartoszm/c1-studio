@@ -2165,42 +2165,75 @@ export const projectBookPhotos = (keys: string[]) => invoke<BookPhoto[]>("projec
 export const projectEditionCaptionToSource = (edition: EditionId, slot: SlotId) =>
   invoke<EditionView>("project_edition_caption_to_source", { edition, slot });
 
-// A book exported as a PDF (`c1export`, `c1export-pdf`).
-/** How pages go on the PDF's pages: one each, or facing pages side by side. */
-export type Imposition = "singles" | "spreads";
-/** How a book is written as a PDF. */
-export type PdfPreset = {
-  imposition: Imposition;
-  /** Pages with their bleed around them, and where to cut. */
+// A book exported (`c1export`, `c1export-pdf`).
+/** How pages go on the file's pages: one each or facing pages side by side, at the book's
+ *  size; or on paper printed on both sides: one, two or four on a side, the last two in
+ *  the order that folds into a booklet. */
+export type Imposition = "singles" | "spreads" | "one_up" | "booklet" | "booklet_four";
+/** How a book is exported. */
+export type ExportPreset = {
+  format: "pdf";
+  layout: Imposition;
+  paper: "a4";
+  /** The paper's outer 5 mm stay empty, as a printer at home needs it. */
+  clear_edge: boolean;
+  /** Pages with their bleed around them, and where to cut. Not for the layouts on paper. */
   bleed: boolean;
   /** Page numbers, as the book window shows them. */
   folios: boolean;
 };
 /** Something wrong with an export: a `warning` is missing or prints badly, a `note` is worth a look. */
 export type ExportProblem = { level: "note" | "warning"; page: number | null; what: string };
-/** What exporting a book as a PDF would give. */
-export type PdfPlan = {
+export type SizeMm = { w: number; h: number };
+/** What printing a book on paper comes to. */
+export type PrintRun = {
+  papers: number;
+  /** The edge the paper is turned over at, as a printer's window asks. */
+  flip: "long" | "short";
+  /** How large the pages are, of the book's size. */
+  scale: number;
+  blanks_first: number;
+  blanks_last: number;
+  /** How many sheets are folded into one another; 0 when none are. */
+  folded: number;
+  /** The cut leaves one half with nothing on it. */
+  spare_half: boolean;
+};
+/** A side of the paper: the book's pages on it, by their index, where and how large (mm). */
+export type Sheet = { size: SizeMm; placed: { page: number; x: number; y: number; scale: number }[] };
+/** The sides of the paper, a front and its back in turn, and the book's pages with their photos. */
+export type ExportPreview = {
+  sides: Sheet[];
+  pages: { trim: SizeMm; number: number | null; photos: { row: number; clip: MmRect; photo: MmRect }[] }[];
+};
+/** What exporting a book would give. */
+export type ExportPlan = {
   name: string;
   format: BookFormat;
-  /** The book's pages, and the PDF's. */
+  /** The book's pages, and the file's. */
   pages: number;
   sheets: number;
+  /** The size of the file's pages, with the bleed around them. */
+  size: SizeMm;
   photos: number;
   problems: ExportProblem[];
+  /** For a layout on paper: what it takes, and how it looks. */
+  run: PrintRun | null;
+  preview: ExportPreview | null;
 };
 /** An export that ended: no `path` when it was stopped. */
-export type PdfDone = { path: string | null; bytes: number; problems: ExportProblem[] };
-/** How far an export is, as the `edition-pdf` event tells it: PDF pages done, of how many. */
-export type PdfProgress = { done: number; of: number };
+export type ExportDone = { path: string | null; bytes: number; problems: ExportProblem[] };
+/** How far an export is, as the `edition-export` event tells it: the file's pages done, of how many. */
+export type ExportProgress = { done: number; of: number };
 /** What exporting the book would give and what is wrong with it; nothing is written. */
-export const projectEditionPdfPlan = (edition: EditionId, preset: PdfPreset) =>
-  invoke<PdfPlan>("project_edition_pdf_plan", { edition, preset });
-/** Asks where to save the PDF, offered as `name`.pdf; null when the user backs out. */
-export const projectEditionPdfPick = (name: string) => invoke<string | null>("project_edition_pdf_pick", { name });
-/** Writes the book as a PDF to `path`, replacing a file there. `edition-pdf` events say how far it is. */
-export const projectEditionPdf = (edition: EditionId, preset: PdfPreset, path: string) =>
-  invoke<PdfDone>("project_edition_pdf", { edition, preset, path });
+export const projectEditionExportPlan = (edition: EditionId, preset: ExportPreset) =>
+  invoke<ExportPlan>("project_edition_export_plan", { edition, preset });
+/** Asks where to save the file, offered as `name`.pdf; null when the user backs out. */
+export const projectEditionExportPick = (name: string) => invoke<string | null>("project_edition_export_pick", { name });
+/** Exports the book to `path`, replacing a file there. `edition-export` events say how far it is. */
+export const projectEditionExport = (edition: EditionId, preset: ExportPreset, path: string) =>
+  invoke<ExportDone>("project_edition_export", { edition, preset, path });
 /** Stops the export that is running: it writes nothing. */
-export const projectEditionPdfStop = () => invoke<void>("project_edition_pdf_stop");
-/** Opens the PDF written last, or with `folder` the folder it is in. */
-export const projectEditionPdfShow = (folder: boolean) => invoke<void>("project_edition_pdf_show", { folder });
+export const projectEditionExportStop = () => invoke<void>("project_edition_export_stop");
+/** Opens the file written last, or with `folder` the folder it is in. */
+export const projectEditionExportShow = (folder: boolean) => invoke<void>("project_edition_export_show", { folder });

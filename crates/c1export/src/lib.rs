@@ -7,17 +7,19 @@
 //!    order, each with what is on it, placed in millimetres from the page's top left
 //!    corner ([`book::build`]). Nothing in it knows of spreads, templates or page
 //!    fractions any more.
-//! 2. An imposition puts those pages on sheets ([`impose`]): one page a sheet, or facing
-//!    pages side by side.
+//! 2. An imposition puts those pages on sheets ([`impose`]): one page a sheet, facing pages
+//!    side by side, or on a printer's paper, also as a booklet to fold.
 //! 3. A writer draws the sheets: `c1export-pdf` as a PDF. It asks for each photo by its
 //!    key and lays the texts out itself, so only a writer can say that a text does not fit.
 //!
 //! A source also says what is wrong with what it was given ([`Problem`]): a photo the
-//! library no longer has, one too small for its frame.
+//! library no longer has. What depends on the size pages have on their sheets (a photo that
+//! prints soft, words too small to read) is said by [`checks`].
 
 use serde::{Deserialize, Serialize};
 
 pub mod book;
+pub mod checks;
 pub mod impose;
 
 /// The version of [`ExportDoc`]'s shape.

@@ -16,14 +16,16 @@
 use std::collections::HashMap;
 
 use anyhow::anyhow;
-use c1export::impose::Sheet;
+use c1export::impose::{Mark, MarkKind, Sheet};
 use c1export::{ExportDoc, Item, MmRect, PT_PER_MM, Page, Problem, TextRole, VAlign};
 use krilla::Document;
+use krilla::color::rgb;
 use krilla::geom::{PathBuilder, Rect, Size, Transform};
 use krilla::image::Image;
 use krilla::metadata::Metadata;
 use krilla::page::PageSettings;
-use krilla::paint::FillRule;
+use krilla::paint::{Fill, FillRule};
+use krilla::surface::Surface;
 
 pub mod text;
 
@@ -85,7 +87,8 @@ pub fn write(
             let (Some(clip), Some(page)) = (placed.clip.within(&whole), doc.pages.get(placed.page)) else { continue };
             let Some(clip) = rect_path(&clip) else { continue };
             surface.push_clip_path(&clip, &FillRule::default());
-            surface.push_transform(&Transform::from_translate(mm(placed.x), mm(placed.y)));
+            let scale = placed.scale as f32;
+            surface.push_transform(&Transform::from_row(scale, 0.0, 0.0, scale, mm(placed.x), mm(placed.y)));
             for item in &page.items {
                 match item {
                     Item::Image { key, clip, photo: whole } => {
@@ -121,6 +124,9 @@ pub fn write(
             }
             surface.pop();
             surface.pop();
+        }
+        for mark in &sheet.marks {
+            draw_mark(&mut surface, mark);
         }
         surface.pop();
         surface.finish();
@@ -194,6 +200,31 @@ fn picture(bytes: Vec<u8>) -> Result<Image, String> {
         Image::from_png(bytes.into(), true)
     } else {
         Err("it is neither a JPEG nor a PNG".to_owned())
+    }
+}
+
+/// The width (mm) and the grey of the lines that show a cut or a fold.
+const MARK_MM: f64 = 0.1;
+const MARK_GREY: u8 = 150;
+/// How long the dashes of a fold are, and the gaps between them (mm).
+const DASH_MM: f64 = 1.5;
+
+/// Draws where the paper is cut, a line across it, or folded, a dashed one down it.
+fn draw_mark(surface: &mut Surface<'_>, mark: &Mark) {
+    let grey = rgb::Color::new(MARK_GREY, MARK_GREY, MARK_GREY);
+    surface.set_fill(Some(Fill { paint: grey.into(), ..Fill::default() }));
+    let line = &mark.line;
+    let pieces = match mark.kind {
+        MarkKind::Cut => vec![MmRect { y: line.y - MARK_MM / 2.0, h: MARK_MM, ..*line }],
+        MarkKind::Fold => {
+            let thin = MmRect { x: line.x - MARK_MM / 2.0, w: MARK_MM, ..*line };
+            let dashes = (line.h / (2.0 * DASH_MM)).ceil() as usize;
+            let dash = |i: usize| MmRect { y: line.y + 2.0 * DASH_MM * i as f64, h: DASH_MM, ..thin };
+            (0..dashes).filter_map(|i| dash(i).within(&thin)).collect()
+        }
+    };
+    for piece in pieces.iter().filter_map(rect_path) {
+        surface.draw_path(&piece);
     }
 }
 
