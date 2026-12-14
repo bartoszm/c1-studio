@@ -53,6 +53,7 @@
     say,
     onerror,
     onqueued,
+    onexport,
     onstory,
     onchanged,
     onslot,
@@ -75,6 +76,8 @@
     onerror: (text: string) => void;
     /** A caption was queued for the source ("Save to C1"). */
     onqueued: () => Promise<void> | void;
+    /** Opens "Export as PDF…" for this book. */
+    onexport?: () => void;
     /** The story (the version's sequence) was changed from the book (Apply to story): the
      *  tab reads it again. */
     onstory?: () => void;
@@ -1301,6 +1304,7 @@
       <span class="tools">
         <button class="toggle" class:on={settingsOpen} aria-expanded={settingsOpen} aria-haspopup="dialog" title="First page, Chapter start, Pairs and Default layout: this book's own" onclick={() => { formatOpen = false; settingsOpen = !settingsOpen; }}>Book settings ▾</button>
         <button class="toggle" class:on={guidesOn} aria-pressed={guidesOn} title="Show the bleed (red) and the margins (blue)" onclick={() => keepFlag("book-guides-off", !(guidesOn = !guidesOn))}>Bleed and margins</button>
+        {#if onexport}<button class="toggle" aria-haspopup="dialog" title="The book's pages as a PDF file: to read on a screen or to print" onclick={onexport}>Export PDF…</button>{/if}
         <button class="toggle" class:on={formatOpen} aria-expanded={formatOpen} disabled={!format || readOnly} onclick={() => { settingsOpen = false; openFormat(); }}>Format…</button>
       </span>
     </div>

@@ -2164,3 +2164,43 @@ export const projectBookPhotos = (keys: string[]) => invoke<BookPhoto[]>("projec
  *  in the catalog (queued with the other edits); the edition then follows the catalog. */
 export const projectEditionCaptionToSource = (edition: EditionId, slot: SlotId) =>
   invoke<EditionView>("project_edition_caption_to_source", { edition, slot });
+
+// A book exported as a PDF (`c1export`, `c1export-pdf`).
+/** How pages go on the PDF's pages: one each, or facing pages side by side. */
+export type Imposition = "singles" | "spreads";
+/** How a book is written as a PDF. */
+export type PdfPreset = {
+  imposition: Imposition;
+  /** Pages with their bleed around them, and where to cut. */
+  bleed: boolean;
+  /** Page numbers, as the book window shows them. */
+  folios: boolean;
+};
+/** Something wrong with an export: a `warning` is missing or prints badly, a `note` is worth a look. */
+export type ExportProblem = { level: "note" | "warning"; page: number | null; what: string };
+/** What exporting a book as a PDF would give. */
+export type PdfPlan = {
+  name: string;
+  format: BookFormat;
+  /** The book's pages, and the PDF's. */
+  pages: number;
+  sheets: number;
+  photos: number;
+  problems: ExportProblem[];
+};
+/** An export that ended: no `path` when it was stopped. */
+export type PdfDone = { path: string | null; bytes: number; problems: ExportProblem[] };
+/** How far an export is, as the `edition-pdf` event tells it: PDF pages done, of how many. */
+export type PdfProgress = { done: number; of: number };
+/** What exporting the book would give and what is wrong with it; nothing is written. */
+export const projectEditionPdfPlan = (edition: EditionId, preset: PdfPreset) =>
+  invoke<PdfPlan>("project_edition_pdf_plan", { edition, preset });
+/** Asks where to save the PDF, offered as `name`.pdf; null when the user backs out. */
+export const projectEditionPdfPick = (name: string) => invoke<string | null>("project_edition_pdf_pick", { name });
+/** Writes the book as a PDF to `path`, replacing a file there. `edition-pdf` events say how far it is. */
+export const projectEditionPdf = (edition: EditionId, preset: PdfPreset, path: string) =>
+  invoke<PdfDone>("project_edition_pdf", { edition, preset, path });
+/** Stops the export that is running: it writes nothing. */
+export const projectEditionPdfStop = () => invoke<void>("project_edition_pdf_stop");
+/** Opens the PDF written last, or with `folder` the folder it is in. */
+export const projectEditionPdfShow = (folder: boolean) => invoke<void>("project_edition_pdf_show", { folder });

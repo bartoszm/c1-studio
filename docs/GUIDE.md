@@ -1625,6 +1625,20 @@ wall, make one wider, or let a pinned wall go.
   *Apply to story* makes it the story's, *Follow story* drops it. The story strip, the tile
   menu (*Leave out of these walls*, *Break after*) and Delete work as in a book's tab.
 
+**A book as a PDF.** *Export PDF…* in a book's bar (or *Export as PDF…* in its tab's
+right-click menu) writes the book as a PDF, from the photos' large previews (2560 px on
+the long side), kept in the file as they are. *Spreads* puts facing pages side by side, to
+read on a screen or send round; *Single pages* gives one page a PDF page, as a print shop
+wants it, and *With bleed* then adds the bleed around each page and says where to cut.
+*Page numbers* can be left out. Before it writes, the window says how many pages and
+photos go in and lists what is wrong: a photo whose preview cannot be read (its frame
+stays empty), a placeholder still wanted, a photo with fewer than 200 pixels per inch at
+its size on paper. After, it also lists a text that does not fit its frame and letters no
+font on this computer has. *Stop* ends a long export and leaves no file. The text is set
+in Georgia, or the nearest serif font the computer has (a Japanese one for Japanese), so
+a line can break at another word than in the editor. Photo numbers, empty frames and
+placeholders are not drawn. Walls cannot be exported yet.
+
 ### Wall layouts
 
 Every layout hangs the wall's prints in story order. *gap* is the space between prints (and

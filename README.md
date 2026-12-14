@@ -314,6 +314,8 @@ crates/c1analysis/ what photos look like: colour, light, focus, duplicates, seri
 crates/c1geo/      places offline: a GeoNames gazetteer (tools/gazetteer builds it), typed coordinates
 crates/c1ai/       photos described by a model: Claude, Gemini, or SigLIP 2 run on this computer
 crates/c1projects/ projects: versions, their history, pools, books and their layout
+crates/c1export/   what an export holds: pages in mm, built from a book, laid on sheets
+crates/c1export-pdf/ a PDF of those sheets (krilla, parley)
 crates/c1cat/      CLI over the library
 app/               the desktop app: Tauri 2 (app/src-tauri) + Svelte 5 (app/src)
 legacy/c1cat-py/   the original Python c1cat, kept as the oracle for differential tests
