@@ -1,0 +1,20 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #1d1b19; color: #d9d4cb; font: 14px "Segoe UI", system-ui, sans-serif; }
+body { --r: var(--two); }
+body.solo { --r: var(--one); }
+.pg { --u: 2cqw; --least: 9px; container-type: inline-size; box-shadow: 0 6px 24px #0008; }
+#stage { position: fixed; inset: 0 0 44px 0; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.sp { display: none; position: relative; aspect-ratio: var(--r); width: min(calc(100vw - 24px), calc((100vh - 76px) * var(--r))); }
+@supports (height: 100dvh) {
+  .sp { width: min(calc(100vw - 24px), calc((100dvh - 76px) * var(--r))); }
+}
+.sp.on { display: block; }
+.sp .pg { position: absolute; top: 0; width: 50%; height: 100%; }
+.sp .pg:nth-child(1) { left: 0; }
+.sp .pg:nth-child(2) { left: 50%; }
+body.solo .sp .pg { width: 100%; left: 0; }
+body.solo .sp .pg:not(.cur) { display: none; }
+#bar { position: fixed; left: 0; right: 0; bottom: 0; height: 44px; display: flex; align-items: center; justify-content: center; gap: 16px; }
+#bar button { font: inherit; font-size: 20px; width: 40px; height: 32px; border: 0; border-radius: 6px; background: #35312d; color: inherit; cursor: pointer; }
+#bar button:disabled { opacity: 0.35; cursor: default; }
+#count { min-width: 8em; text-align: center; font-variant-numeric: tabular-nums; }

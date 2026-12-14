@@ -1,0 +1,18 @@
+[package]
+name = "c1publish"
+description = "Writes a publication as a folder of HTML: an online zine, pages to print and a stapled booklet"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+c1projects.workspace = true
+c1image.workspace = true
+image.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+xxhash-rust.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

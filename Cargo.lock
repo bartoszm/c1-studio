@@ -647,6 +647,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "c1publish"
+version = "0.13.0"
+dependencies = [
+ "anyhow",
+ "c1image",
+ "c1projects",
+ "image",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "c1sources"
 version = "0.13.0"
 dependencies = [
