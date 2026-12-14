@@ -4034,3 +4034,88 @@ fn a_books_captions_follow_the_catalog_until_set_and_are_written_back_through_th
     let unknown = library.projects().act(edition, &[Action::Reviewed { spread: Default::default() }], "x".into(), 8);
     assert!(unknown.is_err());
 }
+
+#[test]
+fn a_book_is_planned_and_written_as_a_pdf_with_what_is_wrong_said_first() {
+    use c1export::Level;
+    use c1export::impose::Imposition;
+    use c1index::library::PdfPreset;
+    use c1projects::history::Batch;
+    use c1projects::{Op as P, PhotoRef, Slot, SlotId, SlotKind};
+
+    let (_dir, library, _source) = setup();
+    let sid = SourceId("mem".into());
+    let key = |n: u32| PhotoId::new(&sid, n.to_string()).key();
+    let project = library.projects().create("Zine", 1).unwrap();
+    let version = project.current;
+    let section = library.projects().doc(version).unwrap().doc.sequence.sections[0].id;
+    // Three photos of the library and one it does not have.
+    let keys = [key(7), key(3), key(5), "mem:nope".to_owned()];
+    let pool = keys.iter().map(|k| PhotoRef { key: k.clone(), name: format!("{k}.RAF") }).collect();
+    let slots: Vec<Slot> = keys
+        .iter()
+        .map(|k| Slot { id: SlotId::new(), kind: SlotKind::photo(k.clone()), note: String::new() })
+        .collect();
+    let ops = vec![P::AddPhotos { photos: pool }, P::InsertSlots { section, after: None, slots }];
+    library.projects().edit(version, Batch { ops, label: "Add".into(), coalesce: None, at: 2 }).unwrap();
+    let edition = library.projects().create_edition(project.id, "Print", None, 3).unwrap().edition;
+
+    let preset = PdfPreset { imposition: Imposition::Singles, ..PdfPreset::default() };
+    let plan = library.edition_pdf_plan(edition, &preset).unwrap();
+    assert_eq!((plan.name.as_str(), plan.photos), ("Print", 3));
+    assert_eq!(plan.sheets, plan.pages);
+    assert!(plan.pages >= 4);
+    let lost: Vec<_> = plan.problems.iter().filter(|p| p.level == Level::Warning).collect();
+    assert!(lost.len() == 1 && lost[0].what.contains("mem:nope"), "{:?}", plan.problems);
+    assert!(lost[0].page.is_some());
+    assert_eq!(plan.problems[0].level, Level::Warning, "the worst first");
+    let spreads = library.edition_pdf_plan(edition, &PdfPreset::default()).unwrap();
+    assert!(spreads.sheets < spreads.pages);
+
+    // Written: each photo asked for once, by its row; one that cannot be had is said.
+    let jpeg = {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(30, 20, image::Rgb([90, 120, 150]))
+            .write_to(&mut out, image::ImageFormat::Jpeg)
+            .unwrap();
+        out.into_inner()
+    };
+    let gone = library.project_photos(&[key(5)]).unwrap()[0].row.unwrap();
+    let mut asked = Vec::new();
+    let mut steps = Vec::new();
+    let written = library
+        .edition_pdf(
+            edition,
+            &preset,
+            &mut |row| {
+                asked.push(row);
+                Ok((row != gone).then(|| jpeg.clone()))
+            },
+            &mut |done, of| {
+                steps.push((done, of));
+                true
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert!(written.pdf.starts_with(b"%PDF-"));
+    asked.sort_unstable();
+    asked.dedup();
+    assert_eq!(asked.len(), 3);
+    assert_eq!(steps.last(), Some(&(plan.sheets, plan.sheets)));
+    assert!(written.problems.iter().any(|p| p.what.contains(&key(5)) && p.what.contains("left out")));
+    assert!(written.problems.iter().any(|p| p.what.contains("mem:nope")));
+
+    // Stopped: nothing comes back.
+    let stopped =
+        library.edition_pdf(edition, &preset, &mut |_| Ok(Some(jpeg.clone())), &mut |done, _| done < 1).unwrap();
+    assert!(stopped.is_none());
+
+    // Walls are no book.
+    let like = c1projects::walls::NewWall::default();
+    let walls = library
+        .projects()
+        .create_edition_of(project.id, "Show", None, c1projects::edition::EditionKind::Walls, &like, 4)
+        .unwrap();
+    assert!(library.edition_pdf_plan(walls.edition, &preset).is_err());
+}

@@ -1,6 +1,7 @@
 //! `c1cat`: the c1-studio library from the command line.
 
 mod bench;
+mod book;
 mod folders;
 mod idbench;
 mod prevbench;
@@ -12,6 +13,8 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use anyhow::Context;
+use c1export::impose::Imposition;
+use c1index::library::PdfPreset;
 use c1index::{Dim, Filter, Library, QueryOptions, Sort};
 use c1model::{
     ApplyPlan, Change, CollectionChange, CollectionId, CollectionKind, ColorLabel, Condition, GeoOrigin, GeoPoint,
@@ -269,6 +272,11 @@ enum Command {
         #[command(subcommand)]
         action: SmartAction,
     },
+    /// A project's books: list them, or write one as a PDF.
+    Book {
+        #[command(subcommand)]
+        action: BookAction,
+    },
     /// Time the library against the stage-0 speed gate on synthetic photos (or, with
     /// `projects`, the projects' gate on a made-up version).
     #[command(args_conflicts_with_subcommands = true)]
@@ -293,6 +301,30 @@ enum Command {
         /// Dimensions counted with every query, as the sidebar would.
         #[arg(long, default_value = "rating,color,year,camera,lens,ext,orientation,keyword_tree,collection,country")]
         dims: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum BookAction {
+    /// Every project's books and exhibitions, with their ids.
+    List,
+    /// Write a book as a PDF from the photos' previews: facing pages side by side, for a
+    /// screen, unless --singles is given.
+    Pdf {
+        /// The book's id (see `book list`), or its name when only one book has it.
+        book: String,
+        /// The PDF to write; replaced if it is there.
+        #[arg(long, short)]
+        out: PathBuf,
+        /// One page a PDF page, as a print shop wants it.
+        #[arg(long)]
+        singles: bool,
+        /// Pages with their bleed around them, and where to cut.
+        #[arg(long)]
+        bleed: bool,
+        /// Leave the page numbers out.
+        #[arg(long)]
+        no_folios: bool,
     },
 }
 
@@ -1190,6 +1222,12 @@ fn main() -> anyhow::Result<()> {
                 })?
             }
         },
+        Command::Book { action: BookAction::List } => book::list(&open(&cli.target)?)?,
+        Command::Book { action: BookAction::Pdf { book, out, singles, bleed, no_folios } } => {
+            let imposition = if singles { Imposition::Singles } else { Imposition::Spreads };
+            let preset = PdfPreset { imposition, bleed, folios: !no_folios };
+            book::pdf(&open(&cli.target)?, &book, &out, &preset)?;
+        }
         Command::Bench { what: Some(BenchWhat::Projects { slots, sections, edits, moves, seed, dir }), .. } => {
             projbench::run(&projbench::Config { slots, sections, edits, moves, seed, dir })?;
         }

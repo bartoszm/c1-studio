@@ -19,6 +19,8 @@ c1geo = { path = "crates/c1geo" }
 c1analysis = { path = "crates/c1analysis" }
 c1ai = { path = "crates/c1ai" }
 c1projects = { path = "crates/c1projects" }
+c1export = { path = "crates/c1export" }
+c1export-pdf = { path = "crates/c1export-pdf" }
 
 anyhow = "1"
 thiserror = "2"

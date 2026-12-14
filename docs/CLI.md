@@ -333,6 +333,19 @@ is how a scan does it), and reports:
 Run it on a folder not read recently to see disk speed rather than the cache's; it does
 not change anything.
 
+## Books
+
+```powershell
+& $c1 book list                                  # every project's books and exhibitions, with their ids
+& $c1 book pdf "Zine" -o zine.pdf                # facing pages side by side, for a screen
+& $c1 book pdf <id> -o print.pdf --singles --bleed   # one page a PDF page, with bleed and where to cut
+```
+
+`book pdf` writes a book as a PDF from the photos' large previews, as *Export PDF…* does
+in the app; it takes the book's id, or its name when only one book has it. `--no-folios`
+leaves the page numbers out. What is wrong (a photo that cannot be read, a text that does
+not fit, a photo soft at its size) is printed after, and the file is still written.
+
 ## Analysis
 
 `analyse` measures each photo's thumbnail (shape, main colours, light, focus, and a

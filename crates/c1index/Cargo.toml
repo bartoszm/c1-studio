@@ -12,6 +12,8 @@ c1analysis.workspace = true
 c1ai.workspace = true
 c1image.workspace = true
 c1projects.workspace = true
+c1export.workspace = true
+c1export-pdf.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
 serde.workspace = true
@@ -23,5 +25,7 @@ chrono.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+image.workspace = true
+c1export.workspace = true
 tempfile.workspace = true
 rand.workspace = true
