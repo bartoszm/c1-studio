@@ -4,7 +4,7 @@
 use std::io::Write;
 use std::path::Path;
 
-use anyhow::{Context, bail};
+use anyhow::bail;
 use c1export::Level;
 use c1export::impose::{Flip, Imposition, PrintRun};
 use c1index::library::ExportPreset;
@@ -101,7 +101,7 @@ pub fn export(session: &Session, book: &str, out: &Path, preset: &ExportPreset) 
     let written = session.library.edition_export(edition, preset, &mut picture, &mut progress)?;
     eprintln!();
     let Some(written) = written else { bail!("the export was stopped") };
-    std::fs::write(out, &written.pdf).with_context(|| format!("writing {}", out.display()))?;
+    written.save(out)?;
     for problem in &written.problems {
         let level = if problem.level == Level::Warning { "warning" } else { "note" };
         let page = problem.page.map(|p| format!("page {p}: ")).unwrap_or_default();

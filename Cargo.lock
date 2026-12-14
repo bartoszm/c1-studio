@@ -656,6 +656,7 @@ dependencies = [
  "krilla",
  "lopdf",
  "parley",
+ "tempfile",
 ]
 
 [[package]]

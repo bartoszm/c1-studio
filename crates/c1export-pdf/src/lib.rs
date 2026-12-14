@@ -14,8 +14,9 @@
 //! has, a photo that could not be had.
 
 use std::collections::HashMap;
+use std::path::Path;
 
-use anyhow::anyhow;
+use anyhow::{Context, anyhow, bail};
 use c1export::impose::{Mark, MarkKind, Sheet};
 use c1export::{ExportDoc, Item, MmRect, PT_PER_MM, Page, Problem, TextRole, VAlign};
 use krilla::Document;
@@ -44,13 +45,35 @@ pub struct Written {
     pub problems: Vec<Problem>,
 }
 
+impl Written {
+    /// Saves the PDF as `path` whole or not at all: beside it first, then moved over it, so
+    /// a file already there stays as it was when the writing fails.
+    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
+        let Some(name) = path.file_name() else { bail!("{} is no file", path.display()) };
+        let mut beside = name.to_os_string();
+        beside.push(".part");
+        let part = path.with_file_name(beside);
+        let saved =
+            std::fs::write(&part, &self.pdf).with_context(|| format!("writing {}", part.display())).and_then(|()| {
+                std::fs::rename(&part, path).map_err(|e| {
+                    anyhow!("{} could not be written (is it open in another program?): {e}", path.display())
+                })
+            });
+        if saved.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
+        saved
+    }
+}
+
 /// How far (mm) a text may run past its frame before it is said not to fit.
 const FITS_MM: f64 = 0.5;
 
 /// Writes the `sheets` of `doc` as a PDF.
 ///
 /// `photo` gives a photo's picture by its key, as a JPEG or a PNG (none: it cannot be had,
-/// and its frames stay empty). `progress` is told how many sheets of how many are done
+/// and its frames stay empty). One whose picture fails is left out and reported, as is one
+/// that cannot be had: the rest of the book is still written. `progress` is told how many sheets of how many are done
 /// before each, and stops the writing by answering false: then nothing is returned.
 pub fn write(
     doc: &ExportDoc,
@@ -93,9 +116,10 @@ pub fn write(
                 match item {
                     Item::Image { key, clip, photo: whole } => {
                         if !photos.contains_key(key) {
-                            let found = match photo(key)? {
-                                Some(bytes) => picture(bytes),
-                                None => Err("its picture cannot be had".to_owned()),
+                            let found = match photo(key) {
+                                Ok(Some(bytes)) => picture(bytes),
+                                Ok(None) => Err("its picture cannot be had".to_owned()),
+                                Err(e) => Err(format!("{e:#}")),
                             };
                             if let Err(why) = &found {
                                 problems
@@ -103,13 +127,15 @@ pub fn write(
                             }
                             photos.insert(key.clone(), found.ok());
                         }
-                        let (Some(Some(image)), Some(clip), Some(size)) =
-                            (photos.get(key), rect_path(clip), Size::from_wh(mm(whole.w), mm(whole.h)))
+                        let Some(Some(image)) = photos.get(key) else { continue };
+                        let at = covering(image.size(), whole);
+                        let (Some(clip), Some(size)) =
+                            (clip.within(whole).and_then(|c| rect_path(&c)), Size::from_wh(mm(at.w), mm(at.h)))
                         else {
                             continue;
                         };
                         surface.push_clip_path(&clip, &FillRule::default());
-                        surface.push_transform(&Transform::from_translate(mm(whole.x), mm(whole.y)));
+                        surface.push_transform(&Transform::from_translate(mm(at.x), mm(at.y)));
                         surface.draw_image(image.clone(), size);
                         surface.pop();
                         surface.pop();
@@ -201,6 +227,16 @@ fn picture(bytes: Vec<u8>) -> Result<Image, String> {
     } else {
         Err("it is neither a JPEG nor a PNG".to_owned())
     }
+}
+
+/// Where a picture of `w` by `h` pixels goes to cover `place`, in its own shape: `place` was
+/// worked out from the shape the library gives, which may be unknown or out of date. The
+/// book window does the same (`object-fit: cover`).
+fn covering((w, h): (u32, u32), place: &MmRect) -> MmRect {
+    let (w, h) = (f64::from(w.max(1)), f64::from(h.max(1)));
+    let scale = (place.w / w).max(place.h / h);
+    let (w, h) = (w * scale, h * scale);
+    MmRect { x: place.x + (place.w - w) / 2.0, y: place.y + (place.h - h) / 2.0, w, h }
 }
 
 /// The width (mm) and the grey of the lines that show a cut or a fold.

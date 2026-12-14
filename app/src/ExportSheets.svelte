@@ -39,7 +39,7 @@
             <rect width={page.trim.w} height={page.trim.h} fill="#fff" stroke="#ccc" stroke-width={1 / cell.scale} />
             {#each page.photos as p, i (i)}
               <svg x={p.clip.x} y={p.clip.y} width={p.clip.w} height={p.clip.h} viewBox="{p.clip.x} {p.clip.y} {p.clip.w} {p.clip.h}">
-                <image href={thumbUrl(p.row)} x={p.photo.x} y={p.photo.y} width={p.photo.w} height={p.photo.h} preserveAspectRatio="none" />
+                <image href={thumbUrl(p.row)} x={p.photo.x} y={p.photo.y} width={p.photo.w} height={p.photo.h} preserveAspectRatio="xMidYMid slice" />
               </svg>
             {/each}
           </svg>

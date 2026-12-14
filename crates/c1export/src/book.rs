@@ -36,11 +36,14 @@ pub struct PhotoInfo {
 pub struct Options {
     /// Whether pages show their numbers, as the book window does.
     pub folios: bool,
+    /// Whether photos at a page's edge go on into the bleed. They are enlarged a little for
+    /// it; without, they are cut just as the book window shows them.
+    pub bleed: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { folios: true }
+        Self { folios: true, bleed: true }
     }
 }
 
@@ -72,7 +75,7 @@ pub fn build(
     title: &str,
     options: Options,
 ) -> Built {
-    let format = &layout.format;
+    let format = &Format { bleed: if options.bleed { layout.format.bleed } else { 0.0 }, ..layout.format };
     let mut built = Built {
         doc: ExportDoc {
             schema: SCHEMA,
@@ -325,7 +328,7 @@ mod tests {
     fn built(edition: &Edition, doc: &Doc, photos: &HashMap<String, PhotoInfo>, first: FirstPage) -> Built {
         let pairs = Pairs { first_page: first, ..Pairs::default() };
         let layout = book::layout(edition, doc, pairs);
-        build(&layout, edition, doc, photos, "Zine", Options { folios: true })
+        build(&layout, edition, doc, photos, "Zine", Options::default())
     }
 
     fn images(page: &Page) -> Vec<(&MmRect, &MmRect)> {
@@ -393,6 +396,22 @@ mod tests {
         let right = out.doc.pages.iter().find(|p| p.side == Side::Right && !images(p).is_empty()).unwrap();
         let (clip, _) = images(right)[0];
         assert!(clip.x.abs() < 1e-6 && (clip.right() - (f.width + f.bleed)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn without_bleed_a_full_page_photo_is_cut_as_the_window_shows_it() {
+        let (doc, photos) = story(1, "");
+        let edition = book_of(PageDefault::Full);
+        let pairs = Pairs { first_page: FirstPage::Left, ..Pairs::default() };
+        let layout = book::layout(&edition, &doc, pairs);
+        let out = build(&layout, &edition, &doc, &photos, "Zine", Options { bleed: false, ..Options::default() });
+        let page = out.doc.pages.iter().find(|p| !images(p).is_empty()).unwrap();
+        let (clip, photo) = images(page)[0];
+        let f = Format::default();
+        assert!(f.bleed > 0.0 && page.bleed == 0.0);
+        assert!(clip.x.abs() < 1e-6 && clip.y.abs() < 1e-6);
+        assert!((clip.w - f.width).abs() < 1e-6 && (clip.h - f.height).abs() < 1e-6);
+        assert!((photo.h - f.height).abs() < 1e-6, "as high as the page, not as the page and its bleed");
     }
 
     #[test]

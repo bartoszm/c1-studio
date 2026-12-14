@@ -211,3 +211,131 @@ fn a_booklet_is_the_papers_size_with_four_pages_on_a_side() {
     let (pdf, _, _) = written(&doc, Imposition::OneUp, false);
     assert_eq!(pdf.get_pages().len(), doc.pages.len().next_multiple_of(2));
 }
+
+/// What a page of `pdf` draws: where each picture goes and the rectangle it is cut by last,
+/// both as x, y, w, h in mm from the page's top left corner.
+fn pictures(pdf: &lopdf::Document, page: usize) -> Vec<([f64; 4], [f64; 4])> {
+    let id = pdf.page_iter().nth(page).unwrap();
+    let high = f64::from(page_boxes(pdf, b"MediaBox")[page][3]);
+    let then = |m: [f64; 6], n: [f64; 6]| {
+        // `m` first, then `n`.
+        [
+            m[0] * n[0] + m[1] * n[2],
+            m[0] * n[1] + m[1] * n[3],
+            m[2] * n[0] + m[3] * n[2],
+            m[2] * n[1] + m[3] * n[3],
+            m[4] * n[0] + m[5] * n[2] + n[4],
+            m[4] * n[1] + m[5] * n[3] + n[5],
+        ]
+    };
+    let bounds = |points: &[(f64, f64)], m: [f64; 6]| {
+        let at = points.iter().map(|(x, y)| (x * m[0] + y * m[2] + m[4], high - (x * m[1] + y * m[3] + m[5])));
+        let (xs, ys): (Vec<f64>, Vec<f64>) = at.unzip();
+        let least = |v: &[f64]| v.iter().copied().fold(f64::INFINITY, f64::min);
+        let most = |v: &[f64]| v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let (x, y) = (least(&xs), least(&ys));
+        [x, y, most(&xs) - x, most(&ys) - y].map(|v| v / PT_PER_MM)
+    };
+    let mut out = Vec::new();
+    let (mut now, mut kept) = ([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new());
+    let (mut path, mut cut) = (Vec::new(), [0.0; 4]);
+    for o in lopdf::content::Content::decode(&pdf.get_page_content(id)).unwrap().operations {
+        let n: Vec<f64> = o.operands.iter().filter_map(|n| n.as_float().ok()).map(f64::from).collect();
+        match o.operator.as_str() {
+            "q" => kept.push(now),
+            "Q" => now = kept.pop().unwrap(),
+            "cm" => now = then(n.try_into().unwrap(), now),
+            "m" => path = vec![(n[0], n[1])],
+            "l" => path.push((n[0], n[1])),
+            "re" => path = vec![(n[0], n[1]), (n[0] + n[2], n[1] + n[3])],
+            "W" => cut = bounds(&path, now),
+            "Do" => out.push((bounds(&[(0.0, 0.0), (1.0, 1.0)], now), cut)),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn near(a: [f64; 4], b: [f64; 4]) -> bool {
+    a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.02)
+}
+
+#[test]
+fn a_photo_at_the_edge_is_drawn_through_the_bleed_and_stops_at_the_spine() {
+    let doc = zine(4, PageDefault::Full);
+    let (pdf, _, _) = written(&doc, Imposition::Singles, true);
+    let mut sides = [0, 0];
+    for (at, page) in doc.pages.iter().enumerate() {
+        for (place, cut) in pictures(&pdf, at) {
+            // The page's corner is 3 mm into the PDF's page.
+            let left = page.side == c1export::Side::Left;
+            sides[usize::from(!left)] += 1;
+            assert!(near(cut, [if left { 0.0 } else { 3.0 }, 0.0, 151.0, 216.0]), "{cut:?}");
+            assert!((place[3] - 216.0).abs() < 0.02 && (place[2] / place[3] - 1.5).abs() < 0.001, "{place:?}");
+        }
+    }
+    assert!(sides[0] > 0 && sides[1] > 0, "{sides:?}");
+    // Facing pages: the left one's photo ends where the right one's begins.
+    let (pdf, _, _) = written(&doc, Imposition::Spreads, true);
+    let spread = (0..pdf.get_pages().len()).map(|p| pictures(&pdf, p)).find(|p| p.len() == 2).unwrap();
+    assert!(near(spread[0].1, [0.0, 0.0, 151.0, 216.0]) && near(spread[1].1, [151.0, 0.0, 151.0, 216.0]), "{spread:?}");
+}
+
+#[test]
+fn a_photo_of_another_shape_than_expected_covers_its_place_and_is_not_stretched() {
+    let doc = zine(1, PageDefault::Margin);
+    let (at, placed) = doc
+        .pages
+        .iter()
+        .enumerate()
+        .find_map(|(at, p)| {
+            p.items.iter().find_map(|i| match i {
+                Item::Image { photo, .. } => Some((at, *photo)),
+                Item::Text { .. } => None,
+            })
+        })
+        .unwrap();
+    // Laid out for 3:2, and the picture is upright.
+    let upright = {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(40, 60).write_to(&mut out, image::ImageFormat::Jpeg).unwrap();
+        out.into_inner()
+    };
+    let sheets = impose::sheets(&doc, Imposition::Singles);
+    let out = write(&doc, &sheets, Options::default(), &mut |_| Ok(Some(upright.clone())), &mut |_, _| true);
+    let pdf = lopdf::Document::load_mem(&out.unwrap().unwrap().pdf).unwrap();
+    let (place, cut) = pictures(&pdf, at)[0];
+    assert!((place[2] / place[3] - 40.0 / 60.0).abs() < 0.001, "its own shape: {place:?}");
+    assert!((place[2] - placed.w).abs() < 0.02 && place[3] > placed.h, "it covers {placed:?}: {place:?}");
+    assert!((place[1] + place[3] / 2.0 - (placed.y + placed.h / 2.0)).abs() < 0.02, "about the same middle");
+    assert!(cut[3] <= placed.h + 0.02, "and does not show past it: {cut:?}");
+}
+
+#[test]
+fn a_photo_that_fails_is_left_out_and_the_rest_is_written() {
+    let doc = zine(3, PageDefault::Margin);
+    let sheets = impose::sheets(&doc, Imposition::Singles);
+    let mut photo = |key: &str| if key == "k1" { Err(anyhow!("the file is cut short")) } else { Ok(Some(jpeg(key))) };
+    let out = write(&doc, &sheets, Options::default(), &mut photo, &mut |_, _| true).unwrap().unwrap();
+    let lost: Vec<_> = out.problems.iter().filter(|p| p.what.contains("left out")).collect();
+    assert!(lost.len() == 1 && lost[0].what.contains("k1") && lost[0].what.contains("cut short"), "{lost:?}");
+    let pdf = lopdf::Document::load_mem(&out.pdf).unwrap();
+    assert_eq!((0..doc.pages.len()).map(|p| pictures(&pdf, p).len()).sum::<usize>(), 2);
+}
+
+#[test]
+fn a_file_is_replaced_whole_and_nothing_is_left_beside_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |bytes: &[u8]| Written { pdf: bytes.to_vec(), problems: Vec::new() };
+    let path = dir.path().join("z.pdf");
+    file(b"one").save(&path).unwrap();
+    file(b"two").save(&path).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"two");
+    // A folder is in the way: it stays, and what was written goes.
+    let taken = dir.path().join("taken.pdf");
+    std::fs::create_dir(&taken).unwrap();
+    std::fs::write(taken.join("in it"), b"").unwrap();
+    assert!(file(b"three").save(&taken).is_err());
+    assert!(taken.join("in it").exists());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}

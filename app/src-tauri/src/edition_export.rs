@@ -10,7 +10,6 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{Context, anyhow, bail};
 use c1export::Problem;
 use c1index::library::{ExportPlan, ExportPreset};
 use c1index::previews::Large;
@@ -103,7 +102,7 @@ pub(crate) async fn project_edition_export(
             return Ok(ExportDone { path: None, bytes: 0, problems: Vec::new() });
         };
         let path = with_pdf(PathBuf::from(path));
-        save(&path, &written.pdf)?;
+        written.save(&path)?;
         s.log.event(&format!("Exported a book: {}", path.display()), &[]);
         *WRITTEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.clone());
         Ok(ExportDone {
@@ -152,19 +151,6 @@ fn with_pdf(path: PathBuf) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// Writes `bytes` to `path` whole or not at all: beside it first, then moved over it.
-fn save(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
-    let Some(name) = path.file_name() else { bail!("{} is no file", path.display()) };
-    let mut beside = name.to_os_string();
-    beside.push(".part");
-    let part = path.with_file_name(beside);
-    std::fs::write(&part, bytes).with_context(|| format!("writing {}", part.display()))?;
-    std::fs::rename(&part, path).map_err(|e| {
-        let _ = std::fs::remove_file(&part);
-        anyhow!("{} could not be written (is it open in another program?): {e}", path.display())
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,15 +167,5 @@ mod tests {
         assert_eq!(with_pdf("a/Zine".into()), PathBuf::from("a/Zine.pdf"));
         assert_eq!(with_pdf("a/Zine.PDF".into()), PathBuf::from("a/Zine.PDF"));
         assert_eq!(with_pdf("a/Zine v1.2".into()), PathBuf::from("a/Zine v1.2.pdf"));
-    }
-
-    #[test]
-    fn a_file_is_replaced_whole_and_nothing_is_left_beside_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("z.pdf");
-        save(&path, b"one").unwrap();
-        save(&path, b"two").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"two");
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }

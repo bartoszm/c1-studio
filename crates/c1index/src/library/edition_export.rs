@@ -60,6 +60,12 @@ impl Default for ExportPreset {
 }
 
 impl ExportPreset {
+    /// Whether photos are laid past the page's edge: for a shop to cut, or to reach the
+    /// paper's edge where a page all but fills it.
+    fn bleeds(&self) -> bool {
+        if self.layout.on_paper() { !self.clear_edge } else { self.bleed }
+    }
+
     fn setup(&self) -> Setup {
         Setup { layout: self.layout, paper: self.paper, clear_edge: self.clear_edge }
     }
@@ -162,7 +168,7 @@ impl Library {
                 (p.key, info)
             })
             .collect();
-        let options = book::Options { folios: preset.folios };
+        let options = book::Options { folios: preset.folios, bleed: preset.bleeds() };
         let name = laid.view.meta.name.trim();
         let name = if name.is_empty() { "Book".to_owned() } else { name.to_owned() };
         let built = book::build(&laid.book, &laid.view.doc, &doc, &photos, &name, options);
@@ -197,7 +203,7 @@ impl Library {
     /// The book `edition` as a PDF written with `preset`.
     ///
     /// `picture` gives the picture of the photo at a row, as a JPEG (none: it cannot be
-    /// had, and the photo is left out and reported). `progress` hears how many PDF pages of
+    /// had, and the photo is left out and reported, as is one that fails). `progress` hears how many PDF pages of
     /// how many are done, and stops the export by answering false: nothing is returned then.
     pub fn edition_export(
         &self,
