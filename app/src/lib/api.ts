@@ -2145,6 +2145,17 @@ export const projectEditionRename = (edition: EditionId, name: string) =>
   invoke<EditionView>("project_edition_rename", { edition, name });
 export const projectEditionDelete = (edition: EditionId) => invoke<void>("project_edition_delete", { edition });
 export const projectEditionLayout = (edition: EditionId) => invoke<EditionLayout>("project_edition_layout", { edition });
+/** How an export's pictures are made: `max_px` the longest edge (0: as large as the previews are), `quality` JPEG's, 1..100. */
+export type ExportOptions = { max_px: number; quality: number };
+/** What an export wrote: every file (by its path in the folder), how many pictures, and what was left out. */
+export type ExportReport = { files: string[]; pictures: number; warnings: string[] };
+/** Asks for the folder a book goes to; null when none is picked. */
+export const projectExportPickFolder = () => invoke<string | null>("project_export_pick_folder");
+/** A book as a folder of HTML: an online zine, pages to print and a stapled booklet. A folder holding anything an export did not make is refused. */
+export const projectEditionExport = (edition: EditionId, dir: string, options: ExportOptions) =>
+  invoke<ExportReport>("project_edition_export", { edition, dir, options });
+/** Opens a page of an export (`index.html`, `print.html`, `booklet.html`), or the folder for none, in the system's viewer. */
+export const projectExportOpen = (dir: string, file?: string) => invoke<void>("project_export_open", { dir, file: file ?? null });
 export const libraryGet = () => invoke<FrameLibrary>("library_get");
 export const librarySaveFrame = (frame: FrameType) => invoke<FrameLibrary>("library_save_frame", { frame });
 export const libraryRemoveFrame = (id: FrameTypeId) => invoke<FrameLibrary>("library_remove_frame", { id });

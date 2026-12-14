@@ -26,6 +26,7 @@
     BookAction, BookCrop, BookFormat, BookPhoto, BookRect, BookTemplate, ChapterOpening, EditionInfo, EditionLayout, FrameId, LaidFrame, LaidSpread,
     FirstPage, InsertId, PageDefault, PageInfo, Pairing, Place, Project, ProjectDoc, SectionId, Slot, SlotId, StoryChange, VersionId,
   } from "./lib/api";
+  import ExportBook from "./ExportBook.svelte";
   import Menu from "./Menu.svelte";
   import { MIN_FRAME_MM, SOFT_PPI, frameShape, moved, pageMargins, resized, type Guide, type Handle } from "./lib/book";
   import { centred, clamped, fitZoom, panned, placement, ppi, scaled } from "./lib/bookCrop";
@@ -102,6 +103,8 @@
   let formatOpen = $state(false);
   /** Book settings (First page, Chapter start, Pairs) open. */
   let settingsOpen = $state(false);
+  /** The export dialog open. */
+  let exporting = $state(false);
   /** A menu open: the changes against the story ("changes"), the slots left out ("out"), or
    *  a page's (right-click on it: `page` is its side). */
   let menu = $state.raw<{ x: number; y: number; changes?: boolean; out?: boolean; page?: 0 | 1; layouts?: 0 | 1 } | null>(null);
@@ -1302,6 +1305,7 @@
         <button class="toggle" class:on={settingsOpen} aria-expanded={settingsOpen} aria-haspopup="dialog" title="First page, Chapter start, Pairs and Default layout: this book's own" onclick={() => { formatOpen = false; settingsOpen = !settingsOpen; }}>Book settings ▾</button>
         <button class="toggle" class:on={guidesOn} aria-pressed={guidesOn} title="Show the bleed (red) and the margins (blue)" onclick={() => keepFlag("book-guides-off", !(guidesOn = !guidesOn))}>Bleed and margins</button>
         <button class="toggle" class:on={formatOpen} aria-expanded={formatOpen} disabled={!format || readOnly} onclick={() => { settingsOpen = false; openFormat(); }}>Format…</button>
+        <button class="toggle" title="The book as an online zine, pages to print and a booklet to staple" onclick={() => { settingsOpen = false; formatOpen = false; exporting = true; }}>Export…</button>
       </span>
     </div>
     {#if layout.version_gone}<p class="note">The version this book laid out was deleted: it lays out “{names.get(layout.version) ?? "?"}” now.</p>{/if}
@@ -1372,6 +1376,10 @@
           <button class="toggle" onclick={() => (formatOpen = false)}>Close</button>
         </div>
       </div>
+    {/if}
+
+    {#if exporting}
+      <ExportBook edition={info.id} name={info.meta.name} onclose={() => (exporting = false)} />
     {/if}
 
     <div class="ebar" aria-label="Spread">

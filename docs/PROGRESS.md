@@ -2363,3 +2363,28 @@ Chosen on a clickable mock-up: the bars keep what is always wanted, the rest is 
   them: `walls::NewWall`, checked as any wall is.
 - Checks: `walls.mjs` (the steps above in the app) and `book.mjs` ALL OK; a 500-slot walls
   tab opens in 71 to 149 ms (278 ms just after the PC started; budget 300).
+
+### Export: a book as a folder of HTML (#189, step 1)
+
+- `c1projects::publish`: `Publication` (pages in mm, items with `rect` and `window`),
+  `from_book`, `impose` (pages, spreads, booklet). Unit tests: a photo across the gutter
+  split in halves that join, a crop zoomed out smaller than its frame, a crop and a window
+  cut to the page, captions (own, catalog, empty), what is left out and warned about,
+  the inside cover skipped and every page's number, newer values read as defaults, and the
+  booklet for 4, 8 and 6 (padded) pages, both bindings, and spreads for both first pages.
+- `crates/c1publish` (new): `write_html`, `claim`/`mark`. `print.html`, `booklet.html` and
+  `index.html` share one markup per page. Pictures are cut from the source once per photo,
+  named by a hash of (key, window, size). Tests: halves that add up to the source's width,
+  no upscaling, equal items sharing a file, the same bytes on a second export, escaping
+  (`<script>`, `&`, quotes, Polish letters), the three files' pages, `@page` sizes, a
+  folder that is refused unless empty or an export's.
+- `Library::book_publication`; the Tauri commands `project_edition_export`,
+  `project_export_pick_folder`, `project_export_open`; `ExportBook.svelte` and
+  `lib/exportBook.ts` (`test/exportBook.test.ts`). Pictures come from
+  `Previews::get`, the large previews the book shows; `c1image::decode` reads them.
+- Checked in Chromium on an A5 book of 13 pages made by `examples/sample.rs`: the PDF of
+  `print.html` has 13 pages of 420 × 595 pt, that of `booklet.html` 8 sheet sides of
+  839 × 595 pt (Chromium rounds the 148 × 210 mm page to 419.5 × 595 pt up to 420; two
+  pages are 296 mm, not A4 landscape's 297); the zine has no errors or failed requests, the
+  arrow keys, taps and `#p=` work at 1280 × 800 and 390 × 780, and the photo across the
+  gutter joins.

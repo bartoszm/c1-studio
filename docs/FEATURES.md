@@ -424,6 +424,15 @@ Ctrl+click and Shift+click pick pages across spreads to give them one layout in 
 
 ![Page layouts: 2 tall pulling in a photo, a full-bleed page, Varied as the default, and one layout for pages picked across spreads](media/features/layouts.gif)
 
+*Export…* in the book's bar writes the book as a folder of HTML: an online zine to page
+through (arrow keys, a click or swipe on either side, a page counter and an address for each
+page), the pages to print at the book's size, and a booklet with the pages in the order
+for stapling. A browser saves the print files as PDF with *Save as PDF*, with the words set
+as in the editor. Pictures come at screen size (2000 px) or as large as the previews
+are. The folder holds everything it shows and works from a file, with no connection;
+exporting again into it replaces its files, and a folder with anything else in it is
+refused. Walls cannot be exported yet.
+
 [In the guide: Projects](GUIDE.md#projects)
 
 ## Describe photos with AI
