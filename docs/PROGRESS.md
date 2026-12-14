@@ -2372,7 +2372,7 @@ Chosen on a clickable mock-up: the bars keep what is always wanted, the rest is 
   cut to the page, captions (own, catalog, empty), what is left out and warned about,
   the inside cover skipped and every page's number, newer values read as defaults, and the
   booklet for 4, 8 and 6 (padded) pages, both bindings, and spreads for both first pages.
-- `crates/c1publish` (new): `write_html`, `claim`/`mark`. `print.html`, `booklet.html` and
+- `crates/c1publish` (new): `export` (was `claim`/`mark`, see the review fixes below). `print.html`, `booklet.html` and
   `index.html` share one markup per page. Pictures are cut from the source once per photo,
   named by a hash of (key, window, size). Tests: halves that add up to the source's width,
   no upscaling, equal items sharing a file, the same bytes on a second export, escaping
@@ -2388,3 +2388,22 @@ Chosen on a clickable mock-up: the bars keep what is always wanted, the rest is 
   pages are 296 mm, not A4 landscape's 297); the zine has no errors or failed requests, the
   arrow keys, taps and `#p=` work at 1280 × 800 and 390 × 780, and the photo across the
   gutter joins.
+
+### Export: review fixes (#189, step 1)
+
+- The folder: `c1publish::export` builds in a folder beside the target and moves the files
+  in when whole; a failure leaves the earlier export and no stray folder. `c1-export.json`
+  now holds the book (`edition`, `title`) and the files written; only those are removed on a
+  re-export (plain relative paths, no `..`, no links followed), `img/` only when empty, and
+  the user's own files stay. A marker with anything missing is no marker. Another book's
+  export is replaced only with `replace` (`project_export_holds` asks first).
+- `impose` Booklet puts a blank first for a book that starts on the left page; a test folds
+  the booklet and checks every pair of facing pages is a spread of the editor (3, 4, 7, 8, 9
+  pages, both bindings and starts).
+- `Item::Photo.aspect`: a picture of another shape than the window was worked out for is cut
+  centrally to it first. Text and captions across the gutter are whole on both pages
+  (the page clips them), with a warning. `Publication.names` gives file names for the
+  warnings; a missing photo across the gutter is warned once; `Content::Unknown` has its own
+  warning. A deleted version is warned in the editor's words.
+- Zine: the number badge has a 16 px minimum. The dialog keeps every key to itself, keeps
+  Tab inside it, and each book remembers its folder.

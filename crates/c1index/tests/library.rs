@@ -3809,6 +3809,15 @@ fn a_book_becomes_a_publication_of_what_the_library_has() {
         .unwrap();
     let error = library.book_publication(walls.edition).unwrap_err().to_string();
     assert!(error.contains("Walls cannot be exported yet"), "{error}");
+
+    // A book whose version was deleted lays out the current one, and says so.
+    let (_, fork) = library.projects().fork(version, None, "Other", 5).unwrap();
+    let forked = library.projects().create_edition(project.id, "On a fork", Some(fork), 6).unwrap();
+    assert_eq!(library.book_publication(forked.edition).unwrap().warnings.len(), 1);
+    library.projects().delete_version(fork, 7).unwrap();
+    let after = library.book_publication(forked.edition).unwrap();
+    let now = library.projects().project(project.id).unwrap().versions[0].meta.name.clone();
+    assert_eq!(after.warnings[0], format!("The version this book laid out was deleted: it lays out “{now}” now."));
 }
 
 /// Writes the queue to `source` as the app does: album changes, then photo edits; the

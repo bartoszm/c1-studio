@@ -2,9 +2,11 @@
 //! editor in it ([`from_book`]), and how its pages go on sheets ([`impose`]).
 //!
 //! A [`Publication`] is the one description every output reads: the online zine, the pages
-//! for a printer, a stapled booklet. A frame across the gutter is split in two, each half
-//! on its page; a photo's crop is already applied, as the part of the photo each rectangle
+//! for a printer, a stapled booklet. A photo across the gutter is split in two, each half
+//! on its page; a text across it is on both pages, whole, and each page cuts it; a photo's crop is already applied, as the part of the photo each rectangle
 //! shows ([`Window`]). Where the editor draws a page number, the page holds it as text.
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -87,8 +89,16 @@ pub enum Role {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Item {
-    /// A photo, by key: the part `window` of it fills `rect`.
-    Photo { rect: MmRect, key: String, window: Window },
+    /// A photo, by key: the part `window` of it fills `rect`. `aspect` is the shape (width
+    /// over height) the window was worked out for; a picture of another shape is cut to it
+    /// first, centrally.
+    Photo {
+        rect: MmRect,
+        key: String,
+        window: Window,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        aspect: Option<f64>,
+    },
     /// Words in `rect`; a caption carries the number of its photo on the spread.
     Text {
         rect: MmRect,
@@ -119,6 +129,8 @@ pub struct Publication {
     /// with the inside cover facing it.
     pub starts: Side,
     pub pages: Vec<Page>,
+    /// The file name of each photo the pages show, by key.
+    pub names: BTreeMap<String, String>,
 }
 
 /// What the library knows of a photo a book shows.
@@ -181,7 +193,7 @@ impl Edges {
 /// A photo frame becomes the part of it that is on a page: cut to the frame, to the page
 /// (a frame across the gutter gives two) and, zoomed out, to the photo itself. Empty
 /// frames, placeholders, missing photos and empty texts give no item, and a warning but
-/// for a caption left empty.
+/// for a caption left empty. A text across the gutter is whole on both pages, with a warning.
 pub fn from_book(
     layout: &BookLayout,
     doc: &Doc,
@@ -190,7 +202,7 @@ pub fn from_book(
     photos: &dyn Fn(&str) -> Option<Shown>,
 ) -> Made {
     let format = &layout.format;
-    let mut book = Dressing { doc, edition, photos, warnings: Vec::new() };
+    let mut book = Dressing { doc, edition, photos, warnings: Vec::new(), names: BTreeMap::new() };
     let mut pages = Vec::new();
     for (at, laid) in layout.spreads.iter().enumerate() {
         for side in 0..2 {
@@ -207,6 +219,7 @@ pub fn from_book(
         binding: Binding::Left,
         starts: if layout.first_page == FirstPage::Right { Side::Right } else { Side::Left },
         pages,
+        names: book.names,
     };
     Made { publication, warnings: book.warnings }
 }
@@ -217,6 +230,7 @@ struct Dressing<'a> {
     edition: &'a Edition,
     photos: &'a dyn Fn(&str) -> Option<Shown>,
     warnings: Vec<String>,
+    names: BTreeMap<String, String>,
 }
 
 impl Dressing<'_> {
@@ -232,25 +246,35 @@ impl Dressing<'_> {
                 continue;
             }
             let frame_box = Edges::of(r.x * w, r.y * h, r.w * w, r.h * h);
+            let own = frame.rect.side() == side;
+            if own
+                && !matches!(frame.content, Content::Slot { .. } if frame.key.is_some())
+                && r.x < 1.0
+                && r.x + r.w > 1.0
+            {
+                self.warnings.push(format!("{name}: text runs across the gutter"));
+            }
             match &frame.content {
                 Content::Slot { .. } if frame.key.is_some() => {
-                    photos.extend(self.photo(frame, frame_box, trim, &name));
+                    photos.extend(self.photo(frame, frame_box, trim, &name, own));
                 }
-                _ if frame.rect.side() != side => {}
+                _ if !frame_box.within(trim).is_there() => {}
                 Content::Slot { slot } => {
-                    if let Some(item) = self.slot_words(*slot, frame_box, trim, &name) {
+                    if let Some(item) = self.slot_words(*slot, frame_box, trim, &name, own) {
                         words.push(item);
                     }
                 }
                 Content::Section { section } => {
                     let title = doc_title(self.doc, *section);
-                    words.extend(self.words(&title, Role::Title, frame, frame_box, trim, &name));
+                    words.extend(self.words(&title, Role::Title, frame, frame_box, trim, &name, own));
                 }
-                Content::Text { text } => words.extend(self.words(text, Role::Body, frame, frame_box, trim, &name)),
+                Content::Text { text } => {
+                    words.extend(self.words(text, Role::Body, frame, frame_box, trim, &name, own))
+                }
                 Content::Insert { insert } => {
                     let text = self.edition.as_book().and_then(|b| b.inserts.iter().find(|i| i.id == *insert));
                     let text = text.map_or("", |i| i.text.as_str());
-                    words.extend(self.words(text, Role::Body, frame, frame_box, trim, &name));
+                    words.extend(self.words(text, Role::Body, frame, frame_box, trim, &name, own));
                 }
                 Content::Caption { slot } => {
                     let text = match self.edition.captions.get(slot) {
@@ -262,11 +286,15 @@ impl Dressing<'_> {
                             .and_then(|p| p.caption)
                             .unwrap_or_default(),
                     };
-                    if let Some(rect) = place(frame_box, trim).filter(|_| !text.trim().is_empty()) {
+                    if let Some(rect) = whole_on(frame_box, trim).filter(|_| !text.trim().is_empty()) {
                         words.push(Item::Text { rect, text, role: Role::Caption, number: frame.number });
                     }
                 }
-                Content::Empty | Content::Unknown => self.warnings.push(format!("{name}: an empty frame")),
+                Content::Empty if own => self.warnings.push(format!("{name}: an empty frame")),
+                Content::Unknown if own => {
+                    self.warnings.push(format!("{name}: something this version of C1 Studio does not know"));
+                }
+                Content::Empty | Content::Unknown => {}
             }
         }
         photos.append(&mut words);
@@ -281,17 +309,19 @@ impl Dressing<'_> {
     }
 
     /// The part of the photo of `frame` that is on the page `trim`, when it has any.
-    fn photo(&mut self, frame: &LaidFrame, frame_box: Edges, trim: Edges, name: &str) -> Option<Item> {
+    fn photo(&mut self, frame: &LaidFrame, frame_box: Edges, trim: Edges, name: &str, own: bool) -> Option<Item> {
         let key = frame.key.as_deref()?;
         if !frame_box.within(trim).is_there() {
             return None;
         }
         let Some(shown) = (self.photos)(key) else {
-            let called =
-                self.doc.pooled(key).map_or(key, |p| if p.photo.name.is_empty() { key } else { &p.photo.name });
-            self.warnings.push(format!("{name}: photo missing ({called})"));
+            if own {
+                self.warnings.push(format!("{name}: photo missing ({})", self.called(key)));
+            }
             return None;
         };
+        let called = self.called(key).to_owned();
+        self.names.insert(key.to_owned(), called);
         let aspect =
             shown.size.filter(|(w, h)| *w > 0 && *h > 0).map_or(UNKNOWN_SHAPE, |(w, h)| f64::from(w) / f64::from(h));
         let (fw, fh) = (frame_box.x1 - frame_box.x0, frame_box.y1 - frame_box.y0);
@@ -311,39 +341,72 @@ impl Dressing<'_> {
             h: fraction((shown_part.y1 - shown_part.y0) / ph),
         };
         let rect = place(shown_part, trim)?;
-        Some(Item::Photo { rect, key: key.to_owned(), window })
+        Some(Item::Photo { rect, key: key.to_owned(), window, aspect: Some(aspect) })
+    }
+
+    /// The file name of the photo `key`, or the key when the book does not say.
+    fn called<'k>(&'k self, key: &'k str) -> &'k str {
+        self.doc.pooled(key).map_or(key, |p| if p.photo.name.is_empty() { key } else { &p.photo.name })
     }
 
     /// The words of the slot `slot` shown in a frame with no photo: a text of the story, or
     /// room kept for a photo.
-    fn slot_words(&mut self, slot: crate::SlotId, frame_box: Edges, trim: Edges, name: &str) -> Option<Item> {
+    fn slot_words(
+        &mut self,
+        slot: crate::SlotId,
+        frame_box: Edges,
+        trim: Edges,
+        name: &str,
+        own: bool,
+    ) -> Option<Item> {
         match self.doc.sequence.slot(slot).map(|s| &s.kind) {
-            Some(SlotKind::Text { text }) if !text.trim().is_empty() => {
-                Some(Item::Text { rect: place(frame_box, trim)?, text: text.clone(), role: Role::Body, number: None })
-            }
+            Some(SlotKind::Text { text }) if !text.trim().is_empty() => Some(Item::Text {
+                rect: whole_on(frame_box, trim)?,
+                text: text.clone(),
+                role: Role::Body,
+                number: None,
+            }),
             Some(SlotKind::Text { .. }) => {
-                self.warnings.push(format!("{name}: an empty text"));
+                if own {
+                    self.warnings.push(format!("{name}: an empty text"));
+                }
                 None
             }
             Some(SlotKind::Placeholder { label, .. }) => {
                 let label = if label.is_empty() { String::new() } else { format!(" ({label})") };
-                self.warnings.push(format!("{name}: a placeholder, no photo yet{label}"));
+                if own {
+                    self.warnings.push(format!("{name}: a placeholder, no photo yet{label}"));
+                }
                 None
             }
             _ => {
-                self.warnings.push(format!("{name}: nothing to show for a slot"));
+                if own {
+                    self.warnings.push(format!("{name}: nothing to show for a slot"));
+                }
                 None
             }
         }
     }
 
     /// A text frame's item; none, with a warning, when it has no words.
-    fn words(&mut self, text: &str, role: Role, frame: &LaidFrame, at: Edges, trim: Edges, name: &str) -> Option<Item> {
+    #[allow(clippy::too_many_arguments)]
+    fn words(
+        &mut self,
+        text: &str,
+        role: Role,
+        frame: &LaidFrame,
+        at: Edges,
+        trim: Edges,
+        name: &str,
+        own: bool,
+    ) -> Option<Item> {
         if text.trim().is_empty() {
-            self.warnings.push(format!("{name}: an empty text"));
+            if own {
+                self.warnings.push(format!("{name}: an empty text"));
+            }
             return None;
         }
-        Some(Item::Text { rect: place(at, trim)?, text: text.to_owned(), role, number: frame.number })
+        Some(Item::Text { rect: whole_on(at, trim)?, text: text.to_owned(), role, number: frame.number })
     }
 }
 
@@ -360,6 +423,17 @@ fn place(edges: Edges, trim: Edges) -> Option<MmRect> {
         y: kept.y0 - trim.y0,
         w: kept.x1 - kept.x0,
         h: kept.y1 - kept.y0,
+    })
+}
+
+/// `edges` as a rectangle on the page `trim`, whole: it may start before the page or end
+/// past it, and the page cuts it. None when it is not on the page at all.
+fn whole_on(edges: Edges, trim: Edges) -> Option<MmRect> {
+    edges.within(trim).is_there().then_some(MmRect {
+        x: edges.x0 - trim.x0,
+        y: edges.y0 - trim.y0,
+        w: edges.x1 - edges.x0,
+        h: edges.y1 - edges.y0,
     })
 }
 
@@ -391,8 +465,8 @@ pub struct Sheet {
 
 /// The sheets `publication`'s pages go on. A spread has the earlier page on the left (a
 /// book bound on the right: on the right), and the first spread of a book that starts on
-/// the right pairs a blank with page 1. A booklet is padded with blanks at the end to a
-/// multiple of four pages.
+/// the right pairs a blank with page 1. A booklet is a blank first, when the book
+/// starts on the left page, and padded with blanks at the end to a multiple of four pages.
 pub fn impose(publication: &Publication, how: Imposition) -> Vec<Sheet> {
     let n = publication.pages.len();
     let facing = |pair: [Option<usize>; 2]| match publication.binding {
@@ -414,11 +488,15 @@ pub fn impose(publication: &Publication, how: Imposition) -> Vec<Sheet> {
                 .collect()
         }
         Imposition::Booklet => {
-            let total = n.div_ceil(4) * 4;
+            // A book that starts on the left page has a blank before its first page, so the
+            // spreads of the editor stay spreads once folded.
+            let lead = usize::from(publication.starts == Side::Left);
+            let total = (n + lead).div_ceil(4) * 4;
+            let at = |i: usize| i.checked_sub(lead).and_then(there);
             (0..total / 4)
                 .map(|k| Sheet {
-                    front: facing([there(total - 1 - 2 * k), there(2 * k)]),
-                    back: Some(facing([there(2 * k + 1), there(total - 2 - 2 * k)])),
+                    front: facing([at(total - 1 - 2 * k), at(2 * k)]),
+                    back: Some(facing([at(2 * k + 1), at(total - 2 - 2 * k)])),
                 })
                 .collect()
         }

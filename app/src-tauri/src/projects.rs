@@ -721,12 +721,15 @@ pub(crate) async fn project_export_pick_folder(app: AppHandle) -> Result<Option<
 
 /// Writes the book `edition` into the folder `dir` as an online zine, a print file and a
 /// booklet file (`c1publish`), with its pictures cut from the large previews the window
-/// shows. A folder that holds anything an export did not make is refused.
+/// shows. The export is built beside the folder and put in it when whole. A folder that
+/// holds anything an export did not make is refused, and one that holds another book's
+/// export is, unless `replace`.
 #[tauri::command]
 pub(crate) async fn project_edition_export(
     app: State<'_, App>,
     edition: EditionId,
     dir: String,
+    replace: bool,
     options: c1publish::Options,
 ) -> Result<c1publish::Report, String> {
     blocking(app, move |s| {
@@ -735,7 +738,6 @@ pub(crate) async fn project_edition_export(
             bail!("Pick a folder to export to.");
         }
         let made = s.library.book_publication(edition)?;
-        c1publish::claim(dir)?;
         let mut picture = |key: &str| -> anyhow::Result<Option<c1image::RgbImage>> {
             let Some(row) = s.library.project_photos(&[key.to_owned()])?.first().and_then(|p| p.row) else {
                 return Ok(None);
@@ -744,12 +746,19 @@ pub(crate) async fn project_edition_export(
             let Some(large) = s.previews.get(s.source.as_ref(), &id, true)? else { return Ok(None) };
             Ok(Some(c1image::decode(&large.jpeg)?))
         };
-        let mut report = c1publish::write_html(&made.publication, dir, &mut picture, options)?;
+        let mut report =
+            c1publish::export(&made.publication, dir, &edition.to_string(), replace, &mut picture, options)?;
         report.warnings.splice(0..0, made.warnings);
-        c1publish::mark(dir, &report)?;
         Ok(report)
     })
     .await
+}
+
+/// The title of the book whose export is in `dir`, when it is not the book `edition`: what
+/// the window asks about before replacing it.
+#[tauri::command]
+pub(crate) fn project_export_holds(dir: String, edition: EditionId) -> Option<String> {
+    c1publish::held_by_another(std::path::Path::new(&dir), &edition.to_string())
 }
 
 /// Opens a file of an export, or its folder, in the system's viewer. Only a folder an
@@ -757,7 +766,7 @@ pub(crate) async fn project_edition_export(
 #[tauri::command]
 pub(crate) async fn project_export_open(dir: String, file: Option<String>) -> Result<(), String> {
     let dir = std::path::PathBuf::from(dir);
-    if !dir.join(c1publish::MARKER).is_file() {
+    if c1publish::holder(&dir).is_none() {
         return Err(format!("{} holds no export.", dir.display()));
     }
     let target = match file {

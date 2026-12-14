@@ -56,8 +56,8 @@ pub(crate) fn page(index: usize, page: &Page, size: &PageSize, made: &Made, lazy
     let mut out = format!("<section class=\"pg\" data-i=\"{index}\">");
     for item in &page.items {
         match item {
-            Item::Photo { rect, key, window } => {
-                let Some(file) = made.of(key, window) else { continue };
+            Item::Photo { rect, key, window, aspect } => {
+                let Some(file) = made.of(key, window, *aspect) else { continue };
                 let load = if lazy { " loading=\"lazy\"" } else { "" };
                 let _ = write!(out, "<img src=\"{file}\" alt=\"\"{load} style=\"{}\">", place(rect, size, true));
             }
@@ -135,7 +135,7 @@ pub(crate) fn zine(publication: &Publication, pages: &[String], spreads: &[Sheet
 /// What sets the pages at the trim size, in millimetres, on paper and on the screen.
 fn paper(size: &PageSize, across: usize) -> String {
     format!(
-        "@page {{ size: {} {}; margin: 0; }}\nhtml, body {{ margin: 0; }}\n.pg {{ --u: {}; --least: 0px; width: {}; height: {}; }}\n@media screen {{ body {{ background: #55514c; padding: 16px 0; }} .pg {{ box-shadow: 0 4px 16px #0006; }} }}\n",
+        "@page {{ size: {} {}; margin: 0; }}\nhtml, body {{ margin: 0; }}\n.pg {{ --u: {}; --least: 0px; --box: 0px; width: {}; height: {}; }}\n@media screen {{ body {{ background: #55514c; padding: 16px 0; }} .pg {{ box-shadow: 0 4px 16px #0006; }} }}\n",
         mm(size.width * across as f64),
         mm(size.height),
         mm(size.width * 2.0 / 100.0),

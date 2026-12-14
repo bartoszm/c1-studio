@@ -2152,8 +2152,10 @@ export type ExportReport = { files: string[]; pictures: number; warnings: string
 /** Asks for the folder a book goes to; null when none is picked. */
 export const projectExportPickFolder = () => invoke<string | null>("project_export_pick_folder");
 /** A book as a folder of HTML: an online zine, pages to print and a stapled booklet. A folder holding anything an export did not make is refused. */
-export const projectEditionExport = (edition: EditionId, dir: string, options: ExportOptions) =>
-  invoke<ExportReport>("project_edition_export", { edition, dir, options });
+export const projectEditionExport = (edition: EditionId, dir: string, replace: boolean, options: ExportOptions) =>
+  invoke<ExportReport>("project_edition_export", { edition, dir, replace, options });
+/** The title of the book whose export is in `dir`, when it is not the book `edition`. */
+export const projectExportHolds = (dir: string, edition: EditionId) => invoke<string | null>("project_export_holds", { dir, edition });
 /** Opens a page of an export (`index.html`, `print.html`, `booklet.html`), or the folder for none, in the system's viewer. */
 export const projectExportOpen = (dir: string, file?: string) => invoke<void>("project_export_open", { dir, file: file ?? null });
 export const libraryGet = () => invoke<FrameLibrary>("library_get");

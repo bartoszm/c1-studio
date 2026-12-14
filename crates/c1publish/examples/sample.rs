@@ -12,7 +12,7 @@ use c1projects::publish::{Shown, from_book};
 use c1projects::{
     ChapterStart, Doc, FirstPage, PhotoRef, PoolEntry, Section, SectionId, Slot, SlotId, SlotKind, VersionId,
 };
-use c1publish::{Options, write_html};
+use c1publish::Options;
 
 /// A picture of `w` × `h` pixels: a colour wash with a grid, a ring and its own number, so a
 /// cut shows where it was taken from and two halves show whether they join.
@@ -32,11 +32,13 @@ fn picture(n: u32, w: u32, h: u32) -> RgbImage {
 
 fn main() -> anyhow::Result<()> {
     let dir: PathBuf = std::env::args().nth(1).ok_or_else(|| anyhow::anyhow!("which folder?"))?.into();
-    claim_and_write(&dir)
+    // A second argument, "left", has the book start on the left page.
+    let first_page =
+        if std::env::args().nth(2).as_deref() == Some("left") { FirstPage::Left } else { FirstPage::Right };
+    write(&dir, first_page)
 }
 
-fn claim_and_write(dir: &std::path::Path) -> anyhow::Result<()> {
-    c1publish::claim(dir)?;
+fn write(dir: &std::path::Path, first_page: FirstPage) -> anyhow::Result<()> {
     let mut doc = Doc::default();
     let mut shapes = HashMap::new();
     let mut slots = Vec::new();
@@ -77,8 +79,7 @@ fn claim_and_write(dir: &std::path::Path) -> anyhow::Result<()> {
     edition.captions.insert(ids[1], "Nets, ropes, and a long line of ąęłżź".into());
     edition.crops.insert(ids[1], PhotoCrop { key: "photo-1".into(), crop: Crop { zoom: 0.5, cx: 0.5, cy: 0.5 } });
     edition.crops.insert(ids[2], PhotoCrop { key: "photo-2".into(), crop: Crop { zoom: 2.0, cx: 0.3, cy: 0.3 } });
-    let laid =
-        book::layout(&edition, &doc, Pairs { chapter_start: ChapterStart::NewSpread, first_page: FirstPage::Right });
+    let laid = book::layout(&edition, &doc, Pairs { chapter_start: ChapterStart::NewSpread, first_page });
     let made = from_book(&laid, &doc, &edition, "Sample <zine>", &|key| {
         shapes.get(key).map(|size| Shown {
             size: Some(*size),
@@ -87,15 +88,16 @@ fn claim_and_write(dir: &std::path::Path) -> anyhow::Result<()> {
         })
     });
     println!("{} pages, warnings: {:?}", made.publication.pages.len(), made.warnings);
-    let report = write_html(
+    let report = c1publish::export(
         &made.publication,
         dir,
+        "sample",
+        true,
         &mut |key| {
             Ok(shapes.get(key).map(|(w, h)| picture(key.trim_start_matches("photo-").parse().unwrap_or(0), *w, *h)))
         },
         Options::default(),
     )?;
-    c1publish::mark(dir, &report)?;
     println!("{} files, {} pictures", report.files.len(), report.pictures);
     Ok(())
 }

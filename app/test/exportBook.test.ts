@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_SIZE, EXPORT_SIZES, exportOptions, exportProblem, folderName, keptFolder, keptSize, resultText, warningLines, warningsTitle } from "../src/lib/exportBook";
+import { DEFAULT_SIZE, dialogKey, EXPORT_SIZES, exportOptions, exportProblem, folderName, keepFolder, keptFolder, keptSize, replaceQuestion, resultText, warningLines, warningsTitle } from "../src/lib/exportBook";
 
 test("the picture sizes ask for a cap or none, and the default is one of them", () => {
   assert.ok(EXPORT_SIZES.some((s) => s.id === DEFAULT_SIZE));
@@ -13,7 +13,7 @@ test("the picture sizes ask for a cap or none, and the default is one of them", 
 });
 
 test("with no storage, nothing is remembered and the defaults stand", () => {
-  assert.equal(keptFolder(), "");
+  assert.equal(keptFolder("e1"), "");
   assert.equal(keptSize(), DEFAULT_SIZE);
 });
 
@@ -40,4 +40,36 @@ test("a result says what was written, and long warnings are cut", () => {
   assert.deepEqual(warningLines(many.slice(0, 2)), many.slice(0, 2));
   assert.equal(warningsTitle(1), "1 thing left out or not as hoped");
   assert.equal(warningsTitle(4), "4 things left out or not as hoped");
+});
+
+test("each book remembers its own folder", () => {
+  const kept = new Map<string, string>();
+  const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
+  Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true });
+  try {
+    keepFolder("book-a", "/exports/a");
+    assert.equal(keptFolder("book-a"), "/exports/a");
+    assert.equal(keptFolder("book-b"), "", "another book starts with no folder");
+    keepFolder("book-b", "/exports/b");
+    assert.equal(keptFolder("book-a"), "/exports/a");
+  } finally {
+    Reflect.deleteProperty(globalThis, "localStorage");
+  }
+});
+
+test("replacing another book's export is asked in the book's words", () => {
+  assert.equal(replaceQuestion("Alpine"), "This folder holds the export of “Alpine”. Replace it?");
+});
+
+test("in the dialog, Esc, Enter and Tab have their meanings and every other key is left to the controls", () => {
+  const open = { busy: false, asking: false, done: false };
+  assert.equal(dialogKey("Tab", false, open), "tab");
+  assert.equal(dialogKey("Escape", false, open), "close");
+  assert.equal(dialogKey("Escape", false, { ...open, busy: true }), "none", "not while writing");
+  assert.equal(dialogKey("Escape", false, { ...open, asking: true }), "back");
+  assert.equal(dialogKey("Enter", false, open), "export");
+  assert.equal(dialogKey("Enter", true, open), "none", "a button takes its own Enter");
+  assert.equal(dialogKey("Enter", false, { ...open, asking: true }), "none", "never replaces unasked");
+  assert.equal(dialogKey("Enter", false, { ...open, done: true }), "close");
+  for (const key of ["z", "Delete", "ArrowLeft", " "]) assert.equal(dialogKey(key, false, open), "none", key);
 });

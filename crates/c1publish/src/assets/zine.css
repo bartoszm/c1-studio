@@ -2,7 +2,7 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: #1d1b19; color: #d9d4cb; font: 14px "Segoe UI", system-ui, sans-serif; }
 body { --r: var(--two); }
 body.solo { --r: var(--one); }
-.pg { --u: 2cqw; --least: 9px; container-type: inline-size; box-shadow: 0 6px 24px #0008; }
+.pg { --u: 2cqw; --least: 9px; --box: 16px; container-type: inline-size; box-shadow: 0 6px 24px #0008; }
 #stage { position: fixed; inset: 0 0 44px 0; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .sp { display: none; position: relative; aspect-ratio: var(--r); width: min(calc(100vw - 24px), calc((100vh - 76px) * var(--r))); }
 @supports (height: 100dvh) {

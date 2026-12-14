@@ -189,7 +189,7 @@ fn what_is_left_out_is_reported() {
             "page 11: an empty text",
             "page 11: an empty text",
             "page 11: an empty frame",
-            "page 11: an empty frame",
+            "page 11: something this version of C1 Studio does not know",
         ]
     );
     // Only the photo that is there, and the page number: no empty caption either.
@@ -328,4 +328,93 @@ fn pages_go_one_to_a_sheet() {
     let sheets = impose(&pages_of(3, Side::Right, Binding::Left), Imposition::Pages);
     assert_eq!(sheets.iter().map(|s| s.front).collect::<Vec<_>>(), [Face::One(0), Face::One(1), Face::One(2)]);
     assert!(sheets.iter().all(|s| s.back.is_none()));
+}
+
+/// The pairs of facing pages (left, right as numbered) of a folded booklet; a blank is 0.
+fn folded(p: &Publication) -> Vec<[usize; 2]> {
+    let sheets = numbers(&impose(p, Imposition::Booklet));
+    // Seen from the spine on the left: a book bound on the right is the same one mirrored.
+    let seen = |f: [usize; 2]| if p.binding == Binding::Right { [f[1], f[0]] } else { f };
+    let mut order = Vec::new();
+    for [front, back] in &sheets {
+        let (front, back) = (seen(*front), seen(*back));
+        order.push(front[1]);
+        order.push(back[0]);
+    }
+    for [front, back] in sheets.iter().rev() {
+        let (front, back) = (seen(*front), seen(*back));
+        order.push(back[1]);
+        order.push(front[0]);
+    }
+    order[1..order.len() - 1].chunks(2).map(|c| [c[0], c[1]]).collect()
+}
+
+#[test]
+fn a_folded_booklet_keeps_the_spreads_of_the_book() {
+    for starts in [Side::Left, Side::Right] {
+        for binding in [Binding::Left, Binding::Right] {
+            for n in [3, 4, 7, 8, 9] {
+                let p = pages_of(n, starts, binding);
+                let lead = usize::from(starts == Side::Right);
+                // The spreads of the editor, as page numbers.
+                let editor: Vec<[usize; 2]> = (0..(n + lead).div_ceil(2))
+                    .map(|s| {
+                        let page = |slot: usize| (2 * s + slot + 1).checked_sub(lead).filter(|i| (1..=n).contains(i));
+                        [page(0).unwrap_or(0), page(1).unwrap_or(0)]
+                    })
+                    .collect();
+                for pair in folded(&p).into_iter().filter(|[a, b]| *a != 0 && *b != 0) {
+                    assert!(editor.contains(&pair), "{starts:?} {binding:?} {n} pages: {pair:?} is not a spread");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_booklet_of_a_book_that_starts_on_the_left_has_a_blank_cover() {
+    let sheets = impose(&pages_of(4, Side::Left, Binding::Left), Imposition::Booklet);
+    assert_eq!(numbers(&sheets), [[[0, 0], [1, 0]], [[0, 2], [3, 4]]]);
+    assert_eq!(folded(&pages_of(4, Side::Left, Binding::Left)), [[1, 2], [3, 4], [0, 0]]);
+}
+
+#[test]
+fn a_text_across_the_gutter_is_whole_on_both_pages_and_warned_once() {
+    let across = frame(rect(0.75, 0.1, 0.5, 0.2), Content::Text { text: "Across".into() }, None);
+    let layout = layout_of(vec![spread(false, [Some(1), Some(2)], vec![across])], FirstPage::Left);
+    let made = make(&layout, &Doc::default(), &Edition::default(), &all_there((200, 100)));
+    let rects: Vec<MmRect> = made
+        .publication
+        .pages
+        .iter()
+        .map(|p| match &p.items[0] {
+            Item::Text { rect, .. } => *rect,
+            Item::Photo { .. } => panic!("a text"),
+        })
+        .collect();
+    // 50 mm wide from 75 mm: it starts on the left page and, for the right page, 25 mm before it.
+    assert!(close(rects[0].x, 75.0) && close(rects[0].w, 50.0), "{:?}", rects[0]);
+    assert!(close(rects[1].x, -25.0) && close(rects[1].w, 50.0), "{:?}", rects[1]);
+    assert_eq!(made.warnings, ["page 2: text runs across the gutter"]);
+}
+
+#[test]
+fn a_missing_photo_across_the_gutter_is_warned_once_by_its_file_name() {
+    let mut doc = Doc::default();
+    doc.pool.push(PoolEntry { photo: PhotoRef { key: "k".into(), name: "DSC9.RAF".into() }, note: String::new() });
+    let across = frame(rect(0.5, 0.0, 1.0, 0.5), Content::Slot { slot: SlotId::new() }, Some("k"));
+    let layout = layout_of(vec![spread(false, [Some(1), Some(2)], vec![across])], FirstPage::Left);
+    let made = make(&layout, &doc, &Edition::default(), &|_: &str| None);
+    assert_eq!(made.warnings, ["page 2: photo missing (DSC9.RAF)"]);
+}
+
+#[test]
+fn the_publication_names_the_photos_it_shows_by_file_name() {
+    let mut doc = Doc::default();
+    doc.pool.push(PoolEntry { photo: PhotoRef { key: "k".into(), name: "DSC1.RAF".into() }, note: String::new() });
+    let whole = frame(rect(0.0, 0.0, 0.5, 0.5), Content::Slot { slot: SlotId::new() }, Some("k"));
+    let layout = layout_of(vec![spread(false, [Some(1), Some(2)], vec![whole])], FirstPage::Left);
+    let made = make(&layout, &doc, &Edition::default(), &all_there((100, 100)));
+    assert_eq!(made.publication.names.get("k").map(String::as_str), Some("DSC1.RAF"));
+    assert!(matches!(made.publication.pages[0].items[0], Item::Photo { aspect: Some(a), .. } if close(a, 1.0)));
 }

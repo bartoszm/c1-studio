@@ -430,8 +430,12 @@ page), the pages to print at the book's size, and a booklet with the pages in th
 for stapling. A browser saves the print files as PDF with *Save as PDF*, with the words set
 as in the editor. Pictures come at screen size (2000 px) or as large as the previews
 are. The folder holds everything it shows and works from a file, with no connection;
-exporting again into it replaces its files, and a folder with anything else in it is
-refused. Walls cannot be exported yet.
+the export is built beside the folder and put in it when whole, so one that fails leaves
+the earlier one as it was. A folder takes an export when it is empty, new or holds an
+earlier one (a `c1-export.json` in it says which book, and lists the files it wrote);
+exporting again replaces only those files and keeps any of yours next to them, a folder
+with anything else in it is refused, and one that holds another book's export asks first.
+Each book remembers its own folder. Walls cannot be exported yet.
 
 [In the guide: Projects](GUIDE.md#projects)
 

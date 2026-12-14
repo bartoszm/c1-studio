@@ -5,13 +5,14 @@ use std::path::Path;
 use c1projects::publish::{Binding, Item, MmRect, Page, PageSize, Publication, Role, Side, Window};
 
 use super::*;
+use crate::{Marker, held_by_another, holder};
 
 fn size() -> PageSize {
     PageSize { width: 148.0, height: 210.0, bleed: 3.0 }
 }
 
 fn photo(key: &str, window: Window) -> Item {
-    Item::Photo { rect: MmRect { x: 0.0, y: 0.0, w: 148.0, h: 210.0 }, key: key.into(), window }
+    Item::Photo { rect: MmRect { x: 0.0, y: 0.0, w: 148.0, h: 210.0 }, key: key.into(), window, aspect: None }
 }
 
 fn whole() -> Window {
@@ -25,6 +26,7 @@ fn publication(pages: Vec<Vec<Item>>) -> Publication {
         binding: Binding::Left,
         starts: Side::Right,
         pages: pages.into_iter().map(|items| Page { number: None, items }).collect(),
+        ..Publication::default()
     }
 }
 
@@ -212,28 +214,207 @@ fn print_sets_the_trim_size_and_the_booklet_twice_the_width() {
     assert!(zine.contains("<div class=\"sp\"><section class=\"pg\"></section><section class=\"pg\" data-i=\"0\">"));
 }
 
+/// An export of the book `edition` into `dir`, one photo.
+fn export_of(dir: &Path, edition: &str, title: &str, replace: bool) -> anyhow::Result<Report> {
+    let mut p = publication(vec![vec![photo("k", whole())]]);
+    p.title = title.into();
+    crate::export(&p, dir, edition, replace, &mut |_| Ok(Some(gradient(40, 30))), Options::default())
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    let mut found: Vec<String> =
+        std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    found.sort();
+    found
+}
+
 #[test]
-fn a_folder_is_made_for_an_export_or_left_alone() {
+fn an_export_goes_to_a_new_or_an_empty_folder() {
     let root = tempfile::tempdir().unwrap();
-    let dir = root.path().join("zine");
-    claim(&dir).unwrap();
-    assert!(dir.is_dir());
-    claim(&dir).unwrap();
-    let p = publication(vec![vec![photo("k", whole())]]);
-    let report = export(&p, &dir, (40, 30), Options::default());
-    mark(&dir, &report).unwrap();
-    let marked: Report = serde_json::from_str(&read(&dir, MARKER)).unwrap();
-    assert_eq!(marked, report);
-    // An export's folder is made ready again: its old pictures go, its marker too.
-    std::fs::write(dir.join("img/stale.jpg"), b"x").unwrap();
-    claim(&dir).unwrap();
-    assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
-    // Anything else is refused.
-    std::fs::write(dir.join("notes.txt"), b"mine").unwrap();
-    let refused = claim(&dir).unwrap_err().to_string();
-    assert!(refused.contains("not empty"), "{refused}");
-    assert_eq!(std::fs::read(dir.join("notes.txt")).unwrap(), b"mine");
+    let new = root.path().join("a").join("zine");
+    let report = export_of(&new, "e", "Book", false).unwrap();
+    let marker = holder(&new).unwrap();
+    assert_eq!((marker.edition.as_str(), marker.title.as_str(), &marker.report), ("e", "Book", &report));
+    let empty = root.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    export_of(&empty, "e", "Book", false).unwrap();
+    assert_eq!(names(&empty), ["booklet.html", "c1-export.json", "img", "index.html", "print.html"]);
+    // Nothing is left beside the folders.
+    assert_eq!(names(root.path()), ["a", "empty"]);
     let file = root.path().join("file");
     std::fs::write(&file, b"x").unwrap();
-    assert!(claim(&file).unwrap_err().to_string().contains("not a folder"));
+    assert!(export_of(&file, "e", "Book", false).unwrap_err().to_string().contains("not a folder"));
+}
+
+#[test]
+fn a_folder_with_anything_but_an_export_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("zine");
+    std::fs::create_dir_all(dir.join("img")).unwrap();
+    std::fs::write(dir.join("img/logo.png"), b"mine").unwrap();
+    // A marker that says nothing is no marker.
+    std::fs::write(dir.join(MARKER), "{}").unwrap();
+    let refused = export_of(&dir, "e", "Book", true).unwrap_err().to_string();
+    assert!(refused.contains("not empty"), "{refused}");
+    assert_eq!(std::fs::read(dir.join("img/logo.png")).unwrap(), b"mine");
+    assert_eq!(std::fs::read_to_string(dir.join(MARKER)).unwrap(), "{}");
+    assert_eq!(names(root.path()), ["zine"]);
+}
+
+#[test]
+fn a_re_export_replaces_its_own_files_and_keeps_the_users() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("zine");
+    export_of(&dir, "e", "Book", false).unwrap();
+    std::fs::write(dir.join("img/logo.png"), b"mine").unwrap();
+    std::fs::write(dir.join("notes.txt"), b"mine too").unwrap();
+    std::fs::write(dir.join("img/stale.jpg"), b"not listed").unwrap();
+    // A second export of another picture: the first one's picture goes.
+    let mut p = publication(vec![vec![photo("other", Window { x: 0.0, y: 0.0, w: 0.5, h: 0.5 })]]);
+    p.title = "Book, again".into();
+    let report = crate::export(&p, &dir, "e", false, &mut |_| Ok(Some(gradient(40, 30))), Options::default()).unwrap();
+    assert_eq!(holder(&dir).unwrap().title, "Book, again");
+    assert_eq!(std::fs::read(dir.join("img/logo.png")).unwrap(), b"mine");
+    assert_eq!(std::fs::read(dir.join("notes.txt")).unwrap(), b"mine too");
+    assert_eq!(std::fs::read(dir.join("img/stale.jpg")).unwrap(), b"not listed");
+    let pictures = pictures(&report);
+    assert_eq!(pictures.len(), 1);
+    let on_disk = std::fs::read_dir(dir.join("img")).unwrap().count();
+    assert_eq!(on_disk, 3, "logo, stale, and the one picture of the export, nothing of the old: {on_disk}");
+}
+
+#[test]
+fn a_re_export_removes_img_when_nothing_else_is_in_it() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("zine");
+    export_of(&dir, "e", "Book", false).unwrap();
+    let report = export_of(&dir, "e", "Book", false).unwrap();
+    assert_eq!(std::fs::read_dir(dir.join("img")).unwrap().count(), report.pictures);
+    assert_eq!(names(&dir), ["booklet.html", "c1-export.json", "img", "index.html", "print.html"]);
+}
+
+#[test]
+fn a_failed_export_leaves_the_earlier_one_whole() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("zine");
+    let first = export_of(&dir, "e", "Book", false).unwrap();
+    let kept = |dir: &Path| -> Vec<Vec<u8>> {
+        first.files.iter().chain([&MARKER.to_owned()]).map(|f| std::fs::read(dir.join(f)).unwrap()).collect()
+    };
+    let before = kept(&dir);
+    // While the export is being built its folder is taken away, so writing it fails.
+    let building = root.path().join(format!(".zine.export-{}", std::process::id()));
+    let p = publication(vec![vec![photo("k", whole())]]);
+    let failed = crate::export(
+        &p,
+        &dir,
+        "e",
+        false,
+        &mut |_| {
+            std::fs::remove_dir_all(building.join("img")).unwrap();
+            Ok(Some(gradient(40, 30)))
+        },
+        Options::default(),
+    );
+    assert!(failed.is_err());
+    assert_eq!(kept(&dir), before, "the earlier export is as it was");
+    assert_eq!(names(root.path()), ["zine"], "nothing is left beside it");
+    // A folder that was not there is not there after a failure either.
+    let new = root.path().join("new");
+    let building = root.path().join(format!(".new.export-{}", std::process::id()));
+    let failed = crate::export(
+        &p,
+        &new,
+        "e",
+        false,
+        &mut |_| {
+            std::fs::remove_dir_all(building.join("img")).unwrap();
+            Ok(Some(gradient(40, 30)))
+        },
+        Options::default(),
+    );
+    assert!(failed.is_err());
+    assert!(!new.exists(), "no half-made folder");
+    assert_eq!(names(root.path()), ["zine"]);
+}
+
+#[test]
+fn another_books_export_is_replaced_only_when_asked() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("zine");
+    export_of(&dir, "a", "Alpine", false).unwrap();
+    assert_eq!(held_by_another(&dir, "a"), None);
+    assert_eq!(held_by_another(&dir, "b").as_deref(), Some("Alpine"));
+    let asked = export_of(&dir, "b", "Baltic", false).unwrap_err().to_string();
+    assert_eq!(asked, "This folder holds the export of “Alpine”. Replace it?");
+    assert_eq!(holder(&dir).unwrap().title, "Alpine");
+    export_of(&dir, "b", "Baltic", true).unwrap();
+    assert_eq!(holder(&dir).unwrap().edition, "b");
+}
+
+#[test]
+fn a_marker_cannot_make_an_export_remove_what_is_not_its_own() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("zine");
+    std::fs::create_dir(&dir).unwrap();
+    let outside = root.path().join("outside.txt");
+    std::fs::write(&outside, b"keep").unwrap();
+    std::fs::create_dir(root.path().join("elsewhere")).unwrap();
+    std::fs::write(root.path().join("elsewhere/precious.txt"), b"keep").unwrap();
+    let mut files = vec![
+        "../outside.txt".to_owned(),
+        outside.to_string_lossy().into_owned(),
+        "linked/precious.txt".to_owned(),
+        "img/../../outside.txt".to_owned(),
+        String::new(),
+    ];
+    files.push("alias.txt".to_owned());
+    let marker = Marker {
+        edition: "e".into(),
+        title: "Book".into(),
+        report: Report { files, pictures: 0, warnings: Vec::new() },
+    };
+    std::fs::write(dir.join(MARKER), serde_json::to_string(&marker).unwrap()).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.path().join("elsewhere"), dir.join("linked")).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("alias.txt")).unwrap();
+    }
+    export_of(&dir, "e", "Book", false).unwrap();
+    assert_eq!(std::fs::read(&outside).unwrap(), b"keep");
+    assert_eq!(std::fs::read(root.path().join("elsewhere/precious.txt")).unwrap(), b"keep");
+    #[cfg(unix)]
+    assert!(dir.join("alias.txt").is_symlink(), "a link is not followed or removed");
+}
+
+#[test]
+fn a_picture_is_cut_to_the_shape_its_window_was_worked_out_for() {
+    // A portrait picture in a square frame: the middle square of it, not all of it squeezed.
+    let mut p = publication(vec![vec![photo("k", whole())]]);
+    p.pages[0].items[0] = Item::Photo {
+        rect: MmRect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 },
+        key: "k".into(),
+        window: whole(),
+        aspect: Some(1.0),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let report = export(&p, dir.path(), (100, 200), Options { max_px: 0, quality: 90 });
+    let file = pictures(&report)[0].clone();
+    assert_eq!(dimensions(dir.path(), &file), (100, 100));
+    // It is the middle of the picture: its pixels run from row 50 of 200.
+    let middle = image::open(dir.path().join(&file)).unwrap().to_rgb8();
+    let top = middle.get_pixel(50, 0)[1] as i32;
+    assert!((top - 50).abs() < 6, "the top row of the cut came from row 50: {top}");
+    // A picture of the shape it was worked out for is not cut.
+    let report = export(&p, dir.path(), (100, 100), Options { max_px: 0, quality: 90 });
+    assert_eq!(dimensions(dir.path(), pictures(&report)[0]), (100, 100));
+}
+
+#[test]
+fn warnings_name_the_file_the_user_knows() {
+    let mut p = publication(vec![vec![photo("c0ffee", whole())]]);
+    p.names.insert("c0ffee".into(), "IMG_0042.RAF".into());
+    let dir = tempfile::tempdir().unwrap();
+    let report = write_html(&p, dir.path(), &mut |_| Ok(None), Options::default()).unwrap();
+    assert_eq!(report.warnings, ["photo IMG_0042.RAF: no picture to export"]);
 }

@@ -79,7 +79,14 @@ impl Library {
         };
         let name = &laid.view.meta.name;
         let title = if name.is_empty() { self.projects().project(laid.view.project)?.meta.name } else { name.clone() };
-        Ok(publish::from_book(&laid.book, &story, &laid.view.doc, &title, &shown))
+        let mut made = publish::from_book(&laid.book, &story, &laid.view.doc, &title, &shown);
+        if laid.version_gone {
+            let project = self.projects().project(laid.view.project)?;
+            let now = project.versions.iter().find(|v| v.id == laid.version).map_or("?", |v| v.meta.name.as_str());
+            let note = format!("The version this book laid out was deleted: it lays out “{now}” now.");
+            made.warnings.insert(0, note);
+        }
+        Ok(made)
     }
 
     /// The shapes of the photos `keys` as shown (turned and cropped in the source), width by

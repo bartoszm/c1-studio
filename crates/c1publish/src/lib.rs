@@ -16,7 +16,7 @@ mod folder;
 mod markup;
 mod pictures;
 
-pub use folder::{MARKER, claim, mark};
+pub use folder::{MARKER, Marker, export, held_by_another, holder};
 
 /// How the pictures are made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,11 +46,11 @@ pub struct Report {
     pub warnings: Vec<String>,
 }
 
-/// Writes `publication` into the folder `dir` (made if it is not there). `picture` gives the
+/// Writes `publication` into the folder `dir` (made if it is not there), which must be empty. `picture` gives the
 /// picture of a photo by key (none: it has none), once for each photo whatever number of
 /// times the pages show it. A photo with no picture is left out of the pages, with a
 /// warning.
-pub fn write_html(
+pub(crate) fn write_html(
     publication: &Publication,
     dir: &std::path::Path,
     picture: &mut dyn FnMut(&str) -> anyhow::Result<Option<RgbImage>>,

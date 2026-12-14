@@ -2,12 +2,13 @@
   // "Export…" in the book editor: the book as a folder of HTML: an online zine, the pages to
   // print and a stapled booklet, which a browser saves as PDF (`c1publish`). The pictures
   // are cut from the large previews, at the size picked. Writing into a folder holding
-  // anything an export did not make is refused.
+  // anything an export did not make is refused, and replacing another book's export is asked.
+  import { onMount } from "svelte";
   import * as api from "./lib/api";
   import type { EditionId, ExportReport } from "./lib/api";
   import { backdrop } from "./lib/backdrop";
   import {
-    EXPORT_SIZES, exportOptions, exportProblem, folderName, keepFolder, keepSize, keptFolder, keptSize, resultText, warningLines, warningsTitle,
+    EXPORT_SIZES, dialogKey, exportOptions, exportProblem, folderName, keepFolder, keepSize, keptFolder, keptSize, replaceQuestion, resultText, warningLines, warningsTitle,
     type ExportSize,
   } from "./lib/exportBook";
 
@@ -18,12 +19,15 @@
     onclose: () => void;
   } = $props();
 
-  let dir = $state(keptFolder());
+  // svelte-ignore state_referenced_locally (the book is fixed while the dialog is open)
+  let dir = $state(keptFolder(edition));
   let size = $state<ExportSize>(keptSize());
   let busy = $state(false);
   let failed = $state<string | null>(null);
   let done = $state.raw<ExportReport | null>(null);
   let box = $state<HTMLElement | null>(null);
+  /** The title of the other book whose export is in the folder, while we ask about it. */
+  let asking = $state<string | null>(null);
 
   let problem = $derived(exportProblem(dir));
   const shade = backdrop(() => !busy && onclose());
@@ -34,19 +38,28 @@
       if (picked) {
         dir = picked;
         failed = null;
+        asking = null;
       }
     } catch (e) {
       failed = String(e);
     }
   }
 
-  async function run() {
+  async function run(replace = false) {
     if (busy || problem) return;
     busy = true;
     failed = null;
     try {
-      done = await api.projectEditionExport(edition, dir, exportOptions(size));
-      keepFolder(dir);
+      if (!replace) {
+        const other = await api.projectExportHolds(dir, edition);
+        if (other !== null) {
+          asking = other;
+          return;
+        }
+      }
+      asking = null;
+      done = await api.projectEditionExport(edition, dir, replace, exportOptions(size));
+      keepFolder(edition, dir);
       keepSize(size);
     } catch (e) {
       failed = String(e);
@@ -63,22 +76,39 @@
     }
   }
 
-  // Esc closes, Enter does what the dialog is for; the book's own keys wait while it is open.
+  // Focus goes into the dialog, stays in it, and goes back where it was on closing.
+  const focusable = () => [...(box?.querySelectorAll<HTMLElement>("input, button:not(:disabled)") ?? [])];
+  onMount(() => {
+    const before = document.activeElement;
+    focusable()[0]?.focus();
+    return () => {
+      if (before instanceof HTMLElement) before.focus();
+    };
+  });
+  // The step changed and took the focused button with it.
+  $effect(() => {
+    void [done, asking];
+    queueMicrotask(() => {
+      if (box && !box.contains(document.activeElement)) focusable()[0]?.focus();
+    });
+  });
+
+  // While the dialog is open no key reaches the book behind it. Esc closes, Tab goes round
+  // the dialog, Enter does what the dialog is for (never replacing another book's export
+  // unasked); buttons and radios keep their own keys.
   function keys(e: KeyboardEvent) {
-    if (e.key === "Tab") return;
-    const mine = !!box?.contains(e.target as Node);
-    if (e.key === "Escape" && !busy) {
-      e.preventDefault();
-      e.stopPropagation();
-      onclose();
-    } else if (e.key === "Enter" && !(e.target as Element | null)?.closest?.("button")) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (done) onclose();
-      else void run();
-    } else if (!mine) {
-      e.stopPropagation();
-    }
+    e.stopPropagation();
+    const what = dialogKey(e.key, !!(e.target as Element | null)?.closest?.("button"), { busy, asking: asking !== null, done: !!done });
+    if (what === "none") return;
+    e.preventDefault();
+    if (what === "tab") {
+      const all = focusable();
+      const at = all.indexOf(document.activeElement as HTMLElement);
+      const last = all.length - 1;
+      if (all.length) all[e.shiftKey ? (at <= 0 ? last : at - 1) : at < 0 || at === last ? 0 : at + 1].focus();
+    } else if (what === "back") asking = null;
+    else if (what === "close") onclose();
+    else void run();
   }
 </script>
 
@@ -111,7 +141,7 @@
           <span class="path" title={dir}>{dir ? folderName(dir) : "none picked"}</span>
           <button onclick={choose} disabled={busy}>Choose…</button>
         </div>
-        <p class="muted small">An empty folder, or one an export made before. Its old files are replaced.</p>
+        <p class="muted small">An empty folder, or one an export made before. Only the files of the old export are replaced.</p>
       </fieldset>
       <fieldset>
         <legend>Pictures</legend>
@@ -120,10 +150,18 @@
         {/each}
       </fieldset>
       {#if failed}<p class="error">{failed}</p>{/if}
-      <div class="buttons">
-        <button onclick={onclose} disabled={busy}>Cancel</button>
-        <button class="primary" disabled={busy || !!problem} title={problem ?? undefined} onclick={run}>{busy ? "Exporting…" : "Export"}</button>
-      </div>
+      {#if asking !== null}
+        <p class="error">{replaceQuestion(asking)}</p>
+        <div class="buttons">
+          <button onclick={() => (asking = null)} disabled={busy}>Cancel</button>
+          <button class="primary" disabled={busy} onclick={() => run(true)}>{busy ? "Exporting…" : "Replace"}</button>
+        </div>
+      {:else}
+        <div class="buttons">
+          <button onclick={onclose} disabled={busy}>Cancel</button>
+          <button class="primary" disabled={busy || !!problem} title={problem ?? undefined} onclick={() => run()}>{busy ? "Exporting…" : "Export"}</button>
+        </div>
+      {/if}
     {/if}
   </div>
 </div>

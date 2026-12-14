@@ -3082,6 +3082,7 @@ pub fn run() {
             projects::project_book_photos,
             projects::project_edition_caption_to_source,
             projects::project_edition_export,
+            projects::project_export_holds,
             projects::project_export_pick_folder,
             projects::project_export_open,
             projects::album_order,
