@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 
 use c1projects::book::{BookLayout, Laid, LaidFrame};
-use c1projects::crop::Crop;
+use c1projects::crop::{Crop, Placement};
 use c1projects::edition::{Content, Edition, Format, InsertKind, Rect};
 use c1projects::{Doc, PlaceholderKind, SlotId, SlotKind};
 
@@ -59,9 +59,6 @@ pub const SOFT_PPI: f64 = 200.0;
 
 /// A frame's edge this close to the page's (mm) is on it: its photo goes on into the bleed.
 const AT_EDGE_MM: f64 = 0.5;
-
-/// The shape photos are taken to have while theirs is not known (as the book window does).
-const UNKNOWN_ASPECT: f64 = 1.5;
 
 /// Where a page's number stands (`.folio`): this far in from the outer edge and up from
 /// the bottom, in fractions of the page.
@@ -212,19 +209,27 @@ fn photo(
     page: &Page,
     problems: &mut Vec<Problem>,
 ) -> Option<Item> {
-    // The frame on the spread, in mm from the left page's corner, let into the bleed
-    // where it stands on an outer edge.
+    // The frame on the spread, in mm from the left page's corner, as the window shows it.
     let (w, h, bleed) = (format.width, format.height, format.bleed);
     let r = &frame.rect;
     let (mut x0, mut y0, mut x1, mut y1) = (r.x * w, r.y * h, (r.x + r.w) * w, (r.y + r.h) * h);
-    // The spread's outer edges: its left one is no page's when the left is the cover's inside.
+    let on_spread = MmRect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    // A frame that only touches this page (it ends at the spine, on the other page) is not on it.
+    let origin = side as f64 * w;
+    if x1.min(origin + w) - x0.max(origin) <= AT_EDGE_MM {
+        return None;
+    }
+    // Where it stands on an edge of this page it is let into the bleed: on the spread's
+    // outer edges (its left one is no page's when the left is the cover's inside), and at
+    // the spine when it ends there, so a page cut on all four sides has no white edge. A
+    // frame across the spine goes on under the cut of each page, as the same picture.
     let left_edge = if spread.pages[0].is_some() { 0.0 } else { w };
     let right_edge = if spread.pages[1].is_some() { 2.0 * w } else { w };
-    if (x0 - left_edge).abs() <= AT_EDGE_MM {
-        x0 = left_edge - bleed;
+    if (x0 - left_edge).abs() <= AT_EDGE_MM || (side == 1 && (x0 - w).abs() <= AT_EDGE_MM) {
+        x0 -= bleed;
     }
-    if (x1 - right_edge).abs() <= AT_EDGE_MM {
-        x1 = right_edge + bleed;
+    if (x1 - right_edge).abs() <= AT_EDGE_MM || (side == 0 && (x1 - w).abs() <= AT_EDGE_MM) {
+        x1 += bleed;
     }
     if y0.abs() <= AT_EDGE_MM {
         y0 = -bleed;
@@ -232,15 +237,11 @@ fn photo(
     if (y1 - h).abs() <= AT_EDGE_MM {
         y1 = h + bleed;
     }
-    let on_spread = MmRect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-    // This page with its bleed, on the spread; at the spine the other page begins.
-    let origin = side as f64 * w;
-    let mut sheet = MmRect { x: origin - bleed, y: -bleed, w: w + 2.0 * bleed, h: h + 2.0 * bleed };
-    let other = if side == 0 { spread.pages[1] } else { spread.pages[0] };
-    if other.is_some() {
-        sheet = if side == 0 { MmRect { w: w + bleed, ..sheet } } else { MmRect { x: origin, w: w + bleed, ..sheet } };
-    }
-    let clip = on_spread.within(&sheet)?;
+    let reach = MmRect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    // This page with its bleed all round, on the spread: what lies beside it on a sheet
+    // is the imposition's to keep it off.
+    let sheet = MmRect { x: origin - bleed, y: -bleed, w: w + 2.0 * bleed, h: h + 2.0 * bleed };
+    let clip = reach.within(&sheet)?;
     // The page that holds the frame's middle speaks for it.
     let speaks = r.side() == side;
     let Some(key) = frame.key.as_deref() else {
@@ -256,10 +257,14 @@ fn photo(
         }
         return None;
     }
-    let aspect = info.and_then(|p| p.shown).map_or(UNKNOWN_ASPECT, |(pw, ph)| f64::from(pw) / f64::from(ph.max(1)));
+    // The crop is fitted to the frame as the window shows it, so the cut page shows the
+    // same; only a photo with nothing to spare past the frame is enlarged, about the
+    // frame's middle, to fill the bleed. A photo of unknown shape is given its frame's:
+    // the writer, which sees the picture, covers that with it (as the window does).
     let shape = on_spread.w / on_spread.h;
+    let aspect = info.and_then(|p| p.shown).map_or(shape, |(pw, ph)| f64::from(pw) / f64::from(ph.max(1)));
     let crop = frame.crop.unwrap_or_else(|| Crop::centred(info.and_then(|p| p.subject))).clamped(aspect, shape);
-    let p = crop.placement(aspect, shape);
+    let p = covering(crop.placement(aspect, shape), &on_spread, &reach);
     let whole = MmRect {
         x: on_spread.x + p.left * on_spread.w,
         y: on_spread.y + p.top * on_spread.h,
@@ -277,6 +282,20 @@ fn photo(
         }
     }
     Some(Item::Image { key: key.to_owned(), clip: clip.moved(-origin, 0.0), photo: whole.moved(-origin, 0.0) })
+}
+
+/// `p`, a photo's place in the frame `on`, enlarged about the frame's middle by as little
+/// as makes the photo cover `reach`, the frame let into the bleed.
+fn covering(p: Placement, on: &MmRect, reach: &MmRect) -> Placement {
+    // Each side, in parts of the frame from its middle: how far the photo goes, and how far it must.
+    let sides = [
+        (0.5 - p.left, 0.5 + (on.x - reach.x) / on.w),
+        (p.left + p.w - 0.5, 0.5 + (reach.right() - on.right()) / on.w),
+        (0.5 - p.top, 0.5 + (on.y - reach.y) / on.h),
+        (p.top + p.h - 0.5, 0.5 + (reach.bottom() - on.bottom()) / on.h),
+    ];
+    let by = sides.iter().filter(|(has, _)| *has > 0.0).map(|(has, needs)| needs / has).fold(1.0, f64::max);
+    Placement { w: p.w * by, h: p.h * by, left: 0.5 - (0.5 - p.left) * by, top: 0.5 - (0.5 - p.top) * by }
 }
 
 /// A place on a spread as the page `side` sees it, in mm.
@@ -398,7 +417,7 @@ mod tests {
     }
 
     #[test]
-    fn a_full_page_photo_runs_into_the_bleed_but_not_over_the_spine() {
+    fn a_full_page_photo_runs_into_the_bleed_on_all_four_sides() {
         let (doc, photos) = story(2, "");
         let edition = book_of(PageDefault::Full);
         let out = built(&edition, &doc, &photos, FirstPage::Left);
@@ -406,11 +425,54 @@ mod tests {
         let left = out.doc.pages.iter().find(|p| p.side == Side::Left && !images(p).is_empty()).unwrap();
         let (clip, _) = images(left)[0];
         assert_eq!((clip.x, clip.y), (-f.bleed, -f.bleed));
-        assert!((clip.right() - f.width).abs() < 1e-6, "the facing page starts at the spine");
+        // A page cut on all four sides has no white edge at the spine either; on a sheet
+        // with its facing page, the imposition keeps it off that page.
+        assert!((clip.right() - (f.width + f.bleed)).abs() < 1e-6, "into the bleed at the spine too");
         assert!((clip.bottom() - (f.height + f.bleed)).abs() < 1e-6);
         let right = out.doc.pages.iter().find(|p| p.side == Side::Right && !images(p).is_empty()).unwrap();
-        let (clip, _) = images(right)[0];
-        assert!(clip.x.abs() < 1e-6 && (clip.right() - (f.width + f.bleed)).abs() < 1e-6);
+        assert_eq!(images(right).len(), 1, "nothing of the left page's photo is on the right page");
+        let (clip, photo) = images(right)[0];
+        assert!((clip.x + f.bleed).abs() < 1e-6 && (clip.right() - (f.width + f.bleed)).abs() < 1e-6);
+        assert!((photo.w / photo.h - 1.5).abs() < 1e-6 && clip.within(photo) == Some(*clip), "it fills the bleed");
+    }
+
+    /// The part of a photo (0..1 across and down) that the cut page shows.
+    fn seen(page: &Page, f: &Format) -> [f64; 4] {
+        let (_, photo) = images(page)[0];
+        [-photo.x / photo.w, -photo.y / photo.h, (f.width - photo.x) / photo.w, (f.height - photo.y) / photo.h]
+    }
+
+    #[test]
+    fn a_crop_with_photo_to_spare_shows_on_the_cut_page_what_the_window_shows() {
+        let (doc, photos) = story(1, "");
+        let mut edition = book_of(PageDefault::Full);
+        let f = Format::default();
+        let slot = doc.sequence.slots().next().unwrap().id;
+        let crop = Crop { zoom: 1.5, cx: 0.4, cy: 0.5 };
+        edition.crops.insert(slot, c1projects::edition::PhotoCrop { key: "k0".into(), crop });
+        let out = built(&edition, &doc, &photos, FirstPage::Left);
+        let page = out.doc.pages.iter().find(|p| !images(p).is_empty()).unwrap();
+        // The window fits the crop to the page as cut, not to the page with its bleed.
+        let p = crop.clamped(1.5, f.width / f.height).placement(1.5, f.width / f.height);
+        let window = [-p.left / p.w, -p.top / p.h, (1.0 - p.left) / p.w, (1.0 - p.top) / p.h];
+        for (a, b) in seen(page, &f).iter().zip(window) {
+            assert!((a - b).abs() < 1e-9, "{:?} is not {window:?}", seen(page, &f));
+        }
+        let (clip, photo) = images(page)[0];
+        assert_eq!(clip.within(photo), Some(*clip), "and the photo it has to spare fills the bleed");
+    }
+
+    #[test]
+    fn a_photo_of_unknown_shape_is_given_its_frame_for_the_writer_to_cover() {
+        let (doc, mut photos) = story(1, "");
+        photos.get_mut("k0").unwrap().shown = None;
+        let edition = book_of(PageDefault::Margin);
+        let out = built(&edition, &doc, &photos, FirstPage::Left);
+        let page = out.doc.pages.iter().find(|p| !images(p).is_empty()).unwrap();
+        let (clip, photo) = images(page)[0];
+        for (a, b) in [(clip.x, photo.x), (clip.y, photo.y), (clip.w, photo.w), (clip.h, photo.h)] {
+            assert!((a - b).abs() < 1e-9, "no shape is made up: {photo:?} is not {clip:?}");
+        }
     }
 
     #[test]
@@ -436,7 +498,8 @@ mod tests {
         let f = Format::default();
         let (left, right) = (&out.doc.pages[0], &out.doc.pages[1]);
         let ((lc, lp), (rc, rp)) = (images(left)[0], images(right)[0]);
-        assert!((lc.right() - f.width).abs() < 1e-6 && rc.x.abs() < 1e-6, "each page shows its half");
+        // Each page shows its half, and the same picture goes on under its cut at the spine.
+        assert!((lc.right() - (f.width + f.bleed)).abs() < 1e-6 && (rc.x + f.bleed).abs() < 1e-6);
         assert!((lp.x - rp.x - f.width).abs() < 1e-6, "the same picture, a page further left on the right page");
         assert_eq!((lp.w, lp.h), (rp.w, rp.h));
         assert!((lp.w - 2.0 * (f.width + f.bleed)).abs() < 1.0 || lp.h >= f.height + 2.0 * f.bleed - 1e-6);

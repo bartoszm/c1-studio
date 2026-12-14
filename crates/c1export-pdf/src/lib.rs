@@ -47,8 +47,8 @@ const FITS_MM: f64 = 0.5;
 
 /// Writes the `sheets` of `doc` as a PDF.
 ///
-/// `photo` gives a photo's picture by its key, as a JPEG or a PNG (none: it cannot be had,
-/// and its frames stay empty). `progress` is told how many sheets of how many are done
+/// `photo` gives a photo's picture by its key, as a JPEG or a PNG (none, or an error: it
+/// cannot be had, its frames stay empty and a problem says so). `progress` is told how many sheets of how many are done
 /// before each, and stops the writing by answering false: then nothing is returned.
 pub fn write(
     doc: &ExportDoc,
@@ -90,9 +90,11 @@ pub fn write(
                 match item {
                     Item::Image { key, clip, photo: whole } => {
                         if !photos.contains_key(key) {
-                            let found = match photo(key)? {
-                                Some(bytes) => picture(bytes),
-                                None => Err("its picture cannot be had".to_owned()),
+                            // One picture that cannot be read does not stop the others.
+                            let found = match photo(key) {
+                                Ok(Some(bytes)) => picture(bytes),
+                                Ok(None) => Err("its picture cannot be had".to_owned()),
+                                Err(e) => Err(format!("{e:#}")),
                             };
                             if let Err(why) = &found {
                                 problems
@@ -100,11 +102,9 @@ pub fn write(
                             }
                             photos.insert(key.clone(), found.ok());
                         }
-                        let (Some(Some(image)), Some(clip), Some(size)) =
-                            (photos.get(key), rect_path(clip), Size::from_wh(mm(whole.w), mm(whole.h)))
-                        else {
-                            continue;
-                        };
+                        let (Some(Some(image)), Some(clip)) = (photos.get(key), rect_path(clip)) else { continue };
+                        let whole = covered(whole, image.size());
+                        let Some(size) = Size::from_wh(mm(whole.w), mm(whole.h)) else { continue };
                         surface.push_clip_path(&clip, &FillRule::default());
                         surface.push_transform(&Transform::from_translate(mm(whole.x), mm(whole.y)));
                         surface.draw_image(image.clone(), size);
@@ -184,6 +184,16 @@ fn text_problems(set: &Set, text: &str, role: TextRole, at: &MmRect, valign: VAl
         ));
     }
     out
+}
+
+/// Where a picture of `pixels` goes to cover `place` in its own shape, from the middle:
+/// `place` itself when the shapes agree. A picture is never drawn stretched, whatever
+/// shape the page was told it had (none, for a photo whose size the library does not know).
+fn covered(place: &MmRect, pixels: (u32, u32)) -> MmRect {
+    let (pw, ph) = (f64::from(pixels.0.max(1)), f64::from(pixels.1.max(1)));
+    let by = (place.w / pw).max(place.h / ph);
+    let (w, h) = (pw * by, ph * by);
+    MmRect { x: place.x + (place.w - w) / 2.0, y: place.y + (place.h - h) / 2.0, w, h }
 }
 
 /// A picture as the file takes it: a JPEG as it is, or a PNG.
