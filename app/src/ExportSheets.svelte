@@ -1,7 +1,7 @@
 <script lang="ts">
   // The paper a book is printed on, in the Export window: one sheet at a time, its front
   // and its back, with the book's photos and page numbers where they will be, the fold
-  // (blue) and the cut (red).
+  // (dashed blue) and the cut (solid red).
   import { thumbUrl } from "./lib/api";
   import type { ExportPreview, Imposition, Sheet } from "./lib/api";
   import { cellsOf } from "./lib/exportEdition";
@@ -17,8 +17,14 @@
     { name: "Back", side: preview.sides[2 * shown + 1] },
   ]);
   const step = (by: number) => (at = Math.max(0, Math.min(papers - 1, shown + by)));
+  let folded = $derived(layout !== "one_up");
+  let cut = $derived(layout === "booklet_four");
   const label = (name: string, side: Sheet) =>
-    `${name}: ${side.placed.length ? `pages ${side.placed.map((p) => preview.pages[p.page].number ?? "?").join(", ")}` : "empty"}`;
+    [
+      `${name}: ${side.placed.length ? `pages ${side.placed.map((p) => preview.pages[p.page].number ?? "?").join(", ")}` : "empty"}`,
+      ...(cut ? ["cut across the middle"] : []),
+      ...(folded ? ["folded down the middle"] : []),
+    ].join(", ");
 </script>
 
 <div class="sheets" class:upright={faces[0].side.size.h > faces[0].side.size.w}>
@@ -41,10 +47,10 @@
           <circle cx={cell.at.x + cell.at.w / 2} cy={cell.at.y + cell.at.h / 2} {r} fill="rgb(0 0 0 / 65%)" />
           <text x={cell.at.x + cell.at.w / 2} y={cell.at.y + cell.at.h / 2} font-size={r} dy="0.35em">{page.number ?? ""}</text>
         {/each}
-        {#if layout !== "one_up"}
+        {#if folded}
           <line x1={w / 2} x2={w / 2} y1="0" y2={h} class="fold" />
         {/if}
-        {#if layout === "booklet_four"}
+        {#if cut}
           <line x1="0" x2={w} y1={h / 2} y2={h / 2} class="cut" />
         {/if}
       </svg>
@@ -52,6 +58,12 @@
     </figure>
   {/each}
 </div>
+{#if folded}
+  <p class="legend">
+    <span><svg viewBox="0 0 26 4" aria-hidden="true"><line x2="26" y1="2" y2="2" class="fold" /></svg>Fold</span>
+    {#if cut}<span><svg viewBox="0 0 26 4" aria-hidden="true"><line x2="26" y1="2" y2="2" class="cut" /></svg>Cut</span>{/if}
+  </p>
+{/if}
 <div class="step">
   <button aria-label="Previous sheet" disabled={shown === 0} onclick={() => step(-1)}>‹</button>
   <span aria-live="polite">Sheet {shown + 1} of {papers}</span>
@@ -65,9 +77,11 @@
   figure > svg { display: block; width: 100%; height: auto; }
   figcaption { margin-top: 2px; color: var(--muted); font-size: 12px; }
   text { fill: #fff; text-anchor: middle; font-weight: 600; }
-  line { stroke-width: 1.2; stroke-dasharray: 5 3; }
-  .fold { stroke: #1f86d1; }
+  line { stroke-width: 1.2; }
+  .fold { stroke: #1f86d1; stroke-dasharray: 5 3; }
   .cut { stroke: #d63b3b; }
+  .legend { display: flex; justify-content: center; gap: 16px; margin: 6px 0 0; color: var(--muted); font-size: 12px; }
+  .legend svg { width: 26px; height: 4px; margin-right: 6px; vertical-align: middle; }
   .step { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 6px; }
   .step button { min-width: 30px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 4px; }
   .step button:hover:not(:disabled) { background: var(--hover); }

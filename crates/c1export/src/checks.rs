@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use crate::impose::{PrintRun, Sheet};
+use crate::impose::{PrintRun, Sheet, first_side};
 use crate::{ExportDoc, Item, Problem, TextRole};
 
 /// Below this many pixels per inch a photo prints soft (`SOFT_PPI` in the book window).
@@ -35,6 +35,10 @@ pub fn printed(
     // The photos of the page before: one that goes on across the spread is said once.
     let mut before: Vec<(&str, f64)> = Vec::new();
     for (page, scale) in doc.pages.iter().zip(scales) {
+        // A page read first has none beside it yet: the same photo there is another print.
+        if page.side == first_side(doc) {
+            before.clear();
+        }
         let mut here = Vec::new();
         for item in &page.items {
             match item {
@@ -119,6 +123,11 @@ mod tests {
         assert_eq!(soft.len(), 1, "{soft:?}");
         assert_eq!((soft[0].level, soft[0].page), (Level::Note, Some(1)));
         assert!(soft[0].what.contains("135 ppi"), "{soft:?}");
+        // The same two pages back to back are two prints of it.
+        let mut turned = doc.clone();
+        turned.pages[0].side = Side::Right;
+        turned.pages[1].side = Side::Left;
+        assert_eq!(found(&turned, Imposition::Spreads, 2560).len(), 2);
         // On A5 pages it is sharp.
         assert!(found(&doc, Imposition::Booklet, 2560).is_empty());
         assert!(found(&doc, Imposition::Spreads, 6000).is_empty());

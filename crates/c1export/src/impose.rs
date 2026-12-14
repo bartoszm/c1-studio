@@ -198,7 +198,7 @@ fn single(doc: &ExportDoc, at: usize) -> Sheet {
 }
 
 /// The side of an open book that reads first.
-fn first_side(doc: &ExportDoc) -> Side {
+pub(crate) fn first_side(doc: &ExportDoc) -> Side {
     if doc.binding == Binding::Left { Side::Left } else { Side::Right }
 }
 

@@ -190,6 +190,19 @@ fn a_booklet_is_the_papers_size_with_four_pages_on_a_side() {
     for media in page_boxes(&pdf, b"MediaBox") {
         assert!(close(media[2] - media[0], 297.0) && close(media[3] - media[1], 210.0), "{media:?}");
     }
+    // The title page is drawn at 200/210 of its size from the fold on, and the fold is
+    // marked on the front only.
+    let drawn = |page: usize| {
+        let id = pdf.page_iter().nth(page).unwrap();
+        lopdf::content::Content::decode(&pdf.get_page_content(id)).unwrap().operations
+    };
+    let placed = drawn(0).iter().any(|o| {
+        let at: Vec<f32> = o.operands.iter().filter_map(|n| n.as_float().ok()).collect();
+        o.operator == "cm" && (at[0] - 200.0 / 210.0).abs() < 1e-4 && close(at[4], 148.5) && close(at[5], 205.0)
+    });
+    assert!(placed, "{:?}", drawn(0));
+    let filled = |page: usize| drawn(page).iter().filter(|o| o.operator == "f").count();
+    assert_eq!((filled(0), filled(1)), (4, 0), "two dashes above the pages and two below");
     let (pdf, _, _) = written(&doc, Imposition::BookletFour, false);
     assert_eq!(pdf.get_pages().len(), 2 * doc.pages.len().div_ceil(8));
     for media in page_boxes(&pdf, b"MediaBox") {
