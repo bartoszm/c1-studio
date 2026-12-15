@@ -43,7 +43,7 @@ use crate::variants::Variants;
 
 mod book;
 mod describing;
-mod edition_pdf;
+mod edition_export;
 mod export;
 mod history;
 mod locating;
@@ -52,7 +52,7 @@ mod selection;
 
 pub use book::BookPhoto;
 pub use describing::{Accept, Accepted, ReviewRow, Seen};
-pub use edition_pdf::{PdfPlan, PdfPreset};
+pub use edition_export::{ExportFormat, ExportPlan, ExportPreset};
 pub use export::{AlbumPlan, AlbumQueued, AlbumTarget, PlanPhoto, Remembered, Skipped};
 pub use history::{HistoryOff, LogDays, LogPage};
 pub use locating::{LOCATE_WINDOW_MINUTES, sample as scene_sample};

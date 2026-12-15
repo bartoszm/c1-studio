@@ -246,7 +246,7 @@
   // under it and its fields included; not while a dialog or menu of the window is open, or
   // a key App or a field has handled already.
   function roomKey(e: KeyboardEvent) {
-    if (blocked || e.defaultPrevented || asking || exporting || exportingPdf || viewing || (comparing && compareViewing) || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.repeat) return;
+    if (blocked || e.defaultPrevented || asking || exporting || exportingBook || viewing || (comparing && compareViewing) || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.repeat) return;
     const k = e.key.toLowerCase();
     if ((k === "j" || e.code === "KeyJ") && !e.altKey) toggleStrip();
     else if ((k === "b" || e.code === "KeyB") && e.altKey && doc) togglePool();
@@ -302,8 +302,8 @@
   let asking = $state.raw<Asking | null>(null);
   /** The version being exported as an album, with the name the album starts from. */
   let exporting = $state.raw<{ version: VersionId; name: string } | null>(null);
-  /** The book being exported as a PDF ("Export as PDF…" in its tab's menu). */
-  let exportingPdf = $state.raw<{ edition: EditionId; name: string } | null>(null);
+  /** The book being exported ("Export…" in its bar and its tab's menu). */
+  let exportingBook = $state.raw<{ edition: EditionId; name: string } | null>(null);
   let askValue = $state<string | undefined>(undefined);
   let askScope = $state<"this" | "all">("all");
 
@@ -1380,7 +1380,7 @@
   }
 
   function key(e: KeyboardEvent) {
-    if (!view || viewing || (comparing && compareViewing) || asking || exporting || exportingPdf || versionsAt) return;
+    if (!view || viewing || (comparing && compareViewing) || asking || exporting || exportingBook || versionsAt) return;
     // The History's tree and its menu have their own keys (Esc in the menu closes it and no
     // more); only Ctrl+Z, Ctrl+Y reach the version from the tree.
     if (e.target instanceof Element && e.target.closest(".history, .history-menu") && !((e.ctrlKey || e.metaKey) && "zy".includes(e.key.toLowerCase()))) return;
@@ -1646,7 +1646,7 @@
               {say}
               {onerror}
               {onqueued}
-              onexport={() => bookInfo && (exportingPdf = { edition: bookInfo.id, name: bookInfo.meta.name })}
+              onexport={() => bookInfo && (exportingBook = { edition: bookInfo.id, name: bookInfo.meta.name })}
               onstory={storyChanged}
               {onchanged}
               onslot={framePicked}
@@ -2038,7 +2038,7 @@
         <button role="menuitem" onclick={closeAnd(() => renameBook(b))}>Rename…</button>
         <button role="menuitem" title="The version whose story the book lays out" onclick={() => (menu = { ...m, page: "versions" })}>Lays out “{names.get(b.lays_out) ?? "?"}” ▸</button>
         {#if b.kind === "book"}
-          <button role="menuitem" title="The book's pages as a PDF file, from the photos' previews: to read on a screen or to print" onclick={closeAnd(() => (exportingPdf = { edition: b.id, name: b.meta.name }))}>Export as PDF…</button>
+          <button role="menuitem" title="The book as a file, from the photos' previews: to read on a screen, to print at home (also as a booklet), or for a print shop" onclick={closeAnd(() => (exportingBook = { edition: b.id, name: b.meta.name }))}>Export…</button>
         {/if}
         <div class="menu-sep" role="separator"></div>
         <button role="menuitem" class="danger" onclick={closeAnd(() => deleteBook(b))}>Delete…</button>
@@ -2057,8 +2057,8 @@
 {#if exporting}
   <ExportAlbum version={exporting.version} name={exporting.name} onclose={() => (exporting = null)} {onqueued} {onwrite} />
 {/if}
-{#if exportingPdf}
-  <ExportEdition edition={exportingPdf.edition} name={exportingPdf.name} onclose={() => (exportingPdf = null)} />
+{#if exportingBook}
+  <ExportEdition edition={exportingBook.edition} name={exportingBook.name} onclose={() => (exportingBook = null)} />
 {/if}
 
 {#if asking}

@@ -17,3 +17,4 @@ parley = "0.14"
 c1projects.workspace = true
 image.workspace = true
 lopdf = { version = "0.47", default-features = false }
+tempfile.workspace = true

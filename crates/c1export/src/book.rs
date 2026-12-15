@@ -34,16 +34,16 @@ pub struct PhotoInfo {
 /// How a book is turned into pages.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Options {
-    /// The long edge, in pixels, of the pictures the writer will get (a preview's): photos
-    /// that print soft at that size are reported. None: not checked.
-    pub image_edge: Option<u32>,
     /// Whether pages show their numbers, as the book window does.
     pub folios: bool,
+    /// Whether photos at a page's edge go on into the bleed. They are enlarged a little for
+    /// it; without, they are cut just as the book window shows them.
+    pub bleed: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { image_edge: None, folios: true }
+        Self { folios: true, bleed: true }
     }
 }
 
@@ -53,9 +53,6 @@ pub struct Built {
     pub doc: ExportDoc,
     pub problems: Vec<Problem>,
 }
-
-/// Below this many pixels per inch a photo prints soft (`SOFT_PPI` in the book window).
-pub const SOFT_PPI: f64 = 200.0;
 
 /// A frame's edge this close to the page's (mm) is on it: its photo goes on into the bleed.
 const AT_EDGE_MM: f64 = 0.5;
@@ -78,7 +75,7 @@ pub fn build(
     title: &str,
     options: Options,
 ) -> Built {
-    let format = &layout.format;
+    let format = &Format { bleed: if options.bleed { layout.format.bleed } else { 0.0 }, ..layout.format };
     let mut built = Built {
         doc: ExportDoc {
             schema: SCHEMA,
@@ -102,7 +99,7 @@ pub fn build(
                 items: Vec::new(),
             };
             for frame in &spread.frames {
-                place(frame, spread, side, format, &words, options, &mut page, &mut built.problems);
+                place(frame, spread, side, format, &words, &mut page, &mut built.problems);
             }
             if options.folios {
                 page.items.push(folio(number, side, format, &built.doc.styles));
@@ -151,7 +148,6 @@ fn place(
     side: usize,
     format: &Format,
     words: &Words<'_>,
-    options: Options,
     page: &mut Page,
     problems: &mut Vec<Problem>,
 ) {
@@ -180,7 +176,7 @@ fn place(
                 }
                 None
             }
-            Some(SlotKind::Photo { .. }) => photo(frame, spread, side, format, words, options, page, problems),
+            Some(SlotKind::Photo { .. }) => photo(frame, spread, side, format, words, page, problems),
             _ => None,
         },
         Content::Section { section } => centred(words.title(*section), TextRole::Title),
@@ -208,7 +204,6 @@ fn photo(
     side: usize,
     format: &Format,
     words: &Words<'_>,
-    options: Options,
     page: &Page,
     problems: &mut Vec<Problem>,
 ) -> Option<Item> {
@@ -266,16 +261,6 @@ fn photo(
         w: p.w * on_spread.w,
         h: p.h * on_spread.h,
     };
-    if speaks && let (Some(edge), Some((pw, ph))) = (options.image_edge, info.and_then(|p| p.shown)) {
-        let scale = (f64::from(edge) / f64::from(pw.max(ph).max(1))).min(1.0);
-        let ppi = f64::from(pw) * scale / (whole.w / 25.4);
-        if ppi < SOFT_PPI {
-            problems.push(Problem::note(
-                page.number,
-                format!("A photo prints at {} ppi, which may look soft", ppi.round()),
-            ));
-        }
-    }
     Some(Item::Image { key: key.to_owned(), clip: clip.moved(-origin, 0.0), photo: whole.moved(-origin, 0.0) })
 }
 
@@ -343,7 +328,7 @@ mod tests {
     fn built(edition: &Edition, doc: &Doc, photos: &HashMap<String, PhotoInfo>, first: FirstPage) -> Built {
         let pairs = Pairs { first_page: first, ..Pairs::default() };
         let layout = book::layout(edition, doc, pairs);
-        build(&layout, edition, doc, photos, "Zine", Options { image_edge: Some(2560), folios: true })
+        build(&layout, edition, doc, photos, "Zine", Options::default())
     }
 
     fn images(page: &Page) -> Vec<(&MmRect, &MmRect)> {
@@ -414,6 +399,22 @@ mod tests {
     }
 
     #[test]
+    fn without_bleed_a_full_page_photo_is_cut_as_the_window_shows_it() {
+        let (doc, photos) = story(1, "");
+        let edition = book_of(PageDefault::Full);
+        let pairs = Pairs { first_page: FirstPage::Left, ..Pairs::default() };
+        let layout = book::layout(&edition, &doc, pairs);
+        let out = build(&layout, &edition, &doc, &photos, "Zine", Options { bleed: false, ..Options::default() });
+        let page = out.doc.pages.iter().find(|p| !images(p).is_empty()).unwrap();
+        let (clip, photo) = images(page)[0];
+        let f = Format::default();
+        assert!(f.bleed > 0.0 && page.bleed == 0.0);
+        assert!(clip.x.abs() < 1e-6 && clip.y.abs() < 1e-6);
+        assert!((clip.w - f.width).abs() < 1e-6 && (clip.h - f.height).abs() < 1e-6);
+        assert!((photo.h - f.height).abs() < 1e-6, "as high as the page, not as the page and its bleed");
+    }
+
+    #[test]
     fn a_photo_across_the_spread_is_one_picture_on_two_pages() {
         let (doc, photos) = story(1, "");
         let mut edition = book_of(PageDefault::Margin);
@@ -475,19 +476,17 @@ mod tests {
     }
 
     #[test]
-    fn a_photo_the_library_lost_and_one_too_small_are_reported() {
+    fn a_photo_the_library_lost_is_reported() {
         let (doc, mut photos) = story(2, "");
         photos.get_mut("k0").unwrap().available = false;
-        photos.get_mut("k1").unwrap().shown = Some((900, 600));
         let edition = book_of(PageDefault::Margin);
         let out = built(&edition, &doc, &photos, FirstPage::Left);
         let shown: usize = out.doc.pages.iter().map(|p| images(p).len()).sum();
         assert_eq!(shown, 1, "a lost photo is left out");
-        assert_eq!(out.problems.len(), 2, "{:?}", out.problems);
+        assert_eq!(out.problems.len(), 1, "{:?}", out.problems);
         assert!(
             out.problems.iter().any(|p| p.level == Level::Warning && p.what.contains("no longer has the photo k0"))
         );
-        assert!(out.problems.iter().any(|p| p.level == Level::Note && p.what.contains("ppi")));
         assert!(out.problems.iter().all(|p| p.page.is_some()));
     }
 }

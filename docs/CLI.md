@@ -337,14 +337,27 @@ not change anything.
 
 ```powershell
 & $c1 book list                                  # every project's books and exhibitions, with their ids
-& $c1 book pdf "Zine" -o zine.pdf                # facing pages side by side, for a screen
-& $c1 book pdf <id> -o print.pdf --singles --bleed   # one page a PDF page, with bleed and where to cut
+& $c1 book export "Zine" -o zine.pdf             # facing pages side by side, for a screen
+& $c1 book export "Zine" -o print.pdf --layout booklet    # on A4, to fold and staple
+& $c1 book export <id> -o shop.pdf --layout singles --bleed   # one page a PDF page, with bleed and where to cut
 ```
 
-`book pdf` writes a book as a PDF from the photos' large previews, as *Export PDF…* does
-in the app; it takes the book's id, or its name when only one book has it. `--no-folios`
-leaves the page numbers out. What is wrong (a photo that cannot be read, a text that does
-not fit, a photo soft at its size) is printed after, and the file is still written.
+`book export` writes a book as a PDF from the photos' large previews, as *Export…* does
+in the app; it takes the book's id, or its name when only one book has it. `--layout` is:
+
+| Layout | The PDF's pages |
+|---|---|
+| `spreads` (default) | facing pages side by side, for a screen |
+| `singles` | one page each, as a print shop wants it |
+| `a4` | A4, one page on each side |
+| `booklet` | A4, two pages on each side, to fold and staple |
+| `booklet4` | A4, four pages on each side, to cut in half, fold and staple |
+
+For the A4 layouts it says how much paper it takes, which edge to flip it on, and how
+large the pages are; `--full-size` uses the paper up to its edge instead of leaving 5 mm.
+`--bleed` is for `singles` and `spreads`, `--no-folios` leaves the page numbers out. What
+is wrong (a photo that cannot be read, a text that does not fit, a photo soft or a text
+too small at its size) is printed after, and the file is still written.
 
 ## Analysis
 

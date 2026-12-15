@@ -12,9 +12,9 @@ mod source;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use c1export::impose::Imposition;
-use c1index::library::PdfPreset;
+use c1index::library::ExportPreset;
 use c1index::{Dim, Filter, Library, QueryOptions, Sort};
 use c1model::{
     ApplyPlan, Change, CollectionChange, CollectionId, CollectionKind, ColorLabel, Condition, GeoOrigin, GeoPoint,
@@ -272,7 +272,7 @@ enum Command {
         #[command(subcommand)]
         action: SmartAction,
     },
-    /// A project's books: list them, or write one as a PDF.
+    /// A project's books: list them, or export one.
     Book {
         #[command(subcommand)]
         action: BookAction,
@@ -304,22 +304,53 @@ enum Command {
     },
 }
 
+/// How `book export` puts a book's pages on the PDF's.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum BookLayout {
+    /// Facing pages side by side, for a screen.
+    Spreads,
+    /// One page a PDF page, as a print shop wants it.
+    Singles,
+    /// One page on each side of A4.
+    A4,
+    /// Two pages on each side of A4, to fold and staple.
+    Booklet,
+    /// Four pages on each side of A4, to cut in half, fold and staple.
+    Booklet4,
+}
+
+impl BookLayout {
+    fn imposition(self) -> Imposition {
+        match self {
+            Self::Spreads => Imposition::Spreads,
+            Self::Singles => Imposition::Singles,
+            Self::A4 => Imposition::OneUp,
+            Self::Booklet => Imposition::Booklet,
+            Self::Booklet4 => Imposition::BookletFour,
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum BookAction {
     /// Every project's books and exhibitions, with their ids.
     List,
-    /// Write a book as a PDF from the photos' previews: facing pages side by side, for a
-    /// screen, unless --singles is given.
-    Pdf {
+    /// Export a book as a PDF, from the photos' previews: to read on a screen, to print on
+    /// A4 (also as a booklet to fold and staple), or for a print shop.
+    Export {
         /// The book's id (see `book list`), or its name when only one book has it.
         book: String,
         /// The PDF to write; replaced if it is there.
         #[arg(long, short)]
         out: PathBuf,
-        /// One page a PDF page, as a print shop wants it.
+        /// How the pages go on the PDF's.
+        #[arg(long, value_enum, default_value = "spreads")]
+        layout: BookLayout,
+        /// On A4: use the paper up to its edge, instead of leaving the 5 mm most printers
+        /// cannot reach.
         #[arg(long)]
-        singles: bool,
-        /// Pages with their bleed around them, and where to cut.
+        full_size: bool,
+        /// Pages with their bleed around them, and where to cut. Not for the A4 layouts.
         #[arg(long)]
         bleed: bool,
         /// Leave the page numbers out.
@@ -1223,10 +1254,14 @@ fn main() -> anyhow::Result<()> {
             }
         },
         Command::Book { action: BookAction::List } => book::list(&open(&cli.target)?)?,
-        Command::Book { action: BookAction::Pdf { book, out, singles, bleed, no_folios } } => {
-            let imposition = if singles { Imposition::Singles } else { Imposition::Spreads };
-            let preset = PdfPreset { imposition, bleed, folios: !no_folios };
-            book::pdf(&open(&cli.target)?, &book, &out, &preset)?;
+        Command::Book { action: BookAction::Export { book, out, layout, full_size, bleed, no_folios } } => {
+            let layout = layout.imposition();
+            if bleed && layout.on_paper() {
+                bail!("--bleed is for --layout singles or spreads: the A4 layouts are printed at home");
+            }
+            let preset =
+                ExportPreset { layout, clear_edge: !full_size, bleed, folios: !no_folios, ..ExportPreset::default() };
+            book::export(&open(&cli.target)?, &book, &out, &preset)?;
         }
         Command::Bench { what: Some(BenchWhat::Projects { slots, sections, edits, moves, seed, dir }), .. } => {
             projbench::run(&projbench::Config { slots, sections, edits, moves, seed, dir })?;

@@ -1625,18 +1625,38 @@ wall, make one wider, or let a pinned wall go.
   *Apply to story* makes it the story's, *Follow story* drops it. The story strip, the tile
   menu (*Leave out of these walls*, *Break after*) and Delete work as in a book's tab.
 
-**A book as a PDF.** *Export PDF…* in a book's bar (or *Export as PDF…* in its tab's
-right-click menu) writes the book as a PDF, from the photos' large previews (2560 px on
-the long side), kept in the file as they are. *Spreads* puts facing pages side by side, to
-read on a screen or send round; *Single pages* gives one page a PDF page, as a print shop
-wants it, and *With bleed* then adds the bleed around each page and says where to cut.
+**A book as a file, or on paper.** *Export…* in a book's bar (or in its tab's right-click
+menu) writes the book as a PDF, from the photos' large previews (2560 px on the long
+side), kept in the file as they are. First say what it is for:
+
+- **On a screen**: *Facing pages side by side*, as the book lies open, or *One page at a
+  time*.
+- **Print at home**: on A4, printed on both sides.
+  - *One page on each side*, in order.
+  - *Booklet, 2 pages on a side*: fold the stack in the middle and staple it. Pages up to
+    about A5.
+  - *Booklet, 4 pages on a side*: cut the whole stack across the middle, lay the upper
+    half on the lower half with the fronts up, fold, staple. Pages up to about A6, on half
+    the paper.
+
+  The pages are put on the paper in the order that comes out right once folded, with blank
+  pages added where needed. The window shows each sheet's front and back, says how many
+  sheets it takes and which edge the printer must flip on, and *After printing* shows the
+  steps. Print at actual size (100%), not *fit to page*. *Leave 5 mm at the edge* keeps
+  everything where a printer at home can print; *Full size* goes up to the paper's edge.
+  Either way larger pages are made smaller to fit, smaller ones keep their size, and
+  nothing is cut off. Print a few pages first: printers differ in how they turn the paper.
+- **For a print shop**: one page a PDF page. *With bleed* adds the bleed around each page
+  and says where to cut.
+
 *Page numbers* can be left out. Before it writes, the window says how many pages and
 photos go in and lists what is wrong: a photo whose preview cannot be read (its frame
-stays empty), a placeholder still wanted, a photo with fewer than 200 pixels per inch at
-its size on paper. After, it also lists a text that does not fit its frame and letters no
-font on this computer has. *Stop* ends a long export and leaves no file. The text is set
-in Georgia, or the nearest serif font the computer has (a Japanese one for Japanese), so
-a line can break at another word than in the editor. Photo numbers, empty frames and
+stays empty), a placeholder still wanted, a photo with fewer than 200 pixels per inch or a
+text under 6 pt at its size on paper, a booklet of more than 15 sheets, likely too thick
+to staple. After, it also lists a text that does not fit its frame and letters no font on
+this computer has. *Stop* ends a long export and leaves no file. The text is set in
+Georgia, or the nearest serif font the computer has (a Japanese one for Japanese), so a
+line can break at another word than in the editor. Photo numbers, empty frames and
 placeholders are not drawn. Walls cannot be exported yet.
 
 ### Wall layouts

@@ -1,19 +1,19 @@
-//! `c1cat book`: a project's books listed, and one written as a PDF, as the app's Export
-//! window writes it.
+//! `c1cat book`: a project's books listed, and one exported, as the app's Export window
+//! does it.
 
 use std::io::Write;
 use std::path::Path;
 
-use anyhow::{Context, bail};
+use anyhow::bail;
 use c1export::Level;
-use c1export::impose::Imposition;
-use c1index::library::PdfPreset;
+use c1export::impose::{Flip, Imposition, PrintRun};
+use c1index::library::ExportPreset;
 use c1index::previews;
 use c1projects::edition::{EditionId, EditionKind};
 
 use crate::source::Session;
 
-/// Prints every book and exhibition, project by project, with the id `book pdf` takes.
+/// Prints every book and exhibition, project by project, with the id `book export` takes.
 pub fn list(session: &Session) -> anyhow::Result<()> {
     let projects = session.library.projects();
     for project in projects.list()? {
@@ -48,13 +48,34 @@ fn find(session: &Session, book: &str) -> anyhow::Result<EditionId> {
     }
 }
 
-/// Writes the book `book` as a PDF to `out`, saying what is wrong with it.
-pub fn pdf(session: &Session, book: &str, out: &Path, preset: &PdfPreset) -> anyhow::Result<()> {
+/// How to print it: "24 sheets of A4: print on both sides…".
+fn paper(run: &PrintRun) -> String {
+    let edge = if run.flip == Flip::Long { "long" } else { "short" };
+    let mut out = format!(
+        "{} of A4: print on both sides, flip on the {edge} edge, at actual size (100%). Pages at {:.0}% of the book's size.",
+        if run.papers == 1 { "1 sheet".to_owned() } else { format!("{} sheets", run.papers) },
+        run.scale * 100.0
+    );
+    let blanks = run.blanks_first + run.blanks_last;
+    if blanks > 0 {
+        out += &format!(" Blank pages added: {blanks}.");
+    }
+    if run.spare_half {
+        out += " Once cut, the last lower half is empty and spare.";
+    }
+    out
+}
+
+/// Exports the book `book` to `out`, saying what is wrong with it.
+pub fn export(session: &Session, book: &str, out: &Path, preset: &ExportPreset) -> anyhow::Result<()> {
     let edition = find(session, book)?;
-    let plan = session.library.edition_pdf_plan(edition, preset)?;
-    let how = match preset.imposition {
+    let plan = session.library.edition_export_plan(edition, preset)?;
+    let how = match preset.layout {
         Imposition::Singles => "one page a PDF page",
         Imposition::Spreads => "facing pages side by side",
+        Imposition::OneUp => "one page on each side of the paper",
+        Imposition::Booklet => "a booklet, two pages on a side",
+        Imposition::BookletFour => "a booklet, four pages on a side, to cut in half",
     };
     println!(
         "{}: {} pages of {} × {} mm, {} photos, {how}{}",
@@ -65,6 +86,9 @@ pub fn pdf(session: &Session, book: &str, out: &Path, preset: &PdfPreset) -> any
         plan.photos,
         if preset.bleed { format!(", {} mm bleed", plan.format.bleed) } else { String::new() },
     );
+    if let Some(run) = &plan.run {
+        println!("{}", paper(run));
+    }
     let mut picture = |row: u64| {
         let Some(id) = session.library.photo_id(row) else { return Ok(None) };
         Ok(previews::large_image(session.source.as_ref(), &id, true)?.map(|large| large.jpeg))
@@ -74,10 +98,10 @@ pub fn pdf(session: &Session, book: &str, out: &Path, preset: &PdfPreset) -> any
         let _ = std::io::stderr().flush();
         true
     };
-    let written = session.library.edition_pdf(edition, preset, &mut picture, &mut progress)?;
+    let written = session.library.edition_export(edition, preset, &mut picture, &mut progress)?;
     eprintln!();
     let Some(written) = written else { bail!("the export was stopped") };
-    std::fs::write(out, &written.pdf).with_context(|| format!("writing {}", out.display()))?;
+    written.save(out)?;
     for problem in &written.problems {
         let level = if problem.level == Level::Warning { "warning" } else { "note" };
         let page = problem.page.map(|p| format!("page {p}: ")).unwrap_or_default();

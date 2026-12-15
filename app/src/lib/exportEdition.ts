@@ -1,0 +1,173 @@
+// The words and choices of the Export window: what a book is exported for, what a plan
+// gives, how to print and fold it, and its problems said once each, however many pages
+// have them.
+
+import type { ExportPlan, ExportPreset, ExportProblem, Imposition, MmRect, PrintRun, Sheet } from "./api";
+
+/** What an export is for: it decides which layouts and options the window offers. */
+export type Goal = "screen" | "home" | "shop";
+export type ScreenLayout = "spreads" | "singles";
+export type HomeLayout = "one_up" | "booklet" | "booklet_four";
+
+/** What the window remembers: the goal, and what was chosen for each. */
+export type Choice = {
+  goal: Goal;
+  screen: ScreenLayout;
+  home: HomeLayout;
+  /** Printing at home: the paper's outer 5 mm stay empty. */
+  clearEdge: boolean;
+  /** For a print shop: pages with their bleed. */
+  bleed: boolean;
+  folios: boolean;
+  /** Whether the steps for folding are shown. */
+  steps: boolean;
+};
+
+export const GOALS: { id: Goal; name: string; hint: string }[] = [
+  { id: "screen", name: "On a screen", hint: "To read or send" },
+  { id: "home", name: "Print at home", hint: "On A4, also as a booklet" },
+  { id: "shop", name: "For a print shop", hint: "With bleed and trim" },
+];
+export const SCREEN_LAYOUTS: { id: ScreenLayout; name: string; hint: string }[] = [
+  { id: "spreads", name: "Facing pages side by side", hint: "As the book lies open" },
+  { id: "singles", name: "One page at a time", hint: "The book's own page size" },
+];
+export const HOME_LAYOUTS: { id: HomeLayout; name: string; hint: string }[] = [
+  { id: "one_up", name: "One page on each side", hint: "In order, to bind at the edge" },
+  { id: "booklet", name: "Booklet, 2 pages on a side", hint: "Folded once: pages up to A5" },
+  { id: "booklet_four", name: "Booklet, 4 pages on a side", hint: "Cut in half, then folded: pages up to A6" },
+];
+
+/** What a book is exported as until the user chooses: facing pages, to read on a screen. */
+export const DEFAULT_CHOICE: Choice = {
+  goal: "screen",
+  screen: "spreads",
+  home: "booklet",
+  clearEdge: true,
+  bleed: true,
+  folios: true,
+  steps: true,
+};
+
+/** A choice read back from what was kept; anything else in it is the default's. */
+export function choiceFrom(kept: unknown): Choice {
+  const k = (kept && typeof kept === "object" ? kept : {}) as Record<string, unknown>;
+  const one = <T extends string>(list: { id: T }[], v: unknown, or: T): T => list.find((x) => x.id === v)?.id ?? or;
+  const flag = (v: unknown, or: boolean) => (typeof v === "boolean" ? v : or);
+  const d = DEFAULT_CHOICE;
+  return {
+    goal: one(GOALS, k.goal, d.goal),
+    screen: one(SCREEN_LAYOUTS, k.screen, d.screen),
+    home: one(HOME_LAYOUTS, k.home, d.home),
+    clearEdge: flag(k.clearEdge, d.clearEdge),
+    bleed: flag(k.bleed, d.bleed),
+    folios: flag(k.folios, d.folios),
+    steps: flag(k.steps, d.steps),
+  };
+}
+
+/** How the book is exported for a choice. Only what its goal offers counts. */
+export function presetOf(c: Choice): ExportPreset {
+  const layout: Imposition = c.goal === "screen" ? c.screen : c.goal === "home" ? c.home : "singles";
+  return {
+    format: "pdf",
+    layout,
+    paper: "a4",
+    clear_edge: c.goal !== "home" || c.clearEdge,
+    bleed: c.goal === "shop" && c.bleed,
+    folios: c.folios,
+  };
+}
+
+const plural = (n: number, word: string) => `${n.toLocaleString("en")} ${word}${n === 1 ? "" : "s"}`;
+const mm = (v: number) => String(Math.round(v * 10) / 10);
+
+/** A plan in a line: "36 pages, 40 photos: a PDF of 19 pages, 296 × 210 mm", or the paper it takes. */
+export function planText(plan: ExportPlan): string {
+  const what = `${plural(plan.pages, "page")}, ${plural(plan.photos, "photo")}`;
+  return plan.run
+    ? `${what}: ${plural(plan.run.papers, "sheet")} of A4`
+    : `${what}: a PDF of ${plural(plan.sheets, "page")}, ${mm(plan.size.w)} × ${mm(plan.size.h)} mm`;
+}
+
+/** What to set in the printer's window. */
+export const printText = (run: PrintRun) =>
+  `Print on both sides, flip on the ${run.flip} edge, at actual size (100%).`;
+
+/** What else is worth knowing about the paper: how large the pages are, the blanks added. */
+export function runText(run: PrintRun): string {
+  const out = [`Pages at ${Math.round(run.scale * 100)}% of the book's size.`];
+  if (run.blanks_first) out.push("A blank page comes first, so that facing pages stay facing.");
+  if (run.blanks_last) out.push(`${plural(run.blanks_last, "blank page")} added at the end, to fold.`);
+  return out.join(" ");
+}
+
+export type StepId = "print" | "cut" | "stack" | "fold" | "staple" | "bind";
+/** What to do with the paper, step by step. */
+export function foldingSteps(layout: Imposition, run: PrintRun): { id: StepId; text: string }[] {
+  const print = { id: "print" as const, text: `Print on both sides, flip on the ${run.flip} edge.` };
+  if (layout === "one_up") return [print, { id: "bind", text: "Bind at the left edge." }];
+  const fold: { id: StepId; text: string }[] = [
+    { id: "fold", text: "Fold the stack in the middle, the first page outside." },
+    { id: "staple", text: "Staple along the fold." },
+  ];
+  if (layout === "booklet") return [print, ...fold];
+  const spare = run.spare_half ? " The last lower half is empty: leave it out." : "";
+  return [
+    print,
+    { id: "cut", text: `Cut the whole stack across the middle.${spare}` },
+    { id: "stack", text: "Lay the upper half on the lower half, fronts up." },
+    ...fold,
+  ];
+}
+
+/** A page drawn in the preview: where it is on the paper, and the book's page in it. */
+export type Cell = { page: number; at: MmRect; scale: number };
+/** The pages on a side of the paper, each in its place (mm). */
+export function cellsOf(side: Sheet, pages: { trim: { w: number; h: number } }[]): Cell[] {
+  return side.placed.map((p) => {
+    const { w, h } = pages[p.page].trim;
+    return { page: p.page, at: { x: p.x, y: p.y, w: w * p.scale, h: h * p.scale }, scale: p.scale };
+  });
+}
+
+/** Pages as a short list: "3", "3, 4 and 9", "3–6 and 9". */
+export function pagesText(pages: number[]): string {
+  const sorted = [...new Set(pages)].sort((a, b) => a - b);
+  const runs: string[] = [];
+  for (let i = 0; i < sorted.length; ) {
+    let j = i;
+    while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) j++;
+    runs.push(j === i ? `${sorted[i]}` : j === i + 1 ? `${sorted[i]}, ${sorted[j]}` : `${sorted[i]}–${sorted[j]}`);
+    i = j + 1;
+  }
+  const flat = runs.join(", ").split(", ");
+  return flat.length < 2 ? flat.join("") : `${flat.slice(0, -1).join(", ")} and ${flat[flat.length - 1]}`;
+}
+
+/** A problem as listed: its words once, with every page that has it. */
+export type ProblemLine = { level: ExportProblem["level"]; what: string; pages: number[] };
+
+/** Problems said once each, warnings first, in the order they came. */
+export function problemLines(problems: ExportProblem[]): ProblemLine[] {
+  const lines = new Map<string, ProblemLine>();
+  for (const p of problems) {
+    const key = `${p.level}\n${p.what}`;
+    const line = lines.get(key) ?? { level: p.level, what: p.what, pages: [] };
+    if (p.page != null && !line.pages.includes(p.page)) line.pages.push(p.page);
+    lines.set(key, line);
+  }
+  return [...lines.values()].sort((a, b) => Number(b.level === "warning") - Number(a.level === "warning"));
+}
+
+/** A problem line in words: "Pages 3 and 4: a photo prints at 169 ppi…". */
+export function lineText(line: ProblemLine): string {
+  if (!line.pages.length) return line.what;
+  return `${line.pages.length === 1 ? "Page" : "Pages"} ${pagesText(line.pages)}: ${line.what}`;
+}
+
+/** A file's size in words. */
+export function sizeText(bytes: number): string {
+  if (bytes < 1e6) return `${Math.max(1, Math.round(bytes / 1e3))} kB`;
+  return `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
+}

@@ -27,7 +27,7 @@ use tauri_plugin_dialog::DialogExt;
 
 mod ai;
 mod cull;
-mod edition_pdf;
+mod edition_export;
 mod events;
 mod folders;
 mod library;
@@ -3073,11 +3073,11 @@ pub fn run() {
             projects::project_edition_rename,
             projects::project_edition_delete,
             projects::project_edition_layout,
-            edition_pdf::project_edition_pdf_plan,
-            edition_pdf::project_edition_pdf_pick,
-            edition_pdf::project_edition_pdf,
-            edition_pdf::project_edition_pdf_stop,
-            edition_pdf::project_edition_pdf_show,
+            edition_export::project_edition_export_plan,
+            edition_export::project_edition_export_pick,
+            edition_export::project_edition_export,
+            edition_export::project_edition_export_stop,
+            edition_export::project_edition_export_show,
             projects::project_edition_act,
             library::library_get,
             library::library_save_frame,
