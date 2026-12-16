@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::ai::{Access, AiImage, Asker, asker, load_settings, models_root, pixels, pixels_at_hand};
-use crate::{App, Session, is_current, text};
+use crate::{App, Session, is_current, text, text_of};
 
 /// The long edge of the picture the local model is given: it squashes it to 224 itself.
 const LOOK_EDGE: u32 = 448;
@@ -422,7 +422,7 @@ fn ask_about(s: &Session, asker: &Asker, id: &str, rows: &[u64]) -> Result<(), N
             .library
             .photo_id(row)
             .ok_or_else(|| "a photo of the group is gone".to_owned())
-            .and_then(|id| pixels(s, &id, AiImage::Preview, edge).map_err(|e| format!("{e:#}")))
+            .and_then(|id| pixels(s, &id, AiImage::Preview, edge).map_err(text_of))
             .and_then(|found| found.ok_or_else(|| "a photo of the group has no image to send".to_owned()));
         pictures.push(picture.map_err(NoAnswer::Group)?);
     }
@@ -788,7 +788,7 @@ impl Eye for ModelEye<'_> {
             pixels_at_hand(self.s, &id, LOOK_EDGE)
         };
         let seen = picture
-            .map_err(|e| format!("{e:#}"))
+            .map_err(text_of)
             .and_then(|found| found.ok_or_else(|| "it has no thumbnail or preview yet".to_owned()))
             .and_then(|picture| {
                 ranker.embedder.lock().unwrap_or_else(|e| e.into_inner()).image(&picture).map_err(text)
@@ -1139,10 +1139,6 @@ fn spared(keep: &[u64], rest: &[u64], asset_of: impl Fn(u64) -> Option<String>) 
     rest.iter().partition(|&&row| asset_of(row).is_none_or(|asset| !held.contains(&asset)))
 }
 
-fn err(e: anyhow::Error) -> String {
-    format!("{e:#}")
-}
-
 /// Keeps `keep` and deals with `rest` as `action` says, where the source removes photos as
 /// `removes` says. All of it or nothing: when a part of it fails, the parts done are taken
 /// back, so no group is left half picked with nothing to undo.
@@ -1188,7 +1184,7 @@ fn carry_out(
             .edit_photos(&all, |row, photo: &Photo| {
                 Ok(mark_of(row).edit(photo.rating, photo.color).into_iter().collect())
             })
-            .map_err(err)?;
+            .map_err(text_of)?;
     }
     match action {
         Rest::Trash => {
@@ -1199,34 +1195,34 @@ fn carry_out(
                 (rest.to_vec(), Vec::new())
             };
             step.skipped = skipped;
-            step.binned = library.set_binned(&going, true, whole).map_err(err)?;
+            step.binned = library.set_binned(&going, true, whole).map_err(text_of)?;
         }
-        Rest::Hide => step.hidden = library.set_hidden(rest, true).map_err(err)?,
+        Rest::Hide => step.hidden = library.set_hidden(rest, true).map_err(text_of)?,
         Rest::Rating(_) | Rest::Color(_) | Rest::Nothing => {}
     }
     // The picks, and the groups stacked again, once: also those of the variants that went
     // to the trash with their image.
     all.extend(&step.binned);
     if remember {
-        (step.kept, step.unkept) = library.repick(keep, rest, &all).map_err(err)?;
+        (step.kept, step.unkept) = library.repick(keep, rest, &all).map_err(text_of)?;
     } else {
         // Photos picked by hand: the picks of the groups they are in stay as they were.
-        library.restack(&all).map_err(err)?;
+        library.restack(&all).map_err(text_of)?;
     }
     Ok(())
 }
 
 fn revert(library: &Library, step: CullStep) -> Result<CullStep, String> {
-    let ops = if step.ops.is_empty() { Vec::new() } else { library.edit(&step.ops).map_err(err)? };
+    let ops = if step.ops.is_empty() { Vec::new() } else { library.edit(&step.ops).map_err(text_of)? };
     // The rows are the ones that changed: their other variants are among them already.
-    let binned = library.set_binned(&step.binned, !step.on, false).map_err(err)?;
-    let hidden = library.set_hidden(&step.hidden, !step.on).map_err(err)?;
+    let binned = library.set_binned(&step.binned, !step.on, false).map_err(text_of)?;
+    let hidden = library.set_hidden(&step.hidden, !step.on).map_err(text_of)?;
     let around: Vec<u64> = binned.iter().chain(&hidden).copied().collect();
     let (kept, unkept) = if step.on {
-        let (back, dropped) = library.repick(&step.unkept, &step.kept, &around).map_err(err)?;
+        let (back, dropped) = library.repick(&step.unkept, &step.kept, &around).map_err(text_of)?;
         (dropped, back)
     } else {
-        library.repick(&step.kept, &step.unkept, &around).map_err(err)?
+        library.repick(&step.kept, &step.unkept, &around).map_err(text_of)?
     };
     Ok(CullStep { on: !step.on, ops, binned, hidden, kept, unkept, skipped: step.skipped })
 }

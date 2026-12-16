@@ -651,10 +651,7 @@ fn filters_nest() {
 // ---------------------------------------------------------------------------------------
 
 fn row_of(library: &Library, n: u32) -> u64 {
-    let all = library.query(
-        &Filter { trashed: Trashed::Include, hidden: Hidden::Include, bin: Bin::Include, ..Filter::default() },
-        &QueryOptions::default(),
-    );
+    let all = library.query(&Filter::everything(), &QueryOptions::default());
     all.unwrap().rows.into_iter().find(|r| library.photo_id(*r).unwrap().ext == n.to_string()).unwrap()
 }
 
@@ -2821,12 +2818,8 @@ fn tick() -> i64 {
     now
 }
 
-fn everything() -> Filter {
-    Filter { trashed: Trashed::Include, hidden: Hidden::Include, bin: Bin::Include, ..Filter::default() }
-}
-
 fn history(pick: HistoryPick) -> Filter {
-    Filter { history: Some(pick), ..everything() }
+    Filter { history: Some(pick), ..Filter::everything() }
 }
 
 #[test]
@@ -2925,8 +2918,10 @@ fn changed_between_dates_filters_the_grid() {
     let both = Filter { ext: vec!["raf".into()], ..changed(NetWhat::Any) };
     assert_eq!(ids(&lib, &both), [6]);
     // Open ended, and as a nested filter.
-    let open =
-        Filter { all_of: vec![history(HistoryPick::Changed { from, to: None, what: NetWhat::Any })], ..everything() };
+    let open = Filter {
+        all_of: vec![history(HistoryPick::Changed { from, to: None, what: NetWhat::Any })],
+        ..Filter::everything()
+    };
     assert_eq!(ids(&lib, &open), [6, 7]);
     // A pick follows the log: another edit is in it at once.
     lib.edit(&[(row_of(&lib, 8), rate(Some(4)))]).unwrap();
@@ -3143,7 +3138,7 @@ fn with_history_off_the_log_keeps_nothing_and_history_reads_nothing() {
     assert!(lib.compare(0, None).is_err());
     assert!(lib.log_days().is_err());
     assert!(lib.growth(&Filter::default()).is_err());
-    assert_eq!(ids(&lib, &history(pick.clone())), ids(&lib, &everything()));
+    assert_eq!(ids(&lib, &history(pick.clone())), ids(&lib, &Filter::everything()));
 
     // Back on, the log is all there: what was logged while it was off reads too.
     lib.set_history(true).unwrap();

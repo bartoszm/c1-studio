@@ -14,7 +14,7 @@ use c1projects::{AlbumExport, SlotKind, VersionId};
 use serde::{Deserialize, Serialize};
 
 use super::{Library, QueryOptions, Sort};
-use crate::filter::{Bin, Filter, Hidden, Trashed};
+use crate::filter::Filter;
 use crate::projects::{PhotoState, VersionUpdate};
 
 /// Where a version goes.
@@ -271,13 +271,7 @@ impl Library {
         // Who is in the album now, the edits queued for it included.
         let members: Vec<u64> = match &album {
             Some(id) => {
-                let filter = Filter {
-                    collections_any: vec![id.clone()],
-                    trashed: Trashed::Include,
-                    hidden: Hidden::Include,
-                    bin: Bin::Include,
-                    ..Filter::default()
-                };
+                let filter = Filter { collections_any: vec![id.clone()], ..Filter::everything() };
                 self.query(&filter, &QueryOptions { sort: Sort::Row, ..QueryOptions::default() })?.rows
             }
             None => Vec::new(),

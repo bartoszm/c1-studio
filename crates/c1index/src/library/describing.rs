@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Library;
 use crate::ai::{Entry, Review, Status, Taken, Task};
-use crate::edits::Origin;
+use crate::edits::{Origin, now_ms};
 use crate::places::{Coarse, Guessed, same_spot};
 use crate::schema;
 
@@ -70,10 +70,6 @@ pub struct ReviewRow {
     pub row: Option<u64>,
     #[serde(flatten)]
     pub review: Review,
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
 fn review_of(task: Task, key: String, entry: Entry, status: Status, taken: Option<Taken>) -> Review {

@@ -240,19 +240,11 @@ impl Library {
     /// midnight starting it, in date order. Photos with no import time are left out.
     pub fn growth(&self, filter: &Filter) -> anyhow::Result<Vec<(i64, usize)>> {
         self.needs_history()?;
-        let query = self.compile(filter)?;
-        let searcher = self.reader.searcher();
-        let docs = searcher.search(query.as_ref(), &tantivy::collector::DocSetCollector)?;
-        let mut columns = Vec::new();
-        for segment in searcher.segment_readers() {
-            columns.push(segment.fast_fields().i64("imported")?);
-        }
+        let imported = self.scan(filter, |fast| fast.i64("imported"), |column, doc| column.first(doc))?;
         let mut days: BTreeMap<i64, usize> = BTreeMap::new();
         let mut local = schema::LocalDays::default();
-        for a in &docs {
-            if let Some(at) = columns[a.segment_ord as usize].first(a.doc_id)
-                && let Some(midnight) = local.midnight(at)
-            {
+        for at in imported {
+            if let Some(midnight) = local.midnight(at) {
                 *days.entry(midnight).or_default() += 1;
             }
         }

@@ -26,7 +26,7 @@ use c1model::{ImageRef, ImageTier, KeywordPath, Photo, PhotoId, Place};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::{App, Lowers, Session, is_current, text};
+use crate::{App, Lowers, Session, blocking, is_current, text, text_of};
 
 /// How a model is reached: Claude through the API with a key, billed per token; Claude
 /// Code signed in with a Claude plan, counted against the plan's limits; or Gemini
@@ -588,8 +588,7 @@ fn learn_view(s: &Session) -> anyhow::Result<LearnState> {
 
 #[tauri::command]
 pub(crate) async fn ai_learn_state(app: State<'_, App>) -> Result<LearnState, String> {
-    let s = app.session()?;
-    tauri::async_runtime::spawn_blocking(move || learn_view(&s)).await.map_err(text)?.map_err(|e| format!("{e:#}"))
+    blocking(app, learn_view).await
 }
 
 /// Has the local model look at the keyworded photos it has not looked at, in the
@@ -628,7 +627,7 @@ pub(crate) async fn ai_learn(app: AppHandle) -> Result<LearnState, String> {
         if let Err(e) = &outcome {
             s.log.event(&format!("Learning from keyworded photos failed: {e:#}"), &[]);
         }
-        report(LearnState { running: false, error: outcome.err().map(|e| format!("{e:#}")), ..last });
+        report(LearnState { running: false, error: outcome.err().map(text_of), ..last });
     });
     Ok(starting)
 }
@@ -1950,11 +1949,9 @@ pub(crate) async fn accept_suggestions(
     let s = app.session()?;
     s.touched();
     let task = task.unwrap_or_default();
-    tauri::async_runtime::spawn_blocking(move || {
-        s.library.accept_suggestions(task, &picks).map_err(|e| format!("{e:#}"))
-    })
-    .await
-    .map_err(text)?
+    tauri::async_runtime::spawn_blocking(move || s.library.accept_suggestions(task, &picks).map_err(text_of))
+        .await
+        .map_err(text)?
 }
 
 /// The suggestions reviewed, newest first, and how many could not be read.
