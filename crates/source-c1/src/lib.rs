@@ -57,7 +57,10 @@ impl CaptureOne {
             return Err(SourceError::NotFound(catalog.display().to_string()));
         }
         let catalog = std::path::absolute(catalog)?;
-        let version = catalog::open_live(&catalog).and_then(|con| compat::read_version(&con))?;
+        // Capture One may be saving it just then: waited for, a few seconds at most.
+        let version = catalog::when_saved(std::time::Duration::from_millis(500), || {
+            catalog::open_live(&catalog).and_then(|con| compat::read_version(&con))
+        })?;
         let work_dir = work_dir.into();
         // Each is as big as the catalog: opening does not wait for them to go.
         let stale = work_dir.clone();

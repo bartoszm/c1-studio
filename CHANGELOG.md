@@ -11,6 +11,10 @@
 - **A book as a file, or on paper.** *Export…* in a book's bar (or its tab's menu) writes the book as a PDF from the photos' large previews. *On a screen*: facing pages side by side, or one at a time. *Print at home*: on A4 printed on both sides, one page on a side, or as a booklet with two pages on a side (fold and staple) or four (cut in half, fold and staple), in the order that comes out right once folded; the window shows each sheet's front and back, how much paper it takes, which edge to flip on and the steps after printing, and either leaves 5 mm at the edge or uses the paper up to it. *For a print shop*: single pages, with their bleed if wanted. The window says first what is wrong (a photo that cannot be read, a photo soft or a text too small at its size on paper, a booklet too thick to staple). `c1cat book export` does the same from the command line.
 - **A book from its final files.** *Export…* can take the photos from a folder of final files (JPEG, TIFF or PNG exported for print) instead of the previews: each is found by its original's name (`DSCF2731.jpg`, `DSCF2731 bw.tif`, also in subfolders), and of several files the one that looks like the photo (colour or black and white) is taken. Where several look alike the window shows them as cards beside the photo's thumbnail to click one, a photo with none gets *Find file…*, and the export waits until every photo has its file. JPEGs go in as they are with their colour profile, made smaller only where far larger than the print needs; TIFF and PNG become JPEGs. The folder and the choices are kept for each book. `c1cat book export --photos <folder> [--pick NAME=FILE]` does the same.
 
+### Fixed
+
+- **A catalog Capture One is saving is waited for.** Opened while Capture One was writing it, the catalog was called "not a Capture One catalog (… attempt to write a readonly database)". C1 Studio now waits a few seconds for the write to end, and if it goes on says the catalog is being saved and to try again.
+
 ### Install
 
 The search index is rebuilt once, the first time this version opens a library, to hold album grades.
