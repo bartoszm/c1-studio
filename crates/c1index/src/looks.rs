@@ -86,6 +86,22 @@ impl Looks {
         Ok(out)
     }
 
+    /// The stored analyses of the current version of the photos `keys`, by key.
+    pub fn get(&self, keys: &[String]) -> anyhow::Result<HashMap<String, Record>> {
+        let tx = self.db.begin_read()?;
+        let table = tx.open_table(ANALYSES)?;
+        let mut out = HashMap::new();
+        for key in keys {
+            if let Some(bytes) = table.get(key.as_str())?
+                && let Ok(record) = postcard::from_bytes::<Record>(bytes.value())
+                && record.version == c1analysis::VERSION
+            {
+                out.insert(key.clone(), record);
+            }
+        }
+        Ok(out)
+    }
+
     pub fn put(&self, records: &[(String, Record)]) -> anyhow::Result<()> {
         let tx = self.db.begin_write()?;
         {

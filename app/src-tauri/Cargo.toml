@@ -22,6 +22,7 @@ c1analysis.workspace = true
 c1ai.workspace = true
 c1image.workspace = true
 c1projects.workspace = true
+c1export.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 serde.workspace = true

@@ -29,8 +29,12 @@ pub(crate) fn read_version(con: &Connection) -> Result<CatalogVersion> {
             Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?))
         })
     };
-    let not_a_catalog =
-        |e: rusqlite::Error| SourceError::Schema(format!("not a Capture One catalog (it has no version record: {e})"));
+    let not_a_catalog = |e: rusqlite::Error| {
+        if catalog::being_saved(&e) {
+            return catalog::db_err(e);
+        }
+        SourceError::Schema(format!("not a Capture One catalog (it has no version record: {e})"))
+    };
     let (schema, saved_by) = row("DESC").map_err(not_a_catalog)?;
     let (_, created_by) = row("ASC").map_err(not_a_catalog)?;
     Ok(CatalogVersion { schema, saved_by, created_by })

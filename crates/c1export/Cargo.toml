@@ -1,0 +1,13 @@
+[package]
+name = "c1export"
+description = "Exports: an edition as plain pages in millimetres, and those pages put on sheets, for any writer (PDF, HTML) to draw"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+c1projects.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

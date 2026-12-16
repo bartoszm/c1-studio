@@ -1097,3 +1097,159 @@ fn one_photo_per_spread_puts_each_photo_on_a_right_page_of_its_own() {
     let back: Edition = serde_json::from_str(&serde_json::to_string(&edition).unwrap()).unwrap();
     assert_eq!(back, edition);
 }
+
+/// The rects of the captions and photo frames of every template on every page `side` of
+/// `format`, as the layout puts them.
+fn caption_boxes(format: &Format, template: Template, side: usize) -> (Vec<Rect>, Vec<Rect>) {
+    let photos: Vec<Rect> = template_frames(template, side, format, true)
+        .into_iter()
+        .filter(|(k, _)| *k == Kind::Photo)
+        .map(|(_, r)| r)
+        .collect();
+    let mut sorted = photos.clone();
+    sorted.sort_by(reading);
+    let captions = sorted.iter().enumerate().map(|(i, r)| caption_rect(r, i as u32 + 1, format)).collect();
+    (photos, captions)
+}
+
+fn overlap(a: &Rect, b: &Rect) -> bool {
+    let e = 1e-9;
+    a.x < b.x + b.w - e && b.x < a.x + a.w - e && a.y < b.y + b.h - e && b.y < a.y + a.h - e
+}
+
+#[test]
+fn captions_fit_between_the_photos_of_every_template_at_every_page_size() {
+    let sizes = [
+        (148.0, 210.0),
+        (176.0, 250.0),
+        (200.0, 250.0),
+        (240.0, 300.0),
+        (300.0, 300.0),
+        (300.0, 210.0),
+        (210.0, 297.0),
+    ];
+    let templates =
+        [Template::Full, Template::Margin, Template::Window, Template::TwoTall, Template::TwoWide, Template::Four];
+    for (width, height) in sizes {
+        for margins in [
+            Margins { outer: 15.0, inner: 20.0, top: 18.0, bottom: 26.0 },
+            Margins { outer: 8.0, inner: 8.0, top: 8.0, bottom: 8.0 },
+            Margins { outer: 8.0, inner: 8.0, top: 8.0, bottom: 3.0 },
+            Margins { outer: 0.0, inner: 0.0, top: 0.0, bottom: 0.0 },
+        ] {
+            let format = Format { width, height, bleed: 3.0, margins };
+            for side in 0..2 {
+                let m = format.page_margins(side);
+                for template in templates {
+                    let (photos, captions) = caption_boxes(&format, template, side);
+                    assert_eq!(photos.len(), photos_in(template));
+                    let at = format!("{template:?} {width}x{height} {margins:?} side {side}");
+                    let many = photos.len() > 1;
+                    for (i, c) in captions.iter().enumerate() {
+                        assert!(
+                            c.x >= side as f64 - 1e-9 && c.x + c.w <= side as f64 + 1.0 + 1e-9,
+                            "{at}: caption {i} on its page"
+                        );
+                        assert!(c.y >= 0.0 && c.y + c.h <= 1.0 + 1e-9, "{at}: caption {i} on the page");
+                        if many {
+                            assert!(
+                                c.x >= side as f64 + m.left - 1e-9 && c.x + c.w <= side as f64 + 1.0 - m.right + 1e-9,
+                                "{at}: caption {i} in the margins"
+                            );
+                            assert!(c.y + c.h <= 1.0 - m.bottom + 1e-9, "{at}: caption {i} above the bottom margin");
+                        }
+                        for (j, c2) in captions.iter().enumerate().skip(i + 1) {
+                            assert!(!overlap(c, c2), "{at}: captions {i} and {j} overlap");
+                        }
+                        for (j, p) in photos.iter().enumerate() {
+                            // Only a photo up to the page's edge has its caption over it.
+                            if template != Template::Full {
+                                assert!(!overlap(c, p), "{at}: caption {i} over photo {j}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_single_photo_keeps_room_for_its_caption_only_when_the_margin_has_none() {
+    let usual = Format::default();
+    for template in [Template::Margin, Template::Window] {
+        let (with, without) = (template_frames(template, 0, &usual, true), template_frames(template, 0, &usual, false));
+        assert_eq!(with, without, "{template:?} keeps its size with the usual margins");
+        let tight = Format { margins: Margins { outer: 8.0, inner: 8.0, top: 8.0, bottom: 2.0 }, ..Format::default() };
+        let (with, without) = (template_frames(template, 0, &tight, true), template_frames(template, 0, &tight, false));
+        assert!(
+            with[0].1.y + with[0].1.h < without[0].1.y + without[0].1.h,
+            "{template:?} is lifted off a tiny margin"
+        );
+    }
+}
+
+#[test]
+fn a_spread_pinned_or_rebuilt_with_captions_off_keeps_its_caption_frames_for_later() {
+    use crate::edition::CaptionMode;
+    let doc = story(&[("", 4)]);
+    let mut edition = legacy_book();
+    act(&mut edition, &doc, RIGHT, Action::SetCaptions { mode: CaptionMode::None });
+    let first = layout(&edition, &doc, RIGHT).spreads[0].clone();
+    assert!(!first.frames.iter().any(|f| matches!(f.content, Content::Caption { .. })));
+    // Nudge a photo while captions are off, which pins the spread, then show them again.
+    let photo = first.frames.iter().find(|f| matches!(f.content, Content::Slot { .. })).unwrap();
+    let rect = Rect { x: photo.rect.x + 0.01, ..photo.rect };
+    act(&mut edition, &doc, RIGHT, Action::MoveFrame { spread: first.id, frame: photo.id, rect });
+    // Re-template it while captions are off: its caption frames stay.
+    act(
+        &mut edition,
+        &doc,
+        RIGHT,
+        Action::SetTemplate { spread: first.id, side: Side::Right, template: Template::Four },
+    );
+    act(&mut edition, &doc, RIGHT, Action::SetCaptions { mode: CaptionMode::FromC1 });
+    let shown = layout(&edition, &doc, RIGHT).spreads[0].clone();
+    assert!(shown.pinned);
+    let captions = shown.frames.iter().filter(|f| matches!(f.content, Content::Caption { .. })).count();
+    let photos = shown.frames.iter().filter(|f| matches!(f.content, Content::Slot { .. })).count();
+    assert!(photos > 0 && captions == photos, "a caption frame for each photo again: {captions} of {photos}");
+}
+
+#[test]
+fn photos_keep_their_size_when_no_captions_are_shown() {
+    let format = Format::default();
+    for template in [Template::TwoWide, Template::Four] {
+        let with = template_frames(template, 0, &format, true);
+        let without = template_frames(template, 0, &format, false);
+        assert!(with[0].1.h < without[0].1.h, "{template:?} gives room to the captions");
+    }
+}
+
+#[test]
+fn the_captions_setting_decides_which_captions_a_book_shows() {
+    use crate::edition::CaptionMode;
+    let doc = story(&[("", 4)]);
+    let mut edition = legacy_book();
+    let captions = |e: &Edition| {
+        layout(e, &doc, RIGHT)
+            .spreads
+            .iter()
+            .flat_map(|s| s.frames.iter())
+            .filter(|f| matches!(f.content, Content::Caption { .. }))
+            .count()
+    };
+    // A book from before the setting shows captions as before.
+    let old: Edition = serde_json::from_str(r#"{"layout":{"type":"book"}}"#).unwrap();
+    assert_eq!(old.as_book().unwrap().captions, CaptionMode::FromC1);
+    assert_eq!(captions(&edition), 4);
+    let ops = act(&mut edition, &doc, RIGHT, Action::SetCaptions { mode: CaptionMode::None });
+    assert_eq!(ops, vec![EditionOp::SetCaptionMode { mode: CaptionMode::None }]);
+    assert_eq!(layout(&edition, &doc, RIGHT).captions, CaptionMode::None);
+    assert_eq!(captions(&edition), 0);
+    act(&mut edition, &doc, RIGHT, Action::SetCaptions { mode: CaptionMode::Typed });
+    assert_eq!(captions(&edition), 4);
+    assert!(plan(&edition, &doc, RIGHT, &[Action::SetCaptions { mode: CaptionMode::Unknown }]).is_err());
+    let newer: Edition = serde_json::from_str(r#"{"layout":{"type":"book","captions":"loud"}}"#).unwrap();
+    assert!(history::Document::unreadable(&newer).is_some());
+}

@@ -1,0 +1,341 @@
+use std::collections::HashMap;
+
+use c1export::book::{self, Options as BookOptions, PhotoInfo};
+use c1export::impose::{self, Imposition};
+use c1export::{ExportDoc, Item, TextRole};
+use c1projects::book::Pairs;
+use c1projects::edition::{Edition, EditionOp, Format, Margins, PageDefault};
+use c1projects::{Doc, FirstPage, Op, PhotoRef, SectionId, Slot, SlotId, SlotKind, VersionId, apply};
+
+use super::*;
+
+/// An A5 book of `n` photos with a title page, the second photo captioned, laid out with `default`.
+fn zine(n: usize, default: PageDefault) -> ExportDoc {
+    let section = SectionId::new();
+    let mut doc = Doc::new(section);
+    let slots: Vec<Slot> = (0..n)
+        .map(|i| Slot { id: SlotId::new(), kind: SlotKind::photo(format!("k{i}")), note: String::new() })
+        .collect();
+    let second = slots.get(1).map(|s| s.id);
+    let ops = vec![
+        Op::AddPhotos {
+            photos: (0..n).map(|i| PhotoRef { key: format!("k{i}"), name: format!("P{i}.jpg") }).collect(),
+        },
+        Op::RenameSection { id: section, title: "Harbour 港".to_owned() },
+        Op::InsertSlots { section, after: None, slots },
+    ];
+    apply(&mut doc, &ops).unwrap();
+    let mut edition = Edition::book(VersionId::new());
+    let format = Format {
+        width: 148.0,
+        height: 210.0,
+        bleed: 3.0,
+        margins: Margins { outer: 10.0, inner: 12.0, top: 12.0, bottom: 16.0 },
+    };
+    let ops = [EditionOp::SetFormat { format }, EditionOp::SetDefaultLayout { layout: default }];
+    c1projects::edition::apply(&mut edition, &ops).unwrap();
+    if let Some(slot) = second {
+        edition.captions.insert(slot, "Three boats and a gull, Zażółć gęślą jaźń".to_owned());
+    }
+    let photos: HashMap<String, PhotoInfo> = (0..n)
+        .map(|i| (format!("k{i}"), PhotoInfo { shown: Some((600, 400)), available: true, ..PhotoInfo::default() }))
+        .collect();
+    let layout = c1projects::book::layout(&edition, &doc, Pairs { first_page: FirstPage::Right, ..Pairs::default() });
+    book::build(&layout, &edition, &doc, &photos, "Zine", BookOptions::default()).doc
+}
+
+/// A small JPEG, a different one for each key.
+fn jpeg(key: &str) -> Vec<u8> {
+    let shade = key.bytes().fold(0u8, |a, b| a.wrapping_mul(31).wrapping_add(b));
+    let image = image::RgbImage::from_fn(60, 40, |x, y| image::Rgb([shade, (x * 4) as u8, (y * 6) as u8]));
+    let mut out = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut out, image::ImageFormat::Jpeg).unwrap();
+    out.into_inner()
+}
+
+fn written(doc: &ExportDoc, how: Imposition, bleed: bool) -> (lopdf::Document, Vec<Problem>, Vec<u8>) {
+    let sheets = impose::sheets(doc, how);
+    let out =
+        write(doc, &sheets, Options { bleed }, &mut |key| Ok(Some(jpeg(key))), &mut |_, _| true).unwrap().unwrap();
+    // To look at what the tests write: C1EXPORT_DUMP=<folder> cargo test -p c1export-pdf
+    if let Some(dir) = std::env::var_os("C1EXPORT_DUMP") {
+        let name = format!("{how:?}-{}-{}.pdf", doc.pages.len(), if bleed { "bleed" } else { "cut" });
+        std::fs::write(std::path::Path::new(&dir).join(name), &out.pdf).unwrap();
+    }
+    (lopdf::Document::load_mem(&out.pdf).unwrap(), out.problems, out.pdf)
+}
+
+fn page_boxes(pdf: &lopdf::Document, name: &[u8]) -> Vec<Vec<f32>> {
+    pdf.page_iter()
+        .map(|id| {
+            let page = pdf.get_dictionary(id).unwrap();
+            page.get(name).unwrap().as_array().unwrap().iter().map(|n| n.as_float().unwrap()).collect()
+        })
+        .collect()
+}
+
+fn close(a: f32, mm: f64) -> bool {
+    (f64::from(a) - mm * PT_PER_MM).abs() < 0.05
+}
+
+#[test]
+fn a_page_of_the_pdf_is_a_page_of_the_book_cut_to_size() {
+    let doc = zine(5, PageDefault::Margin);
+    let (pdf, problems, bytes) = written(&doc, Imposition::Singles, false);
+    assert!(bytes.starts_with(b"%PDF-"));
+    assert_eq!(pdf.get_pages().len(), doc.pages.len());
+    for media in page_boxes(&pdf, b"MediaBox") {
+        assert!(close(media[2] - media[0], 148.0) && close(media[3] - media[1], 210.0), "{media:?}");
+    }
+    // A machine without a Japanese font says so; nothing else is wrong.
+    assert!(problems.iter().all(|p| p.what.contains("No font")), "{problems:?}");
+}
+
+#[test]
+fn with_bleed_a_page_is_larger_and_says_where_to_cut() {
+    let doc = zine(3, PageDefault::Full);
+    let (pdf, _, _) = written(&doc, Imposition::Singles, true);
+    let (media, trim) = (page_boxes(&pdf, b"MediaBox"), page_boxes(&pdf, b"TrimBox"));
+    for (media, trim) in media.iter().zip(&trim) {
+        assert!(close(media[2] - media[0], 154.0) && close(media[3] - media[1], 216.0), "{media:?}");
+        assert!(close(trim[2] - trim[0], 148.0) && close(trim[3] - trim[1], 210.0), "{trim:?}");
+        assert!(close(trim[0] - media[0], 3.0), "the cut is the bleed in from the edge");
+    }
+}
+
+#[test]
+fn spreads_put_facing_pages_on_one_page_twice_as_wide() {
+    let doc = zine(5, PageDefault::Margin);
+    let (pdf, _, _) = written(&doc, Imposition::Spreads, false);
+    assert_eq!(pdf.get_pages().len(), doc.pages.len() / 2 + 1, "the first page lies alone beside the cover");
+    assert!(page_boxes(&pdf, b"MediaBox").iter().all(|m| close(m[2] - m[0], 296.0)));
+}
+
+#[test]
+fn a_photo_goes_in_once_and_as_the_jpeg_it_is() {
+    let mut doc = zine(1, PageDefault::Margin);
+    // The same photo on a second page: still one picture in the file.
+    let again = doc.pages.iter().find(|p| p.items.iter().any(|i| matches!(i, Item::Image { .. }))).unwrap().clone();
+    doc.pages.push(again);
+    let (pdf, _, bytes) = written(&doc, Imposition::Singles, false);
+    let images: Vec<&lopdf::Stream> = pdf
+        .objects
+        .values()
+        .filter_map(|o| o.as_stream().ok())
+        .filter(|s| s.dict.get(b"Subtype").and_then(|t| t.as_name()).is_ok_and(|n| n == b"Image"))
+        .collect();
+    assert_eq!(images.len(), 1);
+    let source = jpeg("k0");
+    assert_eq!(images[0].content, source, "the JPEG is stored as it came");
+    assert!(bytes.len() < source.len() * 2 + 20_000);
+}
+
+#[test]
+fn texts_are_set_in_a_font_kept_in_the_file() {
+    let doc = zine(2, PageDefault::Margin);
+    let texts = doc.pages.iter().flat_map(|p| &p.items).filter(|i| matches!(i, Item::Text { .. })).count();
+    assert!(texts >= doc.pages.len() + 2, "page numbers, a title and a caption");
+    let (pdf, _, _) = written(&doc, Imposition::Singles, false);
+    let fonts = pdf
+        .objects
+        .values()
+        .filter_map(|o| o.as_dict().ok())
+        .filter(|d| d.get(b"Type").and_then(|t| t.as_name()).is_ok_and(|n| n == b"FontDescriptor"))
+        .filter(|d| d.has(b"FontFile2") || d.has(b"FontFile3"))
+        .count();
+    // A machine with no fonts at all writes none, and says so for every text.
+    if check(&doc).iter().all(|p| !p.what.contains("No font")) {
+        assert!(fonts >= 1);
+    }
+}
+
+#[test]
+fn a_text_too_long_for_its_frame_and_a_lost_photo_are_reported() {
+    let mut doc = zine(1, PageDefault::Margin);
+    let long = "A sentence that goes on. ".repeat(40);
+    for page in &mut doc.pages {
+        for item in &mut page.items {
+            if let Item::Text { text, role: TextRole::Title, .. } = item {
+                *text = long.clone();
+            }
+        }
+    }
+    let found = check(&doc);
+    assert!(found.iter().any(|p| p.what.contains("its frame")), "{found:?}");
+    let sheets = impose::sheets(&doc, Imposition::Singles);
+    let out = write(&doc, &sheets, Options::default(), &mut |_| Ok(None), &mut |_, _| true).unwrap().unwrap();
+    assert!(out.problems.iter().any(|p| p.what.contains("k0") && p.what.contains("left out")), "{:?}", out.problems);
+    assert!(out.problems.iter().any(|p| p.what.contains("its frame")));
+}
+
+#[test]
+fn writing_stops_when_told_to() {
+    let doc = zine(4, PageDefault::Margin);
+    let sheets = impose::sheets(&doc, Imposition::Singles);
+    let mut asked = 0;
+    let out = write(&doc, &sheets, Options::default(), &mut |key| Ok(Some(jpeg(key))), &mut |done, _| {
+        asked += 1;
+        done < 2
+    })
+    .unwrap();
+    assert!(out.is_none());
+    assert_eq!(asked, 3);
+}
+
+#[test]
+fn a_booklet_is_the_papers_size_with_four_pages_on_a_side() {
+    let doc = zine(7, PageDefault::Full);
+    let (pdf, _, _) = written(&doc, Imposition::Booklet, false);
+    assert_eq!(pdf.get_pages().len(), 2 * doc.pages.len().div_ceil(4), "a front and a back for each paper");
+    for media in page_boxes(&pdf, b"MediaBox") {
+        assert!(close(media[2] - media[0], 297.0) && close(media[3] - media[1], 210.0), "{media:?}");
+    }
+    // The title page is drawn at 200/210 of its size from the fold on, and the fold is
+    // marked on the front only.
+    let drawn = |page: usize| {
+        let id = pdf.page_iter().nth(page).unwrap();
+        lopdf::content::Content::decode(&pdf.get_page_content(id)).unwrap().operations
+    };
+    let placed = drawn(0).iter().any(|o| {
+        let at: Vec<f32> = o.operands.iter().filter_map(|n| n.as_float().ok()).collect();
+        o.operator == "cm" && (at[0] - 200.0 / 210.0).abs() < 1e-4 && close(at[4], 148.5) && close(at[5], 205.0)
+    });
+    assert!(placed, "{:?}", drawn(0));
+    let filled = |page: usize| drawn(page).iter().filter(|o| o.operator == "f").count();
+    assert_eq!((filled(0), filled(1)), (4, 0), "two dashes above the pages and two below");
+    let (pdf, _, _) = written(&doc, Imposition::BookletFour, false);
+    assert_eq!(pdf.get_pages().len(), 2 * doc.pages.len().div_ceil(8));
+    for media in page_boxes(&pdf, b"MediaBox") {
+        assert!(close(media[2] - media[0], 210.0) && close(media[3] - media[1], 297.0), "{media:?}");
+    }
+    let (pdf, _, _) = written(&doc, Imposition::OneUp, false);
+    assert_eq!(pdf.get_pages().len(), doc.pages.len().next_multiple_of(2));
+}
+
+/// What a page of `pdf` draws: where each picture goes and the rectangle it is cut by last,
+/// both as x, y, w, h in mm from the page's top left corner.
+fn pictures(pdf: &lopdf::Document, page: usize) -> Vec<([f64; 4], [f64; 4])> {
+    let id = pdf.page_iter().nth(page).unwrap();
+    let high = f64::from(page_boxes(pdf, b"MediaBox")[page][3]);
+    let then = |m: [f64; 6], n: [f64; 6]| {
+        // `m` first, then `n`.
+        [
+            m[0] * n[0] + m[1] * n[2],
+            m[0] * n[1] + m[1] * n[3],
+            m[2] * n[0] + m[3] * n[2],
+            m[2] * n[1] + m[3] * n[3],
+            m[4] * n[0] + m[5] * n[2] + n[4],
+            m[4] * n[1] + m[5] * n[3] + n[5],
+        ]
+    };
+    let bounds = |points: &[(f64, f64)], m: [f64; 6]| {
+        let at = points.iter().map(|(x, y)| (x * m[0] + y * m[2] + m[4], high - (x * m[1] + y * m[3] + m[5])));
+        let (xs, ys): (Vec<f64>, Vec<f64>) = at.unzip();
+        let least = |v: &[f64]| v.iter().copied().fold(f64::INFINITY, f64::min);
+        let most = |v: &[f64]| v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let (x, y) = (least(&xs), least(&ys));
+        [x, y, most(&xs) - x, most(&ys) - y].map(|v| v / PT_PER_MM)
+    };
+    let mut out = Vec::new();
+    let (mut now, mut kept) = ([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new());
+    let (mut path, mut cut) = (Vec::new(), [0.0; 4]);
+    for o in lopdf::content::Content::decode(&pdf.get_page_content(id)).unwrap().operations {
+        let n: Vec<f64> = o.operands.iter().filter_map(|n| n.as_float().ok()).map(f64::from).collect();
+        match o.operator.as_str() {
+            "q" => kept.push(now),
+            "Q" => now = kept.pop().unwrap(),
+            "cm" => now = then(n.try_into().unwrap(), now),
+            "m" => path = vec![(n[0], n[1])],
+            "l" => path.push((n[0], n[1])),
+            "re" => path = vec![(n[0], n[1]), (n[0] + n[2], n[1] + n[3])],
+            "W" => cut = bounds(&path, now),
+            "Do" => out.push((bounds(&[(0.0, 0.0), (1.0, 1.0)], now), cut)),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn near(a: [f64; 4], b: [f64; 4]) -> bool {
+    a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.02)
+}
+
+#[test]
+fn a_photo_at_the_edge_is_drawn_through_the_bleed_and_stops_at_the_spine() {
+    let doc = zine(4, PageDefault::Full);
+    let (pdf, _, _) = written(&doc, Imposition::Singles, true);
+    let mut sides = [0, 0];
+    for (at, page) in doc.pages.iter().enumerate() {
+        for (place, cut) in pictures(&pdf, at) {
+            // The page's corner is 3 mm into the PDF's page.
+            let left = page.side == c1export::Side::Left;
+            sides[usize::from(!left)] += 1;
+            assert!(near(cut, [if left { 0.0 } else { 3.0 }, 0.0, 151.0, 216.0]), "{cut:?}");
+            assert!((place[3] - 216.0).abs() < 0.02 && (place[2] / place[3] - 1.5).abs() < 0.001, "{place:?}");
+        }
+    }
+    assert!(sides[0] > 0 && sides[1] > 0, "{sides:?}");
+    // Facing pages: the left one's photo ends where the right one's begins.
+    let (pdf, _, _) = written(&doc, Imposition::Spreads, true);
+    let spread = (0..pdf.get_pages().len()).map(|p| pictures(&pdf, p)).find(|p| p.len() == 2).unwrap();
+    assert!(near(spread[0].1, [0.0, 0.0, 151.0, 216.0]) && near(spread[1].1, [151.0, 0.0, 151.0, 216.0]), "{spread:?}");
+}
+
+#[test]
+fn a_photo_of_another_shape_than_expected_covers_its_place_and_is_not_stretched() {
+    let doc = zine(1, PageDefault::Margin);
+    let (at, placed) = doc
+        .pages
+        .iter()
+        .enumerate()
+        .find_map(|(at, p)| {
+            p.items.iter().find_map(|i| match i {
+                Item::Image { photo, .. } => Some((at, *photo)),
+                Item::Text { .. } => None,
+            })
+        })
+        .unwrap();
+    // Laid out for 3:2, and the picture is upright.
+    let upright = {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(40, 60).write_to(&mut out, image::ImageFormat::Jpeg).unwrap();
+        out.into_inner()
+    };
+    let sheets = impose::sheets(&doc, Imposition::Singles);
+    let out = write(&doc, &sheets, Options::default(), &mut |_| Ok(Some(upright.clone())), &mut |_, _| true);
+    let pdf = lopdf::Document::load_mem(&out.unwrap().unwrap().pdf).unwrap();
+    let (place, cut) = pictures(&pdf, at)[0];
+    assert!((place[2] / place[3] - 40.0 / 60.0).abs() < 0.001, "its own shape: {place:?}");
+    assert!((place[2] - placed.w).abs() < 0.02 && place[3] > placed.h, "it covers {placed:?}: {place:?}");
+    assert!((place[1] + place[3] / 2.0 - (placed.y + placed.h / 2.0)).abs() < 0.02, "about the same middle");
+    assert!(cut[3] <= placed.h + 0.02, "and does not show past it: {cut:?}");
+}
+
+#[test]
+fn a_photo_that_fails_is_left_out_and_the_rest_is_written() {
+    let doc = zine(3, PageDefault::Margin);
+    let sheets = impose::sheets(&doc, Imposition::Singles);
+    let mut photo = |key: &str| if key == "k1" { Err(anyhow!("the file is cut short")) } else { Ok(Some(jpeg(key))) };
+    let out = write(&doc, &sheets, Options::default(), &mut photo, &mut |_, _| true).unwrap().unwrap();
+    let lost: Vec<_> = out.problems.iter().filter(|p| p.what.contains("left out")).collect();
+    assert!(lost.len() == 1 && lost[0].what.contains("k1") && lost[0].what.contains("cut short"), "{lost:?}");
+    let pdf = lopdf::Document::load_mem(&out.pdf).unwrap();
+    assert_eq!((0..doc.pages.len()).map(|p| pictures(&pdf, p).len()).sum::<usize>(), 2);
+}
+
+#[test]
+fn a_file_is_replaced_whole_and_nothing_is_left_beside_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |bytes: &[u8]| Written { pdf: bytes.to_vec(), problems: Vec::new() };
+    let path = dir.path().join("z.pdf");
+    file(b"one").save(&path).unwrap();
+    file(b"two").save(&path).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"two");
+    // A folder is in the way: it stays, and what was written goes.
+    let taken = dir.path().join("taken.pdf");
+    std::fs::create_dir(&taken).unwrap();
+    std::fs::write(taken.join("in it"), b"").unwrap();
+    assert!(file(b"three").save(&taken).is_err());
+    assert!(taken.join("in it").exists());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}

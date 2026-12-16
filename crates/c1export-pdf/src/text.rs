@@ -1,0 +1,140 @@
+//! Texts laid out: lines broken to a width, each letter in a font the machine has.
+//!
+//! The book window lets the browser do this, in Georgia. Here parley does, in the first of
+//! the style's families the machine has, going on to any serif and, letter by letter, to a
+//! font that has the letter (Japanese in a book set in a Latin font). The two break lines
+//! by the same rules but not with the same numbers, so a long text may break elsewhere
+//! than the window shows: [`Set::overflow`] says when it no longer fits.
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+
+use c1export::{Align, MmRect, PT_PER_MM, TextStyle, VAlign};
+use krilla::geom::Point;
+use krilla::num::NormalizedF32;
+use krilla::paint::Fill;
+use krilla::surface::Surface;
+use krilla::text::{Font, GlyphId, KrillaGlyph};
+use parley::style::{FontFamily, FontFamilyName, GenericFamily, LineHeight, StyleProperty};
+use parley::{FontContext, Layout, LayoutContext};
+
+/// What lays texts out: the machine's fonts, read once, and those already given to the file.
+pub struct Setter {
+    fonts: FontContext,
+    layouts: LayoutContext<()>,
+    used: HashMap<(u64, u32), Option<Font>>,
+}
+
+/// A text laid out, in points.
+pub struct Set {
+    layout: Layout<()>,
+    /// The width it was broken to.
+    width: f32,
+    pub height: f32,
+    /// How many of its letters no font has.
+    pub missing: usize,
+}
+
+impl Default for Setter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Setter {
+    pub fn new() -> Self {
+        Self { fonts: FontContext::new(), layouts: LayoutContext::new(), used: HashMap::new() }
+    }
+
+    /// `text` in `style`, its lines no wider than `width_mm`.
+    pub fn set(&mut self, text: &str, style: &TextStyle, width_mm: f64) -> Set {
+        let width = (width_mm * PT_PER_MM) as f32;
+        let mut families: Vec<FontFamilyName<'static>> =
+            style.families.iter().map(|f| FontFamilyName::Named(Cow::Owned(f.clone()))).collect();
+        families.push(FontFamilyName::Generic(GenericFamily::Serif));
+        let mut builder = self.layouts.ranged_builder(&mut self.fonts, text, 1.0, false);
+        builder.push_default(StyleProperty::FontFamily(FontFamily::List(Cow::Owned(families))));
+        builder.push_default(StyleProperty::FontSize(style.size_pt as f32));
+        builder.push_default(StyleProperty::LineHeight(LineHeight::FontSizeRelative(style.leading as f32)));
+        let mut layout: Layout<()> = builder.build(text);
+        layout.break_all_lines(Some(width.max(1.0)));
+        let missing = layout
+            .lines()
+            .flat_map(|line| line.runs().collect::<Vec<_>>())
+            .flat_map(|run| run.visual_clusters().flat_map(|c| c.glyphs().collect::<Vec<_>>()).collect::<Vec<_>>())
+            .filter(|g| g.id == 0)
+            .count();
+        Set { height: layout.height(), layout, width, missing }
+    }
+
+    /// Draws `set` in the frame `at` (mm, on the surface as it is moved now), in `colour`,
+    /// placed across and down the frame as `(align, valign)` says.
+    pub fn draw(
+        &mut self,
+        surface: &mut Surface<'_>,
+        set: &Set,
+        text: &str,
+        at: &MmRect,
+        (align, valign): (Align, VAlign),
+        colour: [u8; 3],
+    ) {
+        let [r, g, b] = colour;
+        surface.set_fill(Some(Fill {
+            paint: krilla::color::rgb::Color::new(r, g, b).into(),
+            opacity: NormalizedF32::ONE,
+            rule: Default::default(),
+        }));
+        let (left, top) = ((at.x * PT_PER_MM) as f32, (at.y * PT_PER_MM) as f32);
+        let room = (at.h * PT_PER_MM) as f32 - set.height;
+        let top = top
+            + match valign {
+                VAlign::Top => 0.0,
+                VAlign::Middle => room / 2.0,
+                VAlign::Bottom => room,
+            };
+        for line in set.layout.lines() {
+            let metrics = line.metrics();
+            let free = set.width - (metrics.advance - metrics.hanging_advance);
+            let mut x = left
+                + match align {
+                    Align::Start => 0.0,
+                    Align::Centre => free / 2.0,
+                    Align::End => free,
+                };
+            let y = top + metrics.baseline;
+            for run in line.runs() {
+                let font = run.font().clone();
+                let size = run.font_size();
+                let start = x;
+                let mut glyphs = Vec::<KrillaGlyph>::new();
+                for cluster in run.visual_clusters() {
+                    if cluster.is_ligature_continuation() {
+                        if let Some(last) = glyphs.last_mut() {
+                            last.text_range.end = cluster.text_range().end;
+                        }
+                        continue;
+                    }
+                    for glyph in cluster.glyphs() {
+                        glyphs.push(KrillaGlyph::new(
+                            GlyphId::new(glyph.id),
+                            glyph.advance / size,
+                            glyph.x / size,
+                            glyph.y / size,
+                            0.0,
+                            cluster.text_range(),
+                            None,
+                        ));
+                        x += glyph.advance;
+                    }
+                }
+                let (data, id) = font.data.into_raw_parts();
+                let known =
+                    self.used.entry((id, font.index)).or_insert_with(|| Font::new(data.into(), font.index)).clone();
+                // A font krilla cannot read is left out, and its letters with it.
+                if let Some(known) = known {
+                    surface.draw_glyphs(Point::from_xy(start, y), &glyphs, known, text, size, false);
+                }
+            }
+        }
+    }
+}

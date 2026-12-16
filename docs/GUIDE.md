@@ -1625,6 +1625,58 @@ wall, make one wider, or let a pinned wall go.
   *Apply to story* makes it the story's, *Follow story* drops it. The story strip, the tile
   menu (*Leave out of these walls*, *Break after*) and Delete work as in a book's tab.
 
+**A book as a file, or on paper.** *Export…* in a book's bar (or in its tab's right-click
+menu) writes the book as a PDF, from the photos' large previews (2560 px on the long
+side), kept in the file as they are. First say what it is for:
+
+- **On a screen**: *Facing pages side by side*, as the book lies open, or *One page at a
+  time*.
+- **Print at home**: on A4, printed on both sides.
+  - *One page on each side*, in order.
+  - *Booklet, 2 pages on a side*: fold the stack in the middle and staple it. Pages up to
+    about A5.
+  - *Booklet, 4 pages on a side*: cut the whole stack across the middle, lay the upper
+    half on the lower half with the fronts up, fold, staple. Pages up to about A6, on half
+    the paper.
+
+  The pages are put on the paper in the order that comes out right once folded, with blank
+  pages added where needed. The window shows each sheet's front and back, says how many
+  sheets it takes and which edge the printer must flip on, and *After printing* shows the
+  steps. Print at actual size (100%), not *fit to page*. *Leave 5 mm at the edge* keeps
+  everything where a printer at home can print; *Full size* goes up to the paper's edge.
+  Either way larger pages are made smaller to fit, smaller ones keep their size, and
+  nothing is cut off. Print a few pages first: printers differ in how they turn the paper.
+- **For a print shop**: one page a PDF page. *With bleed* adds the bleed around each page
+  and says where to cut.
+
+**Photos** come from the library's previews, or from **final files from a folder**: the
+photos as you exported them for print (JPEG, TIFF or PNG), larger and finished. A file is
+a photo's when it is named after the photo's original, without its extension
+(`DSCF2731.jpg` for `DSCF2731.RAF`), or with more after a space, `_`, `-`, `.` or `(`
+(`DSCF2731 bw.tif`, `DSCF2731-2.jpg`); subfolders are looked in too, and where two
+originals' names both fit (`DSCF2798` and `DSCF2798_1`) the longer one has the file. A
+file of another shape than the photo (cropped otherwise) is passed by. Where several
+files fit, the one that looks like the photo's thumbnail is taken (black and white or
+colour counts most); where none looks clearly closest, *Needs a look* shows them as cards
+beside the thumbnail: click the one to use. A photo with no file there gets one with
+*Find file…*, named as it may be; *Chosen among several* lets you check what was taken
+by look. The folder and what you chose are kept for each book. **Export waits until every
+photo has its file**: or choose the previews again. A JPEG goes in as it is, with its
+colour profile, unless it has far more pixels than the print needs at 300 ppi (it is
+made smaller), is to be turned (its EXIF orientation), or is CMYK (made RGB, with a note:
+colours may look different). TIFF and PNG files become JPEGs, their colour profile kept.
+How sharp a photo prints is then worked out from its file.
+
+*Page numbers* can be left out. Before it writes, the window says how many pages and
+photos go in and lists what is wrong: a photo whose preview cannot be read (its frame
+stays empty), a placeholder still wanted, a photo with fewer than 200 pixels per inch or a
+text under 6 pt at its size on paper, a booklet of more than 15 sheets, likely too thick
+to staple. After, it also lists a text that does not fit its frame and letters no font on
+this computer has. *Stop* ends a long export and leaves no file. The text is set in
+Georgia, or the nearest serif font the computer has (a Japanese one for Japanese), so a
+line can break at another word than in the editor. Photo numbers, empty frames and
+placeholders are not drawn. Walls cannot be exported yet.
+
 ### Wall layouts
 
 Every layout hangs the wall's prints in story order. *gap* is the space between prints (and

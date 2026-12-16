@@ -262,6 +262,23 @@ pub enum Pairing {
     Unknown,
 }
 
+/// Which captions a book shows (its *Captions*): where the words come from, or none at all.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptionMode {
+    /// The caption (or description) of Capture One, unless one was typed in the book: what
+    /// every book showed before the setting.
+    #[default]
+    FromC1,
+    /// Only the captions typed in this book.
+    Typed,
+    /// None: no caption frames, and no room kept for them in the templates.
+    None,
+    /// A way a newer build wrote: the edition opens read-only.
+    #[serde(other)]
+    Unknown,
+}
+
 /// The layout a book gives the photo pages that have none of their own (*Default layout*).
 ///
 /// A book from before page layouts has none set and keeps its rhythm ([`PageDefault::Rhythm`]):
@@ -366,6 +383,8 @@ pub struct Book {
     /// keeps facing pages (the only way a book was laid out then: the project's old *Pairs*
     /// was a way of showing the sequence, never a book's).
     pub pairing: Option<Pairing>,
+    /// Which captions it shows (*Captions*).
+    pub captions: CaptionMode,
     /// It took the story's blank pages and pauses over as pages and breaks of its own
     /// ([`EditionOp::TakeLayout`]): it lays out none that come back to the story (an undo
     /// there), so they are never shown twice.
@@ -374,12 +393,20 @@ pub struct Book {
     /// none for a book from before page layouts, which keeps its rhythm
     /// ([`PageDefault::Rhythm`]).
     pub default_layout: Option<PageDefault>,
-    /// The pages with a layout of their own, by page number (the page where the layout
-    /// starts: before a blank the layout puts in front of it). Kept by number, not by what
-    /// the page shows: a page whose number holds no photo page any more loses it
-    /// (`book::stale_layouts`).
+    /// The pages with a layout of their own that holds no photo (text, blank), by page
+    /// number (the page where the layout starts: before a blank the layout puts in front
+    /// of it). A page that leads no photo has nothing else to be kept by: one whose number
+    /// holds no such page any more loses it (`book::stale_layouts`). A book from before
+    /// layouts by photo may have photo layouts here too: they are moved to `slots` once
+    /// the book is laid out (`book::migrate_layouts`) and read from here until then.
     #[serde(with = "page_numbers")]
     pub pages: BTreeMap<u32, PageLayout>,
+    /// The photo pages with a layout of their own, by the slot that leads the page (its
+    /// first photo), as a print's frame on a wall is kept by its slot: they follow their
+    /// photo when pages move. One whose slot is not in the story (or leads no page now) is
+    /// kept and not used, so the story's undo brings it back.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub slots: BTreeMap<SlotId, PageLayout>,
 }
 
 /// A book's own page layouts in JSON: an object by page number, its keys as text, as JSON
@@ -415,9 +442,11 @@ impl Default for Book {
             chapter_start: None,
             first_page: None,
             pairing: None,
+            captions: CaptionMode::default(),
             layout_taken: false,
             default_layout: None,
             pages: BTreeMap::new(),
+            slots: BTreeMap::new(),
         }
     }
 }
@@ -844,14 +873,25 @@ pub enum EditionOp {
     SetPairing {
         pairing: Pairing,
     },
+    /// Which captions the book shows (*Captions*).
+    SetCaptionMode {
+        mode: CaptionMode,
+    },
     /// The layout of the book's photo pages that have none of their own.
     SetDefaultLayout {
         layout: PageDefault,
     },
-    /// The layout of the page `page` of its own (its page number, see [`Book::pages`]);
-    /// none: the book's default again.
+    /// The layout of the page `page` of its own that holds no photo (its page number, see
+    /// [`Book::pages`]); none: the book's default again.
     SetPageLayout {
         page: u32,
+        #[serde(default)]
+        layout: Option<PageLayout>,
+    },
+    /// The layout of the photo page `slot` leads, of its own (see [`Book::slots`]); none:
+    /// the book's default again.
+    SetSlotLayout {
+        slot: SlotId,
         #[serde(default)]
         layout: Option<PageLayout>,
     },
@@ -930,8 +970,11 @@ impl EditionOp {
             | EditionOp::SetChapterPages { pages: ChapterPages::Unknown }
             | EditionOp::SetChapterStart { start: ChapterOpening::Unknown }
             | EditionOp::SetPairing { pairing: Pairing::Unknown }
+            | EditionOp::SetCaptionMode { mode: CaptionMode::Unknown }
             | EditionOp::SetDefaultLayout { layout: PageDefault::Unknown } => false,
-            EditionOp::SetPageLayout { layout: Some(l), .. } => l.template != Template::Unknown,
+            EditionOp::SetPageLayout { layout: Some(l), .. } | EditionOp::SetSlotLayout { layout: Some(l), .. } => {
+                l.template != Template::Unknown
+            }
             EditionOp::Insert { insert, .. } => insert.kind != InsertKind::Unknown,
             EditionOp::PinSpread { spread } | EditionOp::SetSpread { spread } => spread_known(spread),
             EditionOp::AddWall { wall: Wall { arrange, .. }, .. } | EditionOp::SetWall { arrange, .. } => {
@@ -972,8 +1015,10 @@ impl EditionOp {
             EditionOp::SetFirstPage { .. } => "first page".to_owned(),
             EditionOp::TakeLayout => "layout taken".to_owned(),
             EditionOp::SetPairing { .. } => "pairing".to_owned(),
+            EditionOp::SetCaptionMode { .. } => "caption mode".to_owned(),
             EditionOp::SetDefaultLayout { .. } => "default layout".to_owned(),
             EditionOp::SetPageLayout { page, .. } => format!("page {page}"),
+            EditionOp::SetSlotLayout { slot, .. } => format!("page of {slot}"),
             EditionOp::AddWall { wall, .. } => wall.id.to_string(),
             EditionOp::RemoveWall { wall }
             | EditionOp::MoveWall { wall, .. }
@@ -1012,8 +1057,9 @@ impl Document for Edition {
             || book.chapter_pages == ChapterPages::Unknown
             || book.chapter_start == Some(ChapterOpening::Unknown)
             || book.pairing == Some(Pairing::Unknown)
+            || book.captions == CaptionMode::Unknown
             || book.default_layout == Some(PageDefault::Unknown)
-            || book.pages.values().any(|l| l.template == Template::Unknown)
+            || book.pages.values().chain(book.slots.values()).any(|l| l.template == Template::Unknown)
             || book.inserts.iter().any(|i| i.kind == InsertKind::Unknown)
             || book.spreads.iter().any(|s| !EditionOp::PinSpread { spread: s.clone() }.is_known());
         unknown.then(|| "holds a template, frame or setting only a newer C1 Studio knows".to_owned())
@@ -1243,6 +1289,13 @@ fn apply_one(edition: &mut Edition, op: &EditionOp) -> Result<(), Error> {
             edition.book_mut()?.layout_taken = true;
             Ok(())
         }
+        EditionOp::SetCaptionMode { mode } => {
+            if *mode == CaptionMode::Unknown {
+                return Err(Error::Unknown);
+            }
+            edition.book_mut()?.captions = *mode;
+            Ok(())
+        }
         EditionOp::SetPairing { pairing } => {
             if *pairing == Pairing::Unknown {
                 return Err(Error::Unknown);
@@ -1266,6 +1319,15 @@ fn apply_one(edition: &mut Edition, op: &EditionOp) -> Result<(), Error> {
                 Some(l) if l.template == Template::Unknown => return Err(Error::Unknown),
                 Some(l) => book.pages.insert(*page, l.clone()),
                 None => book.pages.remove(page),
+            };
+            Ok(())
+        }
+        EditionOp::SetSlotLayout { slot, layout } => {
+            let book = edition.book_mut()?;
+            match layout {
+                Some(l) if l.template == Template::Unknown => return Err(Error::Unknown),
+                Some(l) => book.slots.insert(*slot, l.clone()),
+                None => book.slots.remove(slot),
             };
             Ok(())
         }

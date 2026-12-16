@@ -1,0 +1,20 @@
+[package]
+name = "c1export-pdf"
+description = "Exports as PDF: the sheets of an export drawn with krilla, their texts laid out with parley"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+c1export.workspace = true
+anyhow.workspace = true
+# Writes the file: photos go in as the JPEGs they are, fonts as the letters used.
+krilla = { version = "0.8.2", default-features = false, features = ["raster-images"] }
+# Breaks the lines and finds a font for each letter among the machine's.
+parley = "0.14"
+
+[dev-dependencies]
+c1projects.workspace = true
+image.workspace = true
+lopdf = { version = "0.47", default-features = false }
+tempfile.workspace = true

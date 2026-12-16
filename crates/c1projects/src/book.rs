@@ -25,8 +25,9 @@ use uuid::Uuid;
 
 use crate::crop::Crop;
 use crate::edition::{
-    Book, ChapterOpening, ChapterPages, Content, Edition, EditionOp, Format, Frame, FrameId, Insert, InsertId,
-    InsertKind, PageDefault, PageLayout, Pairing, Place, Rect, Spread, SpreadId, Template, VARIED, default_rhythm,
+    Book, CaptionMode, ChapterOpening, ChapterPages, Content, Edition, EditionOp, Format, Frame, FrameId, Insert,
+    InsertId, InsertKind, PageDefault, PageLayout, PageMargins, Pairing, Place, Rect, Spread, SpreadId, Template,
+    VARIED, default_rhythm,
 };
 use crate::flow::{self, Step, Unit, Why};
 use crate::overlay::{self, Change, Placed};
@@ -49,6 +50,8 @@ impl Pairs {
 
 /// Height of a caption frame, in fractions of the page: two lines or so.
 pub const CAPTION_H: f64 = 0.04;
+/// The space between a photo frame and its caption, in fractions of the page.
+const CAPTION_GAP: f64 = 0.015;
 /// The gap between two photos of a template, in mm.
 const GAP_MM: f64 = 5.0;
 /// The smallest a photo frame can be resized to, in mm: the window keeps to it.
@@ -66,34 +69,47 @@ pub enum Kind {
 /// The frames of `template` on the page `side` (0 left, 1 right) of `format`, in reading
 /// order, in fractions of a page (`x` 0..2 across the spread). [`Template::Spread`] gives
 /// the one frame across both pages, whatever the side.
-pub fn template_frames(template: Template, side: usize, format: &Format) -> Vec<(Kind, Rect)> {
+///
+/// With `captions`, a template of more than one photo keeps room under each photo frame for
+/// its caption ([`caption_rect`]), inside the margins: the frames are that much lower. So
+/// do *Margin* and *Window* when the bottom margin is too small for a caption (none with the
+/// usual margins). *Full* and *Spread* run to the edge: their captions go over the photo.
+pub fn template_frames(template: Template, side: usize, format: &Format, captions: bool) -> Vec<(Kind, Rect)> {
+    #[cfg(test)]
+    let captions = captions && !page_tests::NO_ROOM.get();
     let m = format.page_margins(side);
     let (gx, gy) = (GAP_MM / format.width, GAP_MM / format.height);
     let (bw, bh) = (1.0 - m.left - m.right, 1.0 - m.top - m.bottom);
+    let multi = if captions && photos_in(template) > 1 { CAPTION_H + CAPTION_GAP } else { 0.0 };
+    // One photo inside the margins: only what a small bottom margin lacks ([`caption_below`]).
+    let lacks = if captions { (1.0 - m.bottom - caption_below(&m)).max(0.0) } else { 0.0 };
     let at = |x: f64, y: f64, w: f64, h: f64| Rect { x: x + side as f64, y, w, h };
     let photo = |r: Rect| (Kind::Photo, r);
     match template {
         Template::Blank | Template::Unknown => Vec::new(),
         Template::Full => vec![photo(at(0.0, 0.0, 1.0, 1.0))],
-        Template::Margin => vec![photo(at(m.left, m.top, bw, bh))],
+        Template::Margin => vec![photo(at(m.left, m.top, bw, bh - lacks))],
         Template::Window => {
-            let w = bw * 0.84;
+            let (w, bh) = (bw * 0.84, bh - lacks);
             let h = (w * format.width / format.height / 1.5).min(bh);
             vec![photo(at(m.left + (bw - w) / 2.0, m.top + (bh - h) * 0.42, w, h))]
         }
         Template::TwoTall => {
             let w = (bw - gx) / 2.0;
-            vec![photo(at(m.left, m.top, w, bh)), photo(at(m.left + w + gx, m.top, w, bh))]
+            let h = bh - multi;
+            vec![photo(at(m.left, m.top, w, h)), photo(at(m.left + w + gx, m.top, w, h))]
         }
         Template::TwoWide => {
-            let h = (bh - gy) / 2.0;
-            vec![photo(at(m.left, m.top, bw, h)), photo(at(m.left, m.top + h + gy, bw, h))]
+            let row = (bh - gy) / 2.0;
+            let h = row - multi;
+            vec![photo(at(m.left, m.top, bw, h)), photo(at(m.left, m.top + row + gy, bw, h))]
         }
         Template::Four => {
-            let (w, h) = ((bw - gx) / 2.0, (bh - gy) / 2.0);
+            let (w, row) = ((bw - gx) / 2.0, (bh - gy) / 2.0);
+            let h = row - multi;
             [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
                 .into_iter()
-                .map(|(a, b)| photo(at(m.left + a * (w + gx), m.top + b * (h + gy), w, h)))
+                .map(|(a, b)| photo(at(m.left + a * (w + gx), m.top + b * (row + gy), w, h)))
                 .collect()
         }
         Template::Text => vec![(Kind::Text, at(m.left, 0.36, bw, 0.16))],
@@ -111,13 +127,24 @@ pub fn photos_in(template: Template) -> usize {
     }
 }
 
+/// The lowest a caption below a photo may end: the margin box, or a hair from the page edge.
+fn caption_limit(m: &PageMargins) -> f64 {
+    (1.0 - m.bottom).max(0.99)
+}
+
+/// The lowest a photo can end for its caption to go below it.
+fn caption_below(m: &PageMargins) -> f64 {
+    caption_limit(m) - CAPTION_H - CAPTION_GAP
+}
+
 /// Where the caption of the `number`th photo of a spread goes when the user has not moved
-/// it: below the photo when there is room, else in the bottom margin of its page.
+/// it: below the photo when there is room (inside the margins, or on the page up to a
+/// hair from its edge), else in the bottom margin of its page.
 pub fn caption_rect(photo: &Rect, number: u32, format: &Format) -> Rect {
     let side = photo.side();
     let m = format.page_margins(side);
-    let below = photo.y + photo.h + 0.015;
-    if below < 0.95 && photo.w <= 1.01 {
+    let below = photo.y + photo.h + CAPTION_GAP;
+    if below + CAPTION_H <= caption_limit(&m) + 1e-9 && photo.w <= 1.01 {
         return Rect { x: photo.x, y: below, w: photo.w.min(0.5), h: CAPTION_H };
     }
     let y = (1.0 - m.bottom + 0.01 + f64::from(number.saturating_sub(1)) * 0.03).min(0.94);
@@ -198,6 +225,8 @@ pub struct BookLayout {
     pub chapter_start: ChapterOpening,
     /// How it lays its photos on spreads (*Pairs*), its own setting or facing pages.
     pub pairing: Pairing,
+    /// Which captions it shows (*Captions*).
+    pub captions: CaptionMode,
     /// The layout of its photo pages with none of their own: its own setting, or for a
     /// book from before page layouts, its rhythm.
     pub default_layout: PageDefault,
@@ -282,7 +311,7 @@ impl Page {
     /// rest.
     fn photos(template: Template, photos: Vec<SlotId>, format: &Format) -> Self {
         let mut queue = photos.iter().copied();
-        let contents = template_frames(template, 0, format)
+        let contents = template_frames(template, 0, format, false)
             .iter()
             .map(|(kind, _)| match kind {
                 Kind::Photo => queue.next().map_or(Content::Empty, |slot| Content::Slot { slot }),
@@ -357,8 +386,22 @@ struct Builder<'a> {
 struct Pick {
     anchors: HashSet<SlotId>,
     cleared: HashSet<u32>,
+    /// The leads of the photo pages picked: their layout is cleared, not kept by number.
+    cleared_slots: HashSet<SlotId>,
     template: Option<Template>,
     done: Vec<u32>,
+}
+
+/// The layout of its own the page `key` that starts with `lead` has in `book`, and whether
+/// it is kept by the slot. A page that holds no photo is kept by its number. A photo page
+/// by the slot that leads it, or (a book from before, not laid out since) by its number.
+fn kept_layout(book: &Book, key: u32, lead: SlotId) -> Option<(&PageLayout, bool)> {
+    let known = |l: &&PageLayout| l.template != Template::Unknown;
+    let by_number = book.pages.get(&key).filter(known);
+    match by_number {
+        Some(l) if photos_in(l.template) == 0 => Some((l, false)),
+        _ => book.slots.get(&lead).filter(known).map(|l| (l, true)).or(by_number.map(|l| (l, false))),
+    }
 }
 
 impl Builder<'_> {
@@ -380,7 +423,7 @@ impl Builder<'_> {
     /// The layout of its own the page `key` starting with `lead` takes: a pick's, else the
     /// book's (one being picked again is not read).
     fn own_layout(&mut self, key: u32, lead: SlotId) -> Option<PageLayout> {
-        let kept = self.book.pages.get(&key).filter(|l| l.template != Template::Unknown);
+        let (kept, by_slot) = kept_layout(self.book, key, lead).map_or((None, false), |(l, s)| (Some(l), s));
         let text = || kept.map(|l| l.text.clone()).unwrap_or_default();
         if let Some(pick) = &mut self.pick {
             if pick.anchors.remove(&lead) {
@@ -390,7 +433,7 @@ impl Builder<'_> {
                 }
             }
             // A picked page back on the default; a page not picked keeps its own.
-            if pick.cleared.contains(&key) {
+            if pick.cleared.contains(&key) || (by_slot && pick.cleared_slots.contains(&lead)) {
                 return None;
             }
         }
@@ -512,7 +555,9 @@ impl Builder<'_> {
         for &side in sides {
             let page = &pages[side];
             for ((_, rect), content) in
-                template_frames(page.template, side, self.format).into_iter().zip(&page.contents)
+                template_frames(page.template, side, self.format, self.book.captions != CaptionMode::None)
+                    .into_iter()
+                    .zip(&page.contents)
             {
                 let id = FrameId(derive(id.0, frames.len() as u64 + 1));
                 frames.push(Frame { id, rect, content: content.clone() });
@@ -524,10 +569,11 @@ impl Builder<'_> {
         laid.inserts = pages.iter().flat_map(|p| p.inserts.iter().copied()).collect();
         laid.sides = if across { [pages[0].info(), PageInfo::default()] } else { [pages[0].info(), pages[1].info()] };
         // Each photo gets its caption frame, numbered as the photo.
+        let shown = self.book.captions != CaptionMode::None;
         let captions: Vec<LaidFrame> = laid
             .frames
             .iter()
-            .filter(|f| f.number.is_some() && f.key.is_some())
+            .filter(|f| shown && f.number.is_some() && f.key.is_some())
             .enumerate()
             .map(|(i, f)| {
                 let Content::Slot { slot } = f.content else { unreachable!("a numbered frame shows a slot") };
@@ -567,7 +613,7 @@ impl Builder<'_> {
             .iter()
             .filter(|f| match f.content {
                 Content::Section { section } => self.titles(section),
-                Content::Caption { slot } => !out(&slot),
+                Content::Caption { slot } => !out(&slot) && self.book.captions != CaptionMode::None,
                 _ => true,
             })
             .map(|f| match f.content {
@@ -736,6 +782,7 @@ fn lay_out(edition: &Edition, doc: &Doc, pairs: Pairs, pick: Option<Pick>) -> (B
             first_page: pairs.first_page,
             chapter_start: ChapterOpening::from_legacy(pairs.chapter_start, ChapterPages::default()),
             pairing: Pairing::default(),
+            captions: CaptionMode::default(),
             default_layout: PageDefault::default(),
         };
         return (empty, pick);
@@ -849,6 +896,7 @@ fn lay_out(edition: &Edition, doc: &Doc, pairs: Pairs, pick: Option<Pick>) -> (B
         first_page,
         chapter_start: opening,
         pairing: book.pairs(),
+        captions: book.captions,
         default_layout: book.page_default(),
     };
     (laid, pick)
@@ -1208,6 +1256,10 @@ pub enum Action {
     SetPairing {
         pairing: Pairing,
     },
+    /// Which captions the book shows (*Captions*).
+    SetCaptions {
+        mode: CaptionMode,
+    },
     /// A layout of their own for photo pages laid out by the book's layouts, given by the
     /// numbers their layouts are kept by ([`PageInfo::key`]): `template`, or none (or the
     /// book's default layout itself) for the book's default again. A layout of more photos
@@ -1261,7 +1313,9 @@ impl Action {
 /// be made is an error, and none is.
 pub fn plan(edition: &Edition, doc: &Doc, pairs: Pairs, actions: &[Action]) -> Result<Vec<EditionOp>, Error> {
     let mut now = edition.clone();
-    let mut out = Vec::new();
+    // A book from before layouts by photo gets them first, while its pages are where they were.
+    let mut out = migrate_layouts(edition, doc, pairs);
+    crate::edition::apply(&mut now, &out)?;
     let mut moves = false;
     for action in actions {
         let ops = plan_one(&now, doc, pairs, action)?;
@@ -1269,7 +1323,7 @@ pub fn plan(edition: &Edition, doc: &Doc, pairs: Pairs, actions: &[Action]) -> R
         moves |= action.moves_pages(&ops);
         out.extend(ops);
     }
-    // Pages' own layouts whose numbers no longer hold a photo page go.
+    // Layouts of pages that hold no photo, whose numbers no longer hold such a page, go.
     if moves {
         out.extend(drop_stale(&now, doc, pairs));
     }
@@ -1296,26 +1350,62 @@ impl Action {
     }
 }
 
-/// The page numbers of `edition`'s own page layouts that hold no photo page laid out by the
-/// book's layouts now: what a change that moved pages makes them lose.
+/// The page numbers of `edition`'s own page layouts (those kept by number) that are on no
+/// page laid out by the book's layouts now: what a change that moved pages makes them lose.
+/// A layout kept by its slot is never stale: it is kept while the slot is out of the story
+/// (or leads no page), so the story's undo brings it back.
 pub fn stale_layouts(edition: &Edition, doc: &Doc, pairs: Pairs) -> Vec<u32> {
     let Some(book) = edition.as_book() else { return Vec::new() };
     if book.pages.is_empty() {
         return Vec::new();
     }
-    let live: HashSet<u32> = layout(edition, doc, pairs)
-        .spreads
-        .iter()
-        .flat_map(|s| s.sides.iter())
-        .filter(|p| p.own)
-        .filter_map(|p| p.key)
-        .collect();
-    book.pages.keys().copied().filter(|k| !live.contains(k)).collect()
+    // A photo page's layout kept by number (from before layouts by photo) is live on a page
+    // with photos; one with no photo on a page with none.
+    let laid = layout(edition, doc, pairs);
+    let live: HashSet<(u32, bool)> = own_pages(&laid).filter_map(|p| Some((p.key?, by_slot(p)))).collect();
+    let on = |k: &u32, l: &PageLayout| live.contains(&(*k, photos_in(l.template) > 0));
+    book.pages.iter().filter(|(k, l)| !on(k, l)).map(|(k, _)| *k).collect()
 }
 
 /// The ops that drop `edition`'s stale page layouts ([`stale_layouts`]).
 pub fn drop_stale(edition: &Edition, doc: &Doc, pairs: Pairs) -> Vec<EditionOp> {
     stale_layouts(edition, doc, pairs).into_iter().map(|page| EditionOp::SetPageLayout { page, layout: None }).collect()
+}
+
+/// The pages of `laid` with a layout of their own, on spreads that are not pinned.
+fn own_pages(laid: &BookLayout) -> impl Iterator<Item = &PageInfo> {
+    laid.spreads.iter().flat_map(|s| s.sides.iter()).filter(|p| p.own && p.key.is_some())
+}
+
+/// Whether a page's own layout is kept by the slot that leads it: a photo page.
+fn by_slot(page: &PageInfo) -> bool {
+    page.lead.is_some() && !page.slots.is_empty()
+}
+
+/// The slots that lead a photo page of `edition` laid out on `doc`.
+pub fn leads(edition: &Edition, doc: &Doc, pairs: Pairs) -> HashSet<SlotId> {
+    let laid = layout(edition, doc, pairs);
+    laid.spreads.iter().flat_map(|s| s.sides.iter()).filter(|p| by_slot(p)).filter_map(|p| p.lead).collect()
+}
+
+/// The ops that move the photo pages' own layouts a book from before layouts by photo keeps
+/// by page number to the slots that lead those pages now (so as pages move, they stay with
+/// their photos). A page number that leads no page is left to [`drop_stale`].
+pub fn migrate_layouts(edition: &Edition, doc: &Doc, pairs: Pairs) -> Vec<EditionOp> {
+    let Some(book) = edition.as_book() else { return Vec::new() };
+    if !book.pages.values().any(|l| photos_in(l.template) > 0) {
+        return Vec::new();
+    }
+    let mut ops = Vec::new();
+    for p in own_pages(&layout(edition, doc, pairs)).filter(|p| by_slot(p)) {
+        let (Some(key), Some(lead)) = (p.key, p.lead) else { continue };
+        let Some(own) = book.pages.get(&key).filter(|l| photos_in(l.template) > 0) else { continue };
+        if !book.slots.contains_key(&lead) {
+            ops.push(EditionOp::SetSlotLayout { slot: lead, layout: Some(own.clone()) });
+        }
+        ops.push(EditionOp::SetPageLayout { page: key, layout: None });
+    }
+    ops
 }
 
 /// The ops that give the pages `keys` of `edition` the layout `template` (none: the book's
@@ -1353,27 +1443,63 @@ fn set_layout(
     }
     // The book's default itself: no layout of its own.
     let template = template.filter(|t| Some(*t) != book.page_default().template());
-    let pick = Pick { anchors: anchors.into_iter().collect(), cleared: picked.clone(), template, done: Vec::new() };
-    let (_, pick) = lay_out(edition, doc, pairs, Some(pick));
-    let done = pick.map(|p| p.done).unwrap_or_default();
-    let mut all: Vec<u32> = picked.iter().chain(done.iter()).copied().collect();
-    all.sort_unstable();
-    all.dedup();
-    let mut ops = Vec::new();
-    for k in all {
-        let kept = book.pages.get(&k);
-        let want = match template {
-            Some(t) if done.contains(&k) => {
-                Some(PageLayout { template: t, text: kept.map(|l| l.text.clone()).unwrap_or_default() })
-            }
-            _ if picked.contains(&k) => None,
-            _ => kept.cloned(),
-        };
-        if kept != want.as_ref() {
-            ops.push(EditionOp::SetPageLayout { page: k, layout: want });
+    // Photo pages are picked by their lead slot, as their layouts are kept.
+    let cleared_slots = pages
+        .iter()
+        .filter(|p| p.key.is_some_and(|k| picked.contains(&k)) && by_slot(p))
+        .filter_map(|p| p.lead)
+        .collect();
+    let pick = Pick {
+        anchors: anchors.into_iter().collect(),
+        cleared: picked.clone(),
+        cleared_slots,
+        template,
+        done: Vec::new(),
+    };
+    let (after, pick) = lay_out(edition, doc, pairs, Some(pick));
+    let pick = pick.unwrap_or_else(|| unreachable!("a pick is given back"));
+    // What the book keeps afterwards: the picked pages' layouts cleared, and those pages
+    // that took the template given it, by their number (no photo) or by their lead slot.
+    let (mut numbered, mut slotted) = (book.pages.clone(), book.slots.clone());
+    for p in pages.iter().filter(|p| p.key.is_some_and(|k| picked.contains(&k))) {
+        if let (true, Some(lead)) = (by_slot(p), p.lead) {
+            slotted.remove(&lead);
+        }
+        numbered.remove(&p.key.unwrap_or_default());
+    }
+    if let Some(t) = template {
+        for p in own_pages(&after).filter(|p| p.key.is_some_and(|k| pick.done.contains(&k))) {
+            let key = p.key.unwrap_or_default();
+            let text = kept_text(book, key, p.lead);
+            let own = PageLayout { template: t, text };
+            match p.lead {
+                Some(lead) if photos_in(t) > 0 => slotted.insert(lead, own),
+                _ => numbered.insert(key, own),
+            };
         }
     }
+    let mut ops = Vec::new();
+    let keys: std::collections::BTreeSet<u32> = book.pages.keys().chain(numbered.keys()).copied().collect();
+    ops.extend(
+        keys.into_iter()
+            .filter(|k| book.pages.get(k) != numbered.get(k))
+            .map(|page| EditionOp::SetPageLayout { page, layout: numbered.get(&page).cloned() }),
+    );
+    let leads: std::collections::BTreeSet<SlotId> = book.slots.keys().chain(slotted.keys()).copied().collect();
+    ops.extend(
+        leads
+            .into_iter()
+            .filter(|s| book.slots.get(s) != slotted.get(s))
+            .map(|slot| EditionOp::SetSlotLayout { slot, layout: slotted.get(&slot).cloned() }),
+    );
     Ok(ops)
+}
+
+/// The words a page's layout of its own has now (kept when it takes another layout).
+fn kept_text(book: &Book, key: u32, lead: Option<SlotId>) -> String {
+    let by_number = book.pages.get(&key);
+    let by_lead = lead.and_then(|l| book.slots.get(&l));
+    by_number.or(by_lead).map(|l| l.text.clone()).unwrap_or_default()
 }
 
 const NOT_LEFT_OUT: &str = "that is not left out of this book";
@@ -1388,7 +1514,8 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
         Action::SetTemplate { spread, side, template } => {
             let spreads = laid();
             let at = find(&spreads, *spread)?;
-            let mut rebuilt = rebuild(&spreads, at, *side, *template, &book.format, doc)?;
+            let mut rebuilt =
+                rebuild(&spreads, at, *side, *template, &book.format, book.captions != CaptionMode::None, doc)?;
             if spreads[at].pinned {
                 // The chapter it opened stays opened, its title page taken off or not.
                 rebuilt.opens =
@@ -1406,7 +1533,7 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
             if !s.frames.iter().any(|f| f.id == *frame) {
                 return Err(Error::Invalid("the spread has no such frame"));
             }
-            let mut ops = pin(s);
+            let mut ops = pin(s, book);
             ops.push(EditionOp::SetFrame { spread: *spread, frame: *frame, rect: within(rect, &book.format)? });
             ops
         }
@@ -1423,7 +1550,7 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
             if a == b || !photo(fa) || !photo(fb) {
                 return Err(Error::Invalid("only two photo frames swap their photos"));
             }
-            let mut ops = pin(s);
+            let mut ops = pin(s, book);
             ops.push(EditionOp::SwapFrames { spread: *spread, a: *a, b: *b });
             // Each caption goes with its photo, to where a caption of the frame goes.
             for (from, to) in [(fa, fb), (fb, fa)] {
@@ -1452,7 +1579,7 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
                 let layout = Some(PageLayout { text: text.clone(), ..own.clone() });
                 return Ok(vec![EditionOp::SetPageLayout { page: key, layout }]);
             }
-            let mut ops = pin(s);
+            let mut ops = pin(s, book);
             ops.push(EditionOp::SetText { spread: *spread, frame: *frame, text: text.clone() });
             ops
         }
@@ -1542,6 +1669,12 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
             }
             vec![EditionOp::SetPairing { pairing: *pairing }]
         }
+        Action::SetCaptions { mode } => {
+            if *mode == CaptionMode::Unknown {
+                return Err(Error::Unknown);
+            }
+            vec![EditionOp::SetCaptionMode { mode: *mode }]
+        }
         Action::SetLayout { pages, template } => set_layout(edition, doc, pairs, pages, *template)?,
         Action::SetDefaultLayout { layout } => {
             if *layout == PageDefault::Unknown {
@@ -1563,6 +1696,12 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
                     return Err(Error::Invalid("that page has no layout of its own"));
                 }
                 vec![EditionOp::SetPageLayout { page: *page, layout: None }]
+            }
+            Change::SlotLayout { slot, .. } => {
+                if !book.slots.contains_key(slot) {
+                    return Err(Error::Invalid("that page has no layout of its own"));
+                }
+                vec![EditionOp::SetSlotLayout { slot: *slot, layout: None }]
             }
         },
     })
@@ -1642,11 +1781,23 @@ fn take_insert(book: &Book, id: InsertId, breaks: Option<bool>) -> Result<Vec<Ed
 
 /// The ops that pin a spread laid out from the sequence, with what it shows; none for one
 /// pinned already.
-fn pin(laid: &Laid) -> Vec<EditionOp> {
+fn pin(laid: &Laid, book: &Book) -> Vec<EditionOp> {
     if laid.pinned {
         return Vec::new();
     }
-    let mut ops = vec![EditionOp::PinSpread { spread: kept(laid) }];
+    let mut spread = kept(laid);
+    if book.captions == CaptionMode::None {
+        // No caption frames are laid out, but the pinned spread keeps them for when they are
+        // shown again.
+        let photos = laid.frames.iter().filter(|f| f.key.is_some() && f.number.is_some());
+        for f in photos {
+            if let Content::Slot { slot } = f.content {
+                let rect = caption_rect(&f.rect, f.number.unwrap_or(1), &book.format);
+                spread.frames.push(Frame { id: FrameId::new(), rect, content: Content::Caption { slot } });
+            }
+        }
+    }
+    let mut ops = vec![EditionOp::PinSpread { spread }];
     ops.extend(absorb(laid));
     ops
 }
@@ -1657,8 +1808,11 @@ fn absorb(laid: &Laid) -> Vec<EditionOp> {
     laid.sides
         .iter()
         .filter(|p| p.own)
-        .filter_map(|p| p.key)
-        .map(|page| EditionOp::SetPageLayout { page, layout: None })
+        .filter_map(|p| match (p.key, p.lead) {
+            (_, Some(slot)) if by_slot(p) => Some(EditionOp::SetSlotLayout { slot, layout: None }),
+            (Some(page), _) => Some(EditionOp::SetPageLayout { page, layout: None }),
+            _ => None,
+        })
         .collect()
 }
 
@@ -1696,6 +1850,7 @@ fn rebuild(
     side: Side,
     template: Template,
     format: &Format,
+    with_captions: bool,
     doc: &Doc,
 ) -> Result<Spread, Error> {
     let s = &spreads[at];
@@ -1756,7 +1911,7 @@ fn rebuild(
     let sides: &[usize] = if pages[0] == Template::Spread { &[0] } else { &[0, 1] };
     let mut out: Vec<Frame> = Vec::new();
     for &side in sides {
-        for (kind, rect) in template_frames(pages[side], side, format) {
+        for (kind, rect) in template_frames(pages[side], side, format, with_captions) {
             let content = match kind {
                 Kind::Photo => photos
                     .pop_front()

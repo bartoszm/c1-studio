@@ -24,7 +24,7 @@
   import * as api from "./lib/api";
   import type {
     BookAction, BookCrop, BookFormat, BookPhoto, BookRect, BookTemplate, ChapterOpening, EditionInfo, EditionLayout, FrameId, LaidFrame, LaidSpread,
-    FirstPage, InsertId, PageDefault, PageInfo, Pairing, Place, Project, ProjectDoc, SectionId, Slot, SlotId, StoryChange, VersionId,
+    CaptionMode, FirstPage, InsertId, PageDefault, PageInfo, Pairing, Place, Project, ProjectDoc, SectionId, Slot, SlotId, StoryChange, VersionId,
   } from "./lib/api";
   import Menu from "./Menu.svelte";
   import { MIN_FRAME_MM, SOFT_PPI, frameShape, moved, pageMargins, resized, type Guide, type Handle } from "./lib/book";
@@ -53,6 +53,7 @@
     say,
     onerror,
     onqueued,
+    onexport,
     onstory,
     onchanged,
     onslot,
@@ -75,6 +76,8 @@
     onerror: (text: string) => void;
     /** A caption was queued for the source ("Save to C1"). */
     onqueued: () => Promise<void> | void;
+    /** Opens "Export…" for this book. */
+    onexport?: () => void;
     /** The story (the version's sequence) was changed from the book (Apply to story): the
      *  tab reads it again. */
     onstory?: () => void;
@@ -141,6 +144,7 @@
 
   /** The pages that take layouts, in the book's order, and the book's default layout. */
   let lpages = $derived<LayoutPage[]>(layoutPages(spreads));
+  let captionMode = $derived<CaptionMode | null>(layout?.book.captions ?? null);
   let defaultLayout = $derived<PageDefault | null>(layout?.book.default_layout ?? null);
   /** Pages picked for a layout (Ctrl+click, Shift+click, the page menu), by their keys, in
    *  the book's order; `pickFrom`: where a Shift+click's range starts. */
@@ -705,6 +709,37 @@
   let capSel = $state<SlotId | null>(null);
   /** Text as kept: with no blank at its end (a caption from Capture One may have one). */
   const trimEnd = (t: string) => t.replace(/\s+$/, "");
+  /** A caption frame whose words do not fit it is marked (`over`): the page would show them
+   *  cut off. Measured on the element, again as it is resized, typed in or its words change. */
+  /** The font of a caption, in cqw: 1.2, or less on a page so low that two lines of it would
+   *  not fit the caption frame (4% of the page's height, less its padding). */
+  const captionFont = (f: { width: number; height: number }) =>
+    Math.min(1.2, +((0.04 * 50 * f.height / f.width - 0.6) / 2.6).toFixed(3));
+  function overflows(node: HTMLElement, _o: { h: number; text: string }) {
+    // One measure a frame, however many captions change at once.
+    let queued = 0;
+    const later = () => {
+      cancelAnimationFrame(queued);
+      queued = requestAnimationFrame(check);
+    };
+    const check = () => {
+      const over = node.scrollHeight > node.clientHeight + 1;
+      node.classList.toggle("over", over);
+      node.title = over ? "The text does not fit this frame: shorten it, or make the frame bigger" : "";
+    };
+    const ro = new ResizeObserver(later);
+    ro.observe(node);
+    node.addEventListener("input", check);
+    check();
+    return {
+      update: later,
+      destroy() {
+        ro.disconnect();
+        cancelAnimationFrame(queued);
+        node.removeEventListener("input", check);
+      },
+    };
+  }
   function editable(node: HTMLElement, o: { text: string; commit: (t: string) => void; onfocus?: () => void; onblur?: () => void }) {
     let opts = o;
     let before = trimEnd(o.text);
@@ -915,6 +950,12 @@
     if (readOnly || pairing === to) return;
     void act([{ action: "set_pairing", pairing: to }], "Pairs", () =>
       to === "facing" ? "Pairs: facing pages, as the template rhythm lays them" : "Pairs: one photo per spread, on its right page, the left one blank",
+    );
+  }
+  function setCaptionMode(to: Exclude<CaptionMode, "unknown">) {
+    if (readOnly || captionMode === to) return;
+    void act([{ action: "set_captions", mode: to }], "Captions", () =>
+      to === "from_c1" ? "Captions: from Capture One, unless typed here" : to === "typed" ? "Captions: only those typed in this book" : "Captions: none (no room kept for them)",
     );
   }
   /** Slots left out of this book brought back, where the book has them. */
@@ -1306,8 +1347,9 @@
         }}>{leftOut.length} left out ▾</button>
       {/if}
       <span class="tools">
-        <button class="toggle" class:on={settingsOpen} aria-expanded={settingsOpen} aria-haspopup="dialog" title="First page, Chapter start, Pairs and Default layout: this book's own" onclick={() => { formatOpen = false; settingsOpen = !settingsOpen; }}>Book settings ▾</button>
+        <button class="toggle" class:on={settingsOpen} aria-expanded={settingsOpen} aria-haspopup="dialog" title="First page, Chapter start, Pairs, Captions and Default layout: this book's own" onclick={() => { formatOpen = false; settingsOpen = !settingsOpen; }}>Book settings ▾</button>
         <button class="toggle" class:on={guidesOn} aria-pressed={guidesOn} title="Show the bleed (red) and the margins (blue)" onclick={() => keepFlag("book-guides-off", !(guidesOn = !guidesOn))}>Bleed and margins</button>
+        {#if onexport}<button class="toggle" aria-haspopup="dialog" title="The book as a file: to read on a screen, to print at home (also as a booklet), or for a print shop" onclick={onexport}>Export…</button>{/if}
         <button class="toggle" class:on={formatOpen} aria-expanded={formatOpen} disabled={!format || readOnly} onclick={() => { settingsOpen = false; openFormat(); }}>Format…</button>
       </span>
     </div>
@@ -1338,6 +1380,14 @@
             <span class="seg" role="group" aria-label="Pairs">
               <button class="toggle" class:on={pairing === "facing"} aria-pressed={pairing === "facing"} title="Photos on both pages of a spread, as the template rhythm lays them" disabled={readOnly} onclick={() => setPairing("facing")}>Facing pages</button>
               <button class="toggle" class:on={pairing === "one_per_spread"} aria-pressed={pairing === "one_per_spread"} title="Each photo on a spread of its own, on the right page, the left one blank" disabled={readOnly} onclick={() => setPairing("one_per_spread")}>One photo per spread</button>
+            </span>
+          {/if}
+          {#if captionMode && captionMode !== "unknown"}
+            <span class="muted">Captions</span>
+            <span class="seg" role="group" aria-label="Captions">
+              <button class="toggle" class:on={captionMode === "from_c1"} aria-pressed={captionMode === "from_c1"} title="The caption (or description) of Capture One, unless one is typed here" disabled={readOnly} onclick={() => setCaptionMode("from_c1")}>From Capture One</button>
+              <button class="toggle" class:on={captionMode === "typed"} aria-pressed={captionMode === "typed"} title="Only the captions typed in this book" disabled={readOnly} onclick={() => setCaptionMode("typed")}>Only those typed here</button>
+              <button class="toggle" class:on={captionMode === "none"} aria-pressed={captionMode === "none"} title="No captions, and no room kept for them on the pages" disabled={readOnly} onclick={() => setCaptionMode("none")}>None</button>
             </span>
           {/if}
           {#if defaultLayout && defaultLayout !== "unknown"}
@@ -1405,7 +1455,7 @@
         {:else if capSel}
           {@const key = spread.frames.find((x) => x.content.type === "caption" && x.content.slot === capSel)?.key ?? null}
           {@const p = key ? photos.get(key) : undefined}
-          {@const src = layout ? captionSource(layout.view.doc, capSel, p) : "none"}
+          {@const src = layout ? captionSource(layout.view.doc, capSel, p, captionMode ?? undefined) : "none"}
           <span class="sep" aria-hidden="true"></span>
           <b>Caption{key ? ` of ${nameOf(key)}` : ""}</b>
           <span class="chip" class:own={src === "own"} class:c1={src === "c1"}>{CAPTION_SOURCE[src]}</span>
@@ -1485,8 +1535,13 @@
             {#if fr.content.type === "caption"}
               {@const slot = fr.content.slot}
               {@const p = fr.key ? photos.get(fr.key) : undefined}
-              {@const own = !!layout && captionSource(layout.view.doc, slot, p) === "own"}
-              <div class="capf" class:sel={sel === fr.id} data-frame={fr.id} style="left:{pct(r.x / 2)};top:{pct(r.y)};width:{pct(r.w / 2)}">
+              {@const own = !!layout && captionSource(layout.view.doc, slot, p, captionMode ?? undefined) === "own"}
+              {@const onPhoto = spread.frames.some((g) => {
+                if (g.content.type !== "slot") return false;
+                const q = rectOf(g);
+                return r.x < q.x + q.w && q.x < r.x + r.w && r.y < q.y + q.h && q.y < r.y + r.h;
+              })}
+              <div class="capf" class:sel={sel === fr.id} class:onphoto={onPhoto} data-frame={fr.id} use:overflows={{ h: r.h, text: layout ? captionText(layout.view.doc, slot, p, captionMode ?? undefined) : "" }} style="left:{pct(r.x / 2)};top:{pct(r.y)};width:{pct(r.w / 2)};height:{pct(r.h)};font-size:{captionFont(f)}cqw">
                 <button class="grip" data-grip={fr.id} aria-label="Move the caption of photo {fr.number ?? ''} (or select it and use the arrows)" title="Drag to move the caption" disabled={readOnly} onclick={() => (sel = fr.id)}>⠿</button>
                 {#if fr.number}<i class="num" aria-hidden="true">{fr.number}</i>{/if}
                 <span
@@ -1499,9 +1554,9 @@
                   data-ph="Add a caption"
                   spellcheck="false"
                   use:editable={{
-                    text: layout ? captionText(layout.view.doc, slot, p) : "",
+                    text: layout ? captionText(layout.view.doc, slot, p, captionMode ?? undefined) : "",
                     // The words of Capture One's caption again: the book follows it again.
-                    commit: (t) => setCaption(slot, t === trimEnd(p?.caption ?? "") ? null : t),
+                    commit: (t) => setCaption(slot, t === (captionMode === "typed" ? "" : trimEnd(p?.caption ?? "")) ? null : t),
                     onfocus: () => (capSel = slot),
                     onblur: () => setTimeout(() => {
                       if (!holdCap && !(document.activeElement as HTMLElement | null)?.closest?.(".book .ebar")) capSel = null;
@@ -1840,7 +1895,10 @@
   .ppi { position: absolute; right: 4px; top: 4px; z-index: 3; font: 600 11px/1 "Segoe UI", sans-serif; background: #ffc46bee; color: #221; padding: 3px 5px; border-radius: 3px; font-style: normal; }
   .ppi.bad { background: #ff7b7bee; }
   .count { position: absolute; right: 4px; bottom: 4px; z-index: 3; font: 600 11px/1 "Segoe UI", sans-serif; background: #000b; color: #fff; padding: 3px 6px; border-radius: 10px; font-style: normal; }
-  .capf { position: absolute; z-index: 6; font: 1.2cqw/1.3 Georgia, serif; color: #3a352f; display: flex; gap: 0.6cqw; align-items: baseline; padding: 0.3cqw; border: 1px dashed #0000; border-radius: 2px; }
+  .capf { position: absolute; z-index: 6; font: 1.2cqw/1.3 Georgia, serif; color: #3a352f; display: flex; gap: 0.6cqw; align-items: baseline; padding: 0.3cqw; border: 1px dashed #0000; border-radius: 2px; overflow: hidden; }
+  .capf.onphoto { background: #fffc; }
+  .capf:focus-within { overflow: visible; }
+  .capf:global(.over) { border-color: #ff7b7b; box-shadow: inset 0 -3px 0 #ff7b7b; }
   .capf:hover, .capf.sel { border-color: #6ea8ffaa; }
   .capf .num { position: static; flex: none; background: #2a2622; color: #fff; width: 1.9cqw; height: 1.9cqw; font-size: max(9px, 1cqw); }
   .grip { cursor: grab; color: #8a8378; font: 14px/1 "Segoe UI", sans-serif; touch-action: none; padding: 0 2px; }

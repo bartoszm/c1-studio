@@ -1,6 +1,7 @@
 //! `c1cat`: the c1-studio library from the command line.
 
 mod bench;
+mod book;
 mod folders;
 mod idbench;
 mod prevbench;
@@ -11,7 +12,9 @@ mod source;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use anyhow::Context;
+use anyhow::{Context, bail};
+use c1export::impose::Imposition;
+use c1index::library::ExportPreset;
 use c1index::{Dim, Filter, Library, QueryOptions, Sort};
 use c1model::{
     ApplyPlan, Change, CollectionChange, CollectionId, CollectionKind, ColorLabel, Condition, GeoOrigin, GeoPoint,
@@ -269,6 +272,11 @@ enum Command {
         #[command(subcommand)]
         action: SmartAction,
     },
+    /// A project's books: list them, or export one.
+    Book {
+        #[command(subcommand)]
+        action: BookAction,
+    },
     /// Time the library against the stage-0 speed gate on synthetic photos (or, with
     /// `projects`, the projects' gate on a made-up version).
     #[command(args_conflicts_with_subcommands = true)]
@@ -293,6 +301,70 @@ enum Command {
         /// Dimensions counted with every query, as the sidebar would.
         #[arg(long, default_value = "rating,color,year,camera,lens,ext,orientation,keyword_tree,collection,country")]
         dims: String,
+    },
+}
+
+/// How `book export` puts a book's pages on the PDF's.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum BookLayout {
+    /// Facing pages side by side, for a screen.
+    Spreads,
+    /// One page a PDF page, as a print shop wants it.
+    Singles,
+    /// One page on each side of A4.
+    A4,
+    /// Two pages on each side of A4, to fold and staple.
+    Booklet,
+    /// Four pages on each side of A4, to cut in half, fold and staple.
+    Booklet4,
+}
+
+impl BookLayout {
+    fn imposition(self) -> Imposition {
+        match self {
+            Self::Spreads => Imposition::Spreads,
+            Self::Singles => Imposition::Singles,
+            Self::A4 => Imposition::OneUp,
+            Self::Booklet => Imposition::Booklet,
+            Self::Booklet4 => Imposition::BookletFour,
+        }
+    }
+}
+
+#[derive(Subcommand)]
+enum BookAction {
+    /// Every project's books and exhibitions, with their ids.
+    List,
+    /// Export a book as a PDF, from the photos' previews or their final files: to read on a
+    /// screen, to print on A4 (also as a booklet to fold and staple), or for a print shop.
+    Export {
+        /// The book's id (see `book list`), or its name when only one book has it.
+        book: String,
+        /// The PDF to write; replaced if it is there.
+        #[arg(long, short)]
+        out: PathBuf,
+        /// How the pages go on the PDF's.
+        #[arg(long, value_enum, default_value = "spreads")]
+        layout: BookLayout,
+        /// On A4: use the paper up to its edge, instead of leaving the 5 mm most printers
+        /// cannot reach.
+        #[arg(long)]
+        full_size: bool,
+        /// Pages with their bleed around them, and where to cut. Not for the A4 layouts.
+        #[arg(long)]
+        bleed: bool,
+        /// Leave the page numbers out.
+        #[arg(long)]
+        no_folios: bool,
+        /// Take the photos from their final files in this folder (and its subfolders), named
+        /// after their originals (`DSCF2731.jpg`, `DSCF2731 bw.tif`), instead of the previews.
+        /// Nothing is written until every photo has one.
+        #[arg(long, value_name = "FOLDER")]
+        photos: Option<PathBuf>,
+        /// With --photos: the final file of a photo, by its original's name, where the folder
+        /// has several or none (`--pick DSCF2731=D:\print\DSCF2731 bw.jpg`). Repeatable.
+        #[arg(long, value_name = "NAME=FILE", requires = "photos")]
+        pick: Vec<String>,
     },
 }
 
@@ -1190,6 +1262,19 @@ fn main() -> anyhow::Result<()> {
                 })?
             }
         },
+        Command::Book { action: BookAction::List } => book::list(&open(&cli.target)?)?,
+        Command::Book {
+            action: BookAction::Export { book, out, layout, full_size, bleed, no_folios, photos, pick },
+        } => {
+            let layout = layout.imposition();
+            if bleed && layout.on_paper() {
+                bail!("--bleed is for --layout singles or spreads: the A4 layouts are printed at home");
+            }
+            let preset =
+                ExportPreset { layout, clear_edge: !full_size, bleed, folios: !no_folios, ..ExportPreset::default() };
+            let finals = photos.map(|folder| (folder, pick));
+            book::export(&open(&cli.target)?, &book, &out, &preset, finals)?;
+        }
         Command::Bench { what: Some(BenchWhat::Projects { slots, sections, edits, moves, seed, dir }), .. } => {
             projbench::run(&projbench::Config { slots, sections, edits, moves, seed, dir })?;
         }

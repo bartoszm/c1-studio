@@ -27,6 +27,7 @@ use tauri_plugin_dialog::DialogExt;
 
 mod ai;
 mod cull;
+mod edition_export;
 mod events;
 mod folders;
 mod library;
@@ -2453,6 +2454,10 @@ fn serve(app: &AppHandle, path: &str, make: bool) -> anyhow::Result<Option<Serve
     let what = parts.next();
     match what {
         Some("thumb" | "preview" | "large") => {}
+        Some("final") => {
+            let Some(tag) = parts.next() else { return Ok(None) };
+            return Ok(edition_export::final_thumb(tag).map(Served::kept));
+        }
         Some("sheet") => {
             let Some(call) = parts.nth(1).and_then(|c| c.parse::<usize>().ok()) else { return Ok(None) };
             let s = app.state::<App>().session().map_err(anyhow::Error::msg)?;
@@ -3072,6 +3077,13 @@ pub fn run() {
             projects::project_edition_rename,
             projects::project_edition_delete,
             projects::project_edition_layout,
+            edition_export::project_edition_export_plan,
+            edition_export::project_edition_export_pick,
+            edition_export::project_edition_export_folder,
+            edition_export::project_edition_export_file,
+            edition_export::project_edition_export,
+            edition_export::project_edition_export_stop,
+            edition_export::project_edition_export_show,
             projects::project_edition_act,
             library::library_get,
             library::library_save_frame,

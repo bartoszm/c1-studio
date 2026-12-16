@@ -1321,6 +1321,8 @@ export const writeApply = () => invoke<WriteReport>("write_apply");
 // WebView2 on Windows reaches custom protocols as http://<scheme>.localhost.
 const base = isWindows ? "http://c1img.localhost" : "c1img://localhost";
 export const thumbUrl = (row: number) => `${base}/thumb/${row}`;
+/** A small picture of a final file a plan named, by its tag (the same for the same file). */
+export const finalThumbUrl = (tag: string) => `${base}/final/${tag}`;
 /** The source's own large preview, or a 404 without one: for grid tiles, which must not
  *  decode originals. */
 export const previewUrl = (row: number) => `${base}/preview/${row}`;
@@ -1787,6 +1789,8 @@ export type ChapterOpening = "continue" | "title_page" | "title_spread" | "unkno
 /** How a book lays its photos on spreads (its Pairs): facing pages (what a book from before
  *  the setting lays out), or one photo to a spread, on its right page. */
 export type Pairing = "facing" | "one_per_spread" | "unknown";
+/** Which captions a book shows: Capture One's unless typed, only those typed, none. */
+export type CaptionMode = "from_c1" | "typed" | "none" | "unknown";
 /** A book's Default layout: the layout of its photo pages that have none of their own.
  *  "rhythm": a book from before page layouts, laid out as it was (spread by spread, on the
  *  rhythm of templates); new books start on "margin"; "varied" gives Margin, Window,
@@ -1814,8 +1818,10 @@ export type StoryChange =
   | { type: "left_out"; slot: SlotId }
   | { type: "insert"; insert: InsertId; kind: InsertKind; anchor: SlotId; place: Place }
   | { type: "chapter_page"; section: SectionId }
-  /** A page's layout of its own, by the page number it is kept by (`PageInfo.key`). */
-  | { type: "page_layout"; page: number; template: BookTemplate };
+  /** The layout of its own of a page that holds no photo, by the page number it is kept by (`PageInfo.key`). */
+  | { type: "page_layout"; page: number; template: BookTemplate }
+  /** The layout of its own of the photo page `slot` leads. */
+  | { type: "slot_layout"; slot: SlotId; template: BookTemplate };
 /** A spread the user changed, as the edition keeps it. */
 export type BookSpread = {
   id: SpreadId;
@@ -1858,10 +1864,13 @@ export type Edition = {
         first_page?: FirstPage | null;
         /** null: a book from before the setting (facing pages). */
         pairing?: Pairing | null;
+        captions?: CaptionMode;
         /** null: a book from before page layouts (its rhythm). */
         default_layout?: PageDefault | null;
-        /** Its pages' own layouts, by page number (as text: JSON's keys). */
+        /** The own layouts of its pages that hold no photo (text, blank), by page number (as text: JSON's keys). */
         pages?: Record<string, PageLayout>;
+        /** The own layouts of its photo pages, by the slot that leads the page. */
+        slots?: Record<SlotId, PageLayout>;
       }
     | ({ type: "walls" } & Walls)
     | { type: "unknown" };
@@ -2041,6 +2050,7 @@ export type EditionLayout = {
     first_page: FirstPage;
     chapter_start: ChapterOpening;
     pairing: Pairing;
+    captions: CaptionMode;
     default_layout: PageDefault;
   };
   /** The walls hung; null for a book. */
@@ -2080,6 +2090,7 @@ export type BookAction =
   | { action: "set_chapter_start"; start: Exclude<ChapterOpening, "unknown"> }
   | { action: "set_first_page"; page: FirstPage }
   | { action: "set_pairing"; pairing: Exclude<Pairing, "unknown"> }
+  | { action: "set_captions"; mode: Exclude<CaptionMode, "unknown"> }
   /** Pages' own layouts (by `PageInfo.key`), several at once in one change, each page
    *  following the photo it started with; null: the book's default again. */
   | { action: "set_layout"; pages: number[]; template: BookTemplate | null }
@@ -2164,3 +2175,104 @@ export const projectBookPhotos = (keys: string[]) => invoke<BookPhoto[]>("projec
  *  in the catalog (queued with the other edits); the edition then follows the catalog. */
 export const projectEditionCaptionToSource = (edition: EditionId, slot: SlotId) =>
   invoke<EditionView>("project_edition_caption_to_source", { edition, slot });
+
+// A book exported (`c1export`, `c1export-pdf`).
+/** How pages go on the file's pages: one each or facing pages side by side, at the book's
+ *  size; or on paper printed on both sides: one, two or four on a side, the last two in
+ *  the order that folds into a booklet. */
+export type Imposition = "singles" | "spreads" | "one_up" | "booklet" | "booklet_four";
+/** How a book is exported. */
+export type ExportPreset = {
+  format: "pdf";
+  layout: Imposition;
+  paper: "a4";
+  /** The paper's outer 5 mm stay empty, as a printer at home needs it. */
+  clear_edge: boolean;
+  /** Pages with their bleed around them, and where to cut. Not for the layouts on paper. */
+  bleed: boolean;
+  /** Page numbers, as the book window shows them. */
+  folios: boolean;
+};
+/** Something wrong with an export: a `warning` is missing or prints badly, a `note` is worth a look. */
+export type ExportProblem = { level: "note" | "warning"; page: number | null; what: string };
+export type SizeMm = { w: number; h: number };
+/** What printing a book on paper comes to. */
+export type PrintRun = {
+  papers: number;
+  /** The edge the paper is turned over at, as a printer's window asks. */
+  flip: "long" | "short";
+  /** How large the pages are, of the book's size. */
+  scale: number;
+  blanks_first: number;
+  blanks_last: number;
+  /** How many sheets are folded into one another; 0 when none are. */
+  folded: number;
+  /** The cut leaves one half with nothing on it. */
+  spare_half: boolean;
+};
+/** A side of the paper: the book's pages on it, by their index, where and how large (mm). */
+export type Sheet = { size: SizeMm; placed: { page: number; x: number; y: number; scale: number }[] };
+/** The sides of the paper, a front and its back in turn, and the book's pages with their photos. */
+export type ExportPreview = {
+  sides: Sheet[];
+  pages: { trim: SizeMm; number: number | null; photos: { row: number; clip: MmRect; photo: MmRect }[] }[];
+};
+/** What exporting a book would give. */
+export type ExportPlan = {
+  name: string;
+  format: BookFormat;
+  /** The book's pages, and the file's. */
+  pages: number;
+  sheets: number;
+  /** The size of the file's pages, with the bleed around them. */
+  size: SizeMm;
+  photos: number;
+  problems: ExportProblem[];
+  /** For a layout on paper: what it takes, and how it looks. */
+  run: PrintRun | null;
+  preview: ExportPreview | null;
+  /** The photos' final files, when they come from a folder. */
+  finals: FinalMatch | null;
+};
+/** Where a book's final files are, and those chosen by hand, by photo key. */
+export type Finals = { folder: string; picked: Record<string, string> };
+/** A file a photo could be: its id (for its picture), its name in the folder, upright size,
+ *  how much it looks like the photo (0–100) and whether it is black and white, where measured. */
+export type FinalFile = { id: number; tag: string; name: string; size: [number, number]; likeness: number | null; mono: boolean | null };
+export type FinalPhoto = {
+  key: string;
+  row: number | null;
+  /** The original's file name. */
+  name: string;
+  pages: number[];
+  /** `choose`: several files could be it and none looks clearly closest. */
+  state: "found" | "choose" | "missing";
+  file: FinalFile | null;
+  how: "name" | "look" | "picked" | null;
+  /** Several files it could be, most alike first. */
+  candidates: FinalFile[];
+  why: string | null;
+};
+/** What a folder has for a book's photos; `files` holds each file's path by its id. */
+export type FinalMatch = { folder: string; photos: FinalPhoto[]; files: string[] };
+/** An export that ended: no `path` when it was stopped. */
+export type ExportDone = { path: string | null; bytes: number; problems: ExportProblem[] };
+/** How far an export is, as the `edition-export` event tells it: the file's pages done, of how many. */
+export type ExportProgress = { done: number; of: number };
+/** What exporting the book would give and what is wrong with it; nothing is written. */
+export const projectEditionExportPlan = (edition: EditionId, preset: ExportPreset, finals: Finals | null) =>
+  invoke<ExportPlan>("project_edition_export_plan", { edition, preset, finals });
+/** Asks for the folder of the book's final files; null when the user backs out. */
+export const projectEditionExportFolder = () => invoke<string | null>("project_edition_export_folder");
+/** Asks for the final file of the photo `name`, starting in `folder`; null when the user backs out. */
+export const projectEditionExportFile = (name: string, folder: string) =>
+  invoke<string | null>("project_edition_export_file", { name, folder });
+/** Asks where to save the file, offered as `name`.pdf; null when the user backs out. */
+export const projectEditionExportPick = (name: string) => invoke<string | null>("project_edition_export_pick", { name });
+/** Exports the book to `path`, replacing a file there. `edition-export` events say how far it is. */
+export const projectEditionExport = (edition: EditionId, preset: ExportPreset, finals: Finals | null, path: string) =>
+  invoke<ExportDone>("project_edition_export", { edition, preset, finals, path });
+/** Stops the export that is running: it writes nothing. */
+export const projectEditionExportStop = () => invoke<void>("project_edition_export_stop");
+/** Opens the file written last, or with `folder` the folder it is in. */
+export const projectEditionExportShow = (folder: boolean) => invoke<void>("project_edition_export_show", { folder });

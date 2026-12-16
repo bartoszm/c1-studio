@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use anyhow::{Context, anyhow, bail};
 use c1projects::book::{self, Action, BookLayout, Pairs};
-use c1projects::edition::{Content, Edition, EditionId, EditionKind, EditionMeta, EditionOp};
+use c1projects::edition::{CaptionMode, Content, Edition, EditionId, EditionKind, EditionMeta, EditionOp};
 use c1projects::history::{self, Batch, Head, Rev, Revision, Revisions};
 use c1projects::overlay::{self, Change};
 use c1projects::walls::{self, NewWall, WallsLayout};
@@ -145,6 +145,7 @@ impl ProjectBook {
         // Which version each lays out needs only the project: a version deleted falls back to
         // the current one, as `Laying` does.
         let project = read_project(&projects, id).ok();
+        let pairs = project.as_ref().map(|p| Pairs::of(&p.meta)).unwrap_or_default();
         let mut stories: HashMap<VersionId, Option<Doc>> = HashMap::new();
         let mut out = Vec::new();
         for entry in eds.iter()? {
@@ -177,7 +178,7 @@ impl ProjectBook {
                         .map_err(|e| eprintln!("version {lays_out}: its story does not read: {e:#}"))
                         .ok()
                 });
-                story.as_ref().map_or(0, |doc| overlay::changes(&view.doc, doc).len())
+                story.as_ref().map_or(0, |doc| overlay::changes(&view.doc, doc, pairs).len())
             } else {
                 0
             };
@@ -349,7 +350,7 @@ impl ProjectBook {
             Some(_) => Some(walls::layout(&view.doc, &laid.doc, &shapes(&walls::keys(&view.doc, &laid.doc))?)),
             None => None,
         };
-        let changes = overlay::changes(&view.doc, &laid.doc);
+        let changes = overlay::changes(&view.doc, &laid.doc, laid.pairs);
         let order = overlay::effective(&view.doc, &laid.doc);
         Ok(EditionLayout { version: laid.version, version_gone: laid.gone, book, walls, view, changes, order })
     }
@@ -523,6 +524,10 @@ impl ProjectBook {
         let mut changed = 0;
         for id in owning {
             let laid = self.book_layout(id)?;
+            // A book of only its own captions never follows the source: they stay.
+            if laid.book.captions == CaptionMode::Typed {
+                continue;
+            }
             let shown: HashMap<SlotId, &str> = laid
                 .book
                 .spreads
@@ -642,11 +647,26 @@ fn laying(
     Ok((out, blocked))
 }
 
+/// Whether a story edit of `project` that moves pages may have a book's page layouts to
+/// move to their photos (a book from before they were kept so, or not known to have none):
+/// only then is the story before the edit needed for that. Read from the heads alone.
+pub(super) fn may_migrate(tx: &redb::WriteTransaction, project: ProjectId) -> anyhow::Result<bool> {
+    for entry in tx.open_table(EDITIONS)?.iter()? {
+        let (_, bytes) = entry?;
+        if serde_json::from_slice::<EditionHead>(bytes.value())
+            .is_ok_and(|s| s.project == project && s.own_layouts != Some(false))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Follows a change of the story of `version` (from `before`, when it may have lost slots,
 /// to `after`) in every edition of it, one revision in each that changes: the pages and
 /// breaks anchored to slots the story lost go to their neighbours, and (`moved`: the change
 /// may have moved pages) the pages' own layouts whose numbers no longer hold a photo page
-/// go. Makes `then`'s ops in its edition too (in the same revision). Within `tx`.
+/// go (layouts of photo pages are kept by their slots: they stay, and the story's undo brings them back). Makes `then`'s ops in its edition too (in the same revision). Within `tx`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reanchor_in(
     tx: &redb::WriteTransaction,
@@ -677,12 +697,21 @@ pub(super) fn reanchor_in(
         if own && let Some((_, more)) = then.take() {
             ops.extend(more);
         }
+        let mut dropped = false;
         if let Some(pairs) = pairs
             && view.doc.as_book().is_some_and(|b| !b.pages.is_empty())
         {
+            // A book from before layouts by photo gets them first, on the pages the story
+            // had; then the layouts of pages with no photo that lose their page go.
+            if let Some(before) = before {
+                let migrated = book::migrate_layouts(&view.doc, before, pairs);
+                ops.splice(0..0, migrated);
+            }
             let mut next = view.doc.clone();
             c1projects::edition::apply(&mut next, &ops)?;
-            ops.extend(book::drop_stale(&next, after, pairs));
+            let stale = book::drop_stale(&next, after, pairs);
+            dropped = !stale.is_empty();
+            ops.extend(stale);
         }
         if ops.is_empty() {
             continue;
@@ -691,8 +720,10 @@ pub(super) fn reanchor_in(
             label.to_owned()
         } else if kept {
             format!("Pages kept in place ({label})")
-        } else {
+        } else if dropped {
             format!("Page layouts dropped ({label})")
+        } else {
+            format!("Page layouts moved to their photos ({label})")
         };
         edit_in(tx, view.edition, Batch { ops, label, coalesce: None, at })?;
     }

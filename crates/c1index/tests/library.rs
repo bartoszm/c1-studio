@@ -4034,3 +4034,168 @@ fn a_books_captions_follow_the_catalog_until_set_and_are_written_back_through_th
     let unknown = library.projects().act(edition, &[Action::Reviewed { spread: Default::default() }], "x".into(), 8);
     assert!(unknown.is_err());
 }
+
+#[test]
+fn a_book_is_planned_and_written_as_a_pdf_with_what_is_wrong_said_first() {
+    use c1export::Level;
+    use c1export::impose::Imposition;
+    use c1index::library::ExportPreset;
+    use c1projects::history::Batch;
+    use c1projects::{Op as P, PhotoRef, Slot, SlotId, SlotKind};
+
+    let (_dir, library, _source) = setup();
+    let sid = SourceId("mem".into());
+    let key = |n: u32| PhotoId::new(&sid, n.to_string()).key();
+    let project = library.projects().create("Zine", 1).unwrap();
+    let version = project.current;
+    let section = library.projects().doc(version).unwrap().doc.sequence.sections[0].id;
+    // Three photos of the library and one it does not have.
+    let keys = [key(7), key(3), key(5), "mem:nope".to_owned()];
+    let pool = keys.iter().map(|k| PhotoRef { key: k.clone(), name: format!("{k}.RAF") }).collect();
+    let slots: Vec<Slot> = keys
+        .iter()
+        .map(|k| Slot { id: SlotId::new(), kind: SlotKind::photo(k.clone()), note: String::new() })
+        .collect();
+    let ops = vec![P::AddPhotos { photos: pool }, P::InsertSlots { section, after: None, slots }];
+    library.projects().edit(version, Batch { ops, label: "Add".into(), coalesce: None, at: 2 }).unwrap();
+    let edition = library.projects().create_edition(project.id, "Print", None, 3).unwrap().edition;
+
+    let preset = ExportPreset { layout: Imposition::Singles, ..ExportPreset::default() };
+    let plan = library.edition_export_plan(edition, &preset, None).unwrap();
+    assert_eq!((plan.name.as_str(), plan.photos), ("Print", 3));
+    assert_eq!(plan.sheets, plan.pages);
+    assert!(plan.pages >= 4);
+    let lost: Vec<_> = plan.problems.iter().filter(|p| p.level == Level::Warning).collect();
+    assert!(lost.len() == 1 && lost[0].what.contains("mem:nope"), "{:?}", plan.problems);
+    assert!(lost[0].page.is_some());
+    assert_eq!(plan.problems[0].level, Level::Warning, "the worst first");
+    let spreads = library.edition_export_plan(edition, &ExportPreset::default(), None).unwrap();
+    assert!(spreads.sheets < spreads.pages);
+    assert!(spreads.run.is_none() && spreads.preview.is_none());
+
+    // On paper: a front and a back for each sheet, and the photos to look at by their rows.
+    let booklet =
+        library.edition_export_plan(edition, &ExportPreset { layout: Imposition::Booklet, ..preset }, None).unwrap();
+    let run = booklet.run.unwrap();
+    assert_eq!((booklet.sheets, run.papers), (2 * run.papers, booklet.pages.div_ceil(4)));
+    assert_eq!((booklet.size.w, booklet.size.h), (297.0, 210.0));
+    let preview = booklet.preview.unwrap();
+    assert_eq!((preview.sides.len(), preview.pages.len()), (booklet.sheets, booklet.pages));
+    assert_eq!(preview.pages.iter().map(|p| p.photos.len()).sum::<usize>(), 3);
+
+    // Written: each photo asked for once, by its row; one that cannot be had is said.
+    let jpeg = {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(30, 20, image::Rgb([90, 120, 150]))
+            .write_to(&mut out, image::ImageFormat::Jpeg)
+            .unwrap();
+        out.into_inner()
+    };
+    let gone = library.project_photos(&[key(5)]).unwrap()[0].row.unwrap();
+    let mut asked = Vec::new();
+    let mut steps = Vec::new();
+    let written = library
+        .edition_export(
+            edition,
+            &preset,
+            None,
+            &mut |row| {
+                asked.push(row);
+                Ok((row != gone).then(|| jpeg.clone()))
+            },
+            &mut |done, of| {
+                steps.push((done, of));
+                true
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert!(written.pdf.starts_with(b"%PDF-"));
+    asked.sort_unstable();
+    asked.dedup();
+    assert_eq!(asked.len(), 3);
+    assert_eq!(steps.last(), Some(&(plan.sheets, plan.sheets)));
+    assert!(written.problems.iter().any(|p| p.what.contains(&key(5)) && p.what.contains("left out")));
+    assert!(written.problems.iter().any(|p| p.what.contains("mem:nope")));
+
+    // Stopped: nothing comes back.
+    let stopped = library
+        .edition_export(edition, &preset, None, &mut |_| Ok(Some(jpeg.clone())), &mut |done, _| done < 1)
+        .unwrap();
+    assert!(stopped.is_none());
+
+    // Walls are no book.
+    let like = c1projects::walls::NewWall::default();
+    let walls = library
+        .projects()
+        .create_edition_of(project.id, "Show", None, c1projects::edition::EditionKind::Walls, &like, 4)
+        .unwrap();
+    assert!(library.edition_export_plan(walls.edition, &preset, None).is_err());
+
+    // From final files: two in the folder, the third given by hand; the lost one has none.
+    use c1index::library::{FinalState, Finals};
+    let folder = tempfile::tempdir().unwrap();
+    let final_jpeg = |seed: u8| {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_fn(60, 40, |x, y| image::Rgb([seed, (x * 4) as u8, (y * 6) as u8]))
+            .write_to(&mut out, image::ImageFormat::Jpeg)
+            .unwrap();
+        out.into_inner()
+    };
+    std::fs::write(folder.path().join("DSCF0007.jpg"), final_jpeg(10)).unwrap();
+    std::fs::create_dir(folder.path().join("print")).unwrap();
+    std::fs::write(folder.path().join("print").join("DSCF0003 final.jpg"), final_jpeg(20)).unwrap();
+    let mut finals = Finals { folder: folder.path().to_owned(), ..Finals::default() };
+    let plan = library.edition_export_plan(edition, &preset, Some(&finals)).unwrap();
+    let found = plan.finals.unwrap();
+    assert_eq!(found.counts(), (2, 0, 1), "{:?}", found.photos);
+    let lacking = found.photos.iter().find(|p| p.state == FinalState::Missing).unwrap();
+    assert_eq!((lacking.name.as_str(), lacking.key.as_str()), ("DSCF0005.RAF", key(5).as_str()));
+    assert!(lacking.pages.len() == 1 && lacking.row.is_some());
+    assert!(
+        plan.problems.iter().any(|p| p.level == Level::Warning && p.what.contains("DSCF0005.RAF has no final file"))
+    );
+    let refused = library.edition_export(edition, &preset, Some(&finals), &mut |_| Ok(None), &mut |_, _| true);
+    let Err(why) = refused else { panic!("nothing is written while one lacks") };
+    assert!(why.to_string().contains("DSCF0005.RAF"), "{why}");
+
+    let given = folder.path().join("elsewhere.jpg");
+    std::fs::write(&given, final_jpeg(30)).unwrap();
+    finals.picked.insert(key(5), given);
+    let mut previews = 0;
+    let written = library
+        .edition_export(
+            edition,
+            &preset,
+            Some(&finals),
+            &mut |_| {
+                previews += 1;
+                Ok(None)
+            },
+            &mut |_, _| true,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(previews, 0, "no preview is asked for");
+    for seed in [10, 20, 30] {
+        let jpeg = final_jpeg(seed);
+        assert!(written.pdf.windows(jpeg.len()).any(|w| w == jpeg), "the final JPEG {seed} goes in as it is");
+    }
+    assert!(!written.problems.iter().any(|p| p.what.contains("left out") && !p.what.contains("mem:nope")));
+    // A final file that passes its header but cannot be read: nothing is written.
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_fn(60, 40, |x, y| image::Rgb([40, (x * 4) as u8, (y * 6) as u8]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let mut png = png.into_inner();
+    let at = png.len() - 30;
+    png[at] ^= 0xff;
+    let broken = folder.path().join("broken.png");
+    std::fs::write(&broken, png).unwrap();
+    finals.picked.insert(key(5), broken);
+    let plan = library.edition_export_plan(edition, &preset, Some(&finals)).unwrap();
+    assert_eq!(plan.finals.unwrap().counts(), (3, 0, 0), "its header reads well");
+    let refused = library.edition_export(edition, &preset, Some(&finals), &mut |_| Ok(None), &mut |_, _| true);
+    let Err(why) = refused else { panic!("a broken final file stops the export") };
+    assert!(why.to_string().contains("cannot be read"), "{why}");
+}

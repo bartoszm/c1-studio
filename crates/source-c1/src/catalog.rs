@@ -18,7 +18,46 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use crate::config;
 
 pub(crate) fn db_err(e: rusqlite::Error) -> SourceError {
+    if being_saved(&e) {
+        return SourceError::Other(BEING_SAVED.into());
+    }
     SourceError::Other(format!("catalog: {e}"))
+}
+
+/// What is said when another program is writing the catalog as it is read.
+pub(crate) const BEING_SAVED: &str = "the catalog is in the middle of a write (Capture One is saving it?); try again in a moment. If this goes on, \
+     a write was cut short: open the catalog in Capture One once, which finishes it";
+
+/// Whether `e` says another program is writing the catalog: its rollback journal holds a
+/// transaction that a reader may not roll back, or the write holds it locked. SQLite says
+/// the first as "attempt to write a readonly database", which reads as something else.
+pub(crate) fn being_saved(e: &rusqlite::Error) -> bool {
+    match e {
+        rusqlite::Error::SqliteFailure(f, _) => {
+            f.extended_code == rusqlite::ffi::SQLITE_READONLY_ROLLBACK
+                || matches!(f.code, rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `e` is [`BEING_SAVED`].
+pub(crate) fn is_being_saved(e: &SourceError) -> bool {
+    matches!(e, SourceError::Other(m) if m == BEING_SAVED)
+}
+
+/// `read` tried again, after longer and longer pauses, while the catalog is being saved.
+pub(crate) fn when_saved<T>(pause: Duration, mut read: impl FnMut() -> Result<T>) -> Result<T> {
+    let mut attempt = 0;
+    loop {
+        match read() {
+            Err(e) if is_being_saved(&e) && attempt < 4 => {
+                attempt += 1;
+                thread::sleep(pause * attempt);
+            }
+            done => return done,
+        }
+    }
 }
 
 fn uri(path: &Path, extra: &str) -> String {
@@ -354,6 +393,37 @@ mod tests {
         assert!(!hot_journal(&catalog), "a journal cut short in its header");
         journal(&catalog, &JOURNAL_MAGIC, 512);
         assert!(hot_journal(&catalog), "a journal holding a transaction");
+    }
+
+    /// A catalog with its version record, as Capture One 16.9 leaves it.
+    fn versioned(catalog: &Path) {
+        let con = Connection::open(catalog).unwrap();
+        con.execute_batch(
+            "CREATE TABLE ZVERSIONINFO (Z_PK INTEGER PRIMARY KEY, ZVERSION INTEGER, ZAUTHOR TEXT);
+             INSERT INTO ZVERSIONINFO VALUES (1, 160906, '16.9.1.3943 Pro Win');",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_catalog_being_saved_is_said_so_and_waited_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = dir.path().join("c.cocatalogdb");
+        versioned(&catalog);
+        let read = || open_live(&catalog).and_then(|con| crate::compat::read_version(&con));
+        assert_eq!(read().unwrap().schema, 160906);
+        // Capture One mid-write: its journal holds the transaction.
+        journal(&catalog, &JOURNAL_MAGIC, 4096);
+        let Err(e) = read() else { panic!("read in the middle of a write") };
+        assert!(is_being_saved(&e), "not taken for another kind of file: {e}");
+        // Done saving while the reader waits: it reads.
+        let journal = catalog.with_extension("cocatalogdb-journal");
+        let done = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(30));
+            fs::remove_file(journal).unwrap();
+        });
+        assert_eq!(when_saved(Duration::from_millis(20), read).unwrap().schema, 160906);
+        done.join().unwrap();
     }
 
     #[test]
