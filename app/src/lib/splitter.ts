@@ -3,7 +3,7 @@
 export const STRIP_DEFAULT = 190;
 export const STRIP_MIN = 80;
 /** The map (or the charts) keeps at least this much. */
-export const ROOM_MIN = 280;
+const ROOM_MIN = 280;
 
 /** `px` kept between the least a strip can be and what leaves the map its room. */
 export function clampStrip(px: number, pane: number): number {

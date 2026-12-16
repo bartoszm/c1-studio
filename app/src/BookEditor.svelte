@@ -22,6 +22,7 @@
   // the pages picked (Ctrl+click, Shift+click, the page menu), all in one change.
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import * as api from "./lib/api";
+  import { plural } from "./lib/format";
   import type {
     BookAction, BookCrop, BookFormat, BookPhoto, BookRect, BookTemplate, ChapterOpening, EditionInfo, EditionLayout, FrameId, LaidFrame, LaidSpread,
     CaptionMode, FirstPage, InsertId, PageDefault, PageInfo, Pairing, Place, Project, ProjectDoc, SectionId, Slot, SlotId, StoryChange, VersionId,
@@ -181,7 +182,6 @@
   });
 
   const nameOf = (key: string) => keptNames.get(key) ?? key;
-  const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
   // The book: laid out when its tab opens (the tab makes one editor a book), on the spread it
   // showed last; read again when the story changes (the doc, below) or the book lays out

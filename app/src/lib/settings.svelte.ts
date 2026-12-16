@@ -6,6 +6,7 @@ import { cullSettings, type CullSettings } from "./cull";
 import type { NewWall } from "./api";
 import { mergeSections, type SectionPref } from "./sections";
 import { newWall } from "./walls";
+import { keepJson, readJson } from "./stored";
 
 export type Settings = {
   /** The sidebar's sections, in order, and which are hidden. */
@@ -48,12 +49,8 @@ function neighbours(saved: Partial<Neighbours> | undefined): Neighbours {
 }
 
 function load(): Settings {
-  let saved: Partial<Settings> = {};
-  try {
-    saved = JSON.parse(localStorage.getItem("settings") ?? "{}") ?? {};
-  } catch {
-    // Not saved, or not readable: the defaults.
-  }
+  // Not saved, or not readable: the defaults.
+  const saved = readJson<Partial<Settings> | null>("settings", {}) ?? {};
   return {
     sections: mergeSections(saved.sections),
     groupPhotos: saved.groupPhotos === true,
@@ -72,11 +69,6 @@ function load(): Settings {
 export const settings = $state<Settings>(load());
 
 $effect.root(() => {
-  $effect(() => {
-    try {
-      localStorage.setItem("settings", JSON.stringify(settings));
-    } catch {
-      // Storage unavailable: the settings last until the app closes.
-    }
-  });
+  // Storage unavailable: the settings last until the app closes.
+  $effect(() => keepJson("settings", settings));
 });

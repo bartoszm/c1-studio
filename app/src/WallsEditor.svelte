@@ -30,6 +30,7 @@
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import * as api from "./lib/api";
+  import { plural } from "./lib/format";
   import type {
     BookPhoto, EditionInfo, EditionLayout, FrameLibrary, PrintOwn, FrameType, FrameTypeId, Hang, InsertId, LaidPrint, LaidWall, MmRect, ShowFrame,
     Place, ProjectDoc, SectionId, Slot, SlotId, StoryChange, VersionId, WallId, WallStart, WallsAction,
@@ -96,7 +97,6 @@
   } = $props();
 
   const fail = (e: unknown) => onerror(String(e));
-  const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
   let edition = $derived<string>(info.id);
   let ownDoc = $state.raw<{ version: VersionId; doc: ProjectDoc } | null>(null);

@@ -29,6 +29,20 @@ export function keepChoice(key: string, value: string): void {
   }
 }
 
+/** The JSON kept under `key`; `fallback` when nothing is kept or it does not parse. */
+export function readJson<T>(key: string, fallback: T): T {
+  const v = readKept(key);
+  if (v === null) return fallback;
+  try {
+    return JSON.parse(v) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+/** Keeps `value` under `key` as JSON, if it can. */
+export const keepJson = (key: string, value: unknown): void => keepChoice(key, JSON.stringify(value));
+
 /** A switch kept under `key`: off unless kept on. */
 export const readFlag = (key: string): boolean => readChoice(key, ["1", "0"], "0") === "1";
 export const keepFlag = (key: string, on: boolean): void => keepChoice(key, on ? "1" : "0");

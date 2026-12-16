@@ -130,7 +130,8 @@ export function originLabel(origin: Origin, wording: Wording = GENERAL): string 
   }
 }
 
-const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+/** A count and its noun: "1 photo", "3 photos"; `many` for an irregular plural. */
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** A change log entry in one line: `rating: ★★ → ★★★★★`, `+ street`, `added`. */
 export function eventText(e: LogEvent, albumName?: (id: string) => string, wording: Wording = GENERAL): string {
@@ -148,19 +149,13 @@ export function eventText(e: LogEvent, albumName?: (id: string) => string, wordi
   if ("written" in e) {
     const { changes, albums, keywords } = e.written;
     const parts = [
-      changes && count(changes, "edit"),
-      albums && count(albums, "album change"),
-      keywords && count(keywords, "keyword change"),
+      changes && plural(changes, "edit"),
+      albums && plural(albums, "album change"),
+      keywords && plural(keywords, "keyword change"),
     ].filter(Boolean);
     return `${parts.join(", ") || "Nothing"} written to ${wording.word}`;
   }
   return "";
-}
-
-/** The value an op sets, for a field edit. */
-export function opValue(op: Op): unknown {
-  const inner = Object.values(op)[0] as { value?: unknown } | undefined;
-  return inner?.value;
 }
 
 /** How location and caption fields are called on screen. */

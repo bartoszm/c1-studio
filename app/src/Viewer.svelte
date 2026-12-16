@@ -4,6 +4,7 @@
   import { exposure, lensOf } from "./lib/format";
   import { viewerKey } from "./lib/keys";
   import { source } from "./lib/source.svelte";
+  import { keepChoice, readKept } from "./lib/stored";
   import { GUIDE_NAMES, TURNS, frameFor, guidePath, nextGuide, nextTurn, storedGuide, storedTurn, type Guide } from "./lib/guides";
 
   let { row, next, version, blocked, onclose, onstep, children }: {
@@ -74,19 +75,18 @@
   });
 
   // The composition grid over the photo, remembered between photos and sessions.
-  const stored = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
-  let guide = $state<Guide>(storedGuide(stored("guide")));
+  let guide = $state<Guide>(storedGuide(readKept("guide")));
   /** Which way the spiral or the triangles lie (`o`); kept apart from the guide, so
    *  stepping through the others and back finds it as it was. */
-  let turn = $state(storedTurn(stored("guideTurn")));
+  let turn = $state(storedTurn(readKept("guideTurn")));
   function stepGuide(back = false) {
     guide = nextGuide(guide, back);
-    try { localStorage.setItem("guide", guide); } catch { /* not remembered */ }
+    keepChoice("guide", guide);
   }
   function turnGuide() {
     if (TURNS[guide] < 2) return;
     turn = nextTurn(guide, turn);
-    try { localStorage.setItem("guideTurn", String(turn)); } catch { /* not remembered */ }
+    keepChoice("guideTurn", String(turn));
   }
 
   // The grid covers the picture itself, not the stage around it: the size of the image

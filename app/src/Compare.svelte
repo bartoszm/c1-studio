@@ -3,6 +3,7 @@
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import * as api from "./lib/api";
   import { COLORS, date, exposure } from "./lib/format";
+  import { keepChoice, readChoice } from "./lib/stored";
   import { FIT, MODES, compareKey, dropRow, DRAG_SLOP, dragPan, oneToOne, wheelZoom, zoomAt, type CompareMode, type View } from "./lib/compare";
 
   let { rows, active, version, blocked, album = false, message, failed, embedded = false, hint, onkeyfirst, badge, onclose, onactive, onrows }: {
@@ -35,23 +36,8 @@
     onrows: (rows: number[], active: number) => void;
   } = $props();
 
-  function remembered(): CompareMode {
-    try {
-      const m = localStorage.getItem("compare");
-      if (MODES.some((x) => x.mode === m)) return m as CompareMode;
-    } catch {
-      // Side by side, then.
-    }
-    return "side";
-  }
-  let chosen = $state<CompareMode>(remembered());
-  $effect(() => {
-    try {
-      localStorage.setItem("compare", chosen);
-    } catch {
-      // Not remembered, that's all.
-    }
-  });
+  let chosen = $state<CompareMode>(readChoice("compare", MODES.map((x) => x.mode), "side"));
+  $effect(() => keepChoice("compare", chosen));
   /** Three or four photos are always side by side. */
   let mode = $derived<CompareMode>(rows.length === 2 ? chosen : "side");
   /** One pane with both photos in it, or one pane per photo. */

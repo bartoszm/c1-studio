@@ -9,6 +9,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import * as api from "./lib/api";
+  import { plural } from "./lib/format";
   import { settings } from "./lib/settings.svelte";
   import type { Comparison, DocView, EditionId, EditionInfo, EditionLayout, InsertId, PhotoUsage, PoolEdited, PoolScope, Project, ProjectOp, ProjectPhoto, Scope, Section, SlotId, VersionId } from "./lib/api";
   import Ask from "./Ask.svelte";
@@ -336,7 +337,6 @@
   const nameOf = (key: string) => photos.get(key)?.name ?? stored.get(key) ?? key;
   /** The slots an action takes: those picked, in order, else the focused one. */
   const targets = (): SlotId[] => (picked.size ? inOrder(ids, picked) : focus ? [focus] : []);
-  const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   function say(text: string) {
     // Said again when the same: a screen reader repeats only a change.
     said = said === text ? `${text}​` : text;

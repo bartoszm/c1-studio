@@ -221,6 +221,9 @@ export type QueryOptions = {
   grade_album?: string;
 };
 
+/** The order photos are in: a sort, and the album an AlbumGrade sort reads. */
+export type Ordering = { sort: Sort; grade_album?: string };
+
 export type QueryResult = {
   total: number;
   rows: number[];
@@ -617,11 +620,11 @@ export const forgetSource = (spec: SourceSpec) => invoke<void>("forget_source", 
 export const setProviders = (ids: string[]) => invoke<void>("set_providers", { ids });
 export const query = (filter: Filter, options: QueryOptions) => invoke<QueryResult>("query", { filter, options });
 /** Where a photo is among those the filter selects, in that order (null: not among them). */
-export const position = (filter: Filter, options: { sort: Sort; grade_album?: string }, row: number) =>
+export const position = (filter: Filter, options: Ordering, row: number) =>
   invoke<number | null>("position", { filter, options, row });
 /** Where each of `rows` is among the photos the filter selects: [row, position] for those
  *  it selects, in that order. */
-export const positions = (filter: Filter, options: { sort: Sort; grade_album?: string }, rows: number[]) =>
+export const positions = (filter: Filter, options: Ordering, rows: number[]) =>
   invoke<[number, number][]>("positions", { filter, options, rows });
 /** The photos the filter selects that have a position, clustered for the map's view. */
 export const map = (filter: Filter, view: { bounds: BBox; zoom: number }) => invoke<MapResult>("map", { filter, view });
@@ -905,8 +908,6 @@ export const emptyBin = (rows?: number[]) => invoke<EmptyReport>("empty_bin", { 
 /** `history_off`: when History was off, oldest first. */
 export const photoHistory = (row: number) =>
   invoke<{ events: LogEvent[]; albums: Record<string, string>; history_off: HistoryOff[] }>("photo_history", { row });
-/** The newest entries of the change log. */
-export const changeLog = (limit: number) => invoke<LogEvent[]>("change_log", { limit });
 /** A page of the change log, newest first, in groups of one batch each. */
 export const changeLogPage = (query: LogQuery) => invoke<LogPage>("change_log_page", { query });
 /** What changed between two times (inclusive); `to` of null is now. */
@@ -1693,8 +1694,6 @@ export const projectSessionRevisions = (version: VersionId, ranges: SessionRange
 export const projectCompareAt = (a: At, b: At) => invoke<Comparison>("project_compare_at", { a, b });
 /** Every version of a project as a card, with its first `tiles` photos. */
 export const projectVersionCards = (id: ProjectId, tiles: number) => invoke<VersionCard[]>("project_version_cards", { id, tiles });
-/** A version as it was at `rev`, to look at; its head stays. */
-export const projectDocAt = (version: VersionId, rev: number) => invoke<DocView>("project_doc_at", { version, rev });
 /** Names a revision (null or blank takes the name off); not undone. Answers with that
  *  revision as listed now, and the head. */
 export const projectNameRevision = (version: VersionId, rev: number, name: string | null) =>
@@ -1745,8 +1744,6 @@ export const projectAlbumPlan = (version: VersionId, target: AlbumTarget | null)
  *  notes as captions. Refused when the album changed since the plan. */
 export const projectAlbumQueue = (version: VersionId, target: AlbumTarget, remove: string[] | null, captions: boolean) =>
   invoke<AlbumQueued>("project_album_queue", { version, target, remove, captions });
-/** An album's photos in the order the source shows them by hand, by row, read from the source itself. */
-export const albumOrder = (album: string) => invoke<{ manual: boolean; sort: string; rows: number[] }>("album_order", { album });
 
 // Editions of a project (books; exhibitions later): crates/c1projects/src/edition.rs and
 // book.rs, kept by crates/c1index/src/projects/editions.rs. An edition lays out one version;
