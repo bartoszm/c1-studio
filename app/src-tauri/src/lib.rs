@@ -3108,6 +3108,8 @@ pub fn run() {
             edition_export::project_edition_export_file,
             edition_export::project_edition_export,
             edition_export::project_edition_export_stop,
+            edition_export::project_edition_export_pick_zine,
+            edition_export::project_edition_export_zine,
             edition_export::project_edition_export_show,
             projects::project_edition_act,
             library::library_get,

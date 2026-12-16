@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ExportPlan, ExportProblem, PrintRun } from "../src/lib/api";
-import { DEFAULT_CHOICE, cellsOf, choiceFrom, foldingSteps, lineText, pagesText, planText, presetOf, printText, problemLines, runText, sizeText } from "../src/lib/exportEdition";
+import { DEFAULT_CHOICE, NO_SHARING, cellsOf, choiceFrom, foldingSteps, lineText, pagesText, planText, presetOf, printText, problemLines, runText, sharingFrom, sharingKept, sharingOf, sizeText } from "../src/lib/exportEdition";
 
 const plan: ExportPlan = {
   name: "Zine",
@@ -14,6 +14,8 @@ const plan: ExportPlan = {
   run: null,
   preview: null,
   finals: null,
+  bytes: null,
+  pictures: [],
 };
 const run: PrintRun = { papers: 9, flip: "short", scale: 0.952, blanks_first: 0, blanks_last: 0, folded: 9, spare_half: false };
 
@@ -38,6 +40,27 @@ test("only what the goal offers counts", () => {
   assert.deepEqual([home.layout, home.bleed, home.clear_edge], ["booklet_four", false, false]);
   const shop = presetOf({ ...all, goal: "shop", screen: "spreads" });
   assert.deepEqual([shop.layout, shop.bleed], ["singles", true]);
+});
+
+test("online is a zine of the book's spreads, written as chosen", () => {
+  const zine = presetOf({ ...DEFAULT_CHOICE, goal: "online", form: "one_file", screen: "singles", bleed: true });
+  assert.deepEqual([zine.format, zine.form, zine.layout, zine.bleed], ["zine", "one_file", "spreads", false]);
+  assert.equal(presetOf({ ...DEFAULT_CHOICE, goal: "screen" }).format, "pdf");
+  assert.equal(choiceFrom({ goal: "online", form: "zip" }).form, "folder");
+  assert.equal(planText({ ...plan, sheets: 19, bytes: 9_400_000 }), "36 pages, 40 photos: an online zine of 19 spreads, about 9.4 MB");
+});
+
+test("sharing keeps the book's own words for the book, and the author and rights for all", () => {
+  const s = { title: "Halloween", description: "", author: "Ann", rights: "© Ann", address: "https://a.b/z/", picture: "k1" };
+  const { book, all } = sharingKept(s);
+  assert.deepEqual(book, { title: "Halloween", address: "https://a.b/z/", picture: "k1" });
+  assert.deepEqual(all, { author: "Ann", rights: "© Ann" });
+  assert.deepEqual(sharingFrom(JSON.parse(JSON.stringify(book)), JSON.parse(JSON.stringify(all))), s);
+  // Another book: only the author and rights come along.
+  assert.deepEqual(sharingFrom(null, all), { ...NO_SHARING, author: "Ann", rights: "© Ann" });
+  assert.deepEqual(sharingFrom({ title: 3, picture: "" }, "x"), NO_SHARING);
+  assert.equal(sharingOf({ ...NO_SHARING, title: "  " }, "Book").title, "Book");
+  assert.equal(sharingOf({ ...s, rights: " © Ann " }, "Book").rights, "© Ann");
 });
 
 test("how to print says the edge to flip on, the size and the blanks", () => {

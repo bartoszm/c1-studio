@@ -1,0 +1,17 @@
+[package]
+name = "c1export-html"
+description = "Exports as an online zine: the pages of an export as HTML to page through in a browser, with the photos cut to what each page shows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+c1export.workspace = true
+c1image.workspace = true
+anyhow.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

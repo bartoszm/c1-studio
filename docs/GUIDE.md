@@ -1627,10 +1627,11 @@ wall, make one wider, or let a pinned wall go.
 
 **A book as a file, or on paper.** *Export…* in a book's bar (or in its tab's right-click
 menu) writes the book as a PDF, from the photos' large previews (2560 px on the long
-side), kept in the file as they are. First say what it is for:
+side), kept in the file as they are, or as an online zine. First say what it is for:
 
-- **On a screen**: *Facing pages side by side*, as the book lies open, or *One page at a
-  time*.
+- **On a screen**: a PDF to read, *Facing pages side by side*, as the book lies open, or
+  *One page at a time*.
+- **Online**: a zine to page through in a browser (see below).
 - **Print at home**: on A4, printed on both sides.
   - *One page on each side*, in order.
   - *Booklet, 2 pages on a side*: fold the stack in the middle and staple it. Pages up to
@@ -1676,6 +1677,32 @@ this computer has. *Stop* ends a long export and leaves no file. The text is set
 Georgia, or the nearest serif font the computer has (a Japanese one for Japanese), so a
 line can break at another word than in the editor. Photo numbers, empty frames and
 placeholders are not drawn. Walls cannot be exported yet.
+
+**An online zine.** *Online* writes the book as a web page that shows it as it lies
+open, two pages side by side, turned with the arrow keys, a click on either half, or a
+swipe. On a phone, or in a narrow window, it shows one page at a time, with its captions
+under the page in a size to read. `#p=7` at the end of its address opens it at page 7.
+Write it as:
+
+- *A folder to put on a site*: `index.html`, its pictures in `img/`, and `link.jpg` for a
+  link's preview. Upload the folder as it is. The folder must be empty, or one this book
+  was exported to before: exporting again replaces only what the export wrote, so other
+  files in it stay, and a folder of another book's zine is not written to.
+- *One file to send*: one `.html` with the pictures inside, to open in any browser.
+
+Each photo is cut to what its page shows, so what a crop hides is not in it, and made as
+large as a screen needs (1600 px on the page's long side, never larger than it is), as a
+JPEG without location or camera data. A photo across the gutter becomes two halves that
+meet. Texts are text, set in the reader's fonts, so a line may break elsewhere than in
+the editor. It asks nothing of other sites and works without one, opened from a disk.
+
+*Title* (the book's name when empty) is what a browser tab and a link say; *Rights* is a
+line under the pages, such as © 2026 and your name. *More for the link…* has a
+*Description* a link shows, the *Author*, the *Web address* the folder will have (so a
+link's picture is found by sites that need its full address) and the *Link picture*, the
+book's first photo unless you pick another. The title, description, address and picture
+are kept for each book, the author and rights for every book. The window says about how
+large it comes out; a link shows its picture once the folder is on a site.
 
 ### Wall layouts
 

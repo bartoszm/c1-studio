@@ -342,6 +342,8 @@ not change anything.
 & $c1 book export <id> -o shop.pdf --layout singles --bleed   # one page a PDF page, with bleed and where to cut
 & $c1 book export "Zine" -o final.pdf --photos D:\print\zine     # from the photos' final files
 & $c1 book export "Zine" -o final.pdf --photos D:\print\zine --pick "DSCF2731=D:\print\DSCF2731 bw.jpg"
+& $c1 book export "Zine" --zine -o D:\site\zine --rights "© 2026 Ann Lee"   # an online zine, a folder to upload
+& $c1 book export "Zine" --zine -o zine.html --title "Halloween"           # one file to send
 ```
 
 `book export` writes a book as a PDF from the photos' large previews, as *Export…* does
@@ -367,6 +369,13 @@ files the one that looks like the photo). It lists the photos it has no file for
 several files that look alike, with those files; `--pick NAME=FILE` (repeatable, NAME the
 original's file name with or without its extension) gives a photo its file. Nothing is
 written until every photo has one.
+
+`--zine` writes an online zine instead of a PDF, as *Export… › Online* does: into the
+folder `-o` names (empty, or one this book was exported to; only what the export wrote is
+replaced), or as one file when `-o` ends in `.html`. `--title`, `--description`,
+`--author`, `--rights` and `--address` (where it will be on the web, for a link's
+picture) say what the page says of itself; `--photos` and `--pick` work as for a PDF.
+`--layout`, `--bleed` and `--full-size` are for a PDF.
 
 ## Analysis
 

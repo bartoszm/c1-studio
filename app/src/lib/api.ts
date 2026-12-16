@@ -2194,7 +2194,10 @@ export const projectEditionCaptionToSource = (edition: EditionId, slot: SlotId) 
 export type Imposition = "singles" | "spreads" | "one_up" | "booklet" | "booklet_four";
 /** How a book is exported. */
 export type ExportPreset = {
-  format: "pdf";
+  /** A PDF, or an online zine to page through in a browser. */
+  format: "pdf" | "zine";
+  /** A zine: a folder to put on a site, or one file to send. */
+  form: "folder" | "one_file";
   layout: Imposition;
   paper: "a4";
   /** The paper's outer 5 mm stay empty, as a printer at home needs it. */
@@ -2244,6 +2247,19 @@ export type ExportPlan = {
   preview: ExportPreview | null;
   /** The photos' final files, when they come from a folder. */
   finals: FinalMatch | null;
+  /** A zine: about how many bytes it comes to, and the photos a link to it can show. */
+  bytes: number | null;
+  pictures: { key: string; row: number }[];
+};
+/** What a zine says of itself, and what a link to it shows: `picture` is a photo's key
+ *  (the book's first when none), `address` where it will be on the web. */
+export type Sharing = {
+  title: string;
+  description: string;
+  author: string;
+  rights: string;
+  address: string;
+  picture: string | null;
 };
 /** Where a book's final files are, and those chosen by hand, by photo key. */
 export type Finals = { folder: string; picked: Record<string, string> };
@@ -2285,5 +2301,17 @@ export const projectEditionExport = (edition: EditionId, preset: ExportPreset, f
   invoke<ExportDone>("project_edition_export", { edition, preset, finals, path });
 /** Stops the export that is running: it writes nothing. */
 export const projectEditionExportStop = () => invoke<void>("project_edition_export_stop");
+
+/** Where to write a zine: a folder, or a file offered as `name`.html. */
+export const projectEditionExportPickZine = (name: string, form: ExportPreset["form"]) =>
+  invoke<string | null>("project_edition_export_pick_zine", { name, form });
+
+export const projectEditionExportZine = (
+  edition: EditionId,
+  preset: ExportPreset,
+  finals: Finals | null,
+  sharing: Sharing,
+  path: string,
+) => invoke<ExportDone>("project_edition_export_zine", { edition, preset, finals, sharing, path });
 /** Opens the file written last, or with `folder` the folder it is in. */
 export const projectEditionExportShow = (folder: boolean) => invoke<void>("project_edition_export_show", { folder });

@@ -1,0 +1,34 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #1d1b19; color: #d9d4cb; font: 14px "Segoe UI", system-ui, -apple-system, sans-serif; }
+body { --r: var(--two); --below: 0px; --top: 0px; }
+body.solo { --r: var(--one); }
+#stage { position: fixed; inset: var(--top) 0 calc(44px + var(--below)) 0; display: flex; align-items: center; justify-content: center; cursor: pointer; user-select: none; -webkit-user-select: none; }
+.sp { display: none; position: relative; aspect-ratio: var(--r); width: min(calc(100vw - 24px), calc((100vh - 64px - var(--top) - var(--below)) * var(--r))); }
+@supports (height: 100dvh) {
+  .sp { width: min(calc(100vw - 24px), calc((100dvh - 64px - var(--top) - var(--below)) * var(--r))); }
+}
+.sp.on { display: block; }
+.pg { position: absolute; top: 0; width: 50%; height: 100%; overflow: hidden; background: #f4f0e8; container-type: inline-size; box-shadow: 0 6px 24px #0008; }
+.pg.l { left: 0; }
+.pg.r { left: 50%; }
+body.solo .pg { left: 0; width: 100%; }
+body.solo .pg:not(.cur) { display: none; }
+.pg img { position: absolute; display: block; object-fit: fill; }
+.tx { position: absolute; display: flex; flex-direction: column; white-space: pre-wrap; overflow-wrap: break-word; cursor: auto; }
+body.solo .tx.cap { display: none; }
+#below { position: fixed; left: 0; right: 0; bottom: 44px; display: none; justify-content: center; padding: 0 12px; }
+body.solo #below { display: flex; }
+.caps { display: none; max-width: 36em; font: 15px/1.45 Georgia, "Times New Roman", serif; color: #d9d4cb; padding: 8px 0 4px; }
+.caps.on { display: block; }
+.caps p { margin: 0 0 6px; white-space: pre-wrap; }
+#bar { position: fixed; left: 0; right: 0; bottom: 0; height: 44px; display: flex; align-items: center; justify-content: center; gap: 16px; }
+#bar button { font: inherit; font-size: 20px; width: 44px; height: 34px; border: 0; border-radius: 6px; background: #35312d; color: inherit; cursor: pointer; }
+#bar button:disabled { opacity: 0.35; cursor: default; }
+#bar button:focus-visible { outline: 2px solid #8fb4ff; }
+#count { min-width: 6em; text-align: center; font-variant-numeric: tabular-nums; }
+#rights { position: absolute; left: 12px; max-width: calc(50vw - 90px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: #8b857b; }
+/* A phone: the rights line goes above the page, where it has the width. */
+@media (max-width: 520px) {
+  body:has(#rights) { --top: 22px; }
+  #rights { position: fixed; top: 4px; left: 12px; right: 12px; max-width: none; text-align: center; }
+}

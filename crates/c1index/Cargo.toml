@@ -14,6 +14,7 @@ c1image.workspace = true
 c1projects.workspace = true
 c1export.workspace = true
 c1export-pdf.workspace = true
+c1export-html.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
 serde.workspace = true

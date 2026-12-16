@@ -623,6 +623,7 @@ dependencies = [
  "c1analysis",
  "c1build",
  "c1export",
+ "c1export-html",
  "c1geo",
  "c1image",
  "c1index",
@@ -648,6 +649,19 @@ dependencies = [
  "c1projects",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "c1export-html"
+version = "0.13.0"
+dependencies = [
+ "anyhow",
+ "c1export",
+ "c1image",
+ "image",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -693,6 +707,7 @@ dependencies = [
  "c1ai",
  "c1analysis",
  "c1export",
+ "c1export-html",
  "c1export-pdf",
  "c1geo",
  "c1image",
@@ -754,6 +769,7 @@ dependencies = [
  "c1analysis",
  "c1build",
  "c1export",
+ "c1export-html",
  "c1geo",
  "c1image",
  "c1index",
