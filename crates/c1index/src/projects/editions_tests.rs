@@ -695,3 +695,34 @@ fn walls_are_made_hung_changed_undone_and_listed_as_walls() {
     let book = open(&dir);
     assert_eq!(book.edition(ed).unwrap().doc, view.doc);
 }
+
+#[test]
+fn a_book_of_typed_captions_never_follows_the_source() {
+    use c1projects::edition::CaptionMode;
+    let dir = tempfile::tempdir().unwrap();
+    let book = open(&dir);
+    let (id, _) = project(&book, 2);
+    let ed = book.create_edition(id, "Print", None, 10).unwrap().edition;
+    let (_, frame) = first_photo(&book.book_layout(ed).unwrap());
+    let (Content::Slot { slot }, Some(key)) = (frame.content, frame.key) else { unreachable!() };
+    let text = "Typed here".to_owned();
+    let set = EditionOp::SetCaption { slot, text: Some(text.clone()) };
+    book.edit_edition(ed, Batch { ops: vec![set], label: "Caption".into(), coalesce: None, at: 20 }).unwrap();
+    let written = HashMap::from([(key, text.clone())]);
+    let own = |book: &ProjectBook| book.edition(ed).unwrap().doc.captions.get(&slot).cloned();
+    // Typed: the caption stays, the source is not shown in the book.
+    book.act(ed, &[Action::SetCaptions { mode: CaptionMode::Typed }], "Captions".into(), 30).unwrap();
+    assert_eq!(book.follow_captions(&written, 40).unwrap(), 0);
+    assert_eq!(own(&book), Some(text));
+    // From Capture One: the book follows the source again.
+    book.act(ed, &[Action::SetCaptions { mode: CaptionMode::FromC1 }], "Captions".into(), 50).unwrap();
+    assert_eq!(book.follow_captions(&written, 60).unwrap(), 1);
+    assert_eq!(own(&book), None);
+    // The setting is undone and redone like any other change.
+    for _ in 0..3 {
+        book.undo_edition(ed).unwrap();
+    }
+    assert_eq!(book.book_layout(ed).unwrap().book.captions, CaptionMode::FromC1);
+    book.redo_edition(ed).unwrap();
+    assert_eq!(book.book_layout(ed).unwrap().book.captions, CaptionMode::Typed);
+}

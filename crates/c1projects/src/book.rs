@@ -25,8 +25,9 @@ use uuid::Uuid;
 
 use crate::crop::Crop;
 use crate::edition::{
-    Book, ChapterOpening, ChapterPages, Content, Edition, EditionOp, Format, Frame, FrameId, Insert, InsertId,
-    InsertKind, PageDefault, PageLayout, Pairing, Place, Rect, Spread, SpreadId, Template, VARIED, default_rhythm,
+    Book, CaptionMode, ChapterOpening, ChapterPages, Content, Edition, EditionOp, Format, Frame, FrameId, Insert,
+    InsertId, InsertKind, PageDefault, PageLayout, PageMargins, Pairing, Place, Rect, Spread, SpreadId, Template,
+    VARIED, default_rhythm,
 };
 use crate::flow::{self, Step, Unit, Why};
 use crate::overlay::{self, Change, Placed};
@@ -49,6 +50,8 @@ impl Pairs {
 
 /// Height of a caption frame, in fractions of the page: two lines or so.
 pub const CAPTION_H: f64 = 0.04;
+/// The space between a photo frame and its caption, in fractions of the page.
+const CAPTION_GAP: f64 = 0.015;
 /// The gap between two photos of a template, in mm.
 const GAP_MM: f64 = 5.0;
 /// The smallest a photo frame can be resized to, in mm: the window keeps to it.
@@ -66,34 +69,47 @@ pub enum Kind {
 /// The frames of `template` on the page `side` (0 left, 1 right) of `format`, in reading
 /// order, in fractions of a page (`x` 0..2 across the spread). [`Template::Spread`] gives
 /// the one frame across both pages, whatever the side.
-pub fn template_frames(template: Template, side: usize, format: &Format) -> Vec<(Kind, Rect)> {
+///
+/// With `captions`, a template of more than one photo keeps room under each photo frame for
+/// its caption ([`caption_rect`]), inside the margins: the frames are that much lower. So
+/// do *Margin* and *Window* when the bottom margin is too small for a caption (none with the
+/// usual margins). *Full* and *Spread* run to the edge: their captions go over the photo.
+pub fn template_frames(template: Template, side: usize, format: &Format, captions: bool) -> Vec<(Kind, Rect)> {
+    #[cfg(test)]
+    let captions = captions && !page_tests::NO_ROOM.get();
     let m = format.page_margins(side);
     let (gx, gy) = (GAP_MM / format.width, GAP_MM / format.height);
     let (bw, bh) = (1.0 - m.left - m.right, 1.0 - m.top - m.bottom);
+    let multi = if captions && photos_in(template) > 1 { CAPTION_H + CAPTION_GAP } else { 0.0 };
+    // One photo inside the margins: only what a small bottom margin lacks ([`caption_below`]).
+    let lacks = if captions { (1.0 - m.bottom - caption_below(&m)).max(0.0) } else { 0.0 };
     let at = |x: f64, y: f64, w: f64, h: f64| Rect { x: x + side as f64, y, w, h };
     let photo = |r: Rect| (Kind::Photo, r);
     match template {
         Template::Blank | Template::Unknown => Vec::new(),
         Template::Full => vec![photo(at(0.0, 0.0, 1.0, 1.0))],
-        Template::Margin => vec![photo(at(m.left, m.top, bw, bh))],
+        Template::Margin => vec![photo(at(m.left, m.top, bw, bh - lacks))],
         Template::Window => {
-            let w = bw * 0.84;
+            let (w, bh) = (bw * 0.84, bh - lacks);
             let h = (w * format.width / format.height / 1.5).min(bh);
             vec![photo(at(m.left + (bw - w) / 2.0, m.top + (bh - h) * 0.42, w, h))]
         }
         Template::TwoTall => {
             let w = (bw - gx) / 2.0;
-            vec![photo(at(m.left, m.top, w, bh)), photo(at(m.left + w + gx, m.top, w, bh))]
+            let h = bh - multi;
+            vec![photo(at(m.left, m.top, w, h)), photo(at(m.left + w + gx, m.top, w, h))]
         }
         Template::TwoWide => {
-            let h = (bh - gy) / 2.0;
-            vec![photo(at(m.left, m.top, bw, h)), photo(at(m.left, m.top + h + gy, bw, h))]
+            let row = (bh - gy) / 2.0;
+            let h = row - multi;
+            vec![photo(at(m.left, m.top, bw, h)), photo(at(m.left, m.top + row + gy, bw, h))]
         }
         Template::Four => {
-            let (w, h) = ((bw - gx) / 2.0, (bh - gy) / 2.0);
+            let (w, row) = ((bw - gx) / 2.0, (bh - gy) / 2.0);
+            let h = row - multi;
             [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
                 .into_iter()
-                .map(|(a, b)| photo(at(m.left + a * (w + gx), m.top + b * (h + gy), w, h)))
+                .map(|(a, b)| photo(at(m.left + a * (w + gx), m.top + b * (row + gy), w, h)))
                 .collect()
         }
         Template::Text => vec![(Kind::Text, at(m.left, 0.36, bw, 0.16))],
@@ -111,13 +127,24 @@ pub fn photos_in(template: Template) -> usize {
     }
 }
 
+/// The lowest a caption below a photo may end: the margin box, or a hair from the page edge.
+fn caption_limit(m: &PageMargins) -> f64 {
+    (1.0 - m.bottom).max(0.99)
+}
+
+/// The lowest a photo can end for its caption to go below it.
+fn caption_below(m: &PageMargins) -> f64 {
+    caption_limit(m) - CAPTION_H - CAPTION_GAP
+}
+
 /// Where the caption of the `number`th photo of a spread goes when the user has not moved
-/// it: below the photo when there is room, else in the bottom margin of its page.
+/// it: below the photo when there is room (inside the margins, or on the page up to a
+/// hair from its edge), else in the bottom margin of its page.
 pub fn caption_rect(photo: &Rect, number: u32, format: &Format) -> Rect {
     let side = photo.side();
     let m = format.page_margins(side);
-    let below = photo.y + photo.h + 0.015;
-    if below < 0.95 && photo.w <= 1.01 {
+    let below = photo.y + photo.h + CAPTION_GAP;
+    if below + CAPTION_H <= caption_limit(&m) + 1e-9 && photo.w <= 1.01 {
         return Rect { x: photo.x, y: below, w: photo.w.min(0.5), h: CAPTION_H };
     }
     let y = (1.0 - m.bottom + 0.01 + f64::from(number.saturating_sub(1)) * 0.03).min(0.94);
@@ -198,6 +225,8 @@ pub struct BookLayout {
     pub chapter_start: ChapterOpening,
     /// How it lays its photos on spreads (*Pairs*), its own setting or facing pages.
     pub pairing: Pairing,
+    /// Which captions it shows (*Captions*).
+    pub captions: CaptionMode,
     /// The layout of its photo pages with none of their own: its own setting, or for a
     /// book from before page layouts, its rhythm.
     pub default_layout: PageDefault,
@@ -282,7 +311,7 @@ impl Page {
     /// rest.
     fn photos(template: Template, photos: Vec<SlotId>, format: &Format) -> Self {
         let mut queue = photos.iter().copied();
-        let contents = template_frames(template, 0, format)
+        let contents = template_frames(template, 0, format, false)
             .iter()
             .map(|(kind, _)| match kind {
                 Kind::Photo => queue.next().map_or(Content::Empty, |slot| Content::Slot { slot }),
@@ -512,7 +541,9 @@ impl Builder<'_> {
         for &side in sides {
             let page = &pages[side];
             for ((_, rect), content) in
-                template_frames(page.template, side, self.format).into_iter().zip(&page.contents)
+                template_frames(page.template, side, self.format, self.book.captions != CaptionMode::None)
+                    .into_iter()
+                    .zip(&page.contents)
             {
                 let id = FrameId(derive(id.0, frames.len() as u64 + 1));
                 frames.push(Frame { id, rect, content: content.clone() });
@@ -524,10 +555,11 @@ impl Builder<'_> {
         laid.inserts = pages.iter().flat_map(|p| p.inserts.iter().copied()).collect();
         laid.sides = if across { [pages[0].info(), PageInfo::default()] } else { [pages[0].info(), pages[1].info()] };
         // Each photo gets its caption frame, numbered as the photo.
+        let shown = self.book.captions != CaptionMode::None;
         let captions: Vec<LaidFrame> = laid
             .frames
             .iter()
-            .filter(|f| f.number.is_some() && f.key.is_some())
+            .filter(|f| shown && f.number.is_some() && f.key.is_some())
             .enumerate()
             .map(|(i, f)| {
                 let Content::Slot { slot } = f.content else { unreachable!("a numbered frame shows a slot") };
@@ -567,7 +599,7 @@ impl Builder<'_> {
             .iter()
             .filter(|f| match f.content {
                 Content::Section { section } => self.titles(section),
-                Content::Caption { slot } => !out(&slot),
+                Content::Caption { slot } => !out(&slot) && self.book.captions != CaptionMode::None,
                 _ => true,
             })
             .map(|f| match f.content {
@@ -736,6 +768,7 @@ fn lay_out(edition: &Edition, doc: &Doc, pairs: Pairs, pick: Option<Pick>) -> (B
             first_page: pairs.first_page,
             chapter_start: ChapterOpening::from_legacy(pairs.chapter_start, ChapterPages::default()),
             pairing: Pairing::default(),
+            captions: CaptionMode::default(),
             default_layout: PageDefault::default(),
         };
         return (empty, pick);
@@ -849,6 +882,7 @@ fn lay_out(edition: &Edition, doc: &Doc, pairs: Pairs, pick: Option<Pick>) -> (B
         first_page,
         chapter_start: opening,
         pairing: book.pairs(),
+        captions: book.captions,
         default_layout: book.page_default(),
     };
     (laid, pick)
@@ -1208,6 +1242,10 @@ pub enum Action {
     SetPairing {
         pairing: Pairing,
     },
+    /// Which captions the book shows (*Captions*).
+    SetCaptions {
+        mode: CaptionMode,
+    },
     /// A layout of their own for photo pages laid out by the book's layouts, given by the
     /// numbers their layouts are kept by ([`PageInfo::key`]): `template`, or none (or the
     /// book's default layout itself) for the book's default again. A layout of more photos
@@ -1388,7 +1426,8 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
         Action::SetTemplate { spread, side, template } => {
             let spreads = laid();
             let at = find(&spreads, *spread)?;
-            let mut rebuilt = rebuild(&spreads, at, *side, *template, &book.format, doc)?;
+            let mut rebuilt =
+                rebuild(&spreads, at, *side, *template, &book.format, book.captions != CaptionMode::None, doc)?;
             if spreads[at].pinned {
                 // The chapter it opened stays opened, its title page taken off or not.
                 rebuilt.opens =
@@ -1406,7 +1445,7 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
             if !s.frames.iter().any(|f| f.id == *frame) {
                 return Err(Error::Invalid("the spread has no such frame"));
             }
-            let mut ops = pin(s);
+            let mut ops = pin(s, book);
             ops.push(EditionOp::SetFrame { spread: *spread, frame: *frame, rect: within(rect, &book.format)? });
             ops
         }
@@ -1423,7 +1462,7 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
             if a == b || !photo(fa) || !photo(fb) {
                 return Err(Error::Invalid("only two photo frames swap their photos"));
             }
-            let mut ops = pin(s);
+            let mut ops = pin(s, book);
             ops.push(EditionOp::SwapFrames { spread: *spread, a: *a, b: *b });
             // Each caption goes with its photo, to where a caption of the frame goes.
             for (from, to) in [(fa, fb), (fb, fa)] {
@@ -1452,7 +1491,7 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
                 let layout = Some(PageLayout { text: text.clone(), ..own.clone() });
                 return Ok(vec![EditionOp::SetPageLayout { page: key, layout }]);
             }
-            let mut ops = pin(s);
+            let mut ops = pin(s, book);
             ops.push(EditionOp::SetText { spread: *spread, frame: *frame, text: text.clone() });
             ops
         }
@@ -1541,6 +1580,12 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
                 return Err(Error::Unknown);
             }
             vec![EditionOp::SetPairing { pairing: *pairing }]
+        }
+        Action::SetCaptions { mode } => {
+            if *mode == CaptionMode::Unknown {
+                return Err(Error::Unknown);
+            }
+            vec![EditionOp::SetCaptionMode { mode: *mode }]
         }
         Action::SetLayout { pages, template } => set_layout(edition, doc, pairs, pages, *template)?,
         Action::SetDefaultLayout { layout } => {
@@ -1642,11 +1687,23 @@ fn take_insert(book: &Book, id: InsertId, breaks: Option<bool>) -> Result<Vec<Ed
 
 /// The ops that pin a spread laid out from the sequence, with what it shows; none for one
 /// pinned already.
-fn pin(laid: &Laid) -> Vec<EditionOp> {
+fn pin(laid: &Laid, book: &Book) -> Vec<EditionOp> {
     if laid.pinned {
         return Vec::new();
     }
-    let mut ops = vec![EditionOp::PinSpread { spread: kept(laid) }];
+    let mut spread = kept(laid);
+    if book.captions == CaptionMode::None {
+        // No caption frames are laid out, but the pinned spread keeps them for when they are
+        // shown again.
+        let photos = laid.frames.iter().filter(|f| f.key.is_some() && f.number.is_some());
+        for f in photos {
+            if let Content::Slot { slot } = f.content {
+                let rect = caption_rect(&f.rect, f.number.unwrap_or(1), &book.format);
+                spread.frames.push(Frame { id: FrameId::new(), rect, content: Content::Caption { slot } });
+            }
+        }
+    }
+    let mut ops = vec![EditionOp::PinSpread { spread }];
     ops.extend(absorb(laid));
     ops
 }
@@ -1696,6 +1753,7 @@ fn rebuild(
     side: Side,
     template: Template,
     format: &Format,
+    with_captions: bool,
     doc: &Doc,
 ) -> Result<Spread, Error> {
     let s = &spreads[at];
@@ -1756,7 +1814,7 @@ fn rebuild(
     let sides: &[usize] = if pages[0] == Template::Spread { &[0] } else { &[0, 1] };
     let mut out: Vec<Frame> = Vec::new();
     for &side in sides {
-        for (kind, rect) in template_frames(pages[side], side, format) {
+        for (kind, rect) in template_frames(pages[side], side, format, with_captions) {
             let content = match kind {
                 Kind::Photo => photos
                     .pop_front()

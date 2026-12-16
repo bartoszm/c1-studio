@@ -262,6 +262,23 @@ pub enum Pairing {
     Unknown,
 }
 
+/// Which captions a book shows (its *Captions*): where the words come from, or none at all.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptionMode {
+    /// The caption (or description) of Capture One, unless one was typed in the book: what
+    /// every book showed before the setting.
+    #[default]
+    FromC1,
+    /// Only the captions typed in this book.
+    Typed,
+    /// None: no caption frames, and no room kept for them in the templates.
+    None,
+    /// A way a newer build wrote: the edition opens read-only.
+    #[serde(other)]
+    Unknown,
+}
+
 /// The layout a book gives the photo pages that have none of their own (*Default layout*).
 ///
 /// A book from before page layouts has none set and keeps its rhythm ([`PageDefault::Rhythm`]):
@@ -366,6 +383,8 @@ pub struct Book {
     /// keeps facing pages (the only way a book was laid out then: the project's old *Pairs*
     /// was a way of showing the sequence, never a book's).
     pub pairing: Option<Pairing>,
+    /// Which captions it shows (*Captions*).
+    pub captions: CaptionMode,
     /// It took the story's blank pages and pauses over as pages and breaks of its own
     /// ([`EditionOp::TakeLayout`]): it lays out none that come back to the story (an undo
     /// there), so they are never shown twice.
@@ -415,6 +434,7 @@ impl Default for Book {
             chapter_start: None,
             first_page: None,
             pairing: None,
+            captions: CaptionMode::default(),
             layout_taken: false,
             default_layout: None,
             pages: BTreeMap::new(),
@@ -844,6 +864,10 @@ pub enum EditionOp {
     SetPairing {
         pairing: Pairing,
     },
+    /// Which captions the book shows (*Captions*).
+    SetCaptionMode {
+        mode: CaptionMode,
+    },
     /// The layout of the book's photo pages that have none of their own.
     SetDefaultLayout {
         layout: PageDefault,
@@ -930,6 +954,7 @@ impl EditionOp {
             | EditionOp::SetChapterPages { pages: ChapterPages::Unknown }
             | EditionOp::SetChapterStart { start: ChapterOpening::Unknown }
             | EditionOp::SetPairing { pairing: Pairing::Unknown }
+            | EditionOp::SetCaptionMode { mode: CaptionMode::Unknown }
             | EditionOp::SetDefaultLayout { layout: PageDefault::Unknown } => false,
             EditionOp::SetPageLayout { layout: Some(l), .. } => l.template != Template::Unknown,
             EditionOp::Insert { insert, .. } => insert.kind != InsertKind::Unknown,
@@ -972,6 +997,7 @@ impl EditionOp {
             EditionOp::SetFirstPage { .. } => "first page".to_owned(),
             EditionOp::TakeLayout => "layout taken".to_owned(),
             EditionOp::SetPairing { .. } => "pairing".to_owned(),
+            EditionOp::SetCaptionMode { .. } => "caption mode".to_owned(),
             EditionOp::SetDefaultLayout { .. } => "default layout".to_owned(),
             EditionOp::SetPageLayout { page, .. } => format!("page {page}"),
             EditionOp::AddWall { wall, .. } => wall.id.to_string(),
@@ -1012,6 +1038,7 @@ impl Document for Edition {
             || book.chapter_pages == ChapterPages::Unknown
             || book.chapter_start == Some(ChapterOpening::Unknown)
             || book.pairing == Some(Pairing::Unknown)
+            || book.captions == CaptionMode::Unknown
             || book.default_layout == Some(PageDefault::Unknown)
             || book.pages.values().any(|l| l.template == Template::Unknown)
             || book.inserts.iter().any(|i| i.kind == InsertKind::Unknown)
@@ -1241,6 +1268,13 @@ fn apply_one(edition: &mut Edition, op: &EditionOp) -> Result<(), Error> {
         }
         EditionOp::TakeLayout => {
             edition.book_mut()?.layout_taken = true;
+            Ok(())
+        }
+        EditionOp::SetCaptionMode { mode } => {
+            if *mode == CaptionMode::Unknown {
+                return Err(Error::Unknown);
+            }
+            edition.book_mut()?.captions = *mode;
             Ok(())
         }
         EditionOp::SetPairing { pairing } => {

@@ -5,7 +5,7 @@
 // across the spread).
 
 import type {
-  BookCrop, BookFormat, BookPhoto, BookRect, BookTemplate, ChapterOpening, Edition, InsertKind, LaidFrame, LaidSpread, Near, PageDefault, PageInfo,
+  BookCrop, BookFormat, BookPhoto, BookRect, BookTemplate, CaptionMode, ChapterOpening, Edition, InsertKind, LaidFrame, LaidSpread, Near, PageDefault, PageInfo,
   Place, ReviewWhy, SectionId, SlotId, StoryChange,
 } from "./api";
 import { pageMargins, reviewText } from "./book";
@@ -302,14 +302,14 @@ export const chooseKey = (next: string, versionChosen: string) => (next === vers
  *  catalog's, or none in the catalog either. */
 export type CaptionSource = "own" | "c1" | "none";
 
-export function captionSource(e: Pick<Edition, "captions">, slot: SlotId, p: BookPhoto | undefined): CaptionSource {
+export function captionSource(e: Pick<Edition, "captions">, slot: SlotId, p: BookPhoto | undefined, mode: CaptionMode = "from_c1"): CaptionSource {
   if (slot in e.captions) return "own";
-  return p?.caption ? "c1" : "none";
+  return p?.caption && mode !== "typed" ? "c1" : "none";
 }
 
 /** The caption a book shows for a slot. */
-export const captionText = (e: Pick<Edition, "captions">, slot: SlotId, p: BookPhoto | undefined) =>
-  slot in e.captions ? e.captions[slot] : (p?.caption ?? "");
+export const captionText = (e: Pick<Edition, "captions">, slot: SlotId, p: BookPhoto | undefined, mode: CaptionMode = "from_c1") =>
+  slot in e.captions ? e.captions[slot] : mode === "typed" ? "" : (p?.caption ?? "");
 
 export const CAPTION_SOURCE: Record<CaptionSource, string> = {
   own: "changed in this book",

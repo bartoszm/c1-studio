@@ -8,7 +8,7 @@ use rand::{RngExt, SeedableRng};
 use uuid::Uuid;
 
 use super::*;
-use crate::edition::{Layout, apply};
+use crate::edition::{Book, Layout, apply};
 use crate::{Section, VersionId};
 
 /// A book as made before page layouts: laid out on the rhythm of templates.
@@ -147,7 +147,8 @@ fn fnv(text: &str) -> u64 {
 
 /// The marks of the layouts of random books made before page layouts, each after every
 /// change of a run of random changes: one line a book.
-fn legacy_marks() -> Vec<String> {
+fn legacy_marks(room: bool) -> Vec<String> {
+    NO_ROOM.set(!room);
     let mut out = Vec::new();
     for seed in 0..160u64 {
         let mut rng = SmallRng::seed_from_u64(seed);
@@ -157,6 +158,7 @@ fn legacy_marks() -> Vec<String> {
             first_page: if rng.random_range(0..2) == 0 { FirstPage::Left } else { FirstPage::Right },
         };
         let mut edition = legacy();
+        edition.layout = Layout::Book(Book::default());
         let mut text = signature(&layout(&edition, &doc, pairs), &edition, &doc);
         for _ in 0..rng.random_range(0..10) {
             let Some(action) = random_action(&mut rng, &edition, &doc, pairs) else { continue };
@@ -166,21 +168,41 @@ fn legacy_marks() -> Vec<String> {
         }
         out.push(format!("{seed} {:016x}", fnv(&text)));
     }
+    NO_ROOM.set(false);
     out
+}
+
+thread_local! {
+    /// Lays templates out without the room they keep for captions (as before captions had any).
+    pub(super) static NO_ROOM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Books made before page layouts keep looking as they did: the marks of their layouts as
 /// the build before page layouts laid them out (`testdata/legacy_layouts.txt`, written with
-/// `C1_WRITE_LEGACY=1` on that build).
+/// `C1_WRITE_LEGACY=1` on that build), here with no room kept for captions: the file is the
+/// one of that build, never to be regenerated.
 #[test]
 fn books_from_before_page_layouts_are_laid_out_as_they_were() {
-    let marks = legacy_marks();
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/testdata/legacy_layouts.txt");
+    let marks = legacy_marks(false);
+    let kept: Vec<&str> = include_str!("testdata/legacy_layouts.txt").lines().collect();
+    assert_eq!(kept.len(), marks.len(), "a mark for each book");
+    for (k, m) in kept.iter().zip(&marks) {
+        assert_eq!(k, m, "the book of seed {} is laid out as before", m.split(' ').next().unwrap());
+    }
+}
+
+/// The same books as they are laid out now: the multi-photo templates leave room for
+/// captions, so their frames differ from the file above on purpose
+/// (`testdata/legacy_layouts_captions.txt`, written with `C1_WRITE_LEGACY=1`).
+#[test]
+fn books_from_before_captions_are_laid_out_with_room_for_them() {
+    let marks = legacy_marks(true);
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/testdata/legacy_layouts_captions.txt");
     if std::env::var_os("C1_WRITE_LEGACY").is_some() {
         std::fs::write(path, marks.join("\n") + "\n").unwrap();
         return;
     }
-    let kept: Vec<&str> = include_str!("testdata/legacy_layouts.txt").lines().collect();
+    let kept: Vec<&str> = include_str!("testdata/legacy_layouts_captions.txt").lines().collect();
     assert_eq!(kept.len(), marks.len(), "a mark for each book");
     for (k, m) in kept.iter().zip(&marks) {
         assert_eq!(k, m, "the book of seed {} is laid out as before", m.split(' ').next().unwrap());

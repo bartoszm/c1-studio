@@ -122,6 +122,10 @@ test("a caption's source: the book's own, the catalog's, or none", () => {
   assert.equal(captionText(e, "s2", undefined), "");
   // An empty caption of the book's own is its own still: it hides the catalog's.
   assert.equal(captionSource({ captions: { s1: "" } }, "s1", photo({ caption: "C1" })), "own");
+  // Only those typed here: Capture One's words are not shown.
+  assert.equal(captionText(e, "s2", photo({ caption: "C1" }), "typed"), "");
+  assert.equal(captionSource(e, "s2", photo({ caption: "C1" }), "typed"), "none");
+  assert.equal(captionText(e, "s1", photo({ caption: "C1" }), "typed"), "Mine");
 });
 
 test("the strip draws what is on screen and a few more", () => {

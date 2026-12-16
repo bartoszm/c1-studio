@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use anyhow::{Context, anyhow, bail};
 use c1projects::book::{self, Action, BookLayout, Pairs};
-use c1projects::edition::{Content, Edition, EditionId, EditionKind, EditionMeta, EditionOp};
+use c1projects::edition::{CaptionMode, Content, Edition, EditionId, EditionKind, EditionMeta, EditionOp};
 use c1projects::history::{self, Batch, Head, Rev, Revision, Revisions};
 use c1projects::overlay::{self, Change};
 use c1projects::walls::{self, NewWall, WallsLayout};
@@ -523,6 +523,10 @@ impl ProjectBook {
         let mut changed = 0;
         for id in owning {
             let laid = self.book_layout(id)?;
+            // A book of only its own captions never follows the source: they stay.
+            if laid.book.captions == CaptionMode::Typed {
+                continue;
+            }
             let shown: HashMap<SlotId, &str> = laid
                 .book
                 .spreads
