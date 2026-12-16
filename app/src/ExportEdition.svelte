@@ -160,10 +160,13 @@
   let paper = $derived(current ? (plan?.run ?? null) : null);
   /** The final files found, while the plan is of the folder chosen now. */
   let found = $derived(current && finals ? (plan?.finals ?? null) : null);
+  /** What is shown of them: while a new plan is made for the same folder, the last one, dimmed. */
+  let shown = $derived(found ?? (finals && plan?.finals?.folder === finals.folder ? plan.finals : null));
+  let lookedOpen = $state(false);
   let counts = $derived(found ? finalCounts(found) : null);
   /** Photos still without their file: Export waits for them. */
   let lacking = $derived(counts ? counts.choose + counts.missing : 0);
-  const fileOf = (f: FinalFile) => found?.files[f.id] ?? "";
+  const fileOf = (f: FinalFile) => shown?.files[f.id] ?? "";
   let warnings = $derived(lines.filter((l) => l.level === "warning"));
   let notes = $derived(lines.filter((l) => l.level === "note"));
   const shade = backdrop(() => !busy && onclose());
@@ -278,22 +281,25 @@
             {#if source.final && source.folder}
               <div class="indent">
                 <p class="row"><span class="path">{source.folder}</span> <button class="small-btn" onclick={chooseFolder}>Change…</button></p>
-                {#if found && counts}
-                  <p class="state"><b class:ok={!lacking} class:lack={lacking}>{finalsText(found)}</b></p>
-                  {@const open = found.photos.filter((p) => p.state !== "found")}
+                {#if shown}
+                  {@const shownCounts = finalCounts(shown)}
+                  {@const open = shown.photos.filter((p) => p.state !== "found")}
+                  {@const looked = shown.photos.filter((p) => p.state === "found" && p.how !== "name")}
+                  <div class:stale={!found}>
+                  <p class="state"><b class:ok={!(shownCounts.choose + shownCounts.missing)} class:lack={shownCounts.choose + shownCounts.missing > 0}>{finalsText(shown)}</b></p>
                   {#if open.length}
                     <details open>
                       <summary>Needs a look ({open.length})</summary>
                       {#each open as p (p.key)}{@render finalPhoto(p)}{/each}
                     </details>
                   {/if}
-                  {@const looked = found.photos.filter((p) => p.state === "found" && p.how !== "name")}
                   {#if looked.length}
-                    <details>
+                    <details bind:open={lookedOpen}>
                       <summary>Chosen by look or by hand ({looked.length})</summary>
                       {#each looked as p (p.key)}{@render finalPhoto(p)}{/each}
                     </details>
                   {/if}
+                  </div>
                 {:else if !failed}
                   <p class="muted small">Looking in the folder…</p>
                 {/if}
@@ -377,6 +383,7 @@
   .steps { padding-top: 6px; border-top: 1px solid var(--line); }
   ul { margin: 4px 0; padding-left: 20px; max-height: 140px; overflow: auto; }
   details { margin: 6px 0; color: var(--muted); }
+  .stale { opacity: 0.6; pointer-events: none; }
   progress { width: 100%; height: 8px; accent-color: var(--queued); }
   .error { padding: 0; color: var(--error); }
   /* In reach in a low window too, where the rest scrolls under them. */
