@@ -1,4 +1,5 @@
-//! A book exported to a file: what the Export window asks for. A PDF is the one format so far.
+//! A book exported to a file: what the Export window asks for. A PDF, or an online zine
+//! ([`project_edition_export_zine`]): a folder to put on a site, or one file to send.
 //!
 //! The window first asks what the export would give ([`project_edition_export_plan`]), then
 //! where to save it ([`project_edition_export_pick`]), then for the file
@@ -11,6 +12,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use c1export::Problem;
+use c1export_html::{Form, Sharing};
 use c1index::library::{ExportPlan, ExportPreset, Finals};
 use c1index::previews::Large;
 use c1projects::edition::EditionId;
@@ -23,7 +25,7 @@ use crate::{App, events, text, text_of};
 /// One export at a time.
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
-/// The file written last: the only one [`project_edition_export_show`] opens.
+/// The file written last (a zine's page): the only one [`project_edition_export_show`] opens.
 static WRITTEN: Mutex<Option<PathBuf>> = Mutex::new(None);
 /// The final files plans named, by their tags: the only files whose pictures the window
 /// may ask for. Plans made one after another, or at once, only add to it.
@@ -158,7 +160,7 @@ pub(crate) async fn project_edition_export(
         else {
             return Ok(ExportDone { path: None, bytes: 0, problems: Vec::new() });
         };
-        let path = with_pdf(PathBuf::from(path));
+        let path = with_extension(PathBuf::from(path), "pdf");
         written.save(&path)?;
         s.log.event(&format!("Exported a book: {}", path.display()), &[]);
         *WRITTEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.clone());
@@ -167,6 +169,91 @@ pub(crate) async fn project_edition_export(
             bytes: written.pdf.len() as u64,
             problems: written.problems,
         })
+    })
+    .await;
+    RUNNING.store(false, Ordering::SeqCst);
+    done.map_err(text)?.map_err(text_of)
+}
+
+/// Asks where to write a zine: a folder for [`Form::Folder`], else a file offered as
+/// `name`.html; none when the user backs out.
+#[tauri::command]
+pub(crate) async fn project_edition_export_pick_zine(
+    app: AppHandle,
+    name: String,
+    form: Form,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dialog = app.dialog().file();
+        let picked = match form {
+            Form::Folder => {
+                dialog.set_title("A folder for the zine: empty, or one it was exported to").blocking_pick_folder()
+            }
+            Form::OneFile => dialog
+                .set_title("Export")
+                .set_file_name(format!("{}.html", file_name(&name)))
+                .add_filter("Web page", &["html"])
+                .blocking_save_file(),
+        };
+        picked.map(|p| p.into_path().map(|p| p.display().to_string())).transpose().map_err(text)
+    })
+    .await
+    .map_err(text)?
+}
+
+/// Writes the book `edition` as an online zine to `path`: into that folder, or as that
+/// file, as `preset.form` says. `edition-export` hears how far it is; a stopped export
+/// writes nothing.
+#[tauri::command]
+pub(crate) async fn project_edition_export_zine(
+    handle: AppHandle,
+    app: State<'_, App>,
+    edition: EditionId,
+    preset: ExportPreset,
+    finals: Option<Finals>,
+    sharing: Sharing,
+    path: String,
+) -> Result<ExportDone, String> {
+    let s = app.session()?;
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return Err("an export is already running".into());
+    }
+    STOP.store(false, Ordering::SeqCst);
+    if preset.form == Form::Folder
+        && let Err(e) = c1export_html::check_folder(std::path::Path::new(&path), &edition.to_string())
+    {
+        RUNNING.store(false, Ordering::SeqCst);
+        return Err(text_of(e));
+    }
+    let done = tauri::async_runtime::spawn_blocking(move || {
+        let mut picture = |row: u64| {
+            let Some(id) = s.library.photo_id(row) else { return Ok(None) };
+            Ok(s.previews.get(s.source.as_ref(), &id, true)?.map(|Large { jpeg, .. }| jpeg))
+        };
+        let mut progress = |done: usize, of: usize| {
+            let _ = handle.emit("edition-export", ExportProgress { done, of });
+            !STOP.load(Ordering::SeqCst)
+        };
+        let Some(zine) =
+            s.library.edition_export_zine(edition, &preset, finals.as_ref(), &sharing, &mut picture, &mut progress)?
+        else {
+            return Ok(ExportDone { path: None, bytes: 0, problems: Vec::new() });
+        };
+        let target = PathBuf::from(path);
+        let page = match preset.form {
+            Form::Folder => {
+                zine.save_folder(&target, &edition.to_string(), sharing.title.trim())?;
+                target.join("index.html")
+            }
+            Form::OneFile => {
+                let file = with_extension(target, "html");
+                zine.save_file(&file)?;
+                file
+            }
+        };
+        s.log.event(&format!("Exported a book as a zine: {}", page.display()), &[]);
+        *WRITTEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(page.clone());
+        Ok(ExportDone { path: Some(page.display().to_string()), bytes: zine.bytes(), problems: zine.problems })
     })
     .await;
     RUNNING.store(false, Ordering::SeqCst);
@@ -197,14 +284,15 @@ fn file_name(name: &str) -> String {
     if clean.is_empty() { "Book".to_owned() } else { clean.to_owned() }
 }
 
-/// `path`, ending in `.pdf`.
-fn with_pdf(path: PathBuf) -> PathBuf {
-    let is_pdf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-    if is_pdf {
+/// `path`, ending in `.extension`.
+fn with_extension(path: PathBuf, extension: &str) -> PathBuf {
+    let has = path.extension().is_some_and(|e| e.eq_ignore_ascii_case(extension));
+    if has {
         return path;
     }
     let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
-    name.push(".pdf");
+    name.push(".");
+    name.push(extension);
     path.with_file_name(name)
 }
 
@@ -220,9 +308,10 @@ mod tests {
     }
 
     #[test]
-    fn a_path_ends_in_pdf_once() {
-        assert_eq!(with_pdf("a/Zine".into()), PathBuf::from("a/Zine.pdf"));
-        assert_eq!(with_pdf("a/Zine.PDF".into()), PathBuf::from("a/Zine.PDF"));
-        assert_eq!(with_pdf("a/Zine v1.2".into()), PathBuf::from("a/Zine v1.2.pdf"));
+    fn a_path_ends_in_its_extension_once() {
+        assert_eq!(with_extension("a/Zine".into(), "pdf"), PathBuf::from("a/Zine.pdf"));
+        assert_eq!(with_extension("a/Zine.PDF".into(), "pdf"), PathBuf::from("a/Zine.PDF"));
+        assert_eq!(with_extension("a/Zine v1.2".into(), "pdf"), PathBuf::from("a/Zine v1.2.pdf"));
+        assert_eq!(with_extension("a/Zine".into(), "html"), PathBuf::from("a/Zine.html"));
     }
 }

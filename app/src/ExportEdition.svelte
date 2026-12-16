@@ -9,15 +9,17 @@
   // ends it, leaving no file. Or they go in from their final files, found in a folder by
   // their originals' names: a photo with several files that look alike is chosen here from
   // cards beside its thumbnail, one with none is given its file, and nothing is exported
-  // until every photo has one. A PDF is the one format so far.
+  // until every photo has one. A PDF, or for Online a zine to page through in a browser:
+  // a folder to put on a site or one file to send, with a title, a rights line and, under
+  // "More for the link…", what a link to it shows.
   import { onMount, untrack } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import * as api from "./lib/api";
-  import type { EditionId, ExportDone, ExportPlan, ExportPreset, ExportProgress, FinalFile, FinalPhoto } from "./lib/api";
+  import type { EditionId, ExportDone, ExportPlan, ExportPreset, ExportProgress, FinalFile, FinalPhoto, Sharing } from "./lib/api";
   import { backdrop } from "./lib/backdrop";
   import ExportSheets from "./ExportSheets.svelte";
   import ExportSteps from "./ExportSteps.svelte";
-  import { GOALS, HOME_LAYOUTS, SCREEN_LAYOUTS, choiceFrom, fileText, finalCounts, finalsOf, finalsText, foldingSteps, lineText, onPages, planText, presetOf, printText, problemLines, runText, sizeText, sourceFrom } from "./lib/exportEdition";
+  import { GOALS, HOME_LAYOUTS, SCREEN_LAYOUTS, ZINE_FORMS, sharingFrom, sharingKept, sharingOf, choiceFrom, fileText, finalCounts, finalsOf, finalsText, foldingSteps, lineText, onPages, planText, presetOf, printText, problemLines, runText, sizeText, sourceFrom } from "./lib/exportEdition";
   import type { Choice, PhotoSource } from "./lib/exportEdition";
 
   let { edition, name, onclose }: {
@@ -87,6 +89,31 @@
     }
   }
 
+  // What a zine says of itself: the book's own, and the author and rights of every book.
+  const SHARE = untrack(() => `export-share:${edition}`);
+  const SHARE_ALL = "export-share";
+  function keptSharing(): Sharing {
+    const read = (key: string) => {
+      try {
+        return JSON.parse(localStorage.getItem(key) ?? "null");
+      } catch {
+        return null;
+      }
+    };
+    return sharingFrom(read(SHARE), read(SHARE_ALL));
+  }
+  let sharing = $state(keptSharing());
+  $effect(() => {
+    const { book, all } = sharingKept({ ...sharing });
+    try {
+      localStorage.setItem(SHARE, JSON.stringify(book));
+      localStorage.setItem(SHARE_ALL, JSON.stringify(all));
+    } catch {
+      // Not kept: typed again next time.
+    }
+  });
+  let online = $derived(choice.goal === "online");
+
   let plan = $state.raw<ExportPlan | null>(null);
   /** The preset `plan` was made for: Export waits for the plan of the one chosen now. */
   let planned = $state("");
@@ -127,8 +154,9 @@
     if (busy || !plan) return;
     failed = null;
     let path: string | null;
+    const title = plan.name || name;
     try {
-      path = await api.projectEditionExportPick(plan.name || name);
+      path = online ? await api.projectEditionExportPickZine(title, choice.form) : await api.projectEditionExportPick(title);
     } catch (e) {
       failed = String(e);
       return;
@@ -138,7 +166,9 @@
     stopping = false;
     progress = { done: 0, of: plan.sheets };
     try {
-      const out = await api.projectEditionExport(edition, preset, finals, path);
+      const out = online
+        ? await api.projectEditionExportZine(edition, preset, finals, sharingOf(sharing, title), path)
+        : await api.projectEditionExport(edition, preset, finals, path);
       if (out.path) done = out;
     } catch (e) {
       failed = String(e);
@@ -232,7 +262,7 @@
       {#if failed}<p class="error">{failed}</p>{/if}
       <div class="buttons">
         <button onclick={() => show(true)}>Show in folder</button>
-        <button onclick={() => show(false)}>Open</button>
+        <button onclick={() => show(false)}>{online ? "Open in browser" : "Open"}</button>
         <button class="primary" onclick={onclose}>Close</button>
       </div>
     {:else if busy}
@@ -252,7 +282,35 @@
       </div>
       <div class="body">
         <div>
-          {#if choice.goal === "screen"}
+          {#if online}
+            <div role="radiogroup" aria-label="Written as">
+              {#each ZINE_FORMS as f (f.id)}
+                <label class="option"><input type="radio" name="form" bind:group={choice.form} value={f.id} /><span>{f.name}<small>{f.hint}</small></span></label>
+              {/each}
+            </div>
+            <div class="share">
+              <b>Sharing</b>
+              <label class="field"><span>Title</span><input bind:value={sharing.title} placeholder={plan?.name || name} /></label>
+              <label class="field"><span>Rights</span><input bind:value={sharing.rights} placeholder="© 2026 Your Name" /></label>
+              <details>
+                <summary>More for the link…</summary>
+                <label class="field"><span>Description</span><textarea rows="2" bind:value={sharing.description} placeholder="What a link to it says"></textarea></label>
+                <label class="field"><span>Author</span><input bind:value={sharing.author} /></label>
+                <label class="field"><span>Web address</span><input bind:value={sharing.address} placeholder="https://example.com/zine/" /></label>
+                {#if plan?.pictures.length}
+                  {@const chosen = sharing.picture && plan.pictures.some((p) => p.key === sharing.picture) ? sharing.picture : plan.pictures[0].key}
+                  <div class="field"><span>Link picture</span>
+                    <div class="pictures" role="radiogroup" aria-label="Link picture">
+                      {#each plan.pictures.slice(0, 24) as p (p.key)}
+                        <button role="radio" aria-checked={p.key === chosen} class:on={p.key === chosen} onclick={() => (sharing.picture = p.key)}><img src={api.thumbUrl(p.row)} alt="" loading="lazy" /></button>
+                      {/each}
+                    </div>
+                  </div>
+                {/if}
+                <p class="muted small">A link shows its picture once the folder is on a site; give the address it will have, for feeds that need it in full.</p>
+              </details>
+            </div>
+          {:else if choice.goal === "screen"}
             <div role="radiogroup" aria-label="Pages">
               {#each SCREEN_LAYOUTS as l (l.id)}
                 <label class="option"><input type="radio" name="screen" bind:group={choice.screen} value={l.id} /><span>{l.name}<small>{l.hint}</small></span></label>
@@ -327,7 +385,11 @@
         </details>
       {/if}
       {#if failed}<p class="error">{failed}</p>{/if}
-      <p class="muted small">Texts are set in the fonts of this computer and may break their lines elsewhere than the window shows. The numbers on photos and captions, empty frames and placeholders are left out.</p>
+      {#if online}
+        <p class="muted small">The pages are shown in the reader's browser, in the fonts it has; on a phone a page at a time, its captions below it. Photos are cut to what each page shows, without location or camera data. The numbers on photos and captions, empty frames and placeholders are left out.</p>
+      {:else}
+        <p class="muted small">Texts are set in the fonts of this computer and may break their lines elsewhere than the window shows. The numbers on photos and captions, empty frames and placeholders are left out.</p>
+      {/if}
       <div class="buttons">
         <button onclick={onclose}>Cancel</button>
         {#if lacking}<span class="waits">{lacking === 1 ? "One photo still needs" : `${lacking} photos still need`} its final file</span>{/if}
@@ -347,7 +409,7 @@
   .small { font-size: 12px; }
   .path { overflow-wrap: anywhere; font-weight: 600; }
   .warn { color: var(--warn, #d9a441); margin: 8px 0; }
-  .goals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0 12px; }
+  .goals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 10px 0 12px; }
   .goals label { display: block; padding: 8px 10px; border: 1px solid var(--line); border-radius: 5px; cursor: pointer; }
   .goals label:hover { background: var(--hover); }
   .goals label.on { border-color: var(--queued); background: var(--on); }
@@ -360,6 +422,14 @@
   .option small { display: block; color: var(--muted); font-size: 12px; }
   .edge { margin: 6px 0; padding: 4px 0; border: solid var(--line); border-width: 1px 0; }
   .plan { margin-top: 10px; }
+  .share { margin: 8px 0 4px; padding-top: 6px; border-top: 1px solid var(--line); }
+  .field { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; align-items: start; margin: 4px 0; }
+  .field > span { padding-top: 3px; color: var(--muted); font-size: 12px; }
+  .field input, .field textarea { width: 100%; padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg, transparent); color: inherit; font: inherit; resize: vertical; }
+  .pictures { display: flex; flex-wrap: wrap; gap: 4px; }
+  .pictures button { padding: 2px; border: 2px solid transparent; border-radius: 4px; }
+  .pictures button.on { border-color: var(--queued); }
+  .pictures img { display: block; width: 64px; height: 44px; object-fit: cover; }
   .photos { margin: 8px 0 4px; padding-top: 6px; border-top: 1px solid var(--line); }
   .indent { padding-left: 22px; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use anyhow::{Context, bail};
 use c1export::impose::Imposition;
-use c1index::library::ExportPreset;
+use c1index::library::{ExportFormat, ExportPreset};
 use c1index::{Dim, Filter, Library, QueryOptions, Sort};
 use c1model::{
     ApplyPlan, Change, CollectionChange, CollectionId, CollectionKind, ColorLabel, Condition, GeoOrigin, GeoPoint,
@@ -340,9 +340,12 @@ enum BookAction {
     Export {
         /// The book's id (see `book list`), or its name when only one book has it.
         book: String,
-        /// The PDF to write; replaced if it is there.
+        /// The PDF to write; replaced if it is there. With --zine: a folder (empty, or one the
+        /// book was exported to), or a file ending in .html for one file to send.
         #[arg(long, short)]
         out: PathBuf,
+        #[command(flatten)]
+        zine: Box<ZineArgs>,
         /// How the pages go on the PDF's.
         #[arg(long, value_enum, default_value = "spreads")]
         layout: BookLayout,
@@ -366,6 +369,29 @@ enum BookAction {
         #[arg(long, value_name = "NAME=FILE", requires = "photos")]
         pick: Vec<String>,
     },
+}
+
+/// `book export --zine` and what a zine says of itself.
+#[derive(clap::Args)]
+struct ZineArgs {
+    /// An online zine, to page through in a browser, instead of a PDF.
+    #[arg(long)]
+    zine: bool,
+    /// With --zine: the page's title (the book's name when not given).
+    #[arg(long, requires = "zine")]
+    title: Option<String>,
+    /// With --zine: what a link to it says.
+    #[arg(long, requires = "zine")]
+    description: Option<String>,
+    /// With --zine: the author, in the page's metadata.
+    #[arg(long, requires = "zine")]
+    author: Option<String>,
+    /// With --zine: a line under the pages, such as "© 2026 Ann Lee".
+    #[arg(long, requires = "zine")]
+    rights: Option<String>,
+    /// With --zine: where it will be on the web, so that a link's picture is found.
+    #[arg(long, requires = "zine", value_name = "URL")]
+    address: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -1264,16 +1290,37 @@ fn main() -> anyhow::Result<()> {
         },
         Command::Book { action: BookAction::List } => book::list(&open(&cli.target)?)?,
         Command::Book {
-            action: BookAction::Export { book, out, layout, full_size, bleed, no_folios, photos, pick },
+            action: BookAction::Export { book, out, zine: zine_args, layout, full_size, bleed, no_folios, photos, pick },
         } => {
             let layout = layout.imposition();
             if bleed && layout.on_paper() {
                 bail!("--bleed is for --layout singles or spreads: the A4 layouts are printed at home");
             }
-            let preset =
-                ExportPreset { layout, clear_edge: !full_size, bleed, folios: !no_folios, ..ExportPreset::default() };
+            let ZineArgs { zine, title, description, author, rights, address } = *zine_args;
+            if zine && (bleed || full_size) {
+                bail!("--bleed and --full-size are for a PDF");
+            }
+            let one_file =
+                out.extension().is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"));
+            let preset = ExportPreset {
+                format: if zine { ExportFormat::Zine } else { ExportFormat::Pdf },
+                form: if one_file { c1export_html::Form::OneFile } else { c1export_html::Form::Folder },
+                layout,
+                clear_edge: !full_size,
+                bleed,
+                folios: !no_folios,
+                ..ExportPreset::default()
+            };
+            let sharing = c1export_html::Sharing {
+                title: title.unwrap_or_default(),
+                description: description.unwrap_or_default(),
+                author: author.unwrap_or_default(),
+                rights: rights.unwrap_or_default(),
+                address: address.unwrap_or_default(),
+                picture: None,
+            };
             let finals = photos.map(|folder| (folder, pick));
-            book::export(&open(&cli.target)?, &book, &out, &preset, finals)?;
+            book::export(&open(&cli.target)?, &book, &out, &preset, finals, &sharing)?;
         }
         Command::Bench { what: Some(BenchWhat::Projects { slots, sections, edits, moves, seed, dir }), .. } => {
             projbench::run(&projbench::Config { slots, sections, edits, moves, seed, dir })?;

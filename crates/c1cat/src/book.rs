@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use anyhow::bail;
 use c1export::Level;
 use c1export::impose::{Flip, Imposition, PrintRun};
-use c1index::library::{ExportPreset, FinalMatch, FinalState, Finals};
+use c1export_html::{Form, Sharing};
+use c1index::library::{ExportFormat, ExportPreset, FinalMatch, FinalState, Finals};
 use c1index::previews;
 use c1projects::edition::{EditionId, EditionKind};
 
@@ -126,11 +127,15 @@ pub fn export(
     out: &Path,
     preset: &ExportPreset,
     finals: Option<(PathBuf, Vec<String>)>,
+    sharing: &Sharing,
 ) -> anyhow::Result<()> {
     let edition = find(session, book)?;
     let finals = finals.map(|(folder, picks)| finals_of(session, edition, preset, folder, &picks)).transpose()?;
     let plan = session.library.edition_export_plan(edition, preset, finals.as_ref())?;
+    let zine = preset.format == ExportFormat::Zine;
     let how = match preset.layout {
+        _ if zine && preset.form == Form::OneFile => "an online zine in one file",
+        _ if zine => "an online zine in a folder",
         Imposition::Singles => "one page a PDF page",
         Imposition::Spreads => "facing pages side by side",
         Imposition::OneUp => "one page on each side of the paper",
@@ -165,15 +170,37 @@ pub fn export(
         let _ = std::io::stderr().flush();
         true
     };
-    let written = session.library.edition_export(edition, preset, finals.as_ref(), &mut picture, &mut progress)?;
-    eprintln!();
-    let Some(written) = written else { bail!("the export was stopped") };
-    written.save(out)?;
-    for problem in &written.problems {
+    let (problems, bytes) = if zine {
+        if preset.form == Form::Folder {
+            c1export_html::check_folder(out, &edition.to_string())?;
+        }
+        let written = session.library.edition_export_zine(
+            edition,
+            preset,
+            finals.as_ref(),
+            sharing,
+            &mut picture,
+            &mut progress,
+        )?;
+        eprintln!();
+        let Some(written) = written else { bail!("the export was stopped") };
+        match preset.form {
+            Form::Folder => written.save_folder(out, &edition.to_string(), sharing.title.trim())?,
+            Form::OneFile => written.save_file(out)?,
+        }
+        (written.problems.clone(), written.bytes())
+    } else {
+        let written = session.library.edition_export(edition, preset, finals.as_ref(), &mut picture, &mut progress)?;
+        eprintln!();
+        let Some(written) = written else { bail!("the export was stopped") };
+        written.save(out)?;
+        (written.problems, written.pdf.len() as u64)
+    };
+    for problem in &problems {
         let level = if problem.level == Level::Warning { "warning" } else { "note" };
         let page = problem.page.map(|p| format!("page {p}: ")).unwrap_or_default();
         println!("{level}: {page}{}", problem.what);
     }
-    println!("Wrote {} ({:.1} MB)", out.display(), written.pdf.len() as f64 / 1e6);
+    println!("Wrote {} ({:.1} MB)", out.display(), bytes as f64 / 1e6);
     Ok(())
 }

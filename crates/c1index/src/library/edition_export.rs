@@ -1,8 +1,9 @@
 //! A book exported: its pages as the book window shows them, for a screen, a printer at
-//! home or a print shop. A PDF is the one format so far.
+//! home or a print shop as a PDF, or online as a zine to page through in a browser.
 //!
 //! The book is laid out as the window lays it out, turned into pages (`c1export::book`),
-//! put on sheets (`c1export::impose`) and written (`c1export_pdf`). What is wrong with it is
+//! put on sheets (`c1export::impose`) and written (`c1export_pdf`, or `c1export_html` for a
+//! zine, [`Library::edition_export_zine`]). What is wrong with it is
 //! planned first ([`Library::edition_export_plan`]: a photo the library lost, one that prints
 //! soft, a text that does not fit); [`Library::edition_export`] then writes it, and gets each
 //! photo's picture from its caller, by row, since the previews are kept outside the library.
@@ -17,6 +18,7 @@ use anyhow::{Context, bail};
 use c1export::book::{self, Built, PhotoInfo};
 use c1export::impose::{self, Imposition, Paper, PrintRun, Setup, Sheet};
 use c1export::{ExportDoc, Item, Level, MmRect, Problem, SizeMm, checks};
+use c1export_html::{Form, Sharing, Zine};
 use c1export_pdf::Written;
 use c1projects::edition::{EditionId, Format};
 use serde::{Deserialize, Serialize};
@@ -31,6 +33,8 @@ use crate::previews::PREVIEW_EDGE;
 pub enum ExportFormat {
     #[default]
     Pdf,
+    /// An online zine: HTML to page through in a browser.
+    Zine,
 }
 
 /// How a book is exported.
@@ -49,6 +53,8 @@ pub struct ExportPreset {
     pub bleed: bool,
     /// Page numbers, as the book window shows them.
     pub folios: bool,
+    /// How a zine is written: a folder to put on a site, or one file to send.
+    pub form: Form,
 }
 
 impl Default for ExportPreset {
@@ -60,6 +66,7 @@ impl Default for ExportPreset {
             clear_edge: true,
             bleed: false,
             folios: true,
+            form: Form::Folder,
         }
     }
 }
@@ -68,11 +75,17 @@ impl ExportPreset {
     /// Whether photos are laid past the page's edge: for a shop to cut, or to reach the
     /// paper's edge where a page all but fills it.
     fn bleeds(&self) -> bool {
-        if self.layout.on_paper() { !self.clear_edge } else { self.bleed }
+        match self.format {
+            ExportFormat::Zine => false,
+            ExportFormat::Pdf if self.layout.on_paper() => !self.clear_edge,
+            ExportFormat::Pdf => self.bleed,
+        }
     }
 
     fn setup(&self) -> Setup {
-        Setup { layout: self.layout, paper: self.paper, clear_edge: self.clear_edge }
+        // A zine shows the book as it opens.
+        let layout = if self.format == ExportFormat::Zine { Imposition::Spreads } else { self.layout };
+        Setup { layout, paper: self.paper, clear_edge: self.clear_edge }
     }
 }
 
@@ -97,6 +110,17 @@ pub struct ExportPlan {
     pub problems: Vec<Problem>,
     /// The photos' final files, when they are to come from a folder.
     pub finals: Option<FinalMatch>,
+    /// About how many bytes a zine comes to; none for a PDF.
+    pub bytes: Option<u64>,
+    /// For a zine, the photos a link to it can show, in the book's order.
+    pub pictures: Vec<PlanPicture>,
+}
+
+/// A photo of the book, by its key and its row (for its thumbnail).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PlanPicture {
+    pub key: String,
+    pub row: u64,
 }
 
 /// The sides of the paper, and what is on the book's pages, for the window to draw.
@@ -277,9 +301,12 @@ impl Library {
         };
         let Pages { name, format, built, rows, pixels, .. } = pages;
         let (sheets, run) = (impose::sheets(&built.doc, preset.setup()), impose::print_run(&built.doc, preset.setup()));
+        let zine = preset.format == ExportFormat::Zine;
         let mut problems = built.problems;
         problems.extend(lacking);
-        problems.extend(checks::printed(&built.doc, &sheets, &pixels, run.as_ref()));
+        if !zine {
+            problems.extend(checks::printed(&built.doc, &sheets, &pixels, run.as_ref()));
+        }
         problems.extend(c1export_pdf::check(&built.doc));
         let size = sheets.first().map_or(SizeMm::default(), |s| {
             let around = if preset.bleed { 2.0 * s.bleed } else { 0.0 };
@@ -296,6 +323,8 @@ impl Library {
             run,
             preview: run.map(|_| preview(&built.doc, sheets, &rows)),
             finals,
+            bytes: zine.then(|| c1export_html::estimate(&built.doc, preset.form)),
+            pictures: if zine { pictures(&built.doc, &rows) } else { Vec::new() },
         })
     }
 
@@ -316,48 +345,15 @@ impl Library {
         progress: &mut dyn FnMut(usize, usize) -> bool,
     ) -> anyhow::Result<Option<Written>> {
         let mut pages = self.edition_pages(edition, preset)?;
-        let files: HashMap<String, PathBuf> = match finals {
-            Some(f) => {
-                let (found, _) = self.finals(&mut pages, f)?;
-                let (_, choose, missing) = found.counts();
-                if choose + missing > 0 {
-                    let names: Vec<&str> =
-                        found.photos.iter().filter(|p| p.state != FinalState::Found).map(|p| p.name.as_str()).collect();
-                    bail!("{} photos have no final file yet: {}", names.len(), names.join(", "));
-                }
-                found.found().into_iter().map(|(key, (path, _))| (key, path)).collect()
-            }
-            None => HashMap::new(),
-        };
+        let files = self.final_files(&mut pages, finals)?;
         let Pages { built, rows, pixels, wanted, .. } = pages;
         let (sheets, run) = (impose::sheets(&built.doc, preset.setup()), impose::print_run(&built.doc, preset.setup()));
         let needed = needed(&built.doc, &sheets);
         let mut changed = Vec::new();
         let mut broken = Vec::new();
-        let mut photo = |key: &str| {
-            if let Some(path) = files.get(key) {
-                // A final file that cannot be made ready stops the export, as a missing one does.
-                let ready = match c1image::printable(path, needed.get(key).copied()) {
-                    Ok(ready) => ready,
-                    Err(e) => {
-                        broken.push(format!("{e}"));
-                        return Err(e.into());
-                    }
-                };
-                let named = wanted.iter().find(|w| w.key == key);
-                for note in ready.notes {
-                    let name = named.map_or(key, |w| w.name.as_str());
-                    changed.push(Problem::note(
-                        named.and_then(|w| w.pages.first().copied()),
-                        format!("The final file of {name} was {note}"),
-                    ));
-                }
-                return Ok(Some(ready.jpeg));
-            }
-            match rows.get(key) {
-                Some(row) => picture(*row),
-                None => Ok(None),
-            }
+        let mut photo = |key: &str| match files.get(key) {
+            Some(path) => final_jpeg(path, needed.get(key).copied(), key, &wanted, &mut changed, &mut broken).map(Some),
+            None => rows.get(key).map_or(Ok(None), |row| picture(*row)),
         };
         let options = c1export_pdf::Options { bleed: preset.bleed };
         let written = c1export_pdf::write(&built.doc, &sheets, options, &mut photo, progress)?;
@@ -374,6 +370,103 @@ impl Library {
         written.problems = sorted(problems);
         Ok(Some(written))
     }
+}
+
+impl Library {
+    /// The files of `finals` for the photos of `pages`, by key; none without. Refused while
+    /// a photo has none, or several to choose from.
+    fn final_files(&self, pages: &mut Pages, finals: Option<&Finals>) -> anyhow::Result<HashMap<String, PathBuf>> {
+        let Some(finals) = finals else { return Ok(HashMap::new()) };
+        let (found, _) = self.finals(pages, finals)?;
+        let (_, choose, missing) = found.counts();
+        if choose + missing > 0 {
+            let names: Vec<&str> =
+                found.photos.iter().filter(|p| p.state != FinalState::Found).map(|p| p.name.as_str()).collect();
+            bail!("{} photos have no final file yet: {}", names.len(), names.join(", "));
+        }
+        Ok(found.found().into_iter().map(|(key, (path, _))| (key, path)).collect())
+    }
+
+    /// The book `edition` as an online zine, written as `preset.form` with `sharing`.
+    ///
+    /// The photos come as for [`Library::edition_export`]: from `picture` by row, or from
+    /// their final files with `finals`, made as large as a screen needs. `progress` hears how
+    /// many pages of how many are done, and stops the export by answering false.
+    pub fn edition_export_zine(
+        &self,
+        edition: EditionId,
+        preset: &ExportPreset,
+        finals: Option<&Finals>,
+        sharing: &Sharing,
+        picture: &mut dyn FnMut(u64) -> anyhow::Result<Option<Vec<u8>>>,
+        progress: &mut dyn FnMut(usize, usize) -> bool,
+    ) -> anyhow::Result<Option<Zine>> {
+        let preset = ExportPreset { format: ExportFormat::Zine, ..*preset };
+        let mut pages = self.edition_pages(edition, &preset)?;
+        let files = self.final_files(&mut pages, finals)?;
+        let Pages { built, rows, wanted, .. } = pages;
+        let needed = c1export_html::needed(&built.doc);
+        let mut changed = Vec::new();
+        let mut broken = Vec::new();
+        let mut photo = |key: &str| match files.get(key) {
+            Some(path) => final_jpeg(path, needed.get(key).copied(), key, &wanted, &mut changed, &mut broken).map(Some),
+            None => rows.get(key).map_or(Ok(None), |row| picture(*row)),
+        };
+        let written = c1export_html::write(&built.doc, sharing, preset.form, &mut photo, progress)?;
+        let Some(mut zine) = written else {
+            return Ok(None);
+        };
+        if !broken.is_empty() {
+            bail!("a final file cannot be read, so nothing is written: {}", broken.join("; "));
+        }
+        let mut problems = built.problems;
+        // What the plan said of the texts, said again with the rest, as for a PDF.
+        problems.extend(c1export_pdf::check(&built.doc));
+        problems.append(&mut zine.problems);
+        // Made smaller, or a JPEG: as every photo of a zine is. Only a change of colour is news.
+        changed.retain(|p| p.what.contains("CMYK"));
+        problems.append(&mut changed);
+        zine.problems = sorted(problems);
+        Ok(Some(zine))
+    }
+}
+
+/// The final file of the photo `key` at `path`, made ready at `needed` pixels. What was
+/// changed of it is noted in `changed`; a file that cannot be made ready is named in
+/// `broken`, which stops the export as a missing one does.
+fn final_jpeg(
+    path: &std::path::Path,
+    needed: Option<u32>,
+    key: &str,
+    wanted: &[Wanted],
+    changed: &mut Vec<Problem>,
+    broken: &mut Vec<String>,
+) -> anyhow::Result<Vec<u8>> {
+    let ready = c1image::printable(path, needed).inspect_err(|e| broken.push(format!("{e}")))?;
+    let named = wanted.iter().find(|w| w.key == key);
+    for note in ready.notes {
+        let name = named.map_or(key, |w| w.name.as_str());
+        changed.push(Problem::note(
+            named.and_then(|w| w.pages.first().copied()),
+            format!("The final file of {name} was {note}"),
+        ));
+    }
+    Ok(ready.jpeg)
+}
+
+/// The photos `doc` shows that the library has, each once, in the order they come.
+fn pictures(doc: &ExportDoc, rows: &HashMap<String, u64>) -> Vec<PlanPicture> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for item in doc.pages.iter().flat_map(|p| &p.items) {
+        if let Item::Image { key, .. } = item
+            && let Some(row) = rows.get(key)
+            && seen.insert(key.clone())
+        {
+            out.push(PlanPicture { key: key.clone(), row: *row });
+        }
+    }
+    out
 }
 
 /// The size of the large preview of a photo `w` by `h` pixels.

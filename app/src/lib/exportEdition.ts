@@ -2,10 +2,11 @@
 // gives, how to print and fold it, and its problems said once each, however many pages
 // have them.
 
-import type { ExportPlan, ExportPreset, ExportProblem, FinalMatch, Finals, Imposition, MmRect, PrintRun, Sheet } from "./api";
+import type { ExportPlan, ExportPreset, ExportProblem, FinalMatch, Finals, Imposition, MmRect, PrintRun, Sharing, Sheet } from "./api";
 
 /** What an export is for: it decides which layouts and options the window offers. */
-export type Goal = "screen" | "home" | "shop";
+export type Goal = "screen" | "online" | "home" | "shop";
+export type ZineForm = ExportPreset["form"];
 export type ScreenLayout = "spreads" | "singles";
 export type HomeLayout = "one_up" | "booklet" | "booklet_four";
 
@@ -14,6 +15,8 @@ export type Choice = {
   goal: Goal;
   screen: ScreenLayout;
   home: HomeLayout;
+  /** Online: a folder to put on a site, or one file to send. */
+  form: ZineForm;
   /** Printing at home: the paper's outer 5 mm stay empty. */
   clearEdge: boolean;
   /** For a print shop: pages with their bleed. */
@@ -24,9 +27,14 @@ export type Choice = {
 };
 
 export const GOALS: { id: Goal; name: string; hint: string }[] = [
-  { id: "screen", name: "On a screen", hint: "To read or send" },
-  { id: "home", name: "Print at home", hint: "On A4, also as a booklet" },
-  { id: "shop", name: "For a print shop", hint: "With bleed and trim" },
+  { id: "screen", name: "On a screen", hint: "A PDF to read" },
+  { id: "online", name: "Online", hint: "To put on a site or send" },
+  { id: "home", name: "Print at home", hint: "On A4, booklets" },
+  { id: "shop", name: "For a print shop", hint: "Bleed and trim" },
+];
+export const ZINE_FORMS: { id: ZineForm; name: string; hint: string }[] = [
+  { id: "folder", name: "A folder to put on a site", hint: "index.html and its pictures: upload the folder as it is" },
+  { id: "one_file", name: "One file to send", hint: "One .html with the pictures inside: opens in any browser" },
 ];
 export const SCREEN_LAYOUTS: { id: ScreenLayout; name: string; hint: string }[] = [
   { id: "spreads", name: "Facing pages side by side", hint: "As the book lies open" },
@@ -43,6 +51,7 @@ export const DEFAULT_CHOICE: Choice = {
   goal: "screen",
   screen: "spreads",
   home: "booklet",
+  form: "folder",
   clearEdge: true,
   bleed: true,
   folios: true,
@@ -59,6 +68,7 @@ export function choiceFrom(kept: unknown): Choice {
     goal: one(GOALS, k.goal, d.goal),
     screen: one(SCREEN_LAYOUTS, k.screen, d.screen),
     home: one(HOME_LAYOUTS, k.home, d.home),
+    form: one(ZINE_FORMS, k.form, d.form),
     clearEdge: flag(k.clearEdge, d.clearEdge),
     bleed: flag(k.bleed, d.bleed),
     folios: flag(k.folios, d.folios),
@@ -68,9 +78,11 @@ export function choiceFrom(kept: unknown): Choice {
 
 /** How the book is exported for a choice. Only what its goal offers counts. */
 export function presetOf(c: Choice): ExportPreset {
-  const layout: Imposition = c.goal === "screen" ? c.screen : c.goal === "home" ? c.home : "singles";
+  const online = c.goal === "online";
+  const layout: Imposition = c.goal === "screen" ? c.screen : c.goal === "home" ? c.home : online ? "spreads" : "singles";
   return {
-    format: "pdf",
+    format: online ? "zine" : "pdf",
+    form: c.form,
     layout,
     paper: "a4",
     clear_edge: c.goal !== "home" || c.clearEdge,
@@ -85,6 +97,7 @@ const mm = (v: number) => String(Math.round(v * 10) / 10);
 /** A plan in a line: "36 pages, 40 photos: a PDF of 19 pages, 296 × 210 mm", or the paper it takes. */
 export function planText(plan: ExportPlan): string {
   const what = `${plural(plan.pages, "page")}, ${plural(plan.photos, "photo")}`;
+  if (plan.bytes != null) return `${what}: an online zine of ${plural(plan.sheets, "spread")}, about ${sizeText(plan.bytes)}`;
   return plan.run
     ? `${what}: ${plural(plan.run.papers, "sheet")} of A4`
     : `${what}: a PDF of ${plural(plan.sheets, "page")}, ${mm(plan.size.w)} × ${mm(plan.size.h)} mm`;
@@ -222,4 +235,39 @@ export function fileText(f: { name: string; size: [number, number]; likeness: nu
 export function sizeText(bytes: number): string {
   if (bytes < 1e6) return `${Math.max(1, Math.round(bytes / 1e3))} kB`;
   return `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
+}
+
+/** What a zine says of itself. The title, the description, the picture and the address are
+ *  a book's own; the author and the rights line are the same for every book. */
+export const NO_SHARING: Sharing = { title: "", description: "", author: "", rights: "", address: "", picture: null };
+const BOOKS_OWN = ["title", "description", "address", "picture"] as const;
+
+/** Sharing read back from what was kept for a book and for all books. */
+export function sharingFrom(book: unknown, all: unknown): Sharing {
+  const text = (o: unknown, k: string) => {
+    const v = o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined;
+    return typeof v === "string" ? v : "";
+  };
+  const picture = text(book, "picture");
+  return {
+    title: text(book, "title"),
+    description: text(book, "description"),
+    address: text(book, "address"),
+    picture: picture || null,
+    author: text(all, "author"),
+    rights: text(all, "rights"),
+  };
+}
+
+/** What is kept of `s` for the book, and for all books. */
+export function sharingKept(s: Sharing): { book: Partial<Sharing>; all: Partial<Sharing> } {
+  const book: Partial<Sharing> = {};
+  for (const k of BOOKS_OWN) if (s[k]) (book as Record<string, unknown>)[k] = s[k];
+  return { book, all: { author: s.author, rights: s.rights } };
+}
+
+/** Sharing as it is sent: the words trimmed, the book's name for a title left empty. */
+export function sharingOf(s: Sharing, name: string): Sharing {
+  const t = (v: string) => v.trim();
+  return { ...s, title: t(s.title) || name, description: t(s.description), author: t(s.author), rights: t(s.rights), address: t(s.address) };
 }

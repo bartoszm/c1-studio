@@ -4036,10 +4036,10 @@ fn a_books_captions_follow_the_catalog_until_set_and_are_written_back_through_th
 }
 
 #[test]
-fn a_book_is_planned_and_written_as_a_pdf_with_what_is_wrong_said_first() {
+fn a_book_is_planned_and_written_as_a_pdf_or_a_zine_with_what_is_wrong_said_first() {
     use c1export::Level;
     use c1export::impose::Imposition;
-    use c1index::library::ExportPreset;
+    use c1index::library::{ExportFormat, ExportPreset};
     use c1projects::history::Batch;
     use c1projects::{Op as P, PhotoRef, Slot, SlotId, SlotKind};
 
@@ -4121,6 +4121,34 @@ fn a_book_is_planned_and_written_as_a_pdf_with_what_is_wrong_said_first() {
     // Stopped: nothing comes back.
     let stopped = library
         .edition_export(edition, &preset, None, &mut |_| Ok(Some(jpeg.clone())), &mut |done, _| done < 1)
+        .unwrap();
+    assert!(stopped.is_none());
+
+    // Online: a zine of the spreads, with its size and the photos a link can show.
+    let zine = ExportPreset { format: ExportFormat::Zine, bleed: true, ..preset };
+    let zplan = library.edition_export_plan(edition, &zine, None).unwrap();
+    assert_eq!(zplan.sheets, spreads.sheets, "as the book opens, whatever the layout");
+    assert!(zplan.bytes.is_some_and(|b| b > 0) && plan.bytes.is_none());
+    assert_eq!(zplan.pictures.len(), 3, "the photos the library has: {:?}", zplan.pictures);
+    assert!(zplan.problems.iter().all(|p| !p.what.contains("ppi")), "no print sharpness");
+    let sharing = c1export_html::Sharing { title: "Print online".into(), ..Default::default() };
+    let written = library
+        .edition_export_zine(
+            edition,
+            &zine,
+            None,
+            &sharing,
+            &mut |row| Ok((row != gone).then(|| jpeg.clone())),
+            &mut |_, _| true,
+        )
+        .unwrap()
+        .unwrap();
+    let page = String::from_utf8(written.files[0].1.clone()).unwrap();
+    assert!(page.contains("<title>Print online</title>"));
+    assert_eq!(written.files.iter().filter(|(n, _)| n.starts_with("img/")).count(), 2);
+    assert!(written.problems.iter().any(|p| p.what.contains(&key(5)) && p.what.contains("left out")));
+    let stopped = library
+        .edition_export_zine(edition, &zine, None, &sharing, &mut |_| Ok(Some(jpeg.clone())), &mut |done, _| done < 1)
         .unwrap();
     assert!(stopped.is_none());
 
