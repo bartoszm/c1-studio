@@ -333,9 +333,17 @@ impl Library {
         let (sheets, run) = (impose::sheets(&built.doc, preset.setup()), impose::print_run(&built.doc, preset.setup()));
         let needed = needed(&built.doc, &sheets);
         let mut changed = Vec::new();
+        let mut broken = Vec::new();
         let mut photo = |key: &str| {
             if let Some(path) = files.get(key) {
-                let ready = c1image::printable(path, needed.get(key).copied())?;
+                // A final file that cannot be made ready stops the export, as a missing one does.
+                let ready = match c1image::printable(path, needed.get(key).copied()) {
+                    Ok(ready) => ready,
+                    Err(e) => {
+                        broken.push(format!("{e}"));
+                        return Err(e.into());
+                    }
+                };
                 let named = wanted.iter().find(|w| w.key == key);
                 for note in ready.notes {
                     let name = named.map_or(key, |w| w.name.as_str());
@@ -352,7 +360,11 @@ impl Library {
             }
         };
         let options = c1export_pdf::Options { bleed: preset.bleed };
-        let Some(mut written) = c1export_pdf::write(&built.doc, &sheets, options, &mut photo, progress)? else {
+        let written = c1export_pdf::write(&built.doc, &sheets, options, &mut photo, progress)?;
+        if !broken.is_empty() {
+            bail!("a final file cannot be read, so nothing is written: {}", broken.join("; "));
+        }
+        let Some(mut written) = written else {
             return Ok(None);
         };
         let mut problems = built.problems;

@@ -1321,8 +1321,8 @@ export const writeApply = () => invoke<WriteReport>("write_apply");
 // WebView2 on Windows reaches custom protocols as http://<scheme>.localhost.
 const base = isWindows ? "http://c1img.localhost" : "c1img://localhost";
 export const thumbUrl = (row: number) => `${base}/thumb/${row}`;
-/** A small picture of a final file, by its id in the plan made last (`path` only keeps the browser's copies apart). */
-export const finalThumbUrl = (id: number, path: string) => `${base}/final/${id}?f=${encodeURIComponent(path)}`;
+/** A small picture of a final file a plan named, by its tag (the same for the same file). */
+export const finalThumbUrl = (tag: string) => `${base}/final/${tag}`;
 /** The source's own large preview, or a 404 without one: for grid tiles, which must not
  *  decode originals. */
 export const previewUrl = (row: number) => `${base}/preview/${row}`;
@@ -2229,7 +2229,7 @@ export type ExportPlan = {
 export type Finals = { folder: string; picked: Record<string, string> };
 /** A file a photo could be: its id (for its picture), its name in the folder, upright size,
  *  how much it looks like the photo (0–100) and whether it is black and white, where measured. */
-export type FinalFile = { id: number; name: string; size: [number, number]; likeness: number | null; mono: boolean | null };
+export type FinalFile = { id: number; tag: string; name: string; size: [number, number]; likeness: number | null; mono: boolean | null };
 export type FinalPhoto = {
   key: string;
   row: number | null;

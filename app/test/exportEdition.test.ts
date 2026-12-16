@@ -104,7 +104,7 @@ test("a book's photo source is read back, and the previews are the default", asy
 
 test("what a folder has is said in a line, and each file on its card", async () => {
   const { finalsText, finalCounts, fileText, onPages } = await import("../src/lib/exportEdition");
-  const file = { id: 0, name: "DSCF1 bw.jpg", size: [6000, 4000] as [number, number], likeness: 93, mono: true };
+  const file = { id: 0, tag: "00ab", name: "DSCF1 bw.jpg", size: [6000, 4000] as [number, number], likeness: 93, mono: true };
   const photo = (state: "found" | "choose" | "missing", how: "name" | "look" | null = null) => ({
     key: state, row: 1, name: "DSCF1.RAF", pages: [4], state, file: state === "found" ? file : null, how, candidates: [], why: null,
   });

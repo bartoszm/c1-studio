@@ -104,6 +104,8 @@ pub enum FoundBy {
 pub struct FinalFile {
     /// Its place in [`FinalMatch::files`].
     pub id: usize,
+    /// The same for the same file in every plan: what its picture is asked for by.
+    pub tag: String,
     /// Its name, and the subfolder it is in.
     pub name: String,
     /// Width and height in pixels, upright.
@@ -153,14 +155,15 @@ const THUMB_EDGE: u32 = 240;
 struct Measured {
     stamp: (u64, u64),
     size: (u32, u32),
-    look: Option<(u64, bool)>,
+    /// Kept whole: whether it is black and white follows the library's settings now.
+    analysis: Option<c1analysis::Analysis>,
     thumb: Option<Vec<u8>>,
 }
 
 static MEASURED: Mutex<Option<HashMap<PathBuf, Measured>>> = Mutex::new(None);
 
 /// How many files are kept measured: past it, all are let go.
-const KEPT: usize = 4000;
+const KEPT: usize = 20_000;
 
 fn stamp(path: &Path) -> Option<(u64, u64)> {
     let meta = std::fs::metadata(path).ok()?;
@@ -190,40 +193,53 @@ fn size_of(path: &Path) -> Option<(u32, u32)> {
         return Some(m.size);
     }
     let size = c1image::final_size(path).ok()?;
-    keep(path, Measured { stamp: stamp(path)?, size, look: None, thumb: None });
+    keep(path, Measured { stamp: stamp(path)?, size, analysis: None, thumb: None });
     Some(size)
 }
 
 /// The file at `path` measured, and its thumbnail made, once while it stays as it is.
-fn measured(path: &Path, settings: &ClassSettings) -> Option<Measured> {
-    if let Some(m) = kept(path).filter(|m| m.look.is_some()) {
+fn measured(path: &Path) -> Option<Measured> {
+    if let Some(m) = kept(path).filter(|m| m.analysis.is_some()) {
         return Some(m);
     }
     let stamp = stamp(path)?;
     let small = c1image::final_small(path, MEASURE_EDGE).ok()?;
     let analysis = c1analysis::analyse(&small);
-    let thumb = c1image::encode_jpeg(&c1image::fit(small.clone(), THUMB_EDGE), 85);
+    let thumb = c1image::encode_jpeg(&c1image::fit(small, THUMB_EDGE), 85);
     let size = kept(path).map(|m| m.size).or_else(|| c1image::final_size(path).ok())?;
-    let m = Measured {
-        stamp,
-        size,
-        look: Some((analysis.hash, analysis.is_black_and_white(settings))),
-        thumb: Some(thumb),
-    };
+    let m = Measured { stamp, size, analysis: Some(analysis), thumb: Some(thumb) };
     keep(path, m.clone());
     Some(m)
 }
 
-/// A small JPEG of the file at `path`, for the user to tell it from others.
-pub fn final_thumb(path: &Path, settings: &ClassSettings) -> Option<Vec<u8>> {
-    measured(path, settings)?.thumb
+/// The look of the file at `path`: its hash, and whether it is black and white.
+fn look_of(path: &Path, settings: &ClassSettings) -> Option<(u64, bool)> {
+    let analysis = measured(path)?.analysis?;
+    Some((analysis.hash, analysis.is_black_and_white(settings)))
 }
+
+/// A small JPEG of the file at `path`, for the user to tell it from others.
+pub fn final_thumb(path: &Path) -> Option<Vec<u8>> {
+    measured(path)?.thumb
+}
+
+/// What a file's picture is asked for by: the same for the same path in every plan.
+pub fn final_tag(path: &Path) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    path.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+/// How deep in subfolders, and how many files, a folder is looked through.
+const DEPTH: usize = 12;
+const MOST_FILES: usize = 100_000;
 
 /// The files under `folder` that can be final ones.
 fn files_in(folder: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
-    let mut todo = vec![folder.to_owned()];
-    while let Some(dir) = todo.pop() {
+    let mut todo = vec![(folder.to_owned(), 0)];
+    while let Some((dir, depth)) = todo.pop() {
         let entries = match std::fs::read_dir(&dir) {
             Ok(entries) => entries,
             // The folder itself must be there; a subfolder that cannot be read is passed by.
@@ -238,7 +254,11 @@ fn files_in(folder: &Path) -> std::io::Result<Vec<PathBuf>> {
             let path = entry.path();
             let Ok(kind) = entry.file_type() else { continue };
             if kind.is_dir() {
-                todo.push(path);
+                if depth < DEPTH {
+                    todo.push((path, depth + 1));
+                }
+            } else if out.len() >= MOST_FILES {
+                break;
             } else if path.extension().is_some_and(|e| KINDS.contains(&e.to_string_lossy().to_lowercase().as_str())) {
                 out.push(path);
             }
@@ -303,20 +323,6 @@ pub fn match_finals(
             candidates: Vec::new(),
             why: None,
         };
-        if let Some(path) = picked.get(&w.key) {
-            match size_of(path) {
-                Some(size) => {
-                    let id = id_of(path, &mut out);
-                    let file = FinalFile { id, name: shown_name(path), size, likeness: None, mono: None };
-                    photo.file = Some(file);
-                    photo.how = Some(FoundBy::Picked);
-                    photo.state = FinalState::Found;
-                    out.photos.push(photo);
-                    continue;
-                }
-                None => photo.why = Some(format!("The file chosen, {}, cannot be read", path.display())),
-            }
-        }
         let named: Vec<&PathBuf> =
             all.iter().zip(&owner).filter(|(_, o)| **o == Some(original.as_str())).map(|(p, _)| p).collect();
         let shape = w.shown.map(|(sw, sh)| f64::from(sw) / f64::from(sh.max(1)));
@@ -331,21 +337,17 @@ pub fn match_finals(
                 other_shape += 1;
             }
         }
-        if fitting.is_empty() {
-            photo.why = photo.why.or(Some(match other_shape {
-                0 => format!("No file is named after {}", w.name),
-                1 => format!("A file named after {} has another shape", w.name),
-                n => format!("{n} files named after {} have another shape", w.name),
-            }));
-            out.photos.push(photo);
-            continue;
-        }
+        // Another photo of the book from the same original (a variant, or the same name
+        // from another card): one file named after it is not surely this one's.
+        let shared = originals.iter().filter(|o| *o == original).count() > 1;
+        let compare = fitting.len() > 1 || shared;
         let mut candidates: Vec<FinalFile> = fitting
             .iter()
             .map(|(path, size)| {
-                let look = if fitting.len() > 1 { measured(path, settings).and_then(|m| m.look) } else { None };
+                let look = if compare { look_of(path, settings) } else { None };
                 FinalFile {
                     id: id_of(path, &mut out),
+                    tag: final_tag(path),
                     name: shown_name(path),
                     size: *size,
                     likeness: look.zip(w.look).map(|(l, wl)| likeness(l, wl)),
@@ -354,8 +356,49 @@ pub fn match_finals(
             })
             .collect();
         candidates.sort_by_key(|c| std::cmp::Reverse(c.likeness));
+        if let Some(path) = picked.get(&w.key) {
+            // A file chosen stays chosen, or says why it cannot be: the others stay to choose from.
+            match size_of(path) {
+                Some(size) => {
+                    let file = match candidates.iter().find(|c| out.files[c.id] == *path) {
+                        Some(c) => c.clone(),
+                        None => FinalFile {
+                            id: id_of(path, &mut out),
+                            tag: final_tag(path),
+                            name: shown_name(path),
+                            size,
+                            likeness: None,
+                            mono: None,
+                        },
+                    };
+                    let elsewhere = !candidates.iter().any(|c| c.id == file.id);
+                    photo.file = Some(file);
+                    photo.how = Some(FoundBy::Picked);
+                    photo.state = FinalState::Found;
+                    if candidates.len() > 1 || (elsewhere && !candidates.is_empty()) {
+                        photo.candidates = candidates;
+                    }
+                }
+                None => {
+                    photo.why = Some(format!("The file chosen, {}, cannot be read", path.display()));
+                    photo.candidates = candidates;
+                }
+            }
+            out.photos.push(photo);
+            continue;
+        }
+        if candidates.is_empty() {
+            photo.why = Some(match other_shape {
+                0 => format!("No file is named after {}", w.name),
+                1 => format!("A file named after {} has another shape", w.name),
+                n => format!("{n} files named after {} have another shape", w.name),
+            });
+            out.photos.push(photo);
+            continue;
+        }
         let clear = match candidates.as_slice() {
-            [_] => Some(FoundBy::Name),
+            [_] if !shared => Some(FoundBy::Name),
+            [one] => (one.likeness.unwrap_or(0) >= ALIKE).then_some(FoundBy::Look),
             [best, next, ..] => {
                 let (b, n) = (best.likeness.unwrap_or(0), next.likeness.unwrap_or(0));
                 (b >= ALIKE && b >= n.saturating_add(AHEAD)).then_some(FoundBy::Look)
@@ -370,18 +413,20 @@ pub fn match_finals(
             }
             None => {
                 photo.state = FinalState::Choose;
+                let files = match candidates.len() {
+                    1 => format!("One file is named after {}, also the original of another photo of the book", w.name),
+                    n => format!("{n} files are named after {}", w.name),
+                };
                 photo.why = Some(if w.look.is_none() {
-                    format!("{} files are named after {}, and its look is not measured yet", candidates.len(), w.name)
+                    format!("{files}, and its look is not measured yet")
+                } else if candidates.len() == 1 {
+                    format!("{files}, and it does not clearly look like this one")
                 } else {
-                    format!(
-                        "{} files are named after {}, and none looks clearly most like it",
-                        candidates.len(),
-                        w.name
-                    )
+                    format!("{files}, and none looks clearly most like it")
                 });
             }
         }
-        if candidates.len() > 1 {
+        if candidates.len() > 1 || shared {
             photo.candidates = candidates;
         }
         out.photos.push(photo);
@@ -533,10 +578,50 @@ mod tests {
     fn a_thumbnail_is_made_of_a_file_and_a_folder_that_is_not_there_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let path = put(dir.path(), "DSCF0020.png", &scene(600, 400, 6, None));
-        let thumb = final_thumb(&path, &ClassSettings::default()).unwrap();
+        let thumb = final_thumb(&path).unwrap();
         let back = image::load_from_memory(&thumb).unwrap();
         assert_eq!((back.width(), back.height()), (THUMB_EDGE, THUMB_EDGE * 2 / 3));
         assert!(match_finals(&dir.path().join("gone"), &[], &BTreeMap::new(), &ClassSettings::default()).is_err());
+    }
+
+    #[test]
+    fn a_pick_can_be_changed_and_one_that_cannot_be_read_is_said_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let picture = scene(150, 100, 8, Some([90, 160, 60]));
+        let first = put(dir.path(), "DSCF0030 (1).jpg", &picture);
+        put(dir.path(), "DSCF0030 (2).jpg", &picture);
+        let wanted = [want("a", "DSCF0030.RAF", None, Some(look(&picture)))];
+        let settings = ClassSettings::default();
+        let picked = BTreeMap::from([("a".to_owned(), first.clone())]);
+        let m = match_finals(dir.path(), &wanted, &picked, &settings).unwrap();
+        let p = &m.photos[0];
+        assert_eq!((p.state, p.how), (FinalState::Found, Some(FoundBy::Picked)));
+        assert_eq!(p.candidates.len(), 2, "the others stay to choose from");
+        assert!(p.candidates.iter().any(|c| c.id == p.file.as_ref().unwrap().id));
+        // The file chosen is gone: said, and no other is taken in its place.
+        let gone = BTreeMap::from([("a".to_owned(), dir.path().join("deleted.jpg"))]);
+        let m = match_finals(dir.path(), &[want("a", "DSCF0030.RAF", None, None)], &gone, &settings).unwrap();
+        assert_eq!(m.photos[0].state, FinalState::Missing);
+        assert!(m.photos[0].why.as_deref().unwrap().contains("cannot be read"));
+        assert_eq!(m.photos[0].candidates.len(), 2);
+        // A tag is the same for the same file in every plan.
+        assert_eq!(final_tag(&first), final_tag(&first.clone()));
+        assert_ne!(final_tag(&first), final_tag(&dir.path().join("DSCF0030 (2).jpg")));
+    }
+
+    #[test]
+    fn one_file_for_two_photos_of_one_original_goes_to_the_one_it_looks_like() {
+        let dir = tempfile::tempdir().unwrap();
+        let colour = scene(150, 100, 9, Some([220, 120, 30]));
+        let grey = scene(150, 100, 9, None);
+        put(dir.path(), "DSCF0040.jpg", &grey);
+        let wanted =
+            [want("bw", "DSCF0040.RAF", None, Some(look(&grey))), want("c", "DSCF0040.RAF", None, Some(look(&colour)))];
+        let m = matched(dir.path(), &wanted);
+        assert_eq!((m.photos[0].state, m.photos[0].how), (FinalState::Found, Some(FoundBy::Look)));
+        assert_eq!(m.photos[1].state, FinalState::Choose, "the colour one has no file of its own");
+        assert_eq!(m.photos[1].candidates.len(), 1);
+        assert!(m.photos[1].why.as_deref().unwrap().contains("another photo"), "{:?}", m.photos[1].why);
     }
 
     #[test]

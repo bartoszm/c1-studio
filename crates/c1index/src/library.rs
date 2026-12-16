@@ -55,7 +55,7 @@ pub use book::BookPhoto;
 pub use describing::{Accept, Accepted, ReviewRow, Seen};
 pub use edition_export::{ExportFormat, ExportPlan, ExportPreset};
 pub use export::{AlbumPlan, AlbumQueued, AlbumTarget, PlanPhoto, Remembered, Skipped};
-pub use final_photos::{FinalFile, FinalMatch, FinalPhoto, FinalState, Finals, FoundBy, final_thumb};
+pub use final_photos::{FinalFile, FinalMatch, FinalPhoto, FinalState, Finals, FoundBy, final_tag, final_thumb};
 pub use history::{HistoryOff, LogDays, LogPage};
 pub use locating::{LOCATE_WINDOW_MINUTES, sample as scene_sample};
 

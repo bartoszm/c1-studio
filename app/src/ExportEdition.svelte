@@ -174,7 +174,7 @@
 {#snippet card(p: FinalPhoto, f: FinalFile)}
   {@const on = p.file?.id === f.id}
   <button class="cand" class:on aria-pressed={on} onclick={() => pick(p.key, fileOf(f))} title={fileOf(f)}>
-    <img src={api.finalThumbUrl(f.id, fileOf(f))} alt="" loading="lazy" />
+    <img src={api.finalThumbUrl(f.tag)} alt="" loading="lazy" />
     <small class="name">{f.name}</small>
     <small>{fileText(f)}</small>
   </button>
@@ -184,7 +184,7 @@
   <div class="final">
     <p class="small"><b>{p.name}</b> <span class="muted">{onPages(p.pages)}</span>
       {#if p.state === "missing"}<span class="tag">blocks the export</span>{/if}</p>
-    {#if p.candidates.length > 1}
+    {#if p.candidates.length}
       <div class="cards">
         <div class="from">
           {#if p.row != null}<img src={api.thumbUrl(p.row)} alt="" />{/if}
@@ -192,13 +192,12 @@
         </div>
         {#each p.candidates as f (f.id)}{@render card(p, f)}{/each}
       </div>
-      {#if p.state === "choose"}<p class="muted small">{p.why} Click the one to use.</p>{/if}
-    {:else}
-      <p class="row small">
-        {#if p.file}<span class="path">{p.file.name}</span>{:else}<span class="muted">{p.why}</span>{/if}
-        <button class="small-btn" onclick={() => findFile(p)}>Find file…</button>
-      </p>
     {/if}
+    <p class="row small">
+      {#if p.file && !p.candidates.some((c) => c.id === p.file?.id)}<span class="path">{p.file.name}</span>{/if}
+      {#if p.state !== "found"}<span class="muted">{p.why}{p.candidates.length ? " Click the one to use, or" : ""}</span>{/if}
+      <button class="small-btn" onclick={() => findFile(p)}>Find file…</button>
+    </p>
   </div>
 {/snippet}
 
@@ -288,10 +287,10 @@
                       {#each open as p (p.key)}{@render finalPhoto(p)}{/each}
                     </details>
                   {/if}
-                  {@const looked = found.photos.filter((p) => p.state === "found" && p.candidates.length > 1)}
+                  {@const looked = found.photos.filter((p) => p.state === "found" && p.how !== "name")}
                   {#if looked.length}
                     <details>
-                      <summary>Chosen among several ({looked.length})</summary>
+                      <summary>Chosen by look or by hand ({looked.length})</summary>
                       {#each looked as p (p.key)}{@render finalPhoto(p)}{/each}
                     </details>
                   {/if}

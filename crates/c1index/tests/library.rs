@@ -4182,4 +4182,20 @@ fn a_book_is_planned_and_written_as_a_pdf_with_what_is_wrong_said_first() {
         assert!(written.pdf.windows(jpeg.len()).any(|w| w == jpeg), "the final JPEG {seed} goes in as it is");
     }
     assert!(!written.problems.iter().any(|p| p.what.contains("left out") && !p.what.contains("mem:nope")));
+    // A final file that passes its header but cannot be read: nothing is written.
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_fn(60, 40, |x, y| image::Rgb([40, (x * 4) as u8, (y * 6) as u8]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let mut png = png.into_inner();
+    let at = png.len() - 30;
+    png[at] ^= 0xff;
+    let broken = folder.path().join("broken.png");
+    std::fs::write(&broken, png).unwrap();
+    finals.picked.insert(key(5), broken);
+    let plan = library.edition_export_plan(edition, &preset, Some(&finals)).unwrap();
+    assert_eq!(plan.finals.unwrap().counts(), (3, 0, 0), "its header reads well");
+    let refused = library.edition_export(edition, &preset, Some(&finals), &mut |_| Ok(None), &mut |_, _| true);
+    let Err(why) = refused else { panic!("a broken final file stops the export") };
+    assert!(why.to_string().contains("cannot be read"), "{why}");
 }

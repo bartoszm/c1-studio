@@ -2455,9 +2455,8 @@ fn serve(app: &AppHandle, path: &str, make: bool) -> anyhow::Result<Option<Serve
     match what {
         Some("thumb" | "preview" | "large") => {}
         Some("final") => {
-            let Some(id) = parts.next().and_then(|n| n.parse::<usize>().ok()) else { return Ok(None) };
-            let s = app.state::<App>().session().map_err(anyhow::Error::msg)?;
-            return Ok(edition_export::final_thumb(&s, id)?.map(Served::kept));
+            let Some(tag) = parts.next() else { return Ok(None) };
+            return Ok(edition_export::final_thumb(tag).map(Served::kept));
         }
         Some("sheet") => {
             let Some(call) = parts.nth(1).and_then(|c| c.parse::<usize>().ok()) else { return Ok(None) };

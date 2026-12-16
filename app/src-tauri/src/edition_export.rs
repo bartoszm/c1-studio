@@ -25,8 +25,11 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
 /// The file written last: the only one [`project_edition_export_show`] opens.
 static WRITTEN: Mutex<Option<PathBuf>> = Mutex::new(None);
-/// The final files the plan made last names, by their ids: the window shows them.
-static FILES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// The final files plans named, by their tags: the only files whose pictures the window
+/// may ask for. Plans made one after another, or at once, only add to it.
+static FILES: Mutex<Option<std::collections::HashMap<String, PathBuf>>> = Mutex::new(None);
+/// How many are kept: past it, those of older plans are let go.
+const FILES_KEPT: usize = 20_000;
 
 /// How far an export is: PDF pages done, of how many.
 #[derive(Clone, Copy, Serialize)]
@@ -58,7 +61,12 @@ pub(crate) async fn project_edition_export_plan(
     tauri::async_runtime::spawn_blocking(move || {
         let plan = s.library.edition_export_plan(edition, &preset, finals.as_ref()).map_err(text_of)?;
         if let Some(found) = &plan.finals {
-            *FILES.lock().unwrap_or_else(|e| e.into_inner()) = found.files.clone();
+            let mut files = FILES.lock().unwrap_or_else(|e| e.into_inner());
+            let files = files.get_or_insert_with(Default::default);
+            if files.len() + found.files.len() > FILES_KEPT {
+                files.clear();
+            }
+            files.extend(found.files.iter().map(|p| (c1index::library::final_tag(p), p.clone())));
         }
         Ok(plan)
     })
@@ -98,11 +106,10 @@ pub(crate) async fn project_edition_export_file(
     .map_err(text)?
 }
 
-/// A small JPEG of the final file `id` of the plan made last: the only files whose
-/// pictures the window may ask for.
-pub(crate) fn final_thumb(s: &crate::Session, id: usize) -> anyhow::Result<Option<Vec<u8>>> {
-    let path = FILES.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned();
-    Ok(path.and_then(|p| c1index::library::final_thumb(&p, &s.library.class_settings())))
+/// A small JPEG of the final file a plan named by `tag`.
+pub(crate) fn final_thumb(tag: &str) -> Option<Vec<u8>> {
+    let path = FILES.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(tag).cloned()?;
+    c1index::library::final_thumb(&path)
 }
 
 /// Asks where to save a PDF, offered as `name`.pdf; none when the user backs out.

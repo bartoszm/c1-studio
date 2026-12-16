@@ -54,7 +54,7 @@ pub fn final_size(path: &Path) -> Result<(u32, u32)> {
 /// at most `edge`: to look at it, or to measure it.
 pub fn final_small(path: &Path, edge: u32) -> Result<RgbImage> {
     let (image, _) = decode(&std::fs::read(path).map_err(io_err(path))?, path)?;
-    Ok(crate::fit(image.into_rgb8(), edge))
+    Ok(crate::fit(flattened(image), edge))
 }
 
 /// The file at `path` as a PDF takes it, its longer edge at most `long_edge` pixels where
@@ -76,7 +76,7 @@ pub fn printable(path: &Path, long_edge: Option<u32>) -> Result<Printable> {
     } else if !jpeg {
         notes.push("made a JPEG".to_owned());
     }
-    let mut pixels = image.into_rgb8();
+    let mut pixels = flattened(image);
     if let Some(edge) = long_edge.filter(|_| too_large) {
         let (w, h) = pixels.dimensions();
         let scale = f64::from(edge) / f64::from(w.max(h));
@@ -96,13 +96,25 @@ pub fn printable(path: &Path, long_edge: Option<u32>) -> Result<Printable> {
     Ok(Printable { jpeg: out, size: pixels.dimensions(), notes })
 }
 
-/// The picture in `bytes`, turned upright, and its colour profile.
+/// The picture's pixels, a see-through part on white as on paper.
+fn flattened(image: DynamicImage) -> RgbImage {
+    if !image.color().has_alpha() {
+        return image.into_rgb8();
+    }
+    let rgba = image.into_rgba8();
+    RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
+        let [r, g, b, a] = rgba.get_pixel(x, y).0;
+        let over = |c: u8| ((u16::from(c) * u16::from(a) + 255 * (255 - u16::from(a))) / 255) as u8;
+        image::Rgb([over(r), over(g), over(b)])
+    })
+}
+
+/// The picture in `bytes`, turned upright, and its colour profile. A large file is read
+/// whole: a final file may be larger than a picture is usually let be.
 fn decode(bytes: &[u8], path: &Path) -> Result<(DynamicImage, Option<Vec<u8>>)> {
-    let mut decoder = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(io_err(path))?
-        .into_decoder()
-        .map_err(|e| decode_err(path, e))?;
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(io_err(path))?;
+    reader.no_limits();
+    let mut decoder = reader.into_decoder().map_err(|e| decode_err(path, e))?;
     let icc = decoder.icc_profile().ok().flatten();
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut image = DynamicImage::from_decoder(decoder).map_err(|e| decode_err(path, e))?;
@@ -251,6 +263,18 @@ mod tests {
             };
             assert!(px.iter().zip(want).all(|(a, b)| a.abs_diff(b) < 12), "{px:?} {want:?}");
         }
+    }
+
+    #[test]
+    fn a_see_through_png_is_put_on_white() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("DSCF0004.png");
+        image::RgbaImage::from_fn(20, 10, |x, _| image::Rgba([0, 0, 0, if x < 10 { 0 } else { 255 }]))
+            .save(&path)
+            .unwrap();
+        let back = image::load_from_memory(&printable(&path, None).unwrap().jpeg).unwrap().into_rgb8();
+        assert!(back.get_pixel(2, 5).0.iter().all(|c| *c > 240), "clear: white, {:?}", back.get_pixel(2, 5));
+        assert!(back.get_pixel(17, 5).0.iter().all(|c| *c < 15), "solid: black");
     }
 
     #[test]
