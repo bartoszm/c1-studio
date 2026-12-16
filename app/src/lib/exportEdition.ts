@@ -2,7 +2,7 @@
 // gives, how to print and fold it, and its problems said once each, however many pages
 // have them.
 
-import type { ExportPlan, ExportPreset, ExportProblem, Imposition, MmRect, PrintRun, Sheet } from "./api";
+import type { ExportPlan, ExportPreset, ExportProblem, FinalMatch, Finals, Imposition, MmRect, PrintRun, Sheet } from "./api";
 
 /** What an export is for: it decides which layouts and options the window offers. */
 export type Goal = "screen" | "home" | "shop";
@@ -164,6 +164,58 @@ export function problemLines(problems: ExportProblem[]): ProblemLine[] {
 export function lineText(line: ProblemLine): string {
   if (!line.pages.length) return line.what;
   return `${line.pages.length === 1 ? "Page" : "Pages"} ${pagesText(line.pages)}: ${line.what}`;
+}
+
+/** Where a book's photos come from, as the window keeps it for that book. */
+export type PhotoSource = {
+  /** From the final files in `folder`; else from the library's previews. */
+  final: boolean;
+  folder: string | null;
+  /** The file chosen or given for a photo, by its key. */
+  picked: Record<string, string>;
+};
+export const PREVIEWS: PhotoSource = { final: false, folder: null, picked: {} };
+
+/** A book's photo source read back from what was kept; anything else in it is left out. */
+export function sourceFrom(kept: unknown): PhotoSource {
+  const k = (kept && typeof kept === "object" ? kept : {}) as Record<string, unknown>;
+  const folder = typeof k.folder === "string" && k.folder ? k.folder : null;
+  const picked: Record<string, string> = {};
+  if (k.picked && typeof k.picked === "object") {
+    for (const [key, path] of Object.entries(k.picked as Record<string, unknown>)) {
+      if (typeof path === "string" && path) picked[key] = path;
+    }
+  }
+  return { final: k.final === true && folder != null, folder, picked };
+}
+
+/** What the export is asked to take the photos from: none for the previews. */
+export const finalsOf = (s: PhotoSource): Finals | null =>
+  s.final && s.folder ? { folder: s.folder, picked: s.picked } : null;
+
+/** How many photos have their file, and how many still need one. */
+export function finalCounts(m: FinalMatch): { found: number; choose: number; missing: number; byLook: number } {
+  const of = (state: string) => m.photos.filter((p) => p.state === state).length;
+  return { found: of("found"), choose: of("choose"), missing: of("missing"), byLook: m.photos.filter((p) => p.how === "look").length };
+}
+
+/** The folder's state in a line: "38 of 41 photos found · 2 to choose · 1 missing". */
+export function finalsText(m: FinalMatch): string {
+  const c = finalCounts(m);
+  const out = [`${c.found} of ${plural(m.photos.length, "photo")} found`];
+  if (c.choose) out.push(`${c.choose} to choose`);
+  if (c.missing) out.push(`${c.missing} missing`);
+  return out.join(" · ");
+}
+
+/** The photo's pages in words: "page 4", "pages 4 and 9". */
+export const onPages = (pages: number[]) => (pages.length ? `${pages.length === 1 ? "page" : "pages"} ${pagesText(pages)}` : "");
+
+/** A file in words for a card: its name, size, and how alike it is where measured. */
+export function fileText(f: { name: string; size: [number, number]; likeness: number | null; mono: boolean | null }): string {
+  const look = f.likeness != null ? ` · ${f.likeness}% alike` : "";
+  const mono = f.mono == null ? "" : f.mono ? " · B&W" : " · colour";
+  return `${f.size[0]} × ${f.size[1]}${mono}${look}`;
 }
 
 /** A file's size in words. */

@@ -6,10 +6,14 @@
 //! planned first ([`Library::edition_export_plan`]: a photo the library lost, one that prints
 //! soft, a text that does not fit); [`Library::edition_export`] then writes it, and gets each
 //! photo's picture from its caller, by row, since the previews are kept outside the library.
+//!
+//! With [`Finals`], the photos go in from their final files instead (`final_photos`): the
+//! plan says which photo has which, and an export waits until every photo has one.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
-use anyhow::bail;
+use anyhow::{Context, bail};
 use c1export::book::{self, Built, PhotoInfo};
 use c1export::impose::{self, Imposition, Paper, PrintRun, Setup, Sheet};
 use c1export::{ExportDoc, Item, Level, MmRect, Problem, SizeMm, checks};
@@ -18,6 +22,7 @@ use c1projects::edition::{EditionId, Format};
 use serde::{Deserialize, Serialize};
 
 use super::Library;
+use super::final_photos::{FinalMatch, FinalState, Finals, Wanted, match_finals};
 use crate::previews::PREVIEW_EDGE;
 
 /// What an export is written as.
@@ -90,6 +95,8 @@ pub struct ExportPlan {
     pub photos: usize,
     /// What is wrong, the worst first, then by page.
     pub problems: Vec<Problem>,
+    /// The photos' final files, when they are to come from a folder.
+    pub finals: Option<FinalMatch>,
 }
 
 /// The sides of the paper, and what is on the book's pages, for the window to draw.
@@ -140,7 +147,29 @@ struct Pages {
     rows: HashMap<String, u64>,
     /// The width and height in pixels of the picture each photo is written with.
     pixels: HashMap<String, (u32, u32)>,
+    /// What a final file is looked for by.
+    wanted: Vec<Wanted>,
 }
+
+/// The pixels a print at 300 ppi needs of each photo on its long edge, at the largest size
+/// it has on `sheets`.
+fn needed(doc: &ExportDoc, sheets: &[Sheet]) -> HashMap<String, u32> {
+    let mut out: HashMap<String, u32> = HashMap::new();
+    for placed in sheets.iter().flat_map(|s| &s.placed) {
+        let Some(page) = doc.pages.get(placed.page) else { continue };
+        for item in &page.items {
+            if let Item::Image { key, photo, .. } = item {
+                let px = (photo.w.max(photo.h) * placed.scale / 25.4 * PRINT_PPI).ceil() as u32;
+                let at = out.entry(key.clone()).or_default();
+                *at = (*at).max(px);
+            }
+        }
+    }
+    out
+}
+
+/// The resolution final files are kept at, at most: more only makes the file heavier.
+const PRINT_PPI: f64 = 300.0;
 
 impl Library {
     /// The book `edition` as pages for `preset`.
@@ -153,10 +182,25 @@ impl Library {
         let keys = c1projects::book::keys(&laid.book);
         let mut rows = HashMap::new();
         let mut pixels = HashMap::new();
+        let mut wanted = Vec::new();
+        let looks = self.looks.get(&keys)?;
+        let settings = self.class_settings();
         let photos: HashMap<String, PhotoInfo> = self
             .book_photos(&keys)?
             .into_iter()
             .map(|p| {
+                if let Some(name) = &p.name {
+                    let look = looks.get(&p.key).map(|r| (r.analysis.hash, r.analysis.is_black_and_white(&settings)));
+                    let w = Wanted {
+                        key: p.key.clone(),
+                        row: p.row,
+                        name: name.clone(),
+                        pages: Vec::new(),
+                        shown: p.shown,
+                        look,
+                    };
+                    wanted.push(w);
+                }
                 if let Some(row) = p.row {
                     rows.insert(p.key.clone(), row);
                 }
@@ -172,15 +216,69 @@ impl Library {
         let name = laid.view.meta.name.trim();
         let name = if name.is_empty() { "Book".to_owned() } else { name.to_owned() };
         let built = book::build(&laid.book, &laid.view.doc, &doc, &photos, &name, options);
-        Ok(Pages { name, format: laid.book.format, built, rows, pixels })
+        for w in &mut wanted {
+            w.pages = built
+                .doc
+                .pages
+                .iter()
+                .filter(|p| p.items.iter().any(|i| matches!(i, Item::Image { key, .. } if *key == w.key)))
+                .filter_map(|p| p.number)
+                .collect();
+        }
+        // Only the photos the book shows.
+        wanted.retain(|w| !w.pages.is_empty());
+        Ok(Pages { name, format: laid.book.format, built, rows, pixels, wanted })
+    }
+
+    /// The final files of `finals` for the photos of `pages`, and what is wrong: a photo with
+    /// none, or with several to choose from. Each photo's pixels are then its file's.
+    fn finals(&self, pages: &mut Pages, finals: &Finals) -> anyhow::Result<(FinalMatch, Vec<Problem>)> {
+        let found = match_finals(&finals.folder, &pages.wanted, &finals.picked, &self.class_settings())
+            .with_context(|| format!("looking in {}", finals.folder.display()))?;
+        let mut problems = Vec::new();
+        for photo in &found.photos {
+            let page = photo.pages.first().copied();
+            match photo.state {
+                FinalState::Found => {}
+                FinalState::Choose => problems.push(Problem::warning(
+                    page,
+                    format!("Choose the final file of {}: {}", photo.name, photo.why.as_deref().unwrap_or("")),
+                )),
+                FinalState::Missing => problems.push(Problem::warning(
+                    page,
+                    format!("{} has no final file: {}", photo.name, photo.why.as_deref().unwrap_or("")),
+                )),
+            }
+        }
+        for (key, (_, size)) in found.found() {
+            pages.pixels.insert(key, size);
+        }
+        Ok((found, problems))
     }
 
     /// What exporting the book `edition` as a PDF with `preset` would give, and what is
     /// wrong with it. Nothing is written and no photo is read.
-    pub fn edition_export_plan(&self, edition: EditionId, preset: &ExportPreset) -> anyhow::Result<ExportPlan> {
-        let Pages { name, format, built, rows, pixels } = self.edition_pages(edition, preset)?;
+    ///
+    /// With `finals`, the photos' final files are looked for, and their pixels are what
+    /// prints soft or not.
+    pub fn edition_export_plan(
+        &self,
+        edition: EditionId,
+        preset: &ExportPreset,
+        finals: Option<&Finals>,
+    ) -> anyhow::Result<ExportPlan> {
+        let mut pages = self.edition_pages(edition, preset)?;
+        let (finals, lacking) = match finals {
+            Some(f) => {
+                let (found, problems) = self.finals(&mut pages, f)?;
+                (Some(found), problems)
+            }
+            None => (None, Vec::new()),
+        };
+        let Pages { name, format, built, rows, pixels, .. } = pages;
         let (sheets, run) = (impose::sheets(&built.doc, preset.setup()), impose::print_run(&built.doc, preset.setup()));
         let mut problems = built.problems;
+        problems.extend(lacking);
         problems.extend(checks::printed(&built.doc, &sheets, &pixels, run.as_ref()));
         problems.extend(c1export_pdf::check(&built.doc));
         let size = sheets.first().map_or(SizeMm::default(), |s| {
@@ -197,10 +295,14 @@ impl Library {
             problems: sorted(problems),
             run,
             preview: run.map(|_| preview(&built.doc, sheets, &rows)),
+            finals,
         })
     }
 
     /// The book `edition` as a PDF written with `preset`.
+    ///
+    /// With `finals`, each photo goes in from its final file, made ready for print
+    /// (`c1image::printable`): none is written until every photo has one.
     ///
     /// `picture` gives the picture of the photo at a row, as a JPEG (none: it cannot be
     /// had, and the photo is left out and reported, as is one that fails). `progress` hears how many PDF pages of
@@ -209,22 +311,66 @@ impl Library {
         &self,
         edition: EditionId,
         preset: &ExportPreset,
+        finals: Option<&Finals>,
         picture: &mut dyn FnMut(u64) -> anyhow::Result<Option<Vec<u8>>>,
         progress: &mut dyn FnMut(usize, usize) -> bool,
     ) -> anyhow::Result<Option<Written>> {
-        let Pages { built, rows, pixels, .. } = self.edition_pages(edition, preset)?;
+        let mut pages = self.edition_pages(edition, preset)?;
+        let files: HashMap<String, PathBuf> = match finals {
+            Some(f) => {
+                let (found, _) = self.finals(&mut pages, f)?;
+                let (_, choose, missing) = found.counts();
+                if choose + missing > 0 {
+                    let names: Vec<&str> =
+                        found.photos.iter().filter(|p| p.state != FinalState::Found).map(|p| p.name.as_str()).collect();
+                    bail!("{} photos have no final file yet: {}", names.len(), names.join(", "));
+                }
+                found.found().into_iter().map(|(key, (path, _))| (key, path)).collect()
+            }
+            None => HashMap::new(),
+        };
+        let Pages { built, rows, pixels, wanted, .. } = pages;
         let (sheets, run) = (impose::sheets(&built.doc, preset.setup()), impose::print_run(&built.doc, preset.setup()));
-        let mut photo = |key: &str| match rows.get(key) {
-            Some(row) => picture(*row),
-            None => Ok(None),
+        let needed = needed(&built.doc, &sheets);
+        let mut changed = Vec::new();
+        let mut broken = Vec::new();
+        let mut photo = |key: &str| {
+            if let Some(path) = files.get(key) {
+                // A final file that cannot be made ready stops the export, as a missing one does.
+                let ready = match c1image::printable(path, needed.get(key).copied()) {
+                    Ok(ready) => ready,
+                    Err(e) => {
+                        broken.push(format!("{e}"));
+                        return Err(e.into());
+                    }
+                };
+                let named = wanted.iter().find(|w| w.key == key);
+                for note in ready.notes {
+                    let name = named.map_or(key, |w| w.name.as_str());
+                    changed.push(Problem::note(
+                        named.and_then(|w| w.pages.first().copied()),
+                        format!("The final file of {name} was {note}"),
+                    ));
+                }
+                return Ok(Some(ready.jpeg));
+            }
+            match rows.get(key) {
+                Some(row) => picture(*row),
+                None => Ok(None),
+            }
         };
         let options = c1export_pdf::Options { bleed: preset.bleed };
-        let Some(mut written) = c1export_pdf::write(&built.doc, &sheets, options, &mut photo, progress)? else {
+        let written = c1export_pdf::write(&built.doc, &sheets, options, &mut photo, progress)?;
+        let Some(mut written) = written else {
             return Ok(None);
         };
+        if !broken.is_empty() {
+            bail!("a final file cannot be read, so nothing is written: {}", broken.join("; "));
+        }
         let mut problems = built.problems;
         problems.extend(checks::printed(&built.doc, &sheets, &pixels, run.as_ref()));
         problems.append(&mut written.problems);
+        problems.append(&mut changed);
         written.problems = sorted(problems);
         Ok(Some(written))
     }

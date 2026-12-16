@@ -6,16 +6,19 @@
   // lost, one that prints soft, a text that does not fit) is said before anything is
   // written. The photos go in from their previews, made now for those never shown, so a
   // first export of a long book takes a while: the window says how far it is, and Stop
-  // ends it, leaving no file. A PDF is the one format so far.
+  // ends it, leaving no file. Or they go in from their final files, found in a folder by
+  // their originals' names: a photo with several files that look alike is chosen here from
+  // cards beside its thumbnail, one with none is given its file, and nothing is exported
+  // until every photo has one. A PDF is the one format so far.
   import { onMount, untrack } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import * as api from "./lib/api";
-  import type { EditionId, ExportDone, ExportPlan, ExportPreset, ExportProgress } from "./lib/api";
+  import type { EditionId, ExportDone, ExportPlan, ExportPreset, ExportProgress, FinalFile, FinalPhoto } from "./lib/api";
   import { backdrop } from "./lib/backdrop";
   import ExportSheets from "./ExportSheets.svelte";
   import ExportSteps from "./ExportSteps.svelte";
-  import { GOALS, HOME_LAYOUTS, SCREEN_LAYOUTS, choiceFrom, foldingSteps, lineText, planText, presetOf, printText, problemLines, runText, sizeText } from "./lib/exportEdition";
-  import type { Choice } from "./lib/exportEdition";
+  import { GOALS, HOME_LAYOUTS, SCREEN_LAYOUTS, choiceFrom, fileText, finalCounts, finalsOf, finalsText, foldingSteps, lineText, onPages, planText, presetOf, printText, problemLines, runText, sizeText, sourceFrom } from "./lib/exportEdition";
+  import type { Choice, PhotoSource } from "./lib/exportEdition";
 
   let { edition, name, onclose }: {
     edition: EditionId;
@@ -43,6 +46,47 @@
     }
   });
 
+  // Where the photos come from is kept for each book.
+  const SOURCE = untrack(() => `export-photos:${edition}`);
+  function keptSource(): PhotoSource {
+    try {
+      return sourceFrom(JSON.parse(localStorage.getItem(SOURCE) ?? "null"));
+    } catch {
+      return sourceFrom(null);
+    }
+  }
+  let source = $state(keptSource());
+  let finals = $derived(finalsOf(source));
+  $effect(() => {
+    const now = JSON.stringify(source);
+    try {
+      localStorage.setItem(SOURCE, now);
+    } catch {
+      // Not kept: the next export takes the previews.
+    }
+  });
+  async function chooseFolder() {
+    try {
+      const folder = await api.projectEditionExportFolder();
+      if (folder) source = { final: true, folder, picked: folder === source.folder ? source.picked : {} };
+    } catch (e) {
+      failed = String(e);
+    }
+  }
+  function fromFolder(on: boolean) {
+    if (on && !source.folder) void chooseFolder();
+    else source = { ...source, final: on };
+  }
+  const pick = (key: string, path: string) => (source = { ...source, picked: { ...source.picked, [key]: path } });
+  async function findFile(photo: FinalPhoto) {
+    try {
+      const path = await api.projectEditionExportFile(photo.name, source.folder ?? "");
+      if (path) pick(photo.key, path);
+    } catch (e) {
+      failed = String(e);
+    }
+  }
+
   let plan = $state.raw<ExportPlan | null>(null);
   /** The preset `plan` was made for: Export waits for the plan of the one chosen now. */
   let planned = $state("");
@@ -52,19 +96,23 @@
   let done = $state.raw<ExportDone | null>(null);
   let failed = $state<string | null>(null);
 
+  /** What a plan is for: the preset and where the photos come from. */
+  const asked = () => JSON.stringify([preset, finals]);
   $effect(() => {
     const p = preset;
-    const key = JSON.stringify(p);
-    api.projectEditionExportPlan(edition, p).then(
+    const f = finals;
+    const key = JSON.stringify([p, f]);
+    api.projectEditionExportPlan(edition, p, f).then(
       (got) => {
-        if (key !== JSON.stringify(untrack(() => preset))) return;
+        if (key !== untrack(asked)) return;
         plan = got;
         planned = key;
         failed = null;
       },
       (e) => {
-        if (key !== JSON.stringify(untrack(() => preset))) return;
+        if (key !== untrack(asked)) return;
         plan = null;
+        planned = "";
         failed = String(e);
       },
     );
@@ -90,7 +138,7 @@
     stopping = false;
     progress = { done: 0, of: plan.sheets };
     try {
-      const out = await api.projectEditionExport(edition, preset, path);
+      const out = await api.projectEditionExport(edition, preset, finals, path);
       if (out.path) done = out;
     } catch (e) {
       failed = String(e);
@@ -106,14 +154,55 @@
   const show = (folder: boolean) => api.projectEditionExportShow(folder).catch((e) => (failed = String(e)));
 
   let lines = $derived(problemLines((done ?? plan)?.problems ?? []));
+  /** Whether the plan shown is of what is chosen now. */
+  let current = $derived(planned === asked());
   /** What the paper comes to, while it is of the layout chosen now. */
-  let paper = $derived(planned === JSON.stringify(preset) ? (plan?.run ?? null) : null);
+  let paper = $derived(current ? (plan?.run ?? null) : null);
+  /** The final files found, while the plan is of the folder chosen now. */
+  let found = $derived(current && finals ? (plan?.finals ?? null) : null);
+  /** What is shown of them: while a new plan is made for the same folder, the last one, dimmed. */
+  let shown = $derived(found ?? (finals && plan?.finals?.folder === finals.folder ? plan.finals : null));
+  let lookedOpen = $state(false);
+  let counts = $derived(found ? finalCounts(found) : null);
+  /** Photos still without their file: Export waits for them. */
+  let lacking = $derived(counts ? counts.choose + counts.missing : 0);
+  const fileOf = (f: FinalFile) => shown?.files[f.id] ?? "";
   let warnings = $derived(lines.filter((l) => l.level === "warning"));
   let notes = $derived(lines.filter((l) => l.level === "note"));
   const shade = backdrop(() => !busy && onclose());
 </script>
 
 <svelte:window onkeydown={(e) => { if (e.key === "Escape" && !busy) { e.preventDefault(); onclose(); } }} />
+
+{#snippet card(p: FinalPhoto, f: FinalFile)}
+  {@const on = p.file?.id === f.id}
+  <button class="cand" class:on aria-pressed={on} onclick={() => pick(p.key, fileOf(f))} title={fileOf(f)}>
+    <img src={api.finalThumbUrl(f.tag)} alt="" loading="lazy" />
+    <small class="name">{f.name}</small>
+    <small>{fileText(f)}</small>
+  </button>
+{/snippet}
+
+{#snippet finalPhoto(p: FinalPhoto)}
+  <div class="final">
+    <p class="small"><b>{p.name}</b> <span class="muted">{onPages(p.pages)}</span>
+      {#if p.state === "missing"}<span class="tag">blocks the export</span>{/if}</p>
+    {#if p.candidates.length}
+      <div class="cards">
+        <div class="from">
+          {#if p.row != null}<img src={api.thumbUrl(p.row)} alt="" />{/if}
+          <small>In the catalog</small>
+        </div>
+        {#each p.candidates as f (f.id)}{@render card(p, f)}{/each}
+      </div>
+    {/if}
+    <p class="row small">
+      {#if p.file && !p.candidates.some((c) => c.id === p.file?.id)}<span class="path">{p.file.name}</span>{/if}
+      {#if p.state !== "found"}<span class="muted">{p.why}{p.candidates.length ? " Click the one to use, or" : ""}</span>{/if}
+      <button class="small-btn" onclick={() => findFile(p)}>Find file…</button>
+    </p>
+  </div>
+{/snippet}
 
 {#snippet problems()}
   {#if warnings.length}
@@ -185,6 +274,38 @@
             </label>
           {/if}
           <label class="option"><input type="checkbox" bind:checked={choice.folios} /><span>Page numbers</span></label>
+          <div class="photos" role="radiogroup" aria-label="Photos">
+            <b>Photos</b>
+            <label class="option"><input type="radio" name="photos" checked={!source.final} onchange={() => fromFolder(false)} /><span>From the library's previews<small>2560 px: enough for a screen, and A5 at home</small></span></label>
+            <label class="option"><input type="radio" name="photos" checked={source.final} onchange={() => fromFolder(true)} /><span>Final files from a folder<small>Named as the originals (DSCF2731.jpg, DSCF2731 bw.tif), also in subfolders</small></span></label>
+            {#if source.final && source.folder}
+              <div class="indent">
+                <p class="row"><span class="path">{source.folder}</span> <button class="small-btn" onclick={chooseFolder}>Change…</button></p>
+                {#if shown}
+                  {@const shownCounts = finalCounts(shown)}
+                  {@const open = shown.photos.filter((p) => p.state !== "found")}
+                  {@const looked = shown.photos.filter((p) => p.state === "found" && p.how !== "name")}
+                  <div class:stale={!found}>
+                  <p class="state"><b class:ok={!(shownCounts.choose + shownCounts.missing)} class:lack={shownCounts.choose + shownCounts.missing > 0}>{finalsText(shown)}</b></p>
+                  {#if open.length}
+                    <details open>
+                      <summary>Needs a look ({open.length})</summary>
+                      {#each open as p (p.key)}{@render finalPhoto(p)}{/each}
+                    </details>
+                  {/if}
+                  {#if looked.length}
+                    <details bind:open={lookedOpen}>
+                      <summary>Chosen by look or by hand ({looked.length})</summary>
+                      {#each looked as p (p.key)}{@render finalPhoto(p)}{/each}
+                    </details>
+                  {/if}
+                  </div>
+                {:else if !failed}
+                  <p class="muted small">Looking in the folder…</p>
+                {/if}
+              </div>
+            {/if}
+          </div>
           {#if plan}
             <p class="plan"><b>{planText(plan)}</b></p>
             {#if paper}
@@ -209,7 +330,8 @@
       <p class="muted small">Texts are set in the fonts of this computer and may break their lines elsewhere than the window shows. The numbers on photos and captions, empty frames and placeholders are left out.</p>
       <div class="buttons">
         <button onclick={onclose}>Cancel</button>
-        <button class="primary" disabled={!plan || !plan.pages || planned !== JSON.stringify(preset)} onclick={run}>Export…</button>
+        {#if lacking}<span class="waits">{lacking === 1 ? "One photo still needs" : `${lacking} photos still need`} its final file</span>{/if}
+        <button class="primary" disabled={!plan || !plan.pages || !current || lacking > 0} onclick={run}>Export…</button>
       </div>
     {/if}
   </div>
@@ -238,9 +360,30 @@
   .option small { display: block; color: var(--muted); font-size: 12px; }
   .edge { margin: 6px 0; padding: 4px 0; border: solid var(--line); border-width: 1px 0; }
   .plan { margin-top: 10px; }
+  .photos { margin: 8px 0 4px; padding-top: 6px; border-top: 1px solid var(--line); }
+  .indent { padding-left: 22px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .small-btn { padding: 1px 8px; border: 1px solid var(--line); border-radius: 4px; font-size: 12px; }
+  .small-btn:hover { background: var(--hover); }
+  .state { font-size: 13px; }
+  .state .ok { color: var(--ok, #3fa46a); }
+  .state .lack { color: var(--warn, #d9a441); }
+  .final { padding: 6px 8px; margin: 6px 0; border: 1px solid var(--line); border-radius: 5px; }
+  .final p { margin: 2px 0; }
+  .tag { margin-left: 4px; padding: 0 6px; border: 1px solid var(--error); border-radius: 8px; color: var(--error); font-size: 11px; }
+  .cards { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
+  .cards img { display: block; width: 96px; height: 72px; object-fit: contain; background: #000; border-radius: 3px; }
+  .from { padding: 3px 10px 3px 3px; border-right: 1px dashed var(--line); text-align: center; }
+  .cards small { display: block; max-width: 104px; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+  .cards .name { color: inherit; }
+  .cand { padding: 3px; border: 2px solid transparent; border-radius: 5px; text-align: center; }
+  .cand:hover { background: var(--hover); }
+  .cand.on { border-color: var(--queued); background: var(--on); }
+  .waits { margin-right: auto; align-self: center; color: var(--warn, #d9a441); font-size: 12px; }
   .steps { padding-top: 6px; border-top: 1px solid var(--line); }
   ul { margin: 4px 0; padding-left: 20px; max-height: 140px; overflow: auto; }
   details { margin: 6px 0; color: var(--muted); }
+  .stale { opacity: 0.6; pointer-events: none; }
   progress { width: 100%; height: 8px; accent-color: var(--queued); }
   .error { padding: 0; color: var(--error); }
   /* In reach in a low window too, where the rest scrolls under them. */
