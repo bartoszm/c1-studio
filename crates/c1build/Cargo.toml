@@ -1,0 +1,8 @@
+[package]
+name = "c1build"
+description = "Build-script helpers: the version the app and c1cat report, from git"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

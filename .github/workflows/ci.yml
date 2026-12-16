@@ -14,7 +14,10 @@ jobs:
         os: [windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     steps:
+      # With the tags: the build reports its version from `git describe`.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Linux build dependencies
         if: runner.os == 'Linux'
