@@ -34,8 +34,9 @@
     count.textContent = `${first === last ? first : `${first}–${last}`} / ${total}`;
     const at = solo ? all.indexOf(cur) : spreadNow();
     const end = solo ? all.length - 1 : spreads.length - 1;
-    prev.disabled = at <= 0;
-    next.disabled = at >= end;
+    // The buttons go as the arrow keys do: left is back, unless the book reads leftwards.
+    prev.disabled = rtl ? at >= end : at <= 0;
+    next.disabled = rtl ? at <= 0 : at >= end;
     history.replaceState(null, "", `#p=${cur + 1}`);
     if (solo) {
       eager(document.querySelector(`.pg[data-i="${all[at - 1]}"]`));
@@ -82,8 +83,8 @@
     if (getSelection()?.toString()) return;
     toward(e.clientX < innerWidth / 2 ? -1 : 1);
   });
-  prev.addEventListener("click", () => step(-1));
-  next.addEventListener("click", () => step(1));
+  prev.addEventListener("click", () => toward(-1));
+  next.addEventListener("click", () => toward(1));
   let from = null;
   document.addEventListener("touchstart", (e) => { from = e.touches.length === 1 ? e.changedTouches[0] : null; }, { passive: true });
   document.addEventListener("touchend", (e) => {

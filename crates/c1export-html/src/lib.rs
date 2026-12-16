@@ -269,30 +269,79 @@ impl Pictures<'_> {
         Ok(Some(c1image::encode_jpeg(&part, QUALITY)))
     }
 
-    /// The picture a link to the zine shows (`key`'s photo, or the book's first), cut to a
-    /// link's shape, and a small square of it for the page's icon.
+    /// The picture a link to the zine shows (`key`'s photo, or the book's first that can be
+    /// had), cut to a link's shape, and a small square of it for the page's icon. Only what
+    /// the book shows of the photo is taken: the part one page shows (the largest), with the
+    /// part beside it on the facing page where the two meet.
     fn link(&mut self, doc: &ExportDoc, key: Option<&str>) -> anyhow::Result<Option<(Vec<u8>, Vec<u8>)>> {
-        let shown: Vec<String> = doc
-            .pages
-            .iter()
-            .flat_map(|p| &p.items)
-            .filter_map(|i| match i {
-                Item::Image { key, .. } => Some(key.clone()),
-                Item::Text { .. } => None,
-            })
-            .collect();
-        // The one chosen, else the book's first photo that can be had.
-        let chosen = key.filter(|k| shown.iter().any(|s| s == k)).map(str::to_owned);
-        let Some(key) =
-            chosen.into_iter().chain(shown).find(|k| !self.lacking.contains(k) && self.get(k, None).is_some())
-        else {
-            return Ok(None);
-        };
-        let Some(picture) = self.get(&key, None) else { return Ok(None) };
-        let link = cover_cut(picture, LINK_PX);
-        let icon = cover_cut(picture, (64, 64));
-        Ok(Some((c1image::encode_jpeg(&link, QUALITY), c1image::encode_jpeg(&icon, QUALITY))))
+        let mut keys: Vec<&str> = Vec::new();
+        for item in doc.pages.iter().flat_map(|p| &p.items) {
+            if let Item::Image { key, .. } = item
+                && !keys.contains(&key.as_str())
+            {
+                keys.push(key);
+            }
+        }
+        let chosen = key.filter(|k| keys.contains(k));
+        for key in chosen.into_iter().chain(keys.iter().copied()) {
+            if self.lacking.contains(key) {
+                continue;
+            }
+            let Some(picture) = self.get(key, None) else { continue };
+            let Some(shown) = shown_of(doc, key, picture.dimensions()) else { continue };
+            let part = image::imageops::crop_imm(picture, shown.0, shown.1, shown.2, shown.3).to_image();
+            let link = cover_cut(&part, LINK_PX);
+            let icon = cover_cut(&part, (64, 64));
+            return Ok(Some((c1image::encode_jpeg(&link, QUALITY), c1image::encode_jpeg(&icon, QUALITY))));
+        }
+        Ok(None)
     }
+}
+
+/// The part of the photo `key` (a picture of `size` pixels) the book shows, in its pixels
+/// (x, y, w, h): where it is shown largest, joined with any other place that makes one
+/// rectangle with it (the two halves of a spread). None when no page shows any of it.
+fn shown_of(doc: &ExportDoc, key: &str, size: (u32, u32)) -> Option<(u32, u32, u32, u32)> {
+    let (w, h) = (f64::from(size.0), f64::from(size.1));
+    let mut parts: Vec<[f64; 4]> = Vec::new();
+    for page in &doc.pages {
+        for item in &page.items {
+            let Item::Image { key: k, clip, photo: whole } = item else { continue };
+            if k != key {
+                continue;
+            }
+            let Some(shown) = clip.within(whole).and_then(|c| c.within(&trimmed(page))) else { continue };
+            let at = covering(size, whole);
+            let x0 = ((shown.x - at.x) / at.w * w).clamp(0.0, w);
+            let y0 = ((shown.y - at.y) / at.h * h).clamp(0.0, h);
+            let x1 = ((shown.right() - at.x) / at.w * w).clamp(0.0, w);
+            let y1 = ((shown.bottom() - at.y) / at.h * h).clamp(0.0, h);
+            if x1 - x0 >= 1.0 && y1 - y0 >= 1.0 {
+                parts.push([x0, y0, x1, y1]);
+            }
+        }
+    }
+    let area = |r: &[f64; 4]| (r[2] - r[0]) * (r[3] - r[1]);
+    parts.sort_by(|a, b| area(b).total_cmp(&area(a)));
+    let mut cur = *parts.first()?;
+    let mut grown = true;
+    while grown {
+        grown = false;
+        for r in &parts {
+            let joined = [cur[0].min(r[0]), cur[1].min(r[1]), cur[2].max(r[2]), cur[3].max(r[3])];
+            let common =
+                (cur[2].min(r[2]) - cur[0].max(r[0])).max(0.0) * (cur[3].min(r[3]) - cur[1].max(r[1])).max(0.0);
+            // Joined only when the two cover the whole of their bounding box.
+            if area(&joined) > area(&cur) + 0.5 && area(&joined) <= area(&cur) + area(r) - common + 1.0 {
+                cur = joined;
+                grown = true;
+            }
+        }
+    }
+    let (x, y) = ((cur[0].round() as u32).min(size.0 - 1), (cur[1].round() as u32).min(size.1 - 1));
+    let pw = (cur[2].round() as u32).saturating_sub(x).clamp(1, size.0 - x);
+    let ph = (cur[3].round() as u32).saturating_sub(y).clamp(1, size.1 - y);
+    Some((x, y, pw, ph))
 }
 
 /// The middle of `picture` in the shape of `size`, at most that large.
@@ -525,25 +574,31 @@ impl Zine {
         let old = holds(dir, book)?;
         std::fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
         let new: Vec<&str> = self.files.iter().map(|(n, _)| n.as_str()).collect();
+        let marker = |files: Vec<String>| -> anyhow::Result<()> {
+            let marker = Marker { book: book.to_owned(), title: title.to_owned(), files };
+            save(&dir.join(MARKER), &serde_json::to_vec_pretty(&marker)?)
+        };
+        // First the marker names the old files and the new: a write that fails part way
+        // leaves a folder this book can be exported to again.
+        let mut both = old.clone();
+        both.extend(new.iter().map(|n| (*n).to_owned()).filter(|n| !old.contains(n)));
+        marker(both)?;
+        // The pictures before the page, so the page never names one not there yet; the old
+        // files go only once the new are all written.
+        for (name, bytes) in self.files.iter().rev() {
+            save(&dir.join(name), bytes)?;
+        }
         for name in old.iter().filter(|n| !new.contains(&n.as_str())) {
             let path = dir.join(name);
             if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
                 std::fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
             }
         }
-        for (name, bytes) in &self.files {
-            save(&dir.join(name), bytes)?;
-        }
         let img = dir.join("img");
         if std::fs::read_dir(&img).is_ok_and(|mut d| d.next().is_none()) {
             let _ = std::fs::remove_dir(&img);
         }
-        let marker = Marker {
-            book: book.to_owned(),
-            title: title.to_owned(),
-            files: new.iter().map(|n| (*n).to_owned()).collect(),
-        };
-        save(&dir.join(MARKER), &serde_json::to_vec_pretty(&marker)?)
+        marker(new.iter().map(|n| (*n).to_owned()).collect())
     }
 
     /// Writes the zine as one file, `path`: it must have been written as [`Form::OneFile`].

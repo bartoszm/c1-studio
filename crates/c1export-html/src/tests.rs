@@ -172,6 +172,34 @@ fn sharing_names_the_page_and_its_link() {
 }
 
 #[test]
+fn a_links_picture_shows_only_what_the_book_shows() {
+    // Only the blue half of "a" shows; "b" is in the book but on no page's paper.
+    let d = doc(vec![page(
+        1,
+        Side::Right,
+        vec![
+            image("b", rect(-60.0, 10.0, 40.0, 40.0), rect(-60.0, 10.0, 40.0, 40.0)),
+            image("a", rect(74.0, 10.0, 64.0, 85.0), rect(10.0, 10.0, 128.0, 85.0)),
+        ],
+    )]);
+    let mut photo = |key: &str| Ok(Some(if key == "b" { halves(400, 400) } else { halves(1500, 1000) }));
+    let sharing = Sharing { picture: Some("b".into()), ..Sharing::default() };
+    let z = write(&d, &sharing, Form::Folder, &mut photo, &mut |_, _| true).unwrap().unwrap();
+    let link = decoded(&z, "link.jpg");
+    for (x, y, px) in link.enumerate_pixels() {
+        assert!(px.0[2] > 150 && px.0[0] < 90, "red at {x},{y}: {:?}", px.0);
+    }
+    // A photo across the gutter: both halves, as the spread shows it.
+    let (whole, _) = written(&book(), Form::Folder, &Sharing { picture: Some("b".into()), ..Sharing::default() })
+        .files
+        .into_iter()
+        .find(|(n, _)| n == "link.jpg")
+        .map(|(_, b)| (image::load_from_memory(&b).unwrap().into_rgb8(), ()))
+        .unwrap();
+    assert!(whole.get_pixel(100, 300).0[0] > 150 && whole.get_pixel(1100, 300).0[2] > 150);
+}
+
+#[test]
 fn a_photo_that_cannot_be_had_is_said_and_the_rest_written() {
     let mut photo = |key: &str| Ok((key == "a").then(|| halves(600, 400)));
     let z = write(&book(), &Sharing::default(), Form::Folder, &mut photo, &mut |_, _| true).unwrap().unwrap();

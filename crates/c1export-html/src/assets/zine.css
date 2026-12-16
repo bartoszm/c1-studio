@@ -16,9 +16,9 @@ body.solo .pg:not(.cur) { display: none; }
 .pg img { position: absolute; display: block; object-fit: fill; }
 .tx { position: absolute; display: flex; flex-direction: column; white-space: pre-wrap; overflow-wrap: break-word; cursor: auto; }
 body.solo .tx.cap { display: none; }
-#below { position: fixed; left: 0; right: 0; bottom: 44px; display: none; justify-content: center; padding: 0 12px; }
+#below { position: fixed; left: 0; right: 0; bottom: 44px; display: none; justify-content: center; padding: 0 12px; max-height: 40vh; overflow-y: auto; }
 body.solo #below { display: flex; }
-.caps { display: none; max-width: 36em; font: 15px/1.45 Georgia, "Times New Roman", serif; color: #d9d4cb; padding: 8px 0 4px; }
+.caps { display: none; max-width: 36em; align-self: flex-start; font: 15px/1.45 Georgia, "Times New Roman", serif; color: #d9d4cb; padding: 8px 0 4px; }
 .caps.on { display: block; }
 .caps p { margin: 0 0 6px; white-space: pre-wrap; }
 #bar { position: fixed; left: 0; right: 0; bottom: 0; height: 44px; display: flex; align-items: center; justify-content: center; gap: 16px; }
