@@ -108,11 +108,14 @@
       </select>
     </label>
     {#if !project}
-      <label class="row">
-        <span>Name</span>
-        <!-- svelte-ignore a11y_autofocus -->
-        <input class="tree-search" bind:value={name} placeholder="The new project's name" autofocus />
-      </label>
+      <!-- Enter in the name adds, as the button does. -->
+      <form onsubmit={(e) => { e.preventDefault(); if (!busy && name.trim()) void add(); }}>
+        <label class="row">
+          <span>Name</span>
+          <!-- svelte-ignore a11y_autofocus -->
+          <input class="tree-search" bind:value={name} placeholder="The new project's name" autofocus />
+        </label>
+      </form>
     {:else}
       {#if project.versions.length > 1}
         <label class="row">

@@ -47,3 +47,22 @@ export function viewerKey(
   if (k === "o") return "turn";
   return null;
 }
+
+/** Whether a key pressed on the Projects tab is the tab's rather than the photo grid's: its
+ *  target is inside the tab, or nothing has the focus (the page body, as after the focused
+ *  tile went). The grid's own cells and the strip under the sequence stay the grid's. */
+export function projectsKey(tab: string, target: EventTarget | null): boolean {
+  if (tab !== "projects") return false;
+  const t = target as (Element & { closest?: (s: string) => unknown }) | null;
+  if (!t || t.tagName === "BODY" || t.tagName === "HTML") return true;
+  return !!t.closest?.(".projects");
+}
+
+/** Whether Ctrl+Z, Ctrl+Y on the Projects tab belong to the project: anywhere but a grid cell
+ *  (the strip under the sequence), so the focus left on a header button or the page body
+ *  never reaches the library's undo from this tab. */
+export function projectsHistory(tab: string, target: EventTarget | null): boolean {
+  if (tab !== "projects") return false;
+  const t = target as (Element & { closest?: (s: string) => unknown }) | null;
+  return !t?.closest?.(".cell");
+}

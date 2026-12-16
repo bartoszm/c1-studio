@@ -320,6 +320,10 @@
     chain = made;
     return made;
   }
+  /** The spread takes the keyboard focus (no strip tile left to give it to). */
+  export function home() {
+    spreadEl?.focus({ preventScroll: true });
+  }
   // Undo and redo go after the changes still on their way (a drop, a nudge), and ask the
   // book itself: what the window last read may not know of them yet.
   /** Resolve to whether a change was undone (redone): the tab's own Ctrl+Z moves its step
@@ -647,6 +651,9 @@
       : how === "fit" ? { ...c.now, zoom: fitZoom(c.aspect, c.shape) }
       : { ...c.now, cx: c.subject?.[0] ?? 0.5, cy: c.subject?.[1] ?? 0.5 };
     cropping = { ...c, now: clamped(next, c.aspect, c.shape) };
+    // The spread has the keys again: Enter keeps the crop, as the bar says, and does not
+    // press the button once more.
+    spreadEl?.focus({ preventScroll: true });
   }
   // A click outside the frame (and the bar) keeps the crop.
   $effect(() => {
@@ -1406,7 +1413,9 @@
             <button class="toggle" class:on={fmt.width === p.width && fmt.height === p.height} onclick={() => fmt && ((fmt.width = p.width), (fmt.height = p.height))}>{p.name}</button>
           {/each}
         </div>
-        <div class="fields">
+        <!-- Enter in a size field applies, as the button does. -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="fields" onkeydown={(e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); applyFormat(); } }}>
           <label>Page width <span><input type="number" min="50" max="1000" bind:value={fmt.width} /> mm</span></label>
           <label>Page height <span><input type="number" min="50" max="1000" bind:value={fmt.height} /> mm</span></label>
           <label>Bleed <span><input type="number" min="0" max="25" bind:value={fmt.bleed} /> mm</span></label>

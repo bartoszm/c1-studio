@@ -79,6 +79,11 @@
     el.focus({ preventScroll: true });
   }
 
+  /** The board itself takes the keyboard focus (no tile to give it to). */
+  export function home() {
+    board?.focus({ preventScroll: true });
+  }
+
   /** The slot shown above or below `id` (`dir` -1 or 1): the nearest by x in the next row
    *  of tiles, whatever chapter it is in. */
   export function vertical(id: SlotId, dir: -1 | 1): SlotId | null {

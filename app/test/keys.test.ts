@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { activatesCell, leftToControl, typingIn, viewerKey } from "../src/lib/keys";
+import { activatesCell, leftToControl, projectsHistory, projectsKey, typingIn, viewerKey } from "../src/lib/keys";
 
 const on = (target: object | null) => ({ target: target as EventTarget | null });
 
@@ -105,4 +105,26 @@ test("Enter and Space never activate a grid cell, whatever photo has the focus",
   assert.ok(!activatesCell({ key: "ArrowRight", target: cell }));
   assert.ok(!activatesCell({ key: "Enter", target: button }));
   assert.ok(!activatesCell({ key: "Enter", target: null }));
+});
+
+test("on the Projects tab, keys with the focus on the page body are the tab's, not the grid's", () => {
+  const inside = { tagName: "DIV", closest: (s: string) => (s === ".projects" ? {} : null) } as unknown as EventTarget;
+  const cell = { tagName: "DIV", closest: () => null } as unknown as EventTarget;
+  assert.ok(projectsKey("projects", inside));
+  assert.ok(projectsKey("projects", { tagName: "BODY", closest: () => null } as unknown as EventTarget));
+  assert.ok(projectsKey("projects", null));
+  // The grid's cells (the strip under the sequence) keep their own keys, and other tabs are untouched.
+  assert.ok(!projectsKey("projects", cell));
+  assert.ok(!projectsKey("library", { tagName: "BODY" } as unknown as EventTarget));
+  assert.ok(!projectsKey("library", null));
+});
+
+test("on the Projects tab, Ctrl+Z and Ctrl+Y are the project's from anywhere but a grid cell", () => {
+  const cell = { closest: (s: string) => (s === ".cell" ? {} : null) } as unknown as EventTarget;
+  const headerButton = { tagName: "BUTTON", closest: () => null } as unknown as EventTarget;
+  assert.ok(projectsHistory("projects", headerButton));
+  assert.ok(projectsHistory("projects", { tagName: "BODY", closest: () => null } as unknown as EventTarget));
+  assert.ok(projectsHistory("projects", null));
+  assert.ok(!projectsHistory("projects", cell));
+  assert.ok(!projectsHistory("library", headerButton));
 });

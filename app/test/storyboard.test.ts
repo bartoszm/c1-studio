@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { ProjectDoc, Section, SlotId } from "../src/lib/api";
 import {
   cycled, edgeSpeed, endOf, fills, fitSize, flatten, isMissing, movedText, movesNothing, nextUnused, otherUses, photoSlot, placeAt,
-  placeBeside, positionOf, slotName, stackOp, stepPlace, tileSize, maxTile, unstackOp, usageOf, zoomKey, zoomStep, type Place,
+  neighbourOf, placeBeside, positionOf, slotName, stackOp, stepPlace, tileSize, maxTile, unstackOp, usageOf, zoomKey, zoomStep, type Place,
 } from "../src/lib/storyboard";
 
 /** A document of chapters, each a list of photo keys; slot ids are the keys. */
@@ -229,4 +229,14 @@ test("zoomStep: ×1.15 bigger or smaller, at least 2 px, within the range", () =
   while (s < 1200) [s, n] = [zoomStep(s, 1), n + 1];
   assert.ok(n <= 17, `${n} steps`);
   assert.equal(zoomStep(240, 1, 240), 240);
+});
+
+test("the neighbour to focus when the focused slot goes: the next that stays, else the one before", () => {
+  const order = ["a", "b", "c", "d"];
+  assert.equal(neighbourOf(order, "b", new Set(["a", "c", "d"])), "c");
+  assert.equal(neighbourOf(order, "d", new Set(["a", "b", "c"])), "c");
+  assert.equal(neighbourOf(order, "b", new Set(["a", "d"])), "d");
+  assert.equal(neighbourOf(order, "c", new Set(["a"])), "a");
+  assert.equal(neighbourOf(order, "a", new Set()), null);
+  assert.equal(neighbourOf(order, "x", new Set(["a"])), null);
 });

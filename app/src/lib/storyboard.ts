@@ -292,3 +292,11 @@ export function edgeSpeed(at: number, start: number, end: number, zone = 48, max
   if (at > end - zone) return Math.ceil(max * Math.min(1, (at - (end - zone)) / zone));
   return 0;
 }
+
+/** The slot to focus when `gone` leaves `order` (the slots in sequence order before the
+ *  change): the next one that stays, else the one before it; null when none stays. */
+export function neighbourOf(order: SlotId[], gone: SlotId, kept: ReadonlySet<SlotId>): SlotId | null {
+  const at = order.indexOf(gone);
+  if (at < 0) return null;
+  return order.slice(at + 1).find((id) => kept.has(id)) ?? order.slice(0, at).reverse().find((id) => kept.has(id)) ?? null;
+}
