@@ -202,6 +202,13 @@ fn measured(path: &Path) -> Option<Measured> {
     if let Some(m) = kept(path).filter(|m| m.analysis.is_some()) {
         return Some(m);
     }
+    // One at a time: a large final file is read whole, and plans made one after another
+    // could read several at once.
+    static MEASURING: Mutex<()> = Mutex::new(());
+    let _one = MEASURING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(m) = kept(path).filter(|m| m.analysis.is_some()) {
+        return Some(m);
+    }
     let stamp = stamp(path)?;
     let small = c1image::final_small(path, MEASURE_EDGE).ok()?;
     let analysis = c1analysis::analyse(&small);
@@ -224,10 +231,12 @@ pub fn final_thumb(path: &Path) -> Option<Vec<u8>> {
 }
 
 /// What a file's picture is asked for by: the same for the same path in every plan.
+/// A file saved again under its name gets a new one, so its old picture is not shown.
 pub fn final_tag(path: &Path) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::hash::DefaultHasher::new();
     path.hash(&mut hasher);
+    stamp(path).hash(&mut hasher);
     format!("{:016x}", hasher.finish())
 }
 
@@ -431,7 +440,34 @@ pub fn match_finals(
         }
         out.photos.push(photo);
     }
+    one_photo_each(&mut out);
     Ok(out)
+}
+
+/// A file taken by look for several photos of one original is surely only one's: the
+/// photo it looks clearly most like keeps it, and the others are to choose.
+fn one_photo_each(out: &mut FinalMatch) {
+    let mut takers: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (at, p) in out.photos.iter().enumerate() {
+        if let (Some(FoundBy::Look), Some(file)) = (p.how, &p.file) {
+            takers.entry(file.id).or_default().push(at);
+        }
+    }
+    for ats in takers.into_values().filter(|ats| ats.len() > 1) {
+        let like = |at: usize| out.photos[at].file.as_ref().and_then(|f| f.likeness).unwrap_or(0);
+        let best = ats.iter().copied().max_by_key(|at| like(*at)).unwrap_or(ats[0]);
+        let clear = ats.iter().filter(|at| **at != best).all(|at| like(best) >= like(*at).saturating_add(AHEAD));
+        for at in ats {
+            if clear && at == best {
+                continue;
+            }
+            let photo = &mut out.photos[at];
+            let name = photo.file.take().map(|f| f.name).unwrap_or_default();
+            photo.state = FinalState::Choose;
+            photo.how = None;
+            photo.why = Some(format!("{name} looks as much like another photo of the book from the same original"));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -622,6 +658,23 @@ mod tests {
         assert_eq!(m.photos[1].state, FinalState::Choose, "the colour one has no file of its own");
         assert_eq!(m.photos[1].candidates.len(), 1);
         assert!(m.photos[1].why.as_deref().unwrap().contains("another photo"), "{:?}", m.photos[1].why);
+    }
+
+    #[test]
+    fn one_file_like_two_photos_of_one_original_is_neither_ones_until_chosen() {
+        let dir = tempfile::tempdir().unwrap();
+        let picture = scene(150, 100, 10, Some([60, 120, 200]));
+        put(dir.path(), "DSCF0050.jpg", &picture);
+        let wanted = [
+            want("a", "DSCF0050.RAF", None, Some(look(&picture))),
+            want("b", "DSCF0050.RAF", None, Some(look(&picture))),
+        ];
+        let m = matched(dir.path(), &wanted);
+        for p in &m.photos {
+            assert_eq!((p.state, p.how), (FinalState::Choose, None), "{:?}", p.why);
+            assert!(p.file.is_none() && p.candidates.len() == 1);
+            assert!(p.why.as_deref().unwrap().contains("another photo"), "{:?}", p.why);
+        }
     }
 
     #[test]

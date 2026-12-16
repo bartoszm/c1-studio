@@ -58,7 +58,7 @@ impl CaptureOne {
         }
         let catalog = std::path::absolute(catalog)?;
         // Capture One may be saving it just then: waited for, a few seconds at most.
-        let version = catalog::when_saved(std::time::Duration::from_millis(500), || {
+        let version = catalog::when_saved(std::time::Duration::from_millis(400), || {
             catalog::open_live(&catalog).and_then(|con| compat::read_version(&con))
         })?;
         let work_dir = work_dir.into();

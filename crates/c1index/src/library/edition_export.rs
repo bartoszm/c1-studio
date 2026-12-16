@@ -361,12 +361,12 @@ impl Library {
         };
         let options = c1export_pdf::Options { bleed: preset.bleed };
         let written = c1export_pdf::write(&built.doc, &sheets, options, &mut photo, progress)?;
-        if !broken.is_empty() {
-            bail!("a final file cannot be read, so nothing is written: {}", broken.join("; "));
-        }
         let Some(mut written) = written else {
             return Ok(None);
         };
+        if !broken.is_empty() {
+            bail!("a final file cannot be read, so nothing is written: {}", broken.join("; "));
+        }
         let mut problems = built.problems;
         problems.extend(checks::printed(&built.doc, &sheets, &pixels, run.as_ref()));
         problems.append(&mut written.problems);

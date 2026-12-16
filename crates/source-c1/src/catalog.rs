@@ -25,8 +25,8 @@ pub(crate) fn db_err(e: rusqlite::Error) -> SourceError {
 }
 
 /// What is said when another program is writing the catalog as it is read.
-pub(crate) const BEING_SAVED: &str =
-    "the catalog is in the middle of a write (Capture One is saving it?); try again in a moment";
+pub(crate) const BEING_SAVED: &str = "the catalog is in the middle of a write (Capture One is saving it?); try again in a moment. If this goes on, \
+     a write was cut short: open the catalog in Capture One once, which finishes it";
 
 /// Whether `e` says another program is writing the catalog: its rollback journal holds a
 /// transaction that a reader may not roll back, or the write holds it locked. SQLite says
@@ -51,7 +51,7 @@ pub(crate) fn when_saved<T>(pause: Duration, mut read: impl FnMut() -> Result<T>
     let mut attempt = 0;
     loop {
         match read() {
-            Err(e) if is_being_saved(&e) && attempt < 5 => {
+            Err(e) if is_being_saved(&e) && attempt < 4 => {
                 attempt += 1;
                 thread::sleep(pause * attempt);
             }
