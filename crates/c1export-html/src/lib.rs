@@ -179,10 +179,14 @@ pub fn write(
     let link_name = "link.jpg";
     let icon = link.as_ref().map(|(_, icon)| data_uri("image/jpeg", icon));
     let link_src = match (&link, form) {
-        (Some(_), Form::Folder) => Some(absolute(&sharing.address, link_name)),
+        (Some((jpeg, _)), Form::Folder) => {
+            let size = image::load_from_memory(jpeg).map(|i| (i.width(), i.height())).unwrap_or(LINK_PX);
+            Some((absolute(&sharing.address, link_name), size))
+        }
         _ => None,
     };
-    let html = page_html(doc, sharing, &pages, icon.as_deref(), link_src.as_deref());
+    let html =
+        page_html(doc, sharing, &pages, icon.as_deref(), link_src.as_ref().map(|(src, size)| (src.as_str(), *size)));
     let mut out = vec![("index.html".to_owned(), html.into_bytes())];
     if let (Some((jpeg, _)), Form::Folder) = (link, form) {
         out.push((link_name.to_owned(), jpeg));
@@ -451,7 +455,14 @@ fn captions(page: &Page) -> Vec<&str> {
         .collect()
 }
 
-fn page_html(doc: &ExportDoc, sharing: &Sharing, pages: &[String], icon: Option<&str>, link: Option<&str>) -> String {
+/// The page: `link` is where a link's picture is, and its size.
+fn page_html(
+    doc: &ExportDoc,
+    sharing: &Sharing,
+    pages: &[String],
+    icon: Option<&str>,
+    link: Option<(&str, (u32, u32))>,
+) -> String {
     let title = Some(sharing.title.trim()).filter(|t| !t.is_empty()).unwrap_or(doc.title.as_str());
     let title = if title.is_empty() { "Book" } else { title };
     let description = sharing.description.trim();
@@ -475,10 +486,10 @@ fn page_html(doc: &ExportDoc, sharing: &Sharing, pages: &[String], icon: Option<
     if !sharing.address.trim().is_empty() {
         let _ = writeln!(out, "<meta property=\"og:url\" content=\"{}\">", esc(sharing.address.trim()));
     }
-    if let Some(link) = link {
+    if let Some((link, (w, h))) = link {
         let _ = writeln!(out, "<meta property=\"og:image\" content=\"{}\">", esc(link));
-        let _ = writeln!(out, "<meta property=\"og:image:width\" content=\"{}\">", LINK_PX.0);
-        let _ = writeln!(out, "<meta property=\"og:image:height\" content=\"{}\">", LINK_PX.1);
+        let _ = writeln!(out, "<meta property=\"og:image:width\" content=\"{w}\">");
+        let _ = writeln!(out, "<meta property=\"og:image:height\" content=\"{h}\">");
         let _ = writeln!(out, "<meta name=\"twitter:card\" content=\"summary_large_image\">");
     }
     if let Some(icon) = icon {

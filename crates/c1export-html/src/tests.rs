@@ -163,6 +163,7 @@ fn sharing_names_the_page_and_its_link() {
     assert!(page.contains("<link rel=\"icon\" href=\"data:image/jpeg;base64,"));
     let link = decoded(&z, "link.jpg");
     assert_eq!(link.dimensions(), LINK_PX);
+    assert!(page.contains("<meta property=\"og:image:width\" content=\"1200\">"));
     // Without an address the picture is named beside the page; the book's name is the title.
     let page = html(&written(&book(), Form::Folder, &Sharing::default()));
     assert!(page.contains("<meta property=\"og:image\" content=\"link.jpg\">"));
