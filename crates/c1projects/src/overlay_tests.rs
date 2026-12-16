@@ -121,7 +121,7 @@ fn an_edition_moves_a_slot_next_to_another_and_holds_it_there_through_the_story(
     act(&mut edition, &doc, Action::MoveLocal { slots: vec![s[6]], anchor: s[0], place: Place::Before });
     assert_eq!(order(&edition, &doc), [s[6], s[0], s[1], s[2], s[3], s[4], s[5]]);
     assert_eq!(effective(&edition, &doc)[0].1, 0, "in the chapter of its anchor");
-    assert_eq!(changes(&edition, &doc), [Change::Moved { slot: s[6], anchor: s[0], place: Place::Before }]);
+    assert_eq!(changes(&edition, &doc, LEFT), [Change::Moved { slot: s[6], anchor: s[0], place: Place::Before }]);
     // The story moves the anchor to Two: the slot goes with it.
     let two = doc.sequence.sections[1].id;
     crate::apply(&mut doc, &[Op::MoveSlots { ids: vec![s[0]], section: two, after: Some(s[5]) }]).unwrap();
@@ -133,7 +133,7 @@ fn an_edition_moves_a_slot_next_to_another_and_holds_it_there_through_the_story(
     let before = doc.clone();
     crate::apply(&mut doc, &[Op::RemoveSlots { ids: vec![s[0]] }]).unwrap();
     assert!(order(&edition, &doc).contains(&s[6]));
-    assert!(!changes(&edition, &doc).iter().any(|c| matches!(c, Change::Moved { slot, .. } if *slot == s[6])));
+    assert!(!changes(&edition, &doc, LEFT).iter().any(|c| matches!(c, Change::Moved { slot, .. } if *slot == s[6])));
     assert_eq!(order(&edition, &before), [s[2], s[4], s[3], s[1], s[5], s[6], s[0]]);
     // Not next to itself, nor of slots the story lacks.
     assert!(
@@ -152,11 +152,11 @@ fn a_move_the_story_catches_up_with_is_no_change() {
     let s = ids(&doc);
     let mut edition = Edition::book(VersionId::new());
     act(&mut edition, &doc, Action::MoveLocal { slots: vec![s[4]], anchor: s[0], place: Place::After });
-    assert_eq!(changes(&edition, &doc).len(), 1);
+    assert_eq!(changes(&edition, &doc, LEFT).len(), 1);
     // Put back where the story has it: the move is dropped with it.
     let ops = act(&mut edition, &doc, Action::MoveLocal { slots: vec![s[4]], anchor: s[3], place: Place::After });
     assert!(ops.contains(&EditionOp::FollowOrder { slot: s[4] }), "{ops:?}");
-    assert!(edition.moves.is_empty() && changes(&edition, &doc).is_empty());
+    assert!(edition.moves.is_empty() && changes(&edition, &doc, LEFT).is_empty());
 }
 
 #[test]
@@ -169,7 +169,7 @@ fn a_change_goes_to_the_story_or_is_dropped() {
     let seen = order(&edition, &doc);
     let moved = Change::Moved { slot: s[5], anchor: s[1], place: Place::Before };
     let out = Change::LeftOut { slot: s[2] };
-    assert_eq!(changes(&edition, &doc), [moved.clone(), out.clone()]);
+    assert_eq!(changes(&edition, &doc, LEFT), [moved.clone(), out.clone()]);
     // The order to the story: the story has it so, the edition no longer differs.
     let (story_ops, edition_ops) = apply_to_story(&edition, &doc, &moved).unwrap();
     let mut applied = doc.clone();
@@ -178,19 +178,19 @@ fn a_change_goes_to_the_story_or_is_dropped() {
     apply(&mut followed, &edition_ops).unwrap();
     assert_eq!(ids(&applied), seen, "the story in the edition's order");
     assert_eq!(order(&followed, &applied), seen);
-    assert_eq!(changes(&followed, &applied), std::slice::from_ref(&out));
+    assert_eq!(changes(&followed, &applied, LEFT), std::slice::from_ref(&out));
     // A slot left out, to the story: gone from it, and from the edition's changes.
     let (story_ops, edition_ops) = apply_to_story(&followed, &applied, &out).unwrap();
     assert_eq!(story_ops, [Op::RemoveSlots { ids: vec![s[2]] }]);
     crate::apply(&mut applied, &story_ops).unwrap();
     apply(&mut followed, &edition_ops).unwrap();
-    assert!(changes(&followed, &applied).is_empty() && followed.left_out.is_empty());
+    assert!(changes(&followed, &applied, LEFT).is_empty() && followed.left_out.is_empty());
     // Dropped instead: the edition follows the story.
     let mut dropped = edition.clone();
     act(&mut dropped, &doc, Action::FollowStory { change: moved });
     act(&mut dropped, &doc, Action::FollowStory { change: out });
     assert_eq!(order(&dropped, &doc), ids(&doc));
-    assert!(changes(&dropped, &doc).is_empty());
+    assert!(changes(&dropped, &doc, LEFT).is_empty());
     let l = layout(&dropped, &doc, LEFT);
     assert_eq!(l, layout(&Edition::book(VersionId::new()), &doc, LEFT), "as a book with no changes");
     // A page is the book's alone.
@@ -205,7 +205,7 @@ fn a_change_goes_to_the_story_or_is_dropped() {
         },
     );
     let EditionOp::Insert { insert, .. } = &page[0] else { panic!("{page:?}") };
-    let change = changes(&dropped, &doc).remove(0);
+    let change = changes(&dropped, &doc, LEFT).remove(0);
     assert!(!change.applies());
     assert!(apply_to_story(&dropped, &doc, &change).is_err());
     act(&mut dropped, &doc, Action::FollowStory { change });
@@ -371,7 +371,7 @@ fn pages_whose_slot_leaves_the_story_go_to_its_neighbour() {
     assert!(anchors.contains(&(s[0], Place::After)) && anchors.contains(&(s[2], Place::Before)));
     assert!(anchors.contains(&(s[5], Place::Before)));
     whole(&layout(&edition, &doc, LEFT), &doc, &edition);
-    assert_eq!(changes(&edition, &doc).len(), 4, "every page still shown as the book's own");
+    assert_eq!(changes(&edition, &doc, LEFT).len(), 4, "every page still shown as the book's own");
     assert!(reanchor(&edition, &doc, &doc).is_empty(), "nothing lost, nothing to do");
 }
 
@@ -546,7 +546,7 @@ fn random_action(rng: &mut SmallRng, edition: &Edition, doc: &Doc) -> Option<Act
             }
         }
         7 => {
-            let list = changes(edition, doc);
+            let list = changes(edition, doc, LEFT);
             let change = list.get(rng.random_range(0..list.len().max(1)))?.clone();
             Action::FollowStory { change }
         }
@@ -614,7 +614,7 @@ fn applying_a_move_another_depends_on_keeps_the_books_order() {
     act(&mut edition, &doc, Action::MoveLocal { slots: vec![b], anchor: d, place: Place::After });
     act(&mut edition, &doc, Action::MoveLocal { slots: vec![c], anchor: b, place: Place::After });
     assert_eq!(order(&edition, &doc), [a, d, b, c]);
-    for change in changes(&edition, &doc).into_iter().filter(Change::applies) {
+    for change in changes(&edition, &doc, LEFT).into_iter().filter(Change::applies) {
         let (story_ops, edition_ops) = apply_to_story(&edition, &doc, &change).unwrap();
         let mut applied = doc.clone();
         crate::apply(&mut applied, &story_ops).unwrap();
@@ -648,7 +648,7 @@ fn applying_changes_to_the_story_never_changes_the_books_order() {
             }
         }
         let seen = order(&edition, &doc);
-        for change in changes(&edition, &doc).into_iter().filter(Change::applies) {
+        for change in changes(&edition, &doc, LEFT).into_iter().filter(Change::applies) {
             let Ok((story_ops, edition_ops)) = apply_to_story(&edition, &doc, &change) else {
                 refused += 1;
                 continue;
@@ -664,7 +664,10 @@ fn applying_changes_to_the_story_never_changes_the_books_order() {
             };
             let want: Vec<SlotId> = seen.iter().copied().filter(|x| Some(*x) != gone).collect();
             assert_eq!(order(&followed, &applied), want, "round {round}, {change:?}");
-            assert!(!changes(&followed, &applied).contains(&change), "round {round}: {change:?} is the story's now");
+            assert!(
+                !changes(&followed, &applied, LEFT).contains(&change),
+                "round {round}: {change:?} is the story's now"
+            );
         }
     }
     // Refused: a move whose anchor the book moves too (the story cannot take it alone).

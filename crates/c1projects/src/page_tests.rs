@@ -1,7 +1,7 @@
 //! Tests of page layouts: a book's default layout, a page's own layout, several pages at
 //! once, and books from before page layouts laid out as they were.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rand::rngs::SmallRng;
 use rand::{RngExt, SeedableRng};
@@ -362,7 +362,8 @@ fn a_pages_own_layout_pulls_the_next_photos_or_sends_them_on() {
     assert_eq!(page(&l, 2).slots, ids[1..5]);
     assert!(page(&l, 2).own);
     assert_eq!(page(&l, 3).slots, [ids[5]]);
-    assert_eq!(e.as_book().unwrap().pages[&2], PageLayout { template: Template::Four, text: String::new() });
+    assert_eq!(e.as_book().unwrap().slots[&ids[1]], PageLayout { template: Template::Four, text: String::new() });
+    assert!(e.as_book().unwrap().pages.is_empty(), "a photo page is kept by its slot");
     // 4 grid on page 3, the chapter's last photo: the next chapter's photos stay out.
     act(&mut e, &doc, LEFT, Action::SetLayout { pages: vec![3], template: Some(Template::Four) });
     let l = layout(&e, &doc, LEFT);
@@ -382,6 +383,7 @@ fn a_pages_own_layout_pulls_the_next_photos_or_sends_them_on() {
     let f = s.frames.iter().find(|f| matches!(f.content, Content::Text { .. })).unwrap();
     let ops = act(&mut e, &doc, LEFT, Action::SetText { spread: s.id, frame: f.id, text: "Hello".into() });
     assert!(matches!(&ops[..], [EditionOp::SetPageLayout { page: 4, .. }]), "{ops:?}");
+    assert_eq!(e.as_book().unwrap().pages[&4].template, Template::Text, "a page with no photo is kept by number");
     let l = layout(&e, &doc, LEFT);
     assert!(l.spreads.iter().all(|s| !s.pinned));
     assert!(l.spreads.iter().flat_map(|s| &s.frames).any(|f| f.content == Content::Text { text: "Hello".into() }));
@@ -390,7 +392,7 @@ fn a_pages_own_layout_pulls_the_next_photos_or_sends_them_on() {
     assert_eq!(page(&layout(&e, &doc, LEFT), 4).slots, [ids[6]]);
     // The book's default itself is no layout of its own.
     act(&mut e, &doc, LEFT, Action::SetLayout { pages: vec![2], template: Some(Template::Margin) });
-    assert!(!e.as_book().unwrap().pages.contains_key(&2));
+    assert!(!e.as_book().unwrap().slots.contains_key(&ids[1]));
     // Only photo pages laid out by the layouts take one.
     assert!(plan(&e, &doc, LEFT, &[Action::SetLayout { pages: vec![99], template: Some(Template::Full) }]).is_err());
     assert!(plan(&e, &doc, LEFT, &[Action::SetLayout { pages: vec![], template: Some(Template::Full) }]).is_err());
@@ -412,24 +414,20 @@ fn a_spread_layout_starts_on_a_left_page() {
 }
 
 #[test]
-fn a_pages_own_layout_is_kept_by_its_number_and_dropped_when_no_photo_page_is_there() {
+fn a_text_pages_own_layout_is_kept_by_its_number_and_dropped_when_no_photo_page_is_there() {
     let mut doc = story(&[("", 4), ("Two", 4)]);
     let mut e = Edition::book(VersionId::new());
     act(&mut e, &doc, LEFT, Action::SetChapterStart { start: ChapterOpening::TitlePage });
     let l = layout(&e, &doc, LEFT);
     assert_eq!(pages(&l)[4].2.chapter, Some(doc.sequence.sections[1].id), "page 5 is Two's title");
-    act(&mut e, &doc, LEFT, Action::SetLayout { pages: vec![3], template: Some(Template::Window) });
-    let changes = overlay::changes(&e, &doc);
-    assert!(changes.contains(&Change::PageLayout { page: 3, template: Template::Window }), "{changes:?}");
-    // A photo taken out before it: page 3 is still Window (kept by number), showing the
-    // photo that comes there now.
-    let gone = doc.sequence.sections[0].slots.remove(0).id;
+    act(&mut e, &doc, LEFT, Action::SetLayout { pages: vec![3], template: Some(Template::Text) });
+    let changes = overlay::changes(&e, &doc, LEFT);
+    assert!(changes.contains(&Change::PageLayout { page: 3, template: Template::Text }), "{changes:?}");
+    // A photo taken out before it: page 3 is still Text (kept by number).
+    doc.sequence.sections[0].slots.remove(0);
     assert!(stale_layouts(&e, &doc, LEFT).is_empty());
-    let l = layout(&e, &doc, LEFT);
-    assert_eq!(template_of(&l, 3), Template::Window);
-    assert_eq!(page(&l, 3).slots, [doc.sequence.sections[0].slots[2].id]);
-    assert!(!l.spreads.iter().any(|s| s.slots.contains(&gone)));
-    // One more out: page 3 is Two's title page, no photo page: the layout goes.
+    assert_eq!(template_of(&layout(&e, &doc, LEFT), 3), Template::Text);
+    // One more out: page 3 is Two's title page, no text page: the layout goes.
     doc.sequence.sections[0].slots.remove(0);
     assert_eq!(stale_layouts(&e, &doc, LEFT), [3]);
     assert_eq!(drop_stale(&e, &doc, LEFT), [EditionOp::SetPageLayout { page: 3, layout: None }]);
@@ -439,13 +437,138 @@ fn a_pages_own_layout_is_kept_by_its_number_and_dropped_when_no_photo_page_is_th
     assert!(e.as_book().unwrap().pages.is_empty());
 }
 
+/// The photo page of `slot`'s layout, as laid out.
+fn lead_page(l: &BookLayout, slot: SlotId) -> (u32, Template, bool) {
+    let (n, t, p) = pages(l).into_iter().find(|(_, _, p)| p.lead == Some(slot) && !p.slots.is_empty()).unwrap();
+    (n.unwrap(), t, p.own)
+}
+
+/// A book of 12 photos in one chapter, the pages led by photos 1 and 5 laid out 2 wide and
+/// 4 grid. And the slots.
+fn laid_with_layouts() -> (Doc, Edition, Vec<SlotId>) {
+    let doc = story(&[("", 12)]);
+    let mut e = plain(&doc, LEFT);
+    let ids: Vec<SlotId> = doc.sequence.slots().map(|s| s.id).collect();
+    act(&mut e, &doc, LEFT, Action::SetLayout { pages: vec![1], template: Some(Template::TwoWide) });
+    let key =
+        pages(&layout(&e, &doc, LEFT)).into_iter().find(|(_, _, p)| p.lead == Some(ids[4])).unwrap().2.key.unwrap();
+    act(&mut e, &doc, LEFT, Action::SetLayout { pages: vec![key], template: Some(Template::Four) });
+    (doc, e, ids)
+}
+
+#[test]
+fn a_pages_own_layout_stays_with_its_photo_when_a_blank_page_comes_before() {
+    let (mut doc, mut e, ids) = laid_with_layouts();
+    assert_eq!(e.as_book().unwrap().slots.keys().copied().collect::<HashSet<_>>(), HashSet::from([ids[0], ids[4]]));
+    assert_eq!(lead_page(&layout(&e, &doc, LEFT), ids[4]), (4, Template::Four, true));
+    // A blank page in the story before the second layout's photo: its page is one on.
+    let blank = Slot {
+        id: SlotId::new(),
+        kind: SlotKind::Placeholder { kind: PlaceholderKind::BlankPage, label: String::new() },
+        note: String::new(),
+    };
+    doc.sequence.sections[0].slots.insert(2, blank);
+    let l = layout(&e, &doc, LEFT);
+    assert_eq!(lead_page(&l, ids[0]), (1, Template::TwoWide, true));
+    let (n, t, own) = lead_page(&l, ids[4]);
+    assert!(own && t == Template::Four && n > 4, "the page moved on with its photo: p.{n}");
+    assert!(stale_layouts(&e, &doc, LEFT).is_empty() && drop_stale(&e, &doc, LEFT).is_empty());
+    // Any action that moves pages drops none.
+    let ops = act(&mut e, &doc, LEFT, Action::SetFirstPage { page: FirstPage::Left });
+    assert!(!ops.iter().any(|op| matches!(op, EditionOp::SetSlotLayout { .. })), "{ops:?}");
+    assert_eq!(e.as_book().unwrap().slots.len(), 2);
+    // Both are still listed against the story, by their photo.
+    let changes = overlay::changes(&e, &doc, LEFT);
+    assert!(changes.contains(&Change::SlotLayout { slot: ids[0], template: Template::TwoWide }));
+    assert!(changes.contains(&Change::SlotLayout { slot: ids[4], template: Template::Four }));
+}
+
+#[test]
+fn a_pages_own_layout_is_kept_not_used_while_its_photo_is_out_of_the_story() {
+    let (mut doc, mut e, ids) = laid_with_layouts();
+    let was = doc.clone();
+    // A photo of the first page out of the story: the second layout stays with its photo.
+    doc.sequence.sections[0].slots.retain(|s| s.id != ids[1]);
+    let l = layout(&e, &doc, LEFT);
+    assert_eq!(lead_page(&l, ids[4]).1, Template::Four);
+    assert!(drop_stale(&e, &doc, LEFT).is_empty());
+    // The photo of the layout itself out: the layout is kept, shown on no page, not listed.
+    doc.sequence.sections[0].slots.retain(|s| s.id != ids[4]);
+    assert!(drop_stale(&e, &doc, LEFT).is_empty(), "nothing dropped silently");
+    let ops = act(&mut e, &doc, LEFT, Action::SetFirstPage { page: FirstPage::Left });
+    assert!(!ops.iter().any(|op| matches!(op, EditionOp::SetSlotLayout { .. })), "{ops:?}");
+    assert!(e.as_book().unwrap().slots.contains_key(&ids[4]));
+    let changes = overlay::changes(&e, &doc, LEFT);
+    assert!(!changes.iter().any(|c| matches!(c, Change::SlotLayout { slot, .. } if *slot == ids[4])));
+    // The story's undo: the photo is back, and its layout with it.
+    let l = layout(&e, &was, LEFT);
+    assert_eq!(lead_page(&l, ids[4]), (4, Template::Four, true));
+    assert_eq!(lead_page(&l, ids[0]), (1, Template::TwoWide, true));
+}
+
+#[test]
+fn a_layout_of_a_photo_another_page_covers_is_kept_but_not_listed_until_it_leads_again() {
+    let doc = story(&[("", 12)]);
+    let mut e = plain(&doc, LEFT);
+    let ids: Vec<SlotId> = doc.sequence.slots().map(|s| s.id).collect();
+    let key_of = |e: &Edition, slot: SlotId| {
+        pages(&layout(e, &doc, LEFT)).into_iter().find(|(_, _, p)| p.lead == Some(slot)).unwrap().2.key.unwrap()
+    };
+    let key = key_of(&e, ids[2]);
+    act(&mut e, &doc, LEFT, Action::SetLayout { pages: vec![key], template: Some(Template::TwoWide) });
+    assert_eq!(overlay::changes(&e, &doc, LEFT).len(), 1);
+    // The first page 4 grid: it takes the photos 2 to 4, the third's page is no more.
+    act(&mut e, &doc, LEFT, Action::SetLayout { pages: vec![1], template: Some(Template::Four) });
+    let changes = overlay::changes(&e, &doc, LEFT);
+    assert_eq!(changes, [Change::SlotLayout { slot: ids[0], template: Template::Four }], "one change, one page");
+    assert!(e.as_book().unwrap().slots.contains_key(&ids[2]), "the covered layout is kept");
+    // The first page back to the default: the kept one leads its page again, and is listed.
+    act(&mut e, &doc, LEFT, Action::SetLayout { pages: vec![1], template: None });
+    let changes = overlay::changes(&e, &doc, LEFT);
+    assert_eq!(changes, [Change::SlotLayout { slot: ids[2], template: Template::TwoWide }]);
+}
+
+#[test]
+fn a_book_with_layouts_kept_by_page_number_gets_them_by_photo() {
+    let (doc, e, ids) = laid_with_layouts();
+    // As such a book was saved: its layouts by the number of their pages, in JSON.
+    let mut old = e.clone();
+    let Layout::Book(book) = &mut old.layout else { unreachable!() };
+    book.slots.clear();
+    book.pages.insert(1, PageLayout { template: Template::TwoWide, text: String::new() });
+    book.pages.insert(4, PageLayout { template: Template::Four, text: String::new() });
+    let json = serde_json::to_string(&old).unwrap();
+    assert!(!json.contains("slots"), "{json}");
+    let mut old: Edition = serde_json::from_str(&json).unwrap();
+    // Laid out as they were, before anything is moved.
+    assert_eq!(layout(&old, &doc, LEFT), layout(&e, &doc, LEFT));
+    assert!(stale_layouts(&old, &doc, LEFT).is_empty());
+    let ops = migrate_layouts(&old, &doc, LEFT);
+    apply(&mut old, &ops).unwrap();
+    assert_eq!(old, e, "kept by the photos that lead the pages");
+    assert!(migrate_layouts(&old, &doc, LEFT).is_empty());
+    assert_eq!(old.as_book().unwrap().slots.keys().copied().collect::<HashSet<_>>(), HashSet::from([ids[0], ids[4]]));
+    // The book as saved with layouts by photo reads back.
+    let back: Edition = serde_json::from_str(&serde_json::to_string(&old).unwrap()).unwrap();
+    assert_eq!(back, old);
+    // Any change made to the old book moves them first.
+    let mut old2 = e.clone();
+    let Layout::Book(book) = &mut old2.layout else { unreachable!() };
+    book.slots.clear();
+    book.pages.insert(1, PageLayout { template: Template::TwoWide, text: String::new() });
+    book.pages.insert(4, PageLayout { template: Template::Four, text: String::new() });
+    act(&mut old2, &doc, LEFT, Action::SetFirstPage { page: FirstPage::Left });
+    assert!(old2.as_book().unwrap().pages.is_empty() && old2.as_book().unwrap().slots.len() == 2);
+}
+
 #[test]
 fn follow_story_drops_a_pages_own_layout() {
     let doc = story(&[("", 4)]);
     let mut e = plain(&doc, LEFT);
+    let lead = doc.sequence.slots().next().unwrap().id;
     act(&mut e, &doc, LEFT, Action::SetLayout { pages: vec![1], template: Some(Template::TwoWide) });
-    let change = Change::PageLayout { page: 1, template: Template::TwoWide };
-    assert!(overlay::changes(&e, &doc).contains(&change));
+    let change = Change::SlotLayout { slot: lead, template: Template::TwoWide };
+    assert!(overlay::changes(&e, &doc, LEFT).contains(&change));
     assert!(!change.applies(), "a page's layout is the book's alone");
     assert!(overlay::apply_to_story(&e, &doc, &change).is_err());
     act(&mut e, &doc, LEFT, Action::FollowStory { change: change.clone() });
@@ -457,15 +580,16 @@ fn follow_story_drops_a_pages_own_layout() {
 fn pinning_a_page_with_its_own_layout_keeps_it_on_the_pinned_spread() {
     let doc = story(&[("", 6)]);
     let mut e = plain(&doc, LEFT);
+    let lead = doc.sequence.slots().next().unwrap().id;
     act(&mut e, &doc, LEFT, Action::SetLayout { pages: vec![1], template: Some(Template::TwoTall) });
     let l = layout(&e, &doc, LEFT);
     let s = l.spreads[0].clone();
     let photos: Vec<&LaidFrame> = s.frames.iter().filter(|f| matches!(f.content, Content::Slot { .. })).collect();
     let ops = act(&mut e, &doc, LEFT, Action::SwapFrames { spread: s.id, a: photos[0].id, b: photos[1].id });
-    assert!(ops.contains(&EditionOp::SetPageLayout { page: 1, layout: None }), "{ops:?}");
+    assert!(ops.contains(&EditionOp::SetSlotLayout { slot: lead, layout: None }), "{ops:?}");
     let after = layout(&e, &doc, LEFT);
     assert!(after.spreads[0].pinned && after.spreads[0].template[0] == Template::TwoTall);
-    assert!(e.as_book().unwrap().pages.is_empty());
+    assert!(e.as_book().unwrap().pages.is_empty() && e.as_book().unwrap().slots.is_empty());
     whole(&after, &e, &doc);
     // A crop or a caption pins nothing: the layout stays the page's own.
     let mut e = plain(&doc, LEFT);
@@ -510,13 +634,13 @@ fn several_pages_take_a_layout_at_once_each_following_its_photo() {
     assert_eq!(page(&l, 3).slots, ids[4..6]);
     assert_eq!(page(&l, 4).slots, [ids[6]], "chapter two keeps its default");
     assert!(!page(&l, 4).own);
-    assert_eq!(e.as_book().unwrap().pages.keys().copied().collect::<Vec<_>>(), [1, 2, 3]);
+    assert_eq!(e.as_book().unwrap().slots.keys().copied().collect::<Vec<_>>().len(), 3);
     assert_eq!(ops.len(), 3, "one change: {ops:?}");
     let back: Edition = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
-    assert_eq!(back, e, "kept by page number, read back");
+    assert_eq!(back, e, "kept by photo, read back");
     // All of them back to the book's default, at once.
     act(&mut e, &doc, LEFT, Action::SetLayout { pages: vec![1, 2, 3], template: None });
-    assert!(e.as_book().unwrap().pages.is_empty());
+    assert!(e.as_book().unwrap().pages.is_empty() && e.as_book().unwrap().slots.is_empty());
     assert_eq!(pages(&layout(&e, &doc, LEFT)).len(), 8);
 }
 
@@ -544,7 +668,14 @@ fn sequential(edition: &Edition, doc: &Doc, pairs: Pairs, keys: &[u32], template
     }
     let texts: HashMap<u32, String> = book.pages.iter().map(|(k, l)| (*k, l.text.clone())).collect();
     let mut e = edition.clone();
-    let clear: Vec<EditionOp> = keys.iter().map(|k| EditionOp::SetPageLayout { page: *k, layout: None }).collect();
+    let mut clear: Vec<EditionOp> = keys.iter().map(|k| EditionOp::SetPageLayout { page: *k, layout: None }).collect();
+    clear.extend(
+        laid(edition)
+            .iter()
+            .filter(|p| keys.contains(&p.key.unwrap()) && !p.slots.is_empty())
+            .filter_map(|p| p.lead)
+            .map(|slot| EditionOp::SetSlotLayout { slot, layout: None }),
+    );
     apply(&mut e, &clear).unwrap();
     let template = template.filter(|t| Some(*t) != book.page_default().template());
     let mut done = Vec::new();
@@ -555,7 +686,12 @@ fn sequential(edition: &Edition, doc: &Doc, pairs: Pairs, keys: &[u32], template
         }
         if let Some(t) = template {
             let layout = Some(PageLayout { template: t, text: texts.get(&k).cloned().unwrap_or_default() });
-            apply(&mut e, &[EditionOp::SetPageLayout { page: k, layout }]).unwrap();
+            let op = if photos_in(t) > 0 {
+                EditionOp::SetSlotLayout { slot: a, layout }
+            } else {
+                EditionOp::SetPageLayout { page: k, layout }
+            };
+            apply(&mut e, &[op]).unwrap();
         }
         done.push(k);
     }
@@ -621,6 +757,7 @@ fn several_pages_at_once_are_the_pages_one_at_a_time_in_order() {
         let case = format!("seed {seed}: {pages:?} {template:?}");
         assert_eq!(layout(&at_once, &doc, pairs), layout(&one_by_one, &doc, pairs), "{case}");
         assert_eq!(at_once.as_book().unwrap().pages, one_by_one.as_book().unwrap().pages, "{case}");
+        assert_eq!(at_once.as_book().unwrap().slots, one_by_one.as_book().unwrap().slots, "{case}");
     }
     assert!(tried > 100, "{tried}");
 }
@@ -688,10 +825,19 @@ fn random_layouts_and_story_changes_never_lose_or_repeat_a_photo() {
             let l = layout(&e, &doc, pairs);
             whole(&l, &e, &doc);
             assert!(stale_layouts(&e, &doc, pairs).is_empty(), "{case}: no stale layout kept");
-            // Every own layout is shown on its page, as kept.
+            // Every own layout kept by number is shown on its page, as kept.
             for (k, own) in &e.as_book().unwrap().pages {
                 assert!(page(&l, *k).own, "{case}: page {k}");
                 assert_eq!(template_of(&l, *k), own.template, "{case}: page {k}");
+            }
+            // Every one kept by a slot that leads a photo page is shown on it.
+            for (slot, own) in &e.as_book().unwrap().slots {
+                for (_, _, p) in
+                    pages(&l).iter().filter(|(_, _, p)| p.lead == Some(*slot) && !p.slots.is_empty() && p.key.is_some())
+                {
+                    assert!(p.own, "{case}: slot {slot:?}");
+                    assert_eq!(template_of(&l, p.key.unwrap()), own.template, "{case}: slot {slot:?}");
+                }
             }
             // Photo frames show each photo once.
             for s in &l.spreads {

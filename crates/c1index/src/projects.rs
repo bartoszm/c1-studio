@@ -1043,8 +1043,11 @@ fn story_edit_in(
     };
     let moved = !batch.ops.iter().all(still);
     let read;
+    // A move of pages needs it too, but only where a book from before layouts by photo may
+    // be laid out on it.
+    let project = read_head(&tx.open_table(HEADS)?, version)?.project;
     let before = match before {
-        _ if batch.ops.iter().all(keeps) => None,
+        _ if batch.ops.iter().all(keeps) && !(moved && editions::may_migrate(tx, project)?) => None,
         Some(doc) => Some(doc),
         None => {
             read = open_in(tx, version)?.1.doc;

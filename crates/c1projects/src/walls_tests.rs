@@ -381,7 +381,7 @@ fn prints_trade_places_in_the_order_and_on_their_walls_and_that_can_go_to_the_st
     let laid = layout(&e, &doc, &wide(&doc));
     assert_eq!(laid.walls[1].prints.iter().map(|p| p.slot).collect::<Vec<_>>(), [s[4], s[7], s[6]]);
     // The order is a change against the story, and goes there.
-    let changes = overlay::changes(&e, &doc);
+    let changes = overlay::changes(&e, &doc, crate::book::Pairs::default());
     let moved = changes.iter().find(|c| matches!(c, Change::Moved { .. })).unwrap().clone();
     let (story_ops, own) = overlay::apply_to_story(&e, &doc, &moved).unwrap();
     let mut after = doc.clone();
@@ -424,7 +424,10 @@ fn a_break_moves_to_a_neighbour_when_its_slot_leaves_the_story() {
     apply(&mut e, &ops).unwrap();
     assert_eq!(counts(&layout(&e, &after, &wide(&doc))), [2, 3]);
     // It shows among the changes against the story, and the story is followed again.
-    let change = overlay::changes(&e, &after).into_iter().find(|c| matches!(c, Change::Insert { .. })).unwrap();
+    let change = overlay::changes(&e, &after, crate::book::Pairs::default())
+        .into_iter()
+        .find(|c| matches!(c, Change::Insert { .. }))
+        .unwrap();
     act(&mut e, &after, &[Action::FollowStory { change }]);
     assert_eq!(counts(&layout(&e, &after, &wide(&doc))), [5, 0]);
     // An exhibition takes breaks only.

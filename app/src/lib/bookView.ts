@@ -144,14 +144,15 @@ export function droppedLayouts(before: Iterable<number>, after: Iterable<number>
   return [...before].filter((k) => !kept.has(k) && !skip.has(k)).sort((a, b) => a - b);
 }
 
-/** Pages' own layouts, kept by their page numbers, that a change left on other photos:
- *  those of `before` still own `after` whose page starts with another photo, but for those
- *  the change named itself (`named`). */
+/** Pages' own layouts of no photo (text, blank), kept by their page numbers, that a change
+ *  left on other photos: those of `before` still own `after` whose page starts with another
+ *  photo, but for those the change named itself (`named`). A photo page's own layout is kept
+ *  by its photo: it never shifts. */
 export function shiftedLayouts(before: readonly LayoutPage[], after: readonly LayoutPage[], named: Iterable<number>): number[] {
   const skip = new Set(named);
-  const was = new Map(before.filter((p) => p.info.own).map((p) => [p.key, leadOf(p.info)]));
+  const was = new Map(before.filter((p) => p.info.own && !p.info.slots.length).map((p) => [p.key, leadOf(p.info)]));
   return after
-    .filter((p) => p.info.own && !skip.has(p.key) && was.has(p.key) && was.get(p.key) !== leadOf(p.info))
+    .filter((p) => p.info.own && !p.info.slots.length && !skip.has(p.key) && was.has(p.key) && was.get(p.key) !== leadOf(p.info))
     .map((p) => p.key)
     .sort((a, b) => a - b);
 }
@@ -421,6 +422,8 @@ export function changeText(c: StoryChange, slot: (id: SlotId) => string, chapter
       return `Chapter page of “${chapter(c.section)}” removed`;
     case "page_layout":
       return `Layout of p.${c.page}: ${templateName(c.template)}`;
+    case "slot_layout":
+      return `Layout of the page of ${slot(c.slot)}: ${templateName(c.template)}`;
   }
 }
 

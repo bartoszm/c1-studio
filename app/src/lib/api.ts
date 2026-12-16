@@ -1818,8 +1818,10 @@ export type StoryChange =
   | { type: "left_out"; slot: SlotId }
   | { type: "insert"; insert: InsertId; kind: InsertKind; anchor: SlotId; place: Place }
   | { type: "chapter_page"; section: SectionId }
-  /** A page's layout of its own, by the page number it is kept by (`PageInfo.key`). */
-  | { type: "page_layout"; page: number; template: BookTemplate };
+  /** The layout of its own of a page that holds no photo, by the page number it is kept by (`PageInfo.key`). */
+  | { type: "page_layout"; page: number; template: BookTemplate }
+  /** The layout of its own of the photo page `slot` leads. */
+  | { type: "slot_layout"; slot: SlotId; template: BookTemplate };
 /** A spread the user changed, as the edition keeps it. */
 export type BookSpread = {
   id: SpreadId;
@@ -1865,8 +1867,10 @@ export type Edition = {
         captions?: CaptionMode;
         /** null: a book from before page layouts (its rhythm). */
         default_layout?: PageDefault | null;
-        /** Its pages' own layouts, by page number (as text: JSON's keys). */
+        /** The own layouts of its pages that hold no photo (text, blank), by page number (as text: JSON's keys). */
         pages?: Record<string, PageLayout>;
+        /** The own layouts of its photo pages, by the slot that leads the page. */
+        slots?: Record<SlotId, PageLayout>;
       }
     | ({ type: "walls" } & Walls)
     | { type: "unknown" };
