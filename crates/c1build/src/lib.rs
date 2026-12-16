@@ -19,7 +19,9 @@ pub fn emit_version() {
     println!("cargo:rustc-env=C1_COMMIT={commit}");
 
     println!("cargo:rerun-if-changed=build.rs");
-    let mut watched = vec!["HEAD".to_owned(), "packed-refs".to_owned(), "refs/tags".to_owned()];
+    // HEAD's reflog takes every commit, checkout and reset, also of a branch whose ref is
+    // only in packed-refs (after `git gc`), where no loose ref file would be there to watch.
+    let mut watched = ["HEAD", "logs/HEAD", "packed-refs", "refs/tags"].map(str::to_owned).to_vec();
     if let Some(branch) = git(&dir, &["symbolic-ref", "-q", "HEAD"]) {
         watched.push(branch);
     }

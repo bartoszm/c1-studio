@@ -422,7 +422,8 @@
       <dd>MIT</dd>
     </dl>
     <p>
-      <button onclick={copyVersion} disabled={!build}>{copiedVersion ? "Copied" : "Copy version"}</button>
+      <button onclick={copyVersion} disabled={!build}>Copy version</button>
+      <span class="muted small" role="status">{copiedVersion ? "Copied" : ""}</span>
     </p>
     <p class="muted small">Give the version when you report a problem: it says exactly which build you run.</p>
     </div>
