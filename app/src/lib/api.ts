@@ -1321,6 +1321,8 @@ export const writeApply = () => invoke<WriteReport>("write_apply");
 // WebView2 on Windows reaches custom protocols as http://<scheme>.localhost.
 const base = isWindows ? "http://c1img.localhost" : "c1img://localhost";
 export const thumbUrl = (row: number) => `${base}/thumb/${row}`;
+/** A small picture of a final file, by its id in the plan made last (`path` only keeps the browser's copies apart). */
+export const finalThumbUrl = (id: number, path: string) => `${base}/final/${id}?f=${encodeURIComponent(path)}`;
 /** The source's own large preview, or a 404 without one: for grid tiles, which must not
  *  decode originals. */
 export const previewUrl = (row: number) => `${base}/preview/${row}`;
@@ -2220,19 +2222,47 @@ export type ExportPlan = {
   /** For a layout on paper: what it takes, and how it looks. */
   run: PrintRun | null;
   preview: ExportPreview | null;
+  /** The photos' final files, when they come from a folder. */
+  finals: FinalMatch | null;
 };
+/** Where a book's final files are, and those chosen by hand, by photo key. */
+export type Finals = { folder: string; picked: Record<string, string> };
+/** A file a photo could be: its id (for its picture), its name in the folder, upright size,
+ *  how much it looks like the photo (0–100) and whether it is black and white, where measured. */
+export type FinalFile = { id: number; name: string; size: [number, number]; likeness: number | null; mono: boolean | null };
+export type FinalPhoto = {
+  key: string;
+  row: number | null;
+  /** The original's file name. */
+  name: string;
+  pages: number[];
+  /** `choose`: several files could be it and none looks clearly closest. */
+  state: "found" | "choose" | "missing";
+  file: FinalFile | null;
+  how: "name" | "look" | "picked" | null;
+  /** Several files it could be, most alike first. */
+  candidates: FinalFile[];
+  why: string | null;
+};
+/** What a folder has for a book's photos; `files` holds each file's path by its id. */
+export type FinalMatch = { folder: string; photos: FinalPhoto[]; files: string[] };
 /** An export that ended: no `path` when it was stopped. */
 export type ExportDone = { path: string | null; bytes: number; problems: ExportProblem[] };
 /** How far an export is, as the `edition-export` event tells it: the file's pages done, of how many. */
 export type ExportProgress = { done: number; of: number };
 /** What exporting the book would give and what is wrong with it; nothing is written. */
-export const projectEditionExportPlan = (edition: EditionId, preset: ExportPreset) =>
-  invoke<ExportPlan>("project_edition_export_plan", { edition, preset });
+export const projectEditionExportPlan = (edition: EditionId, preset: ExportPreset, finals: Finals | null) =>
+  invoke<ExportPlan>("project_edition_export_plan", { edition, preset, finals });
+/** Asks for the folder of the book's final files; null when the user backs out. */
+export const projectEditionExportFolder = () => invoke<string | null>("project_edition_export_folder");
+/** Asks for the final file of the photo `name`, starting in `folder`; null when the user backs out. */
+export const projectEditionExportFile = (name: string, folder: string) =>
+  invoke<string | null>("project_edition_export_file", { name, folder });
 /** Asks where to save the file, offered as `name`.pdf; null when the user backs out. */
 export const projectEditionExportPick = (name: string) => invoke<string | null>("project_edition_export_pick", { name });
 /** Exports the book to `path`, replacing a file there. `edition-export` events say how far it is. */
-export const projectEditionExport = (edition: EditionId, preset: ExportPreset, path: string) =>
-  invoke<ExportDone>("project_edition_export", { edition, preset, path });
+export const projectEditionExport = (edition: EditionId, preset: ExportPreset, finals: Finals | null, path: string) =>
+  invoke<ExportDone>("project_edition_export", { edition, preset, finals, path });
 /** Stops the export that is running: it writes nothing. */
 export const projectEditionExportStop = () => invoke<void>("project_edition_export_stop");
 /** Opens the file written last, or with `folder` the folder it is in. */

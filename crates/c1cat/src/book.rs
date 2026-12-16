@@ -1,13 +1,14 @@
 //! `c1cat book`: a project's books listed, and one exported, as the app's Export window
 //! does it.
 
+use std::collections::BTreeMap;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::bail;
 use c1export::Level;
 use c1export::impose::{Flip, Imposition, PrintRun};
-use c1index::library::ExportPreset;
+use c1index::library::{ExportPreset, FinalMatch, FinalState, Finals};
 use c1index::previews;
 use c1projects::edition::{EditionId, EditionKind};
 
@@ -66,10 +67,69 @@ fn paper(run: &PrintRun) -> String {
     out
 }
 
-/// Exports the book `book` to `out`, saying what is wrong with it.
-pub fn export(session: &Session, book: &str, out: &Path, preset: &ExportPreset) -> anyhow::Result<()> {
+/// The photos' final files in `folder`, with those `picks` give by their originals' names
+/// (`DSCF2731=file`, the name with or without its extension).
+fn finals_of(
+    session: &Session,
+    edition: EditionId,
+    preset: &ExportPreset,
+    folder: PathBuf,
+    picks: &[String],
+) -> anyhow::Result<Finals> {
+    let mut finals = Finals { folder, picked: BTreeMap::new() };
+    if picks.is_empty() {
+        return Ok(finals);
+    }
+    let plan = session.library.edition_export_plan(edition, preset, Some(&finals))?;
+    let photos = plan.finals.map(|f| f.photos).unwrap_or_default();
+    for pick in picks {
+        let Some((name, file)) = pick.split_once('=') else { bail!("--pick {pick:?}: give it as NAME=FILE") };
+        let name = name.trim().to_lowercase();
+        let stem = |n: &str| Path::new(n).file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let keys: Vec<&str> = photos
+            .iter()
+            .filter(|p| p.name.to_lowercase() == name || stem(&p.name) == name)
+            .map(|p| p.key.as_str())
+            .collect();
+        if keys.is_empty() {
+            bail!("--pick {pick:?}: no photo of the book is called {name:?}");
+        }
+        for key in keys {
+            finals.picked.insert(key.to_owned(), PathBuf::from(file.trim()));
+        }
+    }
+    Ok(finals)
+}
+
+/// What the folder has for each photo, and what to do where it has none or several.
+fn say_finals(found: &FinalMatch) {
+    let (ok, choose, missing) = found.counts();
+    println!("Final files from {}: {ok} of {} found", found.folder, found.photos.len());
+    for photo in found.photos.iter().filter(|p| p.state != FinalState::Found) {
+        let page = photo.pages.first().map(|p| format!("page {p}: ")).unwrap_or_default();
+        println!("  {page}{}: {}", photo.name, photo.why.as_deref().unwrap_or(""));
+        for c in &photo.candidates {
+            let alike = c.likeness.map(|l| format!(", {l}% alike")).unwrap_or_default();
+            println!("    {} ({} × {}{alike})", c.name, c.size.0, c.size.1);
+        }
+    }
+    if choose + missing > 0 {
+        println!("Give each of them its file with --pick NAME=FILE.");
+    }
+}
+
+/// Exports the book `book` to `out`, saying what is wrong with it. With `finals` (a folder
+/// and the files picked by hand), the photos go in from their final files.
+pub fn export(
+    session: &Session,
+    book: &str,
+    out: &Path,
+    preset: &ExportPreset,
+    finals: Option<(PathBuf, Vec<String>)>,
+) -> anyhow::Result<()> {
     let edition = find(session, book)?;
-    let plan = session.library.edition_export_plan(edition, preset)?;
+    let finals = finals.map(|(folder, picks)| finals_of(session, edition, preset, folder, &picks)).transpose()?;
+    let plan = session.library.edition_export_plan(edition, preset, finals.as_ref())?;
     let how = match preset.layout {
         Imposition::Singles => "one page a PDF page",
         Imposition::Spreads => "facing pages side by side",
@@ -89,6 +149,13 @@ pub fn export(session: &Session, book: &str, out: &Path, preset: &ExportPreset) 
     if let Some(run) = &plan.run {
         println!("{}", paper(run));
     }
+    if let Some(found) = &plan.finals {
+        say_finals(found);
+        let (_, choose, missing) = found.counts();
+        if choose + missing > 0 {
+            bail!("nothing is written until every photo has its final file");
+        }
+    }
     let mut picture = |row: u64| {
         let Some(id) = session.library.photo_id(row) else { return Ok(None) };
         Ok(previews::large_image(session.source.as_ref(), &id, true)?.map(|large| large.jpeg))
@@ -98,7 +165,7 @@ pub fn export(session: &Session, book: &str, out: &Path, preset: &ExportPreset) 
         let _ = std::io::stderr().flush();
         true
     };
-    let written = session.library.edition_export(edition, preset, &mut picture, &mut progress)?;
+    let written = session.library.edition_export(edition, preset, finals.as_ref(), &mut picture, &mut progress)?;
     eprintln!();
     let Some(written) = written else { bail!("the export was stopped") };
     written.save(out)?;

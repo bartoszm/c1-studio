@@ -1649,6 +1649,24 @@ side), kept in the file as they are. First say what it is for:
 - **For a print shop**: one page a PDF page. *With bleed* adds the bleed around each page
   and says where to cut.
 
+**Photos** come from the library's previews, or from **final files from a folder**: the
+photos as you exported them for print (JPEG, TIFF or PNG), larger and finished. A file is
+a photo's when it is named after the photo's original, without its extension
+(`DSCF2731.jpg` for `DSCF2731.RAF`), or with more after a space, `_`, `-`, `.` or `(`
+(`DSCF2731 bw.tif`, `DSCF2731-2.jpg`); subfolders are looked in too, and where two
+originals' names both fit (`DSCF2798` and `DSCF2798_1`) the longer one has the file. A
+file of another shape than the photo (cropped otherwise) is passed by. Where several
+files fit, the one that looks like the photo's thumbnail is taken (black and white or
+colour counts most); where none looks clearly closest, *Needs a look* shows them as cards
+beside the thumbnail: click the one to use. A photo with no file there gets one with
+*Find file…*, named as it may be; *Chosen among several* lets you check what was taken
+by look. The folder and what you chose are kept for each book. **Export waits until every
+photo has its file**: or choose the previews again. A JPEG goes in as it is, with its
+colour profile, unless it has far more pixels than the print needs at 300 ppi (it is
+made smaller), is to be turned (its EXIF orientation), or is CMYK (made RGB, with a note:
+colours may look different). TIFF and PNG files become JPEGs, their colour profile kept.
+How sharp a photo prints is then worked out from its file.
+
 *Page numbers* can be left out. Before it writes, the window says how many pages and
 photos go in and lists what is wrong: a photo whose preview cannot be read (its frame
 stays empty), a placeholder still wanted, a photo with fewer than 200 pixels per inch or a

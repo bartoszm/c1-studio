@@ -18,6 +18,8 @@ use crate::projects::{EditionView, PhotoState};
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BookPhoto {
     pub key: String,
+    /// Its original's file name; none when it is missing.
+    pub name: Option<String>,
     /// Its row, for its picture; none when it is missing.
     pub row: Option<u64>,
     pub state: PhotoState,
@@ -49,6 +51,7 @@ impl Library {
                     caption: photo.and_then(|ph| ph.iptc.description.clone()).filter(|c| !c.is_empty()),
                     subject: p.row.and_then(|row| framings.get(&row)).and_then(|f| f.subject),
                     key: p.key,
+                    name: p.name,
                     row: p.row,
                     state: p.state,
                 }

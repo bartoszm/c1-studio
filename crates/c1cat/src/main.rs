@@ -335,8 +335,8 @@ impl BookLayout {
 enum BookAction {
     /// Every project's books and exhibitions, with their ids.
     List,
-    /// Export a book as a PDF, from the photos' previews: to read on a screen, to print on
-    /// A4 (also as a booklet to fold and staple), or for a print shop.
+    /// Export a book as a PDF, from the photos' previews or their final files: to read on a
+    /// screen, to print on A4 (also as a booklet to fold and staple), or for a print shop.
     Export {
         /// The book's id (see `book list`), or its name when only one book has it.
         book: String,
@@ -356,6 +356,15 @@ enum BookAction {
         /// Leave the page numbers out.
         #[arg(long)]
         no_folios: bool,
+        /// Take the photos from their final files in this folder (and its subfolders), named
+        /// after their originals (`DSCF2731.jpg`, `DSCF2731 bw.tif`), instead of the previews.
+        /// Nothing is written until every photo has one.
+        #[arg(long, value_name = "FOLDER")]
+        photos: Option<PathBuf>,
+        /// With --photos: the final file of a photo, by its original's name, where the folder
+        /// has several or none (`--pick DSCF2731=D:\print\DSCF2731 bw.jpg`). Repeatable.
+        #[arg(long, value_name = "NAME=FILE", requires = "photos")]
+        pick: Vec<String>,
     },
 }
 
@@ -1254,14 +1263,17 @@ fn main() -> anyhow::Result<()> {
             }
         },
         Command::Book { action: BookAction::List } => book::list(&open(&cli.target)?)?,
-        Command::Book { action: BookAction::Export { book, out, layout, full_size, bleed, no_folios } } => {
+        Command::Book {
+            action: BookAction::Export { book, out, layout, full_size, bleed, no_folios, photos, pick },
+        } => {
             let layout = layout.imposition();
             if bleed && layout.on_paper() {
                 bail!("--bleed is for --layout singles or spreads: the A4 layouts are printed at home");
             }
             let preset =
                 ExportPreset { layout, clear_edge: !full_size, bleed, folios: !no_folios, ..ExportPreset::default() };
-            book::export(&open(&cli.target)?, &book, &out, &preset)?;
+            let finals = photos.map(|folder| (folder, pick));
+            book::export(&open(&cli.target)?, &book, &out, &preset, finals)?;
         }
         Command::Bench { what: Some(BenchWhat::Projects { slots, sections, edits, moves, seed, dir }), .. } => {
             projbench::run(&projbench::Config { slots, sections, edits, moves, seed, dir })?;

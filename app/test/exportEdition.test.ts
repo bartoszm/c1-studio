@@ -13,6 +13,7 @@ const plan: ExportPlan = {
   problems: [],
   run: null,
   preview: null,
+  finals: null,
 };
 const run: PrintRun = { papers: 9, flip: "short", scale: 0.952, blanks_first: 0, blanks_last: 0, folded: 9, spare_half: false };
 
@@ -88,4 +89,31 @@ test("a file's size is said in kB or MB", () => {
   assert.equal(sizeText(532_000), "532 kB");
   assert.equal(sizeText(1_840_000), "1.8 MB");
   assert.equal(sizeText(18_215_730), "18 MB");
+});
+
+test("a book's photo source is read back, and the previews are the default", async () => {
+  const { sourceFrom, finalsOf, PREVIEWS } = await import("../src/lib/exportEdition");
+  const kept = { final: true, folder: "D:\\print", picked: { "mem:1": "D:\\print\\a.jpg", "mem:2": 3 } };
+  const source = sourceFrom(JSON.parse(JSON.stringify(kept)));
+  assert.deepEqual(source, { final: true, folder: "D:\\print", picked: { "mem:1": "D:\\print\\a.jpg" } });
+  assert.deepEqual(finalsOf(source), { folder: "D:\\print", picked: { "mem:1": "D:\\print\\a.jpg" } });
+  assert.deepEqual(sourceFrom({ final: true }), PREVIEWS, "no folder: the previews");
+  assert.equal(finalsOf({ ...source, final: false }), null);
+  assert.deepEqual(sourceFrom("junk"), PREVIEWS);
+});
+
+test("what a folder has is said in a line, and each file on its card", async () => {
+  const { finalsText, finalCounts, fileText, onPages } = await import("../src/lib/exportEdition");
+  const file = { id: 0, name: "DSCF1 bw.jpg", size: [6000, 4000] as [number, number], likeness: 93, mono: true };
+  const photo = (state: "found" | "choose" | "missing", how: "name" | "look" | null = null) => ({
+    key: state, row: 1, name: "DSCF1.RAF", pages: [4], state, file: state === "found" ? file : null, how, candidates: [], why: null,
+  });
+  const m = { folder: "D:\\print", files: ["D:\\print\\DSCF1 bw.jpg"], photos: [photo("found", "look"), photo("found", "name"), photo("choose"), photo("missing")] };
+  assert.equal(finalsText(m), "2 of 4 photos found · 1 to choose · 1 missing");
+  assert.deepEqual(finalCounts(m), { found: 2, choose: 1, missing: 1, byLook: 1 });
+  assert.equal(finalsText({ ...m, photos: [photo("found")] }), "1 of 1 photo found");
+  assert.equal(fileText(file), "6000 × 4000 · B&W · 93% alike");
+  assert.equal(fileText({ ...file, likeness: null, mono: null }), "6000 × 4000");
+  assert.equal(onPages([9, 4]), "pages 4 and 9");
+  assert.equal(onPages([]), "");
 });

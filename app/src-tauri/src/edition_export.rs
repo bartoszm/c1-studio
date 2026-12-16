@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use c1export::Problem;
-use c1index::library::{ExportPlan, ExportPreset};
+use c1index::library::{ExportPlan, ExportPreset, Finals};
 use c1index::previews::Large;
 use c1projects::edition::EditionId;
 use serde::Serialize;
@@ -25,6 +25,8 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
 /// The file written last: the only one [`project_edition_export_show`] opens.
 static WRITTEN: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// The final files the plan made last names, by their ids: the window shows them.
+static FILES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// How far an export is: PDF pages done, of how many.
 #[derive(Clone, Copy, Serialize)]
@@ -50,11 +52,57 @@ pub(crate) async fn project_edition_export_plan(
     app: State<'_, App>,
     edition: EditionId,
     preset: ExportPreset,
+    finals: Option<Finals>,
 ) -> Result<ExportPlan, String> {
     let s = app.session()?;
-    tauri::async_runtime::spawn_blocking(move || s.library.edition_export_plan(edition, &preset).map_err(text_of))
-        .await
-        .map_err(text)?
+    tauri::async_runtime::spawn_blocking(move || {
+        let plan = s.library.edition_export_plan(edition, &preset, finals.as_ref()).map_err(text_of)?;
+        if let Some(found) = &plan.finals {
+            *FILES.lock().unwrap_or_else(|e| e.into_inner()) = found.files.clone();
+        }
+        Ok(plan)
+    })
+    .await
+    .map_err(text)?
+}
+
+/// Asks for the folder of a book's final files; none when the user backs out.
+#[tauri::command]
+pub(crate) async fn project_edition_export_folder(app: AppHandle) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = app.dialog().file().set_title("The book's final files").blocking_pick_folder();
+        picked.map(|p| p.into_path().map(|p| p.display().to_string())).transpose().map_err(text)
+    })
+    .await
+    .map_err(text)?
+}
+
+/// Asks for the final file of one photo, starting in `folder`; none when the user backs out.
+#[tauri::command]
+pub(crate) async fn project_edition_export_file(
+    app: AppHandle,
+    name: String,
+    folder: String,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = app
+            .dialog()
+            .file()
+            .set_title(format!("The final file of {name}"))
+            .set_directory(folder)
+            .add_filter("Photos", &["jpg", "jpeg", "tif", "tiff", "png"])
+            .blocking_pick_file();
+        picked.map(|p| p.into_path().map(|p| p.display().to_string())).transpose().map_err(text)
+    })
+    .await
+    .map_err(text)?
+}
+
+/// A small JPEG of the final file `id` of the plan made last: the only files whose
+/// pictures the window may ask for.
+pub(crate) fn final_thumb(s: &crate::Session, id: usize) -> anyhow::Result<Option<Vec<u8>>> {
+    let path = FILES.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned();
+    Ok(path.and_then(|p| c1index::library::final_thumb(&p, &s.library.class_settings())))
 }
 
 /// Asks where to save a PDF, offered as `name`.pdf; none when the user backs out.
@@ -82,6 +130,7 @@ pub(crate) async fn project_edition_export(
     app: State<'_, App>,
     edition: EditionId,
     preset: ExportPreset,
+    finals: Option<Finals>,
     path: String,
 ) -> Result<ExportDone, String> {
     let s = app.session()?;
@@ -98,7 +147,8 @@ pub(crate) async fn project_edition_export(
             let _ = handle.emit("edition-export", ExportProgress { done, of });
             !STOP.load(Ordering::SeqCst)
         };
-        let Some(written) = s.library.edition_export(edition, &preset, &mut picture, &mut progress)? else {
+        let Some(written) = s.library.edition_export(edition, &preset, finals.as_ref(), &mut picture, &mut progress)?
+        else {
             return Ok(ExportDone { path: None, bytes: 0, problems: Vec::new() });
         };
         let path = with_pdf(PathBuf::from(path));

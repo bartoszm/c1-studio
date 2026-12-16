@@ -4061,7 +4061,7 @@ fn a_book_is_planned_and_written_as_a_pdf_with_what_is_wrong_said_first() {
     let edition = library.projects().create_edition(project.id, "Print", None, 3).unwrap().edition;
 
     let preset = ExportPreset { layout: Imposition::Singles, ..ExportPreset::default() };
-    let plan = library.edition_export_plan(edition, &preset).unwrap();
+    let plan = library.edition_export_plan(edition, &preset, None).unwrap();
     assert_eq!((plan.name.as_str(), plan.photos), ("Print", 3));
     assert_eq!(plan.sheets, plan.pages);
     assert!(plan.pages >= 4);
@@ -4069,13 +4069,13 @@ fn a_book_is_planned_and_written_as_a_pdf_with_what_is_wrong_said_first() {
     assert!(lost.len() == 1 && lost[0].what.contains("mem:nope"), "{:?}", plan.problems);
     assert!(lost[0].page.is_some());
     assert_eq!(plan.problems[0].level, Level::Warning, "the worst first");
-    let spreads = library.edition_export_plan(edition, &ExportPreset::default()).unwrap();
+    let spreads = library.edition_export_plan(edition, &ExportPreset::default(), None).unwrap();
     assert!(spreads.sheets < spreads.pages);
     assert!(spreads.run.is_none() && spreads.preview.is_none());
 
     // On paper: a front and a back for each sheet, and the photos to look at by their rows.
     let booklet =
-        library.edition_export_plan(edition, &ExportPreset { layout: Imposition::Booklet, ..preset }).unwrap();
+        library.edition_export_plan(edition, &ExportPreset { layout: Imposition::Booklet, ..preset }, None).unwrap();
     let run = booklet.run.unwrap();
     assert_eq!((booklet.sheets, run.papers), (2 * run.papers, booklet.pages.div_ceil(4)));
     assert_eq!((booklet.size.w, booklet.size.h), (297.0, 210.0));
@@ -4098,6 +4098,7 @@ fn a_book_is_planned_and_written_as_a_pdf_with_what_is_wrong_said_first() {
         .edition_export(
             edition,
             &preset,
+            None,
             &mut |row| {
                 asked.push(row);
                 Ok((row != gone).then(|| jpeg.clone()))
@@ -4118,8 +4119,9 @@ fn a_book_is_planned_and_written_as_a_pdf_with_what_is_wrong_said_first() {
     assert!(written.problems.iter().any(|p| p.what.contains("mem:nope")));
 
     // Stopped: nothing comes back.
-    let stopped =
-        library.edition_export(edition, &preset, &mut |_| Ok(Some(jpeg.clone())), &mut |done, _| done < 1).unwrap();
+    let stopped = library
+        .edition_export(edition, &preset, None, &mut |_| Ok(Some(jpeg.clone())), &mut |done, _| done < 1)
+        .unwrap();
     assert!(stopped.is_none());
 
     // Walls are no book.
@@ -4128,5 +4130,56 @@ fn a_book_is_planned_and_written_as_a_pdf_with_what_is_wrong_said_first() {
         .projects()
         .create_edition_of(project.id, "Show", None, c1projects::edition::EditionKind::Walls, &like, 4)
         .unwrap();
-    assert!(library.edition_export_plan(walls.edition, &preset).is_err());
+    assert!(library.edition_export_plan(walls.edition, &preset, None).is_err());
+
+    // From final files: two in the folder, the third given by hand; the lost one has none.
+    use c1index::library::{FinalState, Finals};
+    let folder = tempfile::tempdir().unwrap();
+    let final_jpeg = |seed: u8| {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_fn(60, 40, |x, y| image::Rgb([seed, (x * 4) as u8, (y * 6) as u8]))
+            .write_to(&mut out, image::ImageFormat::Jpeg)
+            .unwrap();
+        out.into_inner()
+    };
+    std::fs::write(folder.path().join("DSCF0007.jpg"), final_jpeg(10)).unwrap();
+    std::fs::create_dir(folder.path().join("print")).unwrap();
+    std::fs::write(folder.path().join("print").join("DSCF0003 final.jpg"), final_jpeg(20)).unwrap();
+    let mut finals = Finals { folder: folder.path().to_owned(), ..Finals::default() };
+    let plan = library.edition_export_plan(edition, &preset, Some(&finals)).unwrap();
+    let found = plan.finals.unwrap();
+    assert_eq!(found.counts(), (2, 0, 1), "{:?}", found.photos);
+    let lacking = found.photos.iter().find(|p| p.state == FinalState::Missing).unwrap();
+    assert_eq!((lacking.name.as_str(), lacking.key.as_str()), ("DSCF0005.RAF", key(5).as_str()));
+    assert!(lacking.pages.len() == 1 && lacking.row.is_some());
+    assert!(
+        plan.problems.iter().any(|p| p.level == Level::Warning && p.what.contains("DSCF0005.RAF has no final file"))
+    );
+    let refused = library.edition_export(edition, &preset, Some(&finals), &mut |_| Ok(None), &mut |_, _| true);
+    let Err(why) = refused else { panic!("nothing is written while one lacks") };
+    assert!(why.to_string().contains("DSCF0005.RAF"), "{why}");
+
+    let given = folder.path().join("elsewhere.jpg");
+    std::fs::write(&given, final_jpeg(30)).unwrap();
+    finals.picked.insert(key(5), given);
+    let mut previews = 0;
+    let written = library
+        .edition_export(
+            edition,
+            &preset,
+            Some(&finals),
+            &mut |_| {
+                previews += 1;
+                Ok(None)
+            },
+            &mut |_, _| true,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(previews, 0, "no preview is asked for");
+    for seed in [10, 20, 30] {
+        let jpeg = final_jpeg(seed);
+        assert!(written.pdf.windows(jpeg.len()).any(|w| w == jpeg), "the final JPEG {seed} goes in as it is");
+    }
+    assert!(!written.problems.iter().any(|p| p.what.contains("left out") && !p.what.contains("mem:nope")));
 }
