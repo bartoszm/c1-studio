@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { abortOpen, type Startup } from "./lib/api";
+  import { abortOpen, appVersion, type Startup } from "./lib/api";
   import { progressText } from "./lib/folders";
   import art from "./assets/startup-art.webp";
 
@@ -34,6 +34,10 @@
         : null,
   );
   let fraction = $derived(counted ? counted[0] / counted[1] : 0);
+
+  /** Which build this is: said in a corner, for a screenshot of a slow start. */
+  let version = $state("");
+  appVersion().then((v) => (version = v.version), () => {});
 
   let stopping = $state(false);
   async function abort() {
@@ -103,6 +107,7 @@
       </p>
     {/if}
     <div class="actions">
+      <span class="version muted">{version ? `C1 Studio ${version}` : ""}</span>
       <button onclick={abort} disabled={stopping}>{stopping ? "Stopping…" : "Abort"}</button>
     </div>
   </div>
@@ -142,6 +147,7 @@
   @keyframes slide { from { margin-left: 0; } to { margin-left: 65%; } }
   p { margin: 12px 0 0; font-size: 12px; }
   .time { float: right; margin-left: 12px; font-variant-numeric: tabular-nums; }
-  .actions { display: flex; justify-content: flex-end; margin-top: 14px; }
+  .actions { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; }
+  .version { font-size: 11px; user-select: text; }
   @media (prefers-reduced-motion: reduce) { .bar.wait span { animation: none; margin-left: 30%; } }
 </style>

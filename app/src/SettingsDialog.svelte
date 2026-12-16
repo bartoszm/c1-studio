@@ -8,6 +8,7 @@
   import { SESSION_GAP_MAX, sessionGap } from "./lib/around";
   import { KEEPER_CHOICES, REST_CHOICES, SUGGEST_CHOICES, type KeeperChoice, type RestChoice, type SuggestChoice } from "./lib/cull";
   import { COLOR_NAMES } from "./lib/format";
+  import { appVersion, type AppVersion } from "./lib/api";
 
   const REST_WORDS: Record<RestChoice, string> = {
     trash: "go to the trash",
@@ -57,6 +58,24 @@
     onclasses: () => void;
   } = $props();
 
+  /** Which build this is, for About. */
+  let build = $state<AppVersion | null>(null);
+  onMount(() => {
+    appVersion().then((v) => (build = v), () => {});
+  });
+  let copiedVersion = $state(false);
+  /** Copies the version, for a bug report. */
+  async function copyVersion() {
+    if (!build) return;
+    try {
+      await navigator.clipboard.writeText(`C1 Studio ${build.version}${build.commit && !build.version.endsWith(build.commit) ? ` (${build.commit})` : ""}`);
+      copiedVersion = true;
+      setTimeout(() => (copiedVersion = false), 1500);
+    } catch {
+      // No clipboard: the version is there to read.
+    }
+  }
+
   /** The row being dragged, and the row it would land before. */
   let from = $state<number | null>(null);
   let over = $state<number | null>(null);
@@ -81,6 +100,7 @@
     { key: "history", label: "History" },
     { key: "walls", label: "Walls" },
     { key: "ai", label: "AI" },
+    { key: "about", label: "About" },
   ] as const;
   type Tab = (typeof TABS)[number]["key"];
   // svelte-ignore state_referenced_locally
@@ -386,6 +406,26 @@
       <!-- Mounted when shown: on a plan it asks Claude Code, which takes a moment. -->
       {#if tab === "ai"}<AiProviderSettings />{/if}
     </div>
+
+    <div role="tabpanel" id="panel-about" aria-labelledby="tab-about" hidden={tab !== "about"}>
+    <h3>C1 Studio</h3>
+    <dl class="about">
+      <dt>Version</dt>
+      <dd>{build?.version ?? "…"}</dd>
+      {#if build?.commit}
+        <dt>Commit</dt>
+        <dd>{build.commit}</dd>
+      {/if}
+      <dt>Source</dt>
+      <dd>github.com/bartoszm/c1-studio</dd>
+      <dt>Licence</dt>
+      <dd>MIT</dd>
+    </dl>
+    <p>
+      <button onclick={copyVersion} disabled={!build}>{copiedVersion ? "Copied" : "Copy version"}</button>
+    </p>
+    <p class="muted small">Give the version when you report a problem: it says exactly which build you run.</p>
+    </div>
     </div>
     </div>
 
@@ -431,6 +471,9 @@
   p { margin: 4px 0 8px; }
   .muted { color: var(--muted); }
   .small { font-size: 12px; }
+  .about { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 8px 0 12px; }
+  .about dt { color: var(--muted); }
+  .about dd { margin: 0; user-select: text; font-variant-numeric: tabular-nums; }
   ul { margin: 0; padding: 0; list-style: none; }
   li {
     display: flex;

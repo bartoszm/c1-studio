@@ -541,6 +541,12 @@ export type CaptionField =
 export type CopyField = "rating" | "color" | "keywords" | "keywords_exact" | PlaceField | "geo" | CaptionField;
 
 export const status = () => invoke<Status>("status");
+/** Which build this is: the version from git (`0.13.0` on a release, `0.13.0-5-gabc1234`
+ *  five commits past it) and the commit, empty in a build made without git. */
+export type AppVersion = { version: string; commit: string };
+let appVersionAsked: Promise<AppVersion> | null = null;
+/** The build's version, asked once: it never changes while the app runs. */
+export const appVersion = () => (appVersionAsked ??= invoke<AppVersion>("app_version"));
 /** How far opening a source has got; null once it is ready to use. Also sent as the
  *  `startup-progress` event. */
 export type Startup = {

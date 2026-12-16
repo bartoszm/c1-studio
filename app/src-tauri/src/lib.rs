@@ -486,7 +486,15 @@ fn open(spec: &SourceSpec, ctl: &OpenControl) -> anyhow::Result<Session> {
     // What the slow parts took: a slow start says where its time went.
     let report = ctl.report();
     let details = if report.is_empty() { Vec::new() } else { vec![report] };
-    session.log.event(&format!("Opened {} in {:.1} s", spec.location, started.elapsed().as_secs_f64()), &details);
+    session.log.event(
+        &format!(
+            "Opened {} in {:.1} s (C1 Studio {})",
+            spec.location,
+            started.elapsed().as_secs_f64(),
+            APP_VERSION.version
+        ),
+        &details,
+    );
     if let Some(problem) = &session.settings_problem {
         session.log.event(&format!("Settings: {problem}"), &[]);
     }
@@ -2625,6 +2633,22 @@ fn finish_opening(app: &AppHandle, ticket: u64) {
     }
 }
 
+/// The build: the version from git (`0.13.0`, or `0.13.0-5-gabc1234` past that tag) and
+/// the commit, empty in a build made without git.
+#[derive(Clone, Debug, Serialize)]
+struct AppVersion {
+    version: &'static str,
+    commit: &'static str,
+}
+
+const APP_VERSION: AppVersion = AppVersion { version: env!("C1_VERSION"), commit: env!("C1_COMMIT") };
+
+/// Which build this is, for Settings › About and the start-up dialog.
+#[tauri::command]
+fn app_version() -> AppVersion {
+    APP_VERSION
+}
+
 /// Abort in the start-up dialog: stops the open under way. When that leaves nothing to use
 /// (the source the app started with, or a library whose first read was stopped), the
 /// window offers to open another; otherwise the source open before stays.
@@ -3011,6 +3035,7 @@ pub fn run() {
             rescan,
             open_source,
             abort_open,
+            app_version,
             forget_source,
             set_providers,
             status,

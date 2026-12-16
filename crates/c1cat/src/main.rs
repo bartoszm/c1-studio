@@ -28,7 +28,7 @@ use crate::source::{Session, SourceArgs, open};
 #[derive(Parser)]
 #[command(
     name = "c1cat",
-    version,
+    version = env!("C1_VERSION"),
     about = "Search, inspect and edit a photo source (a Capture One catalog, photo folders) through the c1-studio library"
 )]
 struct Cli {

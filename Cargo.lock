@@ -612,11 +612,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "c1build"
+version = "0.13.0"
+
+[[package]]
 name = "c1cat"
 version = "0.13.0"
 dependencies = [
  "anyhow",
  "c1analysis",
+ "c1build",
  "c1export",
  "c1geo",
  "c1image",
@@ -747,6 +752,7 @@ dependencies = [
  "anyhow",
  "c1ai",
  "c1analysis",
+ "c1build",
  "c1export",
  "c1geo",
  "c1image",
