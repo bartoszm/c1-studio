@@ -307,6 +307,17 @@ const d = {
     console.log("wrote", file);
   },
 
+  /** Loads `url` in the page (a browser's, for a `<name>.browser.mjs` part; never the
+   *  app's) and draws the overlay again. */
+  async goto(url) {
+    const loaded = new Promise((r) => handlers.set("Page.loadEventFired", r));
+    await send("Page.navigate", { url });
+    await loaded;
+    handlers.delete("Page.loadEventFired");
+    await evaluate(overlay);
+    await sleep(300);
+  },
+
   /** Runs `fn`, leaving its time out of the clip (see record). */
   cut: (fn) => fn(),
 
