@@ -4,6 +4,14 @@
 Browse, search and tidy 100,000 photos in milliseconds, then send your edits back to
 Capture One when you choose.
 
+**New in 0.14.0:** a project's story [hung on the walls of a room](docs/FEATURES.md#walls-for-an-exhibition),
+drawn to scale, with frames from your own library, the measurements and a print list; a
+book [printed at home as a booklet or written as a PDF](docs/FEATURES.md#a-book-on-paper-or-as-a-pdf),
+from previews or your final files, or [put online as a zine](docs/FEATURES.md#a-book-as-an-online-zine)
+to page through in a browser and on a phone; [part of a past state brought back](docs/FEATURES.md#bring-back-part-of-a-past-state)
+from a version's History; and [album grades](docs/FEATURES.md#albums-and-smart-albums), a
+rating within one album.
+
 **New in 0.13.0:** [Projects](docs/FEATURES.md#projects-photos-in-order) put photos in
 order for a book, an exhibition or a photo story: a storyboard of chapters, alternates
 stacked on a slot, a pool of candidates, and versions to try another order, each with
@@ -145,11 +153,13 @@ sequence in chapters, laid out as a storyboard: drag photos in from the grid, dr
 to move them, stack alternates on a slot, and every change is a step to undo. Versions
 try other orders, keep their history as sessions of work to look back at and restore, and
 compare side by side, bringing changes over one by one. A version is exported to Capture
-One as an album sorted by hand in its order, or laid out as a book of spreads that follows
-the story, with page layouts, crops and captions of its own. Projects are the app's own:
+One as an album sorted by hand in its order, laid out as a book of spreads that follows
+the story, with page layouts, crops and captions of its own, or hung on the walls of a
+room for an exhibition. A book is exported as a PDF to read, to print at home as a booklet
+or for a print shop, or as an online zine. Projects are the app's own:
 nothing in them reaches the catalog until a version is exported as an album.
 
-![A book laid out from a project: a page layout, a frame moved and resized, a crop and a caption](docs/media/features/book.gif)
+![Walls for an exhibition: + Walls, a wall in rows, prints framed, a print dragged, the Dimensions and the print list](docs/media/features/walls.gif)
 
 ### On the map
 
