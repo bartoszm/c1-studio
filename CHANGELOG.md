@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.0 — 2026-12-18
 
 ### New
 
@@ -15,6 +15,7 @@
 
 ### Fixed
 
+- **Sort › Album grade sorts the album shown.** Picked with an album shown, it left the photos in date order until the grid was read again, and the first page's tiles did not show their grades.
 - **A catalog Capture One is saving is waited for.** Opened while Capture One was writing it, the catalog was called "not a Capture One catalog (… attempt to write a readonly database)". C1 Studio now waits a few seconds for the write to end, and if it goes on says the catalog is being saved and to try again.
 
 ### Install
