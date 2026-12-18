@@ -311,6 +311,7 @@ const d = {
    *  app's) and draws the overlay again. */
   async goto(url) {
     const loaded = new Promise((r) => handlers.set("Page.loadEventFired", r));
+    await send("Page.bringToFront").catch(() => {});
     await send("Page.navigate", { url });
     await loaded;
     handlers.delete("Page.loadEventFired");

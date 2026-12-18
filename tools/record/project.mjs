@@ -149,7 +149,7 @@ export async function unroom(d) {
  *  chapters, by file name (a name's first variant), a few slots holding alternates. */
 export const TAXIS = "Hong Kong taxis";
 const TAXI_CHAPTERS = [
-  { title: "Street level", note: "Kowloon and Central by day", slots: ["_DSF0115", "untitled-0863", ["DSCF8680_1", "DSCF8685_1"], "DSCF6601", "DSCF6219", "DSCF8935", "DSCF9270_1", "DSCF9729_1"] },
+  { title: "Street level", note: "Kowloon and Central by day", slots: ["DSCF1175_1", "untitled-0863", ["DSCF8680_1", "DSCF8685_1"], "DSCF6601", "DSCF6219", "DSCF8935", "DSCF9270_1", "DSCF9729_1"] },
   { title: "Kerbs and garages", note: "", slots: ["DSCF7370", "DSCF7469", "DSCF8890_1", "DSCF0240_1", "DSCF7403", "DSCF9666_1", "DSCF3370_1", "R0016058"] },
   { title: "Night shift", note: "", slots: ["untitled-0281", "hk-0110", "DSCF7874", ["DSCF8518", "DSCF8522"], "DSCF1683_1", "DSCF2400_1", "DSCF0243", "DSCF3706_1"] },
 ];

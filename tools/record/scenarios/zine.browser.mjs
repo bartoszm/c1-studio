@@ -25,9 +25,10 @@ iframe{width:100%;height:100%;border:0;display:block}</style>
 <div class="phone"><iframe src="${pathToFileURL(index).href}#p=2"></iframe></div>`,
     );
     // Every picture loaded first, so no page turns to an empty frame.
-    const eager = `(async () => { const imgs = [...document.querySelectorAll("img")]; imgs.forEach((i) => (i.loading = "eager")); await Promise.all(imgs.map((i) => i.decode().catch(() => {}))); })()`;
+    // (decode() of a picture on a hidden page may never settle: a few seconds at most.)
+    const loaded = (doc) => `(async () => { const root = ${doc}; if (!root) return; const imgs = [...root.querySelectorAll("img")]; imgs.forEach((i) => { i.loading = "eager"; i.decoding = "sync"; }); await Promise.race([Promise.all(imgs.map((i) => (i.complete ? null : new Promise((r) => { i.onload = i.onerror = r; })))), new Promise((r) => setTimeout(r, 6000))]); })()`;
     await d.goto(pathToFileURL(index).href);
-    await d.evaluate(eager);
+    await d.evaluate(loaded("document"));
     await d.sleep(800);
     await d.record(async () => {
       await d.caption("In a browser: facing pages, turned with the arrow keys, a click or a swipe");
@@ -43,7 +44,8 @@ iframe{width:100%;height:100%;border:0;display:block}</style>
 
       await d.cut(async () => {
         await d.goto(pathToFileURL(phone).href);
-        await d.evaluate(`(async () => { const f = document.querySelector("iframe"); await new Promise((r) => (f.contentDocument?.readyState === "complete" ? r() : f.addEventListener("load", r))); const imgs = [...f.contentDocument.querySelectorAll("img")]; imgs.forEach((i) => (i.loading = "eager")); await Promise.all(imgs.map((i) => i.decode().catch(() => {}))); })()`);
+        await d.evaluate(`(async () => { const f = document.querySelector("iframe"); if (f.contentDocument?.readyState !== "complete") await new Promise((r) => { f.addEventListener("load", r); setTimeout(r, 6000); }); })()`);
+        await d.evaluate(loaded(`document.querySelector("iframe")?.contentDocument`));
         await d.sleep(800);
       }, 0.3);
       await d.caption("On a phone, a page at a time, with its caption below in a size to read");
