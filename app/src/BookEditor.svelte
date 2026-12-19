@@ -28,6 +28,8 @@
     CaptionMode, FirstPage, InsertId, PageDefault, PageInfo, Pairing, Place, Project, ProjectDoc, SectionId, Slot, SlotId, StoryChange, VersionId,
   } from "./lib/api";
   import Menu from "./Menu.svelte";
+  import TextStylesWindow from "./TextStyles.svelte";
+  import { FOLIO_IN, folioAlign, lookVars } from "./lib/textStyle";
   import { MIN_FRAME_MM, SOFT_PPI, frameShape, moved, pageMargins, resized, type Guide, type Handle } from "./lib/book";
   import { centred, clamped, fitZoom, panned, placement, ppi, scaled } from "./lib/bookCrop";
   import {
@@ -104,6 +106,7 @@
   let side = $state<0 | 1>(1);
   let guidesOn = $state(!readFlag("book-guides-off"));
   let formatOpen = $state(false);
+  let textStylesOpen = $state(false);
   /** Book settings (First page, Chapter start, Pairs) open. */
   let settingsOpen = $state(false);
   /** A menu open: the changes against the story ("changes"), the slots left out ("out"), or
@@ -711,10 +714,6 @@
   const trimEnd = (t: string) => t.replace(/\s+$/, "");
   /** A caption frame whose words do not fit it is marked (`over`): the page would show them
    *  cut off. Measured on the element, again as it is resized, typed in or its words change. */
-  /** The font of a caption, in cqw: 1.2, or less on a page so low that two lines of it would
-   *  not fit the caption frame (4% of the page's height, less its padding). */
-  const captionFont = (f: { width: number; height: number }) =>
-    Math.min(1.2, +((0.04 * 50 * f.height / f.width - 0.6) / 2.6).toFixed(3));
   function overflows(node: HTMLElement, _o: { h: number; text: string }) {
     // One measure a frame, however many captions change at once.
     let queued = 0;
@@ -950,6 +949,16 @@
     if (readOnly || pairing === to) return;
     void act([{ action: "set_pairing", pairing: to }], "Pairs", () =>
       to === "facing" ? "Pairs: facing pages, as the template rhythm lays them" : "Pairs: one photo per spread, on its right page, the left one blank",
+    );
+  }
+  function setTextStyles(styles: api.TextStyles) {
+    if (readOnly) return;
+    void act([{ action: "set_text_styles", styles }], "Text styles", () => "Text styles kept");
+  }
+  function setFolios(folios: api.Folios) {
+    if (readOnly) return;
+    void act([{ action: "set_folios", folios }], "Page numbers", () =>
+      folios.show ? (folios.not_on.length ? "Page numbers: shown, but not on some pages" : "Page numbers: on every page") : "Page numbers: none",
     );
   }
   function setCaptionMode(to: Exclude<CaptionMode, "unknown">) {
@@ -1347,10 +1356,10 @@
         }}>{leftOut.length} left out ▾</button>
       {/if}
       <span class="tools">
-        <button class="toggle" class:on={settingsOpen} aria-expanded={settingsOpen} aria-haspopup="dialog" title="First page, Chapter start, Pairs, Captions and Default layout: this book's own" onclick={() => { formatOpen = false; settingsOpen = !settingsOpen; }}>Book settings ▾</button>
+        <button class="toggle" class:on={settingsOpen} aria-expanded={settingsOpen} aria-haspopup="dialog" title="First page, Chapter start, Pairs, Captions, Default layout and Text styles: this book's own" onclick={() => { formatOpen = false; textStylesOpen = false; settingsOpen = !settingsOpen; }}>Book settings ▾</button>
         <button class="toggle" class:on={guidesOn} aria-pressed={guidesOn} title="Show the bleed (red) and the margins (blue)" onclick={() => keepFlag("book-guides-off", !(guidesOn = !guidesOn))}>Bleed and margins</button>
         {#if onexport}<button class="toggle" aria-haspopup="dialog" title="The book as a file: to read on a screen, to print at home (also as a booklet), or for a print shop" onclick={onexport}>Export…</button>{/if}
-        <button class="toggle" class:on={formatOpen} aria-expanded={formatOpen} disabled={!format || readOnly} onclick={() => { settingsOpen = false; openFormat(); }}>Format…</button>
+        <button class="toggle" class:on={formatOpen} aria-expanded={formatOpen} disabled={!format || readOnly} onclick={() => { settingsOpen = false; textStylesOpen = false; openFormat(); }}>Format…</button>
       </span>
     </div>
     {#if layout.version_gone}<p class="note">The version this book laid out was deleted: it lays out “{names.get(layout.version) ?? "?"}” now.</p>{/if}
@@ -1390,6 +1399,10 @@
               <button class="toggle" class:on={captionMode === "none"} aria-pressed={captionMode === "none"} title="No captions, and no room kept for them on the pages" disabled={readOnly} onclick={() => setCaptionMode("none")}>None</button>
             </span>
           {/if}
+          {#if book}
+            <span class="muted">Texts</span>
+            <span><button class="toggle" aria-haspopup="dialog" title="Fonts, sizes, colours and boxes of the chapter titles, text pages, captions and page numbers, and which pages show their numbers" onclick={() => { settingsOpen = false; textStylesOpen = true; }}>Text styles…</button></span>
+          {/if}
           {#if defaultLayout && defaultLayout !== "unknown"}
             <span class="muted">Default layout</span>
             <span class="seg" role="group" aria-label="Default layout">
@@ -1404,6 +1417,19 @@
         <p class="muted">These are this book's own: the story and the other books keep theirs.</p>
         <div class="buttons"><button class="toggle" onclick={() => (settingsOpen = false)}>Close</button></div>
       </div>
+    {/if}
+    {#if textStylesOpen && book && format}
+      <TextStylesWindow
+        styles={book.styles}
+        folios={book.folios}
+        looks={book.looks}
+        boxes={book.boxes}
+        {format}
+        {readOnly}
+        onstyles={setTextStyles}
+        onfolios={setFolios}
+        onclose={() => (textStylesOpen = false)}
+      />
     {/if}
     {#if formatOpen && fmt}
       <div class="format" role="dialog" aria-label="Book format">
@@ -1501,7 +1527,7 @@
           class="spread"
           class:crop-mode={!!cropping}
           bind:this={spreadEl}
-          style="width:{spreadW}px;aspect-ratio:{2 * f.width}/{f.height}"
+          style="width:{spreadW}px;aspect-ratio:{2 * f.width}/{f.height};{book ? lookVars(book.looks, f) : ''}"
           tabindex="0"
           role="application"
           aria-roledescription="spread"
@@ -1541,7 +1567,7 @@
                 const q = rectOf(g);
                 return r.x < q.x + q.w && q.x < r.x + r.w && r.y < q.y + q.h && q.y < r.y + r.h;
               })}
-              <div class="capf" class:sel={sel === fr.id} class:onphoto={onPhoto} data-frame={fr.id} use:overflows={{ h: r.h, text: layout ? captionText(layout.view.doc, slot, p, captionMode ?? undefined) : "" }} style="left:{pct(r.x / 2)};top:{pct(r.y)};width:{pct(r.w / 2)};height:{pct(r.h)};font-size:{captionFont(f)}cqw">
+              <div class="capf" class:sel={sel === fr.id} class:onphoto={onPhoto} data-frame={fr.id} use:overflows={{ h: r.h, text: layout ? captionText(layout.view.doc, slot, p, captionMode ?? undefined) : "" }} style="left:{pct(r.x / 2)};top:{pct(r.y)};width:{pct(r.w / 2)};height:{pct(r.h)}">
                 <button class="grip" data-grip={fr.id} aria-label="Move the caption of photo {fr.number ?? ''} (or select it and use the arrows)" title="Drag to move the caption" disabled={readOnly} onclick={() => (sel = fr.id)}>⠿</button>
                 {#if fr.number}<i class="num" aria-hidden="true">{fr.number}</i>{/if}
                 <span
@@ -1593,6 +1619,7 @@
               {@const w = slotWords(fr)}
               <div
                 class="frame words-frame"
+                class:title={fr.content.type === "section"}
                 class:sel={sel === fr.id}
                 class:empty={w.muted}
                 class:target={swapTo === fr.id}
@@ -1634,8 +1661,11 @@
             {#if "x" in g}<div class="guide" style="left:{g.x * 50}%;top:-2%;bottom:-2%;width:1px"></div>
             {:else}<div class="guide" style="top:{g.y * 100}%;left:-1%;right:-1%;height:1px"></div>{/if}
           {/each}
-          {#if spread.pages[0] != null}<i class="folio l">{spread.pages[0]}</i>{/if}
-          {#if spread.pages[1] != null}<i class="folio r">{spread.pages[1]}</i>{/if}
+          {#each SIDES as s}
+            {#if spread.folios[s] && spread.pages[s] != null}
+              <i class="folio" style="left:{(s + FOLIO_IN) * 50}%;text-align:{folioAlign(book?.looks.folio.align ?? 'start', s)}">{spread.pages[s]}</i>
+            {/if}
+          {/each}
         </div>
       {:else if layout && !spreads.length}
         <p class="muted">Nothing to lay out: the sequence of “{names.get(layout.version) ?? ""}” is empty.</p>
@@ -1885,9 +1915,10 @@
   .frame.cropping { z-index: 8; cursor: grab; }
   .frame.cropping .clip { outline: 2px solid var(--queued); }
   .frame.target { outline: 3px solid #5fcf8e; outline-offset: 1px; z-index: 5; }
-  .words-frame { background: none; display: flex; align-items: center; justify-content: center; text-align: center; font: 400 3.1cqw/1.15 Georgia, "Times New Roman", serif; color: #2a2622; cursor: move; }
+  .words-frame { background: none; display: flex; align-items: var(--text-v, center); text-align: var(--text-align, center); font-family: var(--text-font, Georgia, serif); font-size: var(--text-size, 3.1cqw); line-height: var(--text-lh, 1.15); color: var(--text-colour, #2a2622); cursor: move; }
+  .words-frame.title { align-items: var(--title-v, center); text-align: var(--title-align, center); font-family: var(--title-font, Georgia, serif); font-size: var(--title-size, 3.1cqw); line-height: var(--title-lh, 1.15); color: var(--title-colour, #2a2622); }
   .words-frame.empty { border: 1px dashed #9e978c; color: #7d766c; font: 1.2cqw "Segoe UI", sans-serif; }
-  .words-frame .text { white-space: pre-wrap; overflow: hidden; max-height: 100%; outline: none; }
+  .words-frame .text { flex: 1; min-width: 0; white-space: pre-wrap; overflow: hidden; max-height: 100%; outline: none; }
   .words-frame .text[contenteditable] { cursor: text; background: #4fa3e02a; box-shadow: 0 0 0 1px var(--queued); min-width: 2em; }
   .handle { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; background: #fff; border: 2px solid var(--queued); border-radius: 2px; z-index: 9; cursor: nwse-resize; }
   .handle[data-handle="ne"], .handle[data-handle="sw"], .handle[data-corner="ne"], .handle[data-corner="sw"] { cursor: nesw-resize; }
@@ -1895,7 +1926,7 @@
   .ppi { position: absolute; right: 4px; top: 4px; z-index: 3; font: 600 11px/1 "Segoe UI", sans-serif; background: #ffc46bee; color: #221; padding: 3px 5px; border-radius: 3px; font-style: normal; }
   .ppi.bad { background: #ff7b7bee; }
   .count { position: absolute; right: 4px; bottom: 4px; z-index: 3; font: 600 11px/1 "Segoe UI", sans-serif; background: #000b; color: #fff; padding: 3px 6px; border-radius: 10px; font-style: normal; }
-  .capf { position: absolute; z-index: 6; font: 1.2cqw/1.3 Georgia, serif; color: #3a352f; display: flex; gap: 0.6cqw; align-items: baseline; padding: 0.3cqw; border: 1px dashed #0000; border-radius: 2px; overflow: hidden; }
+  .capf { position: absolute; z-index: 6; font-family: var(--caption-font, Georgia, serif); font-size: var(--caption-size, 1.2cqw); line-height: var(--caption-lh, 1.3); color: var(--caption-colour, #3a352f); text-align: var(--caption-align, start); display: flex; gap: 0.6cqw; align-items: baseline; padding: 0.3cqw; border: 1px dashed #0000; border-radius: 2px; overflow: hidden; }
   .capf.onphoto { background: #fffc; }
   .capf:focus-within { overflow: visible; }
   .capf:global(.over) { border-color: #ff7b7b; box-shadow: inset 0 -3px 0 #ff7b7b; }
@@ -1907,9 +1938,7 @@
   .capf .words:empty::before { content: attr(data-ph); color: #9b948a; font-style: italic; }
   .capf .words.own::after { content: " ●"; color: #d9902a; font-size: 0.8em; }
   .guide { position: absolute; background: #ff4fa3; z-index: 10; pointer-events: none; }
-  .folio { position: absolute; bottom: 2.6%; font: normal 1.05cqw Georgia, serif; color: #6b655c; font-style: normal; pointer-events: none; }
-  .folio.l { left: 2.8%; }
-  .folio.r { right: 2.8%; }
+  .folio { position: absolute; bottom: 2.6%; width: 44.4%; font-family: var(--folio-font, Georgia, serif); font-size: var(--folio-size, 1.05cqw); line-height: var(--folio-lh, 1.2); color: var(--folio-colour, #6b655c); font-style: normal; pointer-events: none; }
 
   .templates { flex: none; border-top: 1px solid var(--line); border-bottom: 0; overflow-x: auto; overflow-y: hidden; flex-wrap: nowrap; }
   .templates > * { flex: none; }

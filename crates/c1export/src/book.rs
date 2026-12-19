@@ -34,7 +34,8 @@ pub struct PhotoInfo {
 /// How a book is turned into pages.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Options {
-    /// Whether pages show their numbers, as the book window does.
+    /// Whether the pages the book numbers show their numbers (its *Page numbers* say which);
+    /// off, none does.
     pub folios: bool,
     /// Whether photos at a page's edge go on into the bleed. They are enlarged a little for
     /// it; without, they are cut just as the book window shows them.
@@ -81,12 +82,13 @@ pub fn build(
             schema: SCHEMA,
             title: title.to_owned(),
             binding: Binding::Left,
-            styles: Styles::of_book(format.width, format.height),
+            styles: Styles::of_looks(&layout.looks),
             pages: Vec::new(),
         },
         problems: Vec::new(),
     };
-    let words = Words { edition, doc, photos, captions: layout.captions };
+    let styles = built.doc.styles.clone();
+    let words = Words { edition, doc, photos, captions: layout.captions, styles: &styles };
     for spread in &layout.spreads {
         for side in 0..2 {
             // The inside of the cover is no page of the book.
@@ -101,7 +103,7 @@ pub fn build(
             for frame in &spread.frames {
                 place(frame, spread, side, format, &words, &mut page, &mut built.problems);
             }
-            if options.folios {
+            if options.folios && spread.folios[side] {
                 page.items.push(folio(number, side, format, &built.doc.styles));
             }
             built.doc.pages.push(page);
@@ -117,6 +119,8 @@ struct Words<'a> {
     photos: &'a HashMap<String, PhotoInfo>,
     /// Which captions the book shows (*Captions*).
     captions: CaptionMode,
+    /// How each kind of text is set.
+    styles: &'a Styles,
 }
 
 impl Words<'_> {
@@ -155,20 +159,20 @@ fn place(
     page: &mut Page,
     problems: &mut Vec<Problem>,
 ) {
-    let text = |text: String, role: TextRole, align: Align, valign: VAlign| {
+    let set = |text: String, role: TextRole| {
         let text = text.trim_end().to_owned();
+        let style = words.styles.of(role);
         (frame.rect.side() == side && !text.is_empty()).then(|| Item::Text {
             text,
             role,
             at: on_page(&frame.rect, side, format),
-            align,
-            valign,
+            align: style.align,
+            valign: style.valign,
         })
     };
-    let centred = |words: String, role: TextRole| text(words, role, Align::Centre, VAlign::Middle);
     let item = match &frame.content {
         Content::Slot { slot } => match words.slot(*slot) {
-            Some(SlotKind::Text { text }) => centred(text.clone(), TextRole::Text),
+            Some(SlotKind::Text { text }) => set(text.clone(), TextRole::Text),
             Some(SlotKind::Placeholder { kind: PlaceholderKind::Wanted, label }) => {
                 if frame.rect.side() == side {
                     let what = if label.trim().is_empty() {
@@ -183,17 +187,15 @@ fn place(
             Some(SlotKind::Photo { .. }) => photo(frame, spread, side, format, words, page, problems),
             _ => None,
         },
-        Content::Section { section } => centred(words.title(*section), TextRole::Title),
-        Content::Text { text } => centred(text.clone(), TextRole::Text),
+        Content::Section { section } => set(words.title(*section), TextRole::Title),
+        Content::Text { text } => set(text.clone(), TextRole::Text),
         Content::Insert { insert } => words
             .edition
             .inserts()
             .iter()
             .find(|i| i.id == *insert && i.kind == InsertKind::Text)
-            .and_then(|i| centred(i.text.clone(), TextRole::Text)),
-        Content::Caption { slot } => {
-            text(words.caption(*slot, frame.key.as_deref()), TextRole::Caption, Align::Start, VAlign::Top)
-        }
+            .and_then(|i| set(i.text.clone(), TextRole::Text)),
+        Content::Caption { slot } => set(words.caption(*slot, frame.key.as_deref()), TextRole::Caption),
         Content::Empty | Content::Unknown => None,
     };
     page.items.extend(item);
@@ -278,16 +280,22 @@ fn on_page(r: &Rect, side: usize, format: &Format) -> MmRect {
     }
 }
 
-/// The number of the page `side`, at its outer bottom corner.
+/// The number of the page `side`, at its bottom: at its outer corner, its inner one or its
+/// middle, as the page numbers' style says.
 fn folio(number: u32, side: usize, format: &Format, styles: &Styles) -> Item {
     let (w, h) = (format.width, format.height);
     let line = styles.folio.size_pt * styles.folio.leading / crate::PT_PER_MM;
     let width = w * (1.0 - 2.0 * FOLIO_IN);
+    let (outer, inner) = if side == 0 { (Align::Start, Align::End) } else { (Align::End, Align::Start) };
     Item::Text {
         text: number.to_string(),
         role: TextRole::Folio,
         at: MmRect { x: w * FOLIO_IN, y: h * (1.0 - FOLIO_UP) - line, w: width, h: line },
-        align: if side == 0 { Align::Start } else { Align::End },
+        align: match styles.folio.align {
+            Align::Centre => Align::Centre,
+            Align::End => inner,
+            Align::Start | Align::Justify => outer,
+        },
         valign: VAlign::Bottom,
     }
 }
@@ -452,6 +460,8 @@ mod tests {
         let (doc, mut photos) = story(2, "Harbour");
         photos.get_mut("k0").unwrap().caption = Some("Three boats \n".into());
         let mut edition = book_of(PageDefault::Margin);
+        let every = c1projects::text::Folios::default();
+        c1projects::edition::apply(&mut edition, &[EditionOp::SetFolios { folios: every }]).unwrap();
         let second = doc.sequence.slots().nth(1).unwrap().id;
         edition.captions.insert(second, "Kept in this book".into());
         let out = built(&edition, &doc, &photos, FirstPage::Left);
@@ -472,10 +482,55 @@ mod tests {
     }
 
     #[test]
+    fn pages_show_the_numbers_the_book_shows_and_its_styles() {
+        use c1projects::text::{Align as A, Folios, TextSize, TextStyle, TextStyles};
+        let (doc, photos) = story(2, "Harbour");
+        let mut edition = book_of(PageDefault::Margin);
+        // A new book leaves the title page unnumbered.
+        let out = built(&edition, &doc, &photos, FirstPage::Left);
+        let numbered = |out: &Built| out.doc.pages.iter().filter(|p| !texts(p, TextRole::Folio).is_empty()).count();
+        let titled = out.doc.pages.iter().filter(|p| !texts(p, TextRole::Title).is_empty()).count();
+        assert_eq!(titled, 1);
+        assert!(
+            out.doc.pages.iter().all(|p| texts(p, TextRole::Title).is_empty() || texts(p, TextRole::Folio).is_empty())
+        );
+        assert!(numbered(&out) > 0);
+        let styles = TextStyles {
+            caption: c1projects::text::CaptionKind {
+                style: TextStyle {
+                    font: Some("Inter".into()),
+                    size: Some(TextSize::Pt(7.5)),
+                    colour: Some("#102030".into()),
+                    align: Some(A::Justify),
+                    ..TextStyle::default()
+                },
+                ..Default::default()
+            },
+            folio: TextStyle { align: Some(A::Centre), ..TextStyle::default() },
+            ..TextStyles::default()
+        };
+        let off = Folios { show: false, ..Folios::default() };
+        c1projects::edition::apply(&mut edition, &[EditionOp::SetTextStyles { styles: Box::new(styles) }]).unwrap();
+        let out = built(&edition, &doc, &photos, FirstPage::Left);
+        let caption = &out.doc.styles.caption;
+        assert_eq!((caption.families[0].as_str(), caption.size_pt, caption.colour), ("Inter", 7.5, [0x10, 0x20, 0x30]));
+        assert_eq!(caption.families[1], "Georgia", "then the book window's fonts");
+        assert!(out.doc.pages.iter().flat_map(|p| &p.items).all(|i| match i {
+            Item::Text { role: TextRole::Caption, align, .. } => *align == Align::Justify,
+            Item::Text { role: TextRole::Folio, align, .. } => *align == Align::Centre,
+            _ => true,
+        }));
+        c1projects::edition::apply(&mut edition, &[EditionOp::SetFolios { folios: off }]).unwrap();
+        assert_eq!(numbered(&built(&edition, &doc, &photos, FirstPage::Left)), 0);
+    }
+
+    #[test]
     fn an_untitled_chapter_is_named_by_its_place() {
         let (doc, photos) = story(1, " ");
         let edition = book_of(PageDefault::Margin);
-        let words = Words { edition: &edition, doc: &doc, photos: &photos, captions: CaptionMode::FromC1 };
+        let styles = Styles::of_book(240.0, 300.0);
+        let words =
+            Words { edition: &edition, doc: &doc, photos: &photos, captions: CaptionMode::FromC1, styles: &styles };
         assert_eq!(words.title(doc.sequence.sections[0].id), "Part 1");
     }
 

@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::crop::Crop;
 use crate::frames::{FrameTypeId, PrintFrame, ShowFrame};
 use crate::history::Document;
+use crate::text::{Folios, TextStyles};
 use crate::walls::{self, Arrange, Hang, Wall, WallId, Walls};
 use crate::{Error, FirstPage, SCHEMA, SectionId, SlotId, VersionId};
 
@@ -97,7 +98,8 @@ impl Edition {
     /// photo pages on the *Margin* layout. (A book from before page layouts has no default
     /// layout: it keeps its rhythm, see [`PageDefault::Rhythm`].)
     pub fn book(version: VersionId) -> Self {
-        let book = Book { default_layout: Some(PageDefault::Margin), ..Book::default() };
+        let book =
+            Book { default_layout: Some(PageDefault::Margin), folios: Some(Folios::new_book()), ..Book::default() };
         Self { version, layout: Layout::Book(book), ..Self::default() }
     }
 
@@ -407,6 +409,12 @@ pub struct Book {
     /// kept and not used, so the story's undo brings it back.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub slots: BTreeMap<SlotId, PageLayout>,
+    /// How each kind of its texts looks and where it goes (*Text styles*).
+    #[serde(skip_serializing_if = "TextStyles::is_default")]
+    pub styles: Box<TextStyles>,
+    /// Which pages show their numbers; none for a book from before the setting: every page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folios: Option<Folios>,
 }
 
 /// A book's own page layouts in JSON: an object by page number, its keys as text, as JSON
@@ -447,6 +455,8 @@ impl Default for Book {
             default_layout: None,
             pages: BTreeMap::new(),
             slots: BTreeMap::new(),
+            styles: Box::default(),
+            folios: None,
         }
     }
 }
@@ -877,6 +887,14 @@ pub enum EditionOp {
     SetCaptionMode {
         mode: CaptionMode,
     },
+    /// The book's *Text styles*, all of them.
+    SetTextStyles {
+        styles: Box<TextStyles>,
+    },
+    /// Which of the book's pages show their numbers.
+    SetFolios {
+        folios: Folios,
+    },
     /// The layout of the book's photo pages that have none of their own.
     SetDefaultLayout {
         layout: PageDefault,
@@ -981,6 +999,8 @@ impl EditionOp {
                 arrange.is_known()
             }
             EditionOp::SetHang { hang } => hang.is_known(),
+            EditionOp::SetTextStyles { styles } => styles.is_known(),
+            EditionOp::SetFolios { folios } => folios.is_known(),
             EditionOp::AddShowFrame { frame } | EditionOp::SetShowFrame { frame } => frame.frame.is_known(),
             EditionOp::SetPrintFrame { print: Some(p), .. } => p.is_known(),
             _ => true,
@@ -1016,6 +1036,8 @@ impl EditionOp {
             EditionOp::TakeLayout => "layout taken".to_owned(),
             EditionOp::SetPairing { .. } => "pairing".to_owned(),
             EditionOp::SetCaptionMode { .. } => "caption mode".to_owned(),
+            EditionOp::SetTextStyles { .. } => "text styles".to_owned(),
+            EditionOp::SetFolios { .. } => "page numbers".to_owned(),
             EditionOp::SetDefaultLayout { .. } => "default layout".to_owned(),
             EditionOp::SetPageLayout { page, .. } => format!("page {page}"),
             EditionOp::SetSlotLayout { slot, .. } => format!("page of {slot}"),
@@ -1058,6 +1080,8 @@ impl Document for Edition {
             || book.chapter_start == Some(ChapterOpening::Unknown)
             || book.pairing == Some(Pairing::Unknown)
             || book.captions == CaptionMode::Unknown
+            || !book.styles.is_known()
+            || book.folios.as_ref().is_some_and(|f| !f.is_known())
             || book.default_layout == Some(PageDefault::Unknown)
             || book.pages.values().chain(book.slots.values()).any(|l| l.template == Template::Unknown)
             || book.inserts.iter().any(|i| i.kind == InsertKind::Unknown)
@@ -1294,6 +1318,23 @@ fn apply_one(edition: &mut Edition, op: &EditionOp) -> Result<(), Error> {
                 return Err(Error::Unknown);
             }
             edition.book_mut()?.captions = *mode;
+            Ok(())
+        }
+        EditionOp::SetTextStyles { styles } => {
+            if !styles.is_known() {
+                return Err(Error::Unknown);
+            }
+            if !styles.is_valid() {
+                return Err(Error::Invalid("a text style no book can be set in"));
+            }
+            edition.book_mut()?.styles = styles.clone();
+            Ok(())
+        }
+        EditionOp::SetFolios { folios } => {
+            if !folios.is_known() {
+                return Err(Error::Unknown);
+            }
+            edition.book_mut()?.folios = Some(folios.clone());
             Ok(())
         }
         EditionOp::SetPairing { pairing } => {

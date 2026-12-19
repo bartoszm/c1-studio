@@ -134,7 +134,7 @@ fn a_photo_goes_in_once_and_as_the_jpeg_it_is() {
 fn texts_are_set_in_a_font_kept_in_the_file() {
     let doc = zine(2, PageDefault::Margin);
     let texts = doc.pages.iter().flat_map(|p| &p.items).filter(|i| matches!(i, Item::Text { .. })).count();
-    assert!(texts >= doc.pages.len() + 2, "page numbers, a title and a caption");
+    assert!(texts > doc.pages.len(), "page numbers (not on the title page), a title and a caption");
     let (pdf, _, _) = written(&doc, Imposition::Singles, false);
     let fonts = pdf
         .objects

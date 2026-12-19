@@ -63,7 +63,12 @@ pub fn printed(
         before = here;
     }
     // Page numbers are small on purpose.
-    let words = [(TextRole::Title, "Chapter titles"), (TextRole::Text, "Texts"), (TextRole::Caption, "Captions")];
+    let words = [
+        (TextRole::Title, "Chapter titles"),
+        (TextRole::Text, "Texts"),
+        (TextRole::Added, "Added texts"),
+        (TextRole::Caption, "Captions"),
+    ];
     for (role, words) in words {
         if let Some(size) = smallest.get(&role).filter(|s| **s < SMALL_PT) {
             out.push(Problem::note(None, format!("{words} print at {size:.1} pt, which may be too small to read")));

@@ -16,7 +16,7 @@ use krilla::paint::Fill;
 use krilla::surface::Surface;
 use krilla::text::{Font, GlyphId, KrillaGlyph};
 use parley::style::{FontFamily, FontFamilyName, GenericFamily, LineHeight, StyleProperty};
-use parley::{FontContext, Layout, LayoutContext};
+use parley::{BreakReason, FontContext, Layout, LayoutContext};
 
 /// What lays texts out: the machine's fonts, read once, and those already given to the file.
 pub struct Setter {
@@ -97,10 +97,24 @@ impl Setter {
             let free = set.width - (metrics.advance - metrics.hanging_advance);
             let mut x = left
                 + match align {
-                    Align::Start => 0.0,
+                    Align::Start | Align::Justify => 0.0,
                     Align::Centre => free / 2.0,
                     Align::End => free,
                 };
+            // Justified: a wrapped line's free room shared among its spaces (not the ones it
+            // ends with); a paragraph's last line stays at the start.
+            let spaces: Vec<bool> = line
+                .runs()
+                .flat_map(|r| r.visual_clusters().map(|c| c.is_space_or_nbsp()).collect::<Vec<_>>())
+                .collect();
+            let last_word = spaces.iter().rposition(|s| !s).unwrap_or(0);
+            let inner = spaces[..last_word].iter().filter(|s| **s).count();
+            let extra = if align == Align::Justify && line.break_reason() == BreakReason::Regular && inner > 0 {
+                free / inner as f32
+            } else {
+                0.0
+            };
+            let mut at_cluster = 0usize;
             let y = top + metrics.baseline;
             for run in line.runs() {
                 let font = run.font().clone();
@@ -108,23 +122,28 @@ impl Setter {
                 let start = x;
                 let mut glyphs = Vec::<KrillaGlyph>::new();
                 for cluster in run.visual_clusters() {
+                    let i = at_cluster;
+                    at_cluster += 1;
                     if cluster.is_ligature_continuation() {
                         if let Some(last) = glyphs.last_mut() {
                             last.text_range.end = cluster.text_range().end;
                         }
                         continue;
                     }
-                    for glyph in cluster.glyphs() {
+                    let widen = if extra > 0.0 && i < last_word && cluster.is_space_or_nbsp() { extra } else { 0.0 };
+                    let n = cluster.glyphs().count();
+                    for (k, glyph) in cluster.glyphs().enumerate() {
+                        let advance = glyph.advance + if k + 1 == n { widen } else { 0.0 };
                         glyphs.push(KrillaGlyph::new(
                             GlyphId::new(glyph.id),
-                            glyph.advance / size,
+                            advance / size,
                             glyph.x / size,
                             glyph.y / size,
                             0.0,
                             cluster.text_range(),
                             None,
                         ));
-                        x += glyph.advance;
+                        x += advance;
                     }
                 }
                 let (data, id) = font.data.into_raw_parts();
@@ -137,4 +156,19 @@ impl Setter {
             }
         }
     }
+}
+
+/// The font families this machine has, sorted, as a text style can name them: what the
+/// *Text styles* window offers. Vertical (`@`) and hidden (`.`) variants are left out.
+pub fn families() -> Vec<String> {
+    let mut fonts = FontContext::new();
+    let mut names: Vec<String> = fonts
+        .collection
+        .family_names()
+        .filter(|n| !n.is_empty() && !n.starts_with(['@', '.']))
+        .map(str::to_owned)
+        .collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names.dedup();
+    names
 }
