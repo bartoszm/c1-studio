@@ -5,21 +5,21 @@
   import * as api from "./lib/api";
   import type { Dim, Filter, QueryResult } from "./lib/api";
   import { COLORS, COLOR_NAMES, FIELD_NAMES, HUES, gradeText, stars } from "./lib/format";
-  import { dateTree, weekText } from "./lib/dates";
   import { albumTree, byCount, cityWithoutLocation, flatValues, hideRare, pathTree, placeText, placeTree, showsFind, treeSize, usesWithin, type Node } from "./lib/tree";
   import { treeFind, type TreeFind } from "./lib/treeFind.svelte";
   import { keepChoice, keepFlag, keepJson, readChoice, readFlag, readJson, readKept } from "./lib/stored";
   import { allowPlaceLookups } from "./lib/placeHints";
   import { SECTION_DIMS, type SectionKey } from "./lib/sections";
-  import { HELP, ORIENTATIONS, RANGES, parseSearch, rangeChip, withSearch, type Parsed } from "./lib/search";
+  import { HELP, ORIENTATIONS, parseSearch, withSearch, type Parsed } from "./lib/search";
   import {
-    LIGHT_PROBLEMS, RATING_OPS, allOfCards, flipJoin, joinOf, joined, keptCombine, modeOf, pick as pickIn, pickHint, pickOf, pickPlace, placePick, ratingFor, ratingParts, gradeKept, gradeFilterText, gradeCount,
-    ratingText, sameRating,
+    LIGHT_PROBLEMS, RATING_OPS, allOfCards, flipJoin, joinOf, joined, keptCombine, modeOf, pick as pickIn, pickHint, pickOf, pickPlace, placePick, ratingFor, ratingParts, gradeKept, gradeCount,
+    sameRating,
     type Combine, type CombineKey, type Pick, type PickMode, type RatingOp,
   } from "./lib/criteria";
   import {
     eitherPicks, eitherText, joinWord, keptEither, pillOf, pillText, pills as toPills, tidyEither, type Pill, type Term,
   } from "./lib/filterLine";
+  import { filterTerms } from "./lib/filterTerms";
   import { settings } from "./lib/settings.svelte";
   import Grid, { DEFAULT_TILES, MAX_COUNT, MIN_TILE, type Layout, type Shape, type Tiles } from "./Grid.svelte";
   import AlbumDialog, { rows as ruleRows } from "./AlbumDialog.svelte";
@@ -33,7 +33,6 @@
   import MapPane from "./MapPane.svelte";
   import AnalysisPane from "./AnalysisPane.svelte";
   import HistoryPane from "./HistoryPane.svelte";
-  import { pickText } from "./lib/history";
   import { inverted } from "./lib/pick";
   import AiPane from "./AiPane.svelte";
   import GpxDialog from "./GpxDialog.svelte";
@@ -45,12 +44,13 @@
   import Tree from "./Tree.svelte";
   import Timeline from "./Timeline.svelte";
   import TripsSection from "./TripsSection.svelte";
+  import DatesSection from "./DatesSection.svelte";
   import { tripDates, tripName } from "./lib/trips";
   import { focusCamera, shouldFollow, type Camera } from "./lib/mapview";
   import { PAGE, refreshPages, rowAt as rowIn } from "./lib/pages";
   import { ASK_ABOVE, describeEdit, needsAsk, editingNote, followStep, keptPicks, sameRows, wantedRows, type Picks } from "./lib/batch";
   import { followFilter } from "./lib/follow";
-  import { aroundRange, dayOf, dayStart, isEmpty, wholeDays, within, type Around } from "./lib/around";
+  import { aroundRange, isEmpty, within, type Around } from "./lib/around";
   import { Trail, type Shown } from "./lib/navigation";
   import { hiddenNote, hides, withHidden } from "./lib/hidden";
   import { binNote, deleteAction, withBin } from "./lib/bin";
@@ -2049,75 +2049,6 @@
     run();
   }
 
-  // Dates: the tree of years, months and weeks, or a custom range of days. Picking one
-  // lets go of the other, so the filter never asks for dates that contradict.
-  let dateNodes = $derived(
-    dateTree(result?.facets.year ?? [], result?.facets.month ?? [], result?.facets.week ?? []),
-  );
-  let dateSelected = $derived(
-    filter.week ? "d:" + filter.week : filter.month ? "d:" + filter.month : filter.year ? "d:" + filter.year : undefined,
-  );
-
-  /** A year, month or week: it opens to show what is under it. Picking the one picked
-   *  goes up a level. */
-  function pickDate(node: Node) {
-    const v = node.value;
-    const at = (key: string) => ({
-      year: +key.slice(0, 4),
-      month: key.length >= 7 ? key.slice(0, 7) : undefined,
-      week: key.length > 7 ? key : undefined,
-      captured: undefined,
-    });
-    if (dateSelected === node.key) {
-      const up = v.length > 7 ? v.slice(0, 7) : v.length > 4 ? v.slice(0, 4) : "";
-      filter = { ...filter, ...(up ? at(up) : { year: undefined, month: undefined, week: undefined }) };
-    } else {
-      filter = { ...filter, ...at(v) };
-      expanded.add(node.key);
-    }
-    run();
-  }
-
-  // Range ends are local days (`dayOf`, `dayStart` in lib/around.ts).
-  let rangeFrom = $derived(filter.captured?.from === undefined ? "" : dayOf(filter.captured.from));
-  let rangeTo = $derived(filter.captured?.to === undefined ? "" : dayOf(filter.captured.to));
-
-  /** Days `from` to `to`, both included; "" leaves that end open. */
-  function setRange(from: string, to: string) {
-    // Typing a year in a date box passes through 0002, 0020…: wait for a whole one.
-    if ([from, to].some((d) => d && +d.slice(0, 4) < 1800)) return;
-    if (from && to && from > to) [from, to] = [to, from];
-    const captured = from || to
-      ? { from: from ? dayStart(from) : undefined, to: to ? dayStart(to, 1) - 1 : undefined }
-      : undefined;
-    filter = captured
-      ? { ...filter, captured, year: undefined, month: undefined, week: undefined }
-      : { ...filter, captured };
-    run();
-  }
-
-  /** The custom range being typed, both ends optional; null while closed. */
-  let custom = $state<{ from: string; to: string } | null>(null);
-  function openCustom() {
-    custom = custom ? null : { from: rangeFrom, to: rangeTo };
-  }
-  function closeOnEscape(e: KeyboardEvent) {
-    if (e.key === "Escape") custom = null;
-  }
-  function applyCustom(e?: Event) {
-    e?.preventDefault();
-    if (!custom) return;
-    setRange(custom.from, custom.to);
-    custom = null;
-  }
-
-  // Ranges ending today, left open so photos taken later today join.
-  const PRESETS: [string, number][] = [["7 days", 7], ["30 days", 30], ["90 days", 90], ["365 days", 365]];
-  function presetFrom(days: number) {
-    return dayOf(dayStart(dayOf(Date.now()), 1 - days));
-  }
-  const isPreset = (days: number) => rangeFrom === presetFrom(days) && rangeTo === "";
-
   // Trips: loaded here for both the sidebar and the timeline, counted under the filter.
   let tripList = $state.raw<api.TripList | null>(null);
   let tripsAsked = 0;
@@ -2756,11 +2687,6 @@
   }
 
   let byId = $derived(new Map(collections.map((c) => [c.id, c])));
-  /** An album's name in the filter bar; a group says it stands for its albums. */
-  const albumText = (id: string) => {
-    const c = byId.get(id);
-    return c ? (c.kind === "Group" ? `${c.name || "(unnamed)"} (group)` : c.name) : id;
-  };
 
   // Drag and drop in the Albums tree: photos onto an album put them in it; an album or
   // group onto a group (or the Albums title, for the top level) moves it there.
@@ -2843,119 +2769,10 @@
    *  with each page and Album grade sorts by them. */
   let ordered = $derived<api.Ordering>({ sort: sortBy, ...(shownAlbum ? { grade_album: shownAlbum.id } : {}) });
 
-  // The filter as terms, one per value, that the filter bar groups into pills (see
-  // `filterLine`); × on a term drops just that value.
-  // `rest` is what the field holds without it (undefined lets go of the field).
-  type TermText = { out?: boolean; what?: string; text: string; value?: string; title?: string; dot?: string; stars?: boolean; rest?: unknown };
-  const without = <T,>(list: T[], v: T) => {
-    const left = list.filter((x) => x !== v);
-    return left.length ? left : undefined;
-  };
-  /** The search box's number tokens: ISO, aperture, shutter, size… */
-  const rangeChips = Object.fromEntries(
-    RANGES.map(({ key, field, what }) => [field, (v: api.Range) => [{ what, text: rangeChip(key, v) }]]),
-  ) as { [K in "iso" | "aperture" | "focal" | "shutter" | "file_size" | "megapixels" | "width" | "height"]: (v: api.Range) => TermText[] };
-  /** Every filter field, in the order its terms come. A new field needs a line here. */
-  const TERMS: { [K in keyof Filter]-?: (v: NonNullable<Filter[K]>) => TermText[] } = {
-    text: (v) => [{ what: "Search", text: `“${v}”` }],
-    rating: (v) => [{ text: ratingText(v), stars: typeof v === "object" }],
-    album_grade: (v) => [{ what: "Grade", text: gradeFilterText(v.grade) }],
-    color: (v) =>
-      typeof v === "string"
-        ? [{ what: "Colour", text: v === "None" ? "none" : "any" }]
-        : v.Values.map((c) => {
-            const rest = without(v.Values, c);
-            return { what: "Colour", text: c.toLowerCase(), value: c, dot: COLORS[c.toLowerCase()], rest: rest && { Values: rest } };
-          }),
-    // A week carries its month and year: one term, and dropping it goes up a level.
-    year: (v) => (filter.month ? [] : [{ text: String(v) }]),
-    month: (v) => (filter.week ? [] : [{ text: monthText(v) }]),
-    week: (v) => [{ text: weekText(v) }],
-    captured: (v) => [{ text: rangeText(v) }],
-    trip: (v) => [{ what: "Trip", text: shownTrip ? tripName(shownTrip) : rangeText(v), title: rangeText(v) }],
-    camera: (v) => [{ what: "Camera", text: v }],
-    cameras: (v) => v.map((c) => ({ what: "Camera", text: c, value: c, rest: without(v, c) })),
-    cameras_not: (v) => v.map((c) => ({ what: "Camera", text: c, out: true, value: c, rest: without(v, c) })),
-    make: (v) => [{ what: "Make", text: v }],
-    makes: (v) => v.map((c) => ({ what: "Make", text: c, value: c, rest: without(v, c) })),
-    makes_not: (v) => v.map((c) => ({ what: "Make", text: c, out: true, value: c, rest: without(v, c) })),
-    lens: (v) => [{ what: "Lens", text: v }],
-    lenses: (v) => v.map((c) => ({ what: "Lens", text: c, value: c, rest: without(v, c) })),
-    lenses_not: (v) => v.map((c) => ({ what: "Lens", text: c, out: true, value: c, rest: without(v, c) })),
-    ...rangeChips,
-    ext: (v) => v.map((x) => ({ what: "Format", text: x.toUpperCase(), value: x, rest: without(v, x) })),
-    ext_not: (v) => v.map((x) => ({ what: "Format", text: x.toUpperCase(), out: true, value: x, rest: without(v, x) })),
-    orientation: (v) => v.map((x) => ({ what: "Orientation", text: x, value: x, rest: without(v, x) })),
-    orientation_not: (v) => v.map((x) => ({ what: "Orientation", text: x, out: true, value: x, rest: without(v, x) })),
-    colors_not: (v) =>
-      v.map((c) => ({ what: "Colour", text: c.toLowerCase(), out: true, dot: COLORS[c.toLowerCase()], value: c, rest: without(v, c) })),
-    country: (v) => [{ what: "Country", text: v }],
-    keywords_under: (v) => v.map((p) => ({ what: "Keyword", text: p.split("|").join(" › "), title: p, value: p, rest: without(v, p) })),
-    keywords_under_not: (v) =>
-      v.map((p) => ({ what: "Keyword", text: p.split("|").join(" › "), out: true, title: p, value: p, rest: without(v, p) })),
-    unkeyworded: (v) => (v ? [{ text: "no keywords" }] : []),
-    collections: (v) =>
-      v.map((id) => ({ what: "Album", text: albumText(id), title: byId.get(id)?.path, value: id, rest: without(v, id) })),
-    not_in_collections: (v) =>
-      v.map((id) => ({ what: "Album", text: albumText(id), out: true, title: byId.get(id)?.path, value: id, rest: without(v, id) })),
-    uncollected: (v) => [{ what: "Album", text: v ? "none" : "any" }],
-    all_of: () => [],
-    any_of: () => [],
-    folder: (v) => [{ what: "Folder", text: v }],
-    places_under: (v) => v.map((p) => ({ what: "Place", text: placeText(p), title: p, value: p, rest: without(v, p) })),
-    places_under_not: (v) =>
-      v.map((p) => ({ what: "Place", text: placeText(p), out: true, title: p, value: p, rest: without(v, p) })),
-    gps: (v) => [{ what: "GPS", text: v ? "has a position" : "no position" }],
-    placed: (v) => [{ what: "Place", text: v ? "has a place" : "no place" }],
-    located: (v) => [{ text: v ? "has a location" : "no location" }],
-    approx: (v) => [{ what: "GPS", text: v ? "none of its own" : "its own" }],
-    no_country_code: (v) => (v ? [{ text: "no ISO country code" }] : []),
-    shape: (v) => v.map((x) => ({ what: "Shape", text: x, rest: without(v, x) })),
-    hues: (v) => v.map((x) => ({ what: "Main colour", text: x, rest: without(v, x) })),
-    light: (v) => v.map((x) => ({ what: "Light", text: x, rest: without(v, x) })),
-    focus: (v) => v.map((x) => ({ what: "Focus", text: x, rest: without(v, x) })),
-    history: (v) => [{ what: "History", text: pickText(v, (id) => (byId.get(id) ? `“${byId.get(id)?.name}”` : id)), title: "Photos the change log says changed" }],
-    group: (v) => [{ text: v.startsWith("dup:") ? "one photo's duplicates" : "one series" }],
-    duplicates: (v) => (v ? [{ text: "duplicates" }] : []),
-    series: (v) => (v ? [{ text: "in a series" }] : []),
-    analysed: (v) => [{ text: v ? "measured" : "not measured yet" }],
-    // Set by the header's Hidden button, not a filter the user picks.
-    hidden: () => [],
-    // Set by the Trash row, whose bar says so; the source's own trash is never shown.
-    bin: () => [],
-    trashed: () => [],
-    // Set from the header's Stack button, not a filter the user picks.
-    stacked: () => [],
-    // Set from the header's Variants button.
-    collapse_variants: () => [],
-    variants_of: () => [{ text: "one image's variants", title: "Esc goes back" }],
-    offline: (v) => [{ text: v ? "offline" : "online" }],
-    within: (v) => [{ what: "Map", text: sameBox(v, mapTile) ? "one tile" : "area" }],
-  };
-  function monthText(key: string) {
-    const [y, m] = key.split("-").map(Number);
-    return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
-  }
-  function rangeText(r: api.TimeRange) {
-    const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-    if (r.from !== undefined && r.to !== undefined && !wholeDays(r)) {
-      // Photos around one (a shoot, an hour either side): the times say more than the day.
-      const time = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-      if (r.from === r.to) return `${day(r.from)} ${time(r.from)}`;
-      return day(r.from) === day(r.to)
-        ? `${day(r.from)} ${time(r.from)} – ${time(r.to)}`
-        : `${day(r.from)} ${time(r.from)} – ${day(r.to)} ${time(r.to)}`;
-    }
-    if (r.from !== undefined && r.to !== undefined) return `${day(r.from)} – ${day(r.to)}`;
-    return r.from !== undefined ? `from ${day(r.from)}` : r.to !== undefined ? `until ${day(r.to)}` : "any";
-  }
   /** The filter line: one pill per section, in the sidebar's order (see `filterLine`). */
   let pills = $derived(
     toPills(
-      (Object.keys(TERMS) as (keyof Filter)[]).flatMap((key): Term[] => {
-        const v = filter[key];
-        return v === undefined ? [] : TERMS[key](v as never).map((c) => ({ ...c, key }));
-      }),
+      filterTerms(filter, { albums: byId, trip: shownTrip ? tripName(shownTrip) : null, oneTile: sameBox(filter.within, mapTile) }),
       settings.sections.map((s) => s.key),
       filter,
       combine,
@@ -3124,38 +2941,7 @@
 {#snippet dates()}
   <section>
     {@render head("date")}
-    {#if !folded.has("date")}
-      <Tree nodes={dateNodes} selected={dateSelected} {expanded} onpick={pickDate} />
-      <div class="custom">
-        {#if filter.captured}
-          <button class="range-on" class:open={custom} title="Change the range" onclick={openCustom}>
-            {rangeText(filter.captured)}
-          </button>
-          <button class="drop" title="Any date" onclick={() => { custom = null; setRange("", ""); }}>×</button>
-        {:else}
-          <button class:open={custom} onclick={openCustom}>Custom range…</button>
-        {/if}
-      </div>
-      {#if custom}
-        <form class="range" onsubmit={applyCustom}>
-          <label>From <input type="date" bind:value={custom.from} onkeydown={closeOnEscape} /></label>
-          <label>To <input type="date" bind:value={custom.to} onkeydown={closeOnEscape} /></label>
-          <p class="hint">Either end can stay empty: from a day on, or up to one.</p>
-          <div class="presets">
-            Last
-            {#each PRESETS as [name, days]}
-              <button type="button" class:on={isPreset(days)} onclick={() => { custom = null; setRange(presetFrom(days), ""); }}>
-                {name}
-              </button>
-            {/each}
-          </div>
-          <div class="actions">
-            <button type="button" onclick={() => (custom = null)}>Cancel</button>
-            <button type="submit" class="primary">Apply</button>
-          </div>
-        </form>
-      {/if}
-    {/if}
+    <DatesSection open={!folded.has("date")} {filter} facets={result?.facets} {expanded} onfilter={(patch) => { filter = { ...filter, ...patch }; run(); }} />
   </section>
 {/snippet}
 

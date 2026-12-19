@@ -9,7 +9,8 @@ use source_folders::pattern::Pattern;
 use source_folders::{Definition, FolderSource, ImageStore, Migrate};
 use tauri::{AppHandle, Manager};
 
-use crate::{App, sync_in_background, text};
+use crate::opening::sync_in_background;
+use crate::{App, text};
 
 /// The open source as a folder source, when it is one.
 fn folder_source(source: &dyn PhotoSource) -> Option<&FolderSource> {
