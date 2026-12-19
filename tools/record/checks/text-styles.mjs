@@ -119,9 +119,24 @@ export default {
       await d.key("Enter");
       await poll(async () => (await lay()).looks.caption.pt === 9);
 
-      const font = await d.evaluate(`(() => { const s = document.querySelector(".ts select"); const o = [...s.options].find((o) => /^(Arial|Segoe UI|Verdana|Calibri)$/.test(o.value)); return o ? o.value : null; })()`);
+      // The font list: searched, the first found picked with Enter.
+      await d.click(".ts .fp .current");
+      await d.waitFor(".ts .fp .search", null);
+      const font = await (async () => {
+        for (const name of ["Segoe UI", "Arial", "Verdana", "Calibri"]) {
+          await d.evaluate(`(() => { const s = document.querySelector(".ts .fp .search"); s.value = ${JSON.stringify(name)}; s.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+          await d.sleep(100);
+          if (await d.evaluate(`[...document.querySelectorAll(".ts .fp .opt")].some((o) => o.textContent.trim() === ${JSON.stringify(name)})`)) return name;
+        }
+        return null;
+      })();
       if (font) {
-        await d.choose(".ts select", font);
+        await d.evaluate(`(() => { const s = document.querySelector(".ts .fp .search"); s.value = ${JSON.stringify(font)}; s.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+        await d.sleep(100);
+        // The family named exactly as typed comes first among those found.
+        const first = await d.evaluate(`document.querySelector(".ts .fp .opt.on")?.textContent.trim()`);
+        if (first !== font) await d.click(".ts .fp .opt", font);
+        else await d.key("Enter");
         book = await poll(async () => {
           const b = await lay();
           return b.looks.caption.font === font && b;

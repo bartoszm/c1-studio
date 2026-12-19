@@ -2,7 +2,7 @@
 // The looks come resolved from Rust (`BookLayout.looks`): this only turns them into CSS.
 
 import type {
-  BookFormat, BookRect, FolioSkip, Folios, FrameContent, FrameId, Look, Looks, SpreadId, TextAlign, TextKind, TextOf, TextOwn, TextSize, TextStyle, TextStyles, TextVAlign,
+  BookFormat, BookRect, FolioSkip, FontFamily, FontKind, Folios, FrameContent, FrameId, Look, Looks, SpreadId, TextAlign, TextKind, TextOf, TextOwn, TextSize, TextStyle, TextStyles, TextVAlign,
 } from "./api";
 
 export const PT_PER_MM = 72 / 25.4;
@@ -40,7 +40,8 @@ const VALIGN_CSS: Record<TextVAlign, string> = { top: "flex-start", middle: "cen
 export function lookVars(looks: Looks, f: Pick<BookFormat, "width">): string {
   const one = (k: KindId, l: Look) =>
     `--${k}-font:${fontStack(l.font)};--${k}-size:${+cqwOf(l.pt, f).toFixed(4)}cqw;--${k}-colour:${l.colour};` +
-    `--${k}-lh:${l.leading};--${k}-align:${ALIGN_CSS[l.align]};--${k}-v:${VALIGN_CSS[l.valign]}`;
+    `--${k}-lh:${l.leading};--${k}-align:${ALIGN_CSS[l.align]};--${k}-v:${VALIGN_CSS[l.valign]};` +
+    `--${k}-weight:${l.weight};--${k}-style:${l.italic ? "italic" : "normal"};--${k}-ls:${l.tracking / 1000}em;--${k}-tt:${l.case === "upper" ? "uppercase" : "none"}`;
   return (Object.keys(looks) as KindId[]).map((k) => one(k, looks[k])).join(";");
 }
 
@@ -192,6 +193,18 @@ export function ownOf(texts: readonly TextOwn[], of: TextOf): TextOwn | null {
 /** A size as the size field shows it: "auto", points, or nothing. */
 export const sizeField = (size: TextSize | undefined) => (size === "auto" ? "auto" : typeof size === "number" ? sizeText(size) : "");
 
+/** Every value of a style taken away: as the level above. */
+export const UNSET: { [K in keyof Required<TextStyle>]: undefined } = {
+  font: undefined, size: undefined, colour: undefined, align: undefined, valign: undefined, leading: undefined,
+  weight: undefined, italic: undefined, tracking: undefined, case: undefined,
+};
+
+/** The fonts a book sets anywhere: its kinds' and its texts' own. */
+export function fontsIn(styles: TextStyles, texts: readonly TextOwn[]): string[] {
+  const all = [styles.title.style, styles.text.style, styles.caption.style, styles.added.style, styles.folio, ...texts.map((t) => t.style)];
+  return [...new Set(all.flatMap((s) => (s.font ? [s.font] : [])))];
+}
+
 /** A style with `patch` over it; a value `undefined` is taken away. */
 export function patched(style: TextStyle, patch: Partial<TextStyle>): TextStyle {
   const out: TextStyle = { ...style, ...patch };
@@ -228,7 +241,12 @@ export class Echoes {
 export function frameLook(l: Look, f: Pick<BookFormat, "width">, vertical = true): string {
   const size = l.size === "auto" ? "" : `font-size:${+cqwOf(l.pt, f).toFixed(4)}cqw;`;
   const v = vertical ? `align-items:${VALIGN_CSS[l.valign]};` : "";
-  return `font-family:${fontStack(l.font)};${size}color:${l.colour};line-height:${l.leading};text-align:${ALIGN_CSS[l.align]};${v}`;
+  return `font-family:${fontStack(l.font)};${size}color:${l.colour};line-height:${l.leading};text-align:${ALIGN_CSS[l.align]};${v}${faceCss(l)}`;
+}
+
+/** A look's weight, slant, letter spacing and capitals as inline CSS. */
+export function faceCss(l: Pick<Look, "weight" | "italic" | "tracking" | "case">): string {
+  return `font-weight:${l.weight};font-style:${l.italic ? "italic" : "normal"};letter-spacing:${l.tracking / 1000}em;text-transform:${l.case === "upper" ? "uppercase" : "none"};`;
 }
 
 /** The smallest size an Auto text is set in, points (as FIT_MIN_PT in c1export-pdf). */
@@ -251,3 +269,42 @@ export function largestFitting(lo: number, hi: number, fits: (v: number) => bool
   }
   return Math.floor(lo * 1000) / 1000;
 }
+
+/** Faces made for reading at length, offered first where this machine has them. */
+export const BOOK_FACES = [
+  "Georgia", "Garamond", "EB Garamond", "Palatino Linotype", "Book Antiqua", "Cambria", "Constantia", "Baskerville Old Face",
+  "Minion Pro", "Adobe Garamond Pro", "Libre Baskerville", "Crimson Text", "Source Serif Pro", "Charter",
+  "Segoe UI", "Calibri", "Candara", "Corbel", "Bahnschrift", "Gill Sans MT", "Futura", "Helvetica Neue", "Inter", "Source Sans Pro",
+];
+
+export const FONT_KINDS: { id: FontKind; name: string }[] = [
+  { id: "serif", name: "Serif" },
+  { id: "sans", name: "Sans serif" },
+  { id: "script", name: "Script" },
+  { id: "display", name: "Display" },
+  { id: "mono", name: "Monospace" },
+  { id: "other", name: "Symbols and other" },
+];
+
+/** The font list as the picker shows it: those already in this book, faces made for books,
+ *  then every family by its kind; only those whose name has `query` in it (any case), each
+ *  family once in each group it is in. Groups left empty are left out. */
+export function fontGroups(families: readonly FontFamily[], query: string, used: readonly string[]): { title: string; families: FontFamily[] }[] {
+  const q = query.trim().toLowerCase();
+  const shown = q ? families.filter((f) => f.name.toLowerCase().includes(q)) : families;
+  const byName = new Map(shown.map((f) => [f.name, f]));
+  const pick = (names: readonly string[]) => names.flatMap((n) => byName.get(n) ?? []);
+  const groups = [
+    { title: "In this book", families: pick([...new Set(used)]) },
+    { title: "Suggested for books", families: pick(BOOK_FACES) },
+    ...FONT_KINDS.map((k) => ({ title: k.name, families: shown.filter((f) => f.kind === k.id) })),
+  ];
+  return groups.filter((g) => g.families.length);
+}
+
+/** Whether a family has weights to choose from besides regular and bold. */
+export const hasWeights = (f: FontFamily | undefined) => !!f && f.weights.some((w) => w !== 400 && w !== 700);
+
+export const WEIGHT_NAMES: Record<number, string> = {
+  100: "Thin", 200: "Extra light", 300: "Light", 400: "Regular", 500: "Medium", 600: "Semibold", 700: "Bold", 800: "Extra bold", 900: "Black",
+};

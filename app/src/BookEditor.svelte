@@ -30,7 +30,7 @@
   import Menu from "./Menu.svelte";
   import TextStylesWindow from "./TextStyles.svelte";
   import TextBar from "./TextBar.svelte";
-  import { CAPTION_FIT_MIN_PT, FIT_MIN_PT, FOLIO_IN, cqwOf, fitMaxCqw, folioAlign, frameLook, hidesItself, largestFitting, lookVars, ownOf, textOf } from "./lib/textStyle";
+  import { CAPTION_FIT_MIN_PT, FIT_MIN_PT, FOLIO_IN, cqwOf, fitMaxCqw, folioAlign, fontsIn, frameLook, hidesItself, largestFitting, lookVars, ownOf, textOf } from "./lib/textStyle";
   import { MIN_FRAME_MM, MIN_TEXT_MM, SOFT_PPI, frameShape, moved, pageMargins, resized, type Guide, type Handle } from "./lib/book";
   import { centred, clamped, fitZoom, panned, placement, ppi, scaled } from "./lib/bookCrop";
   import {
@@ -1656,6 +1656,7 @@
         onstyles={setTextStyles}
         onfolios={setFolios}
         oncaptions={setCaptionMode}
+        used={fontsIn(book.styles, book.texts)}
         onclose={() => (textStylesOpen = false)}
       />
     {/if}
@@ -1825,7 +1826,7 @@
                 data-frame={fr.id}
                 data-h={r.h}
                 use:overflows={{ h: r.h, text: words, caption: { rect: r, photos: spread.frames.filter((g) => g.content.type === "slot").map(rectOf) } }}
-                use:autofit={{ auto: fr.look?.size === "auto", min: cqwOf(CAPTION_FIT_MIN_PT, f), max: fitMaxCqw(r.h, f), key: `${words}|${r.w}|${r.h}|${fr.look?.font}|${fr.look?.leading}` }}
+                use:autofit={{ auto: fr.look?.size === "auto", min: cqwOf(CAPTION_FIT_MIN_PT, f), max: fitMaxCqw(r.h, f), key: `${words}|${r.w}|${r.h}|${fr.look?.font}|${fr.look?.leading}|${fr.look?.weight}|${fr.look?.italic}|${fr.look?.tracking}|${fr.look?.case}` }}
                 style="left:{pct(r.x / 2)};top:{pct(r.y)};width:{pct(r.w / 2)};min-height:{pct(r.h)};{fr.look ? frameLook(fr.look, f, false) : ''}"
               >
                 {#if !readOnly}<button class="eye" aria-label={fr.hidden ? "Show this caption" : "Hide this caption"} title={fr.hidden ? "Show it again" : "Hide it: it prints nowhere"} onpointerdown={(e) => e.stopPropagation()} onclick={() => eye(fr)}>{fr.hidden ? "◌" : "◉"}</button>{/if}
@@ -1839,7 +1840,7 @@
                   tabindex="0"
                   aria-label="Caption of photo {fr.number ?? ''}"
                   data-ph="Add a caption"
-                  spellcheck="false"
+                  spellcheck="true"
                   use:editable={{
                     text: layout ? captionText(layout.view.doc, slot, p, captionMode ?? undefined) : "",
                     // The words of Capture One's caption again: the book follows it again.
@@ -1893,7 +1894,7 @@
                 class:hidden={fr.hidden}
                 data-frame={fr.id}
                 title={fr.content.type === "section" ? `Chapter page of “${w.text}”: Remove chapter page in the bar above (or Delete) takes it out of this book` : undefined}
-                use:autofit={{ auto: fr.look?.size === "auto", min: cqwOf(FIT_MIN_PT, f), max: fitMaxCqw(r.h, f), key: `${w.text}|${r.w}|${r.h}|${fr.look?.font}|${fr.look?.leading}|${editing === fr.id}` }}
+                use:autofit={{ auto: fr.look?.size === "auto", min: cqwOf(FIT_MIN_PT, f), max: fitMaxCqw(r.h, f), key: `${w.text}|${r.w}|${r.h}|${fr.look?.font}|${fr.look?.leading}|${fr.look?.weight}|${fr.look?.italic}|${fr.look?.tracking}|${fr.look?.case}|${editing === fr.id}` }}
                 style="{boxStyle(r)};{fr.look ? frameLook(fr.look, f) : ''}"
               >
                 {#if fr.look && !readOnly && editing !== fr.id}<button class="eye" aria-label={fr.hidden ? "Show this text" : "Hide this text"} title={fr.content.type === "section" ? "Take this chapter's title page out of this book" : storyText(fr) ? "Leave this text out of this book (the story keeps it)" : fr.hidden ? "Show it again" : "Hide it: it stays here, faint, and prints nowhere"} onpointerdown={(e) => e.stopPropagation()} onclick={() => eye(fr)}>{fr.hidden ? "◌" : "◉"}</button>{/if}
@@ -1905,7 +1906,7 @@
                     role="textbox"
                     tabindex="0"
                     aria-label="Text page"
-                    spellcheck="false"
+                    spellcheck="true"
                     use:editable={{ text: inserts.get(own)?.text ?? "", commit: (t) => setPageText(own, t), onblur: () => (editing = null) }}
                   ></span>
                 {:else if editing === fr.id && fr.content.type === "text"}
@@ -1915,7 +1916,7 @@
                     role="textbox"
                     tabindex="0"
                     aria-label="Text"
-                    spellcheck="false"
+                    spellcheck="true"
                     use:editable={{ text: fr.content.type === "text" ? fr.content.text : "", commit: (t) => spread && act([{ action: "set_text", spread: spread.id, frame: fr.id, text: t }], "Text", (before) => `Text kept${pinNote(before)}`), onblur: () => (editing = null) }}
                   ></span>
                 {:else if editing === fr.id && placeholderOf(fr)}
@@ -1926,7 +1927,7 @@
                     role="textbox"
                     tabindex="0"
                     aria-label="Note on the missing photo"
-                    spellcheck="false"
+                    spellcheck="true"
                     use:editable={{ text: ph?.kind.label ?? "", commit: (t) => setPlaceholderNote(fr, t), onblur: () => (editing = null) }}
                   ></span>
                 {:else}
@@ -1982,6 +1983,7 @@
         onown={setTextOwn}
         onhide={() => selText && hideOther(selText.of)}
         onhideall={captionMode && captionMode !== "unknown" ? hideAllCaptions : undefined}
+        used={book ? fontsIn(book.styles, book.texts) : []}
       />
     {:else if spread && format && !readOnly}
       {@const across = spread.template[0] === "spread"}
@@ -2229,8 +2231,8 @@
   .frame.cropping { z-index: 8; cursor: grab; }
   .frame.cropping .clip { outline: 2px solid var(--queued); }
   .frame.target { outline: 3px solid #5fcf8e; outline-offset: 1px; z-index: 5; }
-  .words-frame { background: none; display: flex; align-items: var(--text-v, center); text-align: var(--text-align, center); font-family: var(--text-font, Georgia, serif); font-size: var(--text-size, 3.1cqw); line-height: var(--text-lh, 1.15); color: var(--text-colour, #2a2622); cursor: move; }
-  .words-frame.title { align-items: var(--title-v, center); text-align: var(--title-align, center); font-family: var(--title-font, Georgia, serif); font-size: var(--title-size, 3.1cqw); line-height: var(--title-lh, 1.15); color: var(--title-colour, #2a2622); }
+  .words-frame { background: none; display: flex; align-items: var(--text-v, center); text-align: var(--text-align, center); font-family: var(--text-font, Georgia, serif); font-size: var(--text-size, 3.1cqw); line-height: var(--text-lh, 1.15); color: var(--text-colour, #2a2622); font-weight: var(--text-weight, 400); font-style: var(--text-style, normal); letter-spacing: var(--text-ls, normal); text-transform: var(--text-tt, none); cursor: move; }
+  .words-frame.title { align-items: var(--title-v, center); text-align: var(--title-align, center); font-family: var(--title-font, Georgia, serif); font-size: var(--title-size, 3.1cqw); line-height: var(--title-lh, 1.15); color: var(--title-colour, #2a2622); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); letter-spacing: var(--title-ls, normal); text-transform: var(--title-tt, none); }
   .words-frame.empty { border: 1px dashed #9e978c; color: #7d766c; font: 1.2cqw "Segoe UI", sans-serif; }
   .words-frame .text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; max-height: 100%; outline: none; }
   .words-frame .text[contenteditable] { cursor: text; background: #4fa3e02a; box-shadow: 0 0 0 1px var(--queued); min-width: 2em; }
@@ -2240,7 +2242,7 @@
   .ppi { position: absolute; right: 4px; top: 4px; z-index: 3; font: 600 11px/1 "Segoe UI", sans-serif; background: #ffc46bee; color: #221; padding: 3px 5px; border-radius: 3px; font-style: normal; }
   .ppi.bad { background: #ff7b7bee; }
   .count { position: absolute; right: 4px; bottom: 4px; z-index: 3; font: 600 11px/1 "Segoe UI", sans-serif; background: #000b; color: #fff; padding: 3px 6px; border-radius: 10px; font-style: normal; }
-  .capf { position: absolute; z-index: 6; font-family: var(--caption-font, Georgia, serif); font-size: var(--caption-size, 1.2cqw); line-height: var(--caption-lh, 1.3); color: var(--caption-colour, #3a352f); text-align: var(--caption-align, start); display: flex; gap: 0.6cqw; align-items: baseline; padding: 0.3cqw; border: 1px dashed #0000; border-radius: 2px; }
+  .capf { position: absolute; z-index: 6; font-family: var(--caption-font, Georgia, serif); font-size: var(--caption-size, 1.2cqw); line-height: var(--caption-lh, 1.3); color: var(--caption-colour, #3a352f); text-align: var(--caption-align, start); font-weight: var(--caption-weight, 400); font-style: var(--caption-style, normal); letter-spacing: var(--caption-ls, normal); text-transform: var(--caption-tt, none); display: flex; gap: 0.6cqw; align-items: baseline; padding: 0.3cqw; border: 1px dashed #0000; border-radius: 2px; }
   .capf.onphoto { background: #fffc; }
   .capf:global(.over) { border-color: #ff7b7b; box-shadow: inset 0 -3px 0 #ff7b7b; }
   .capf:hover, .capf.sel { border-color: #6ea8ffaa; }
@@ -2259,7 +2261,7 @@
   .foot { position: absolute; top: calc(100% + 3px); width: 4%; min-width: 26px; height: 17px; padding: 0; opacity: 0.45; background: none; color: #d8d2c8; border: 1px solid #5a554e; border-radius: 3px; font: 10px/1 "Segoe UI", sans-serif; cursor: pointer; }
   .foot:hover, .foot:focus-visible { opacity: 1; }
   .folio.off { opacity: 0.35; }
-  .folio { position: absolute; bottom: 2.6%; width: 44.4%; font-family: var(--folio-font, Georgia, serif); font-size: var(--folio-size, 1.05cqw); line-height: var(--folio-lh, 1.2); color: var(--folio-colour, #6b655c); font-style: normal; pointer-events: none; }
+  .folio { position: absolute; bottom: 2.6%; width: 44.4%; font-family: var(--folio-font, Georgia, serif); font-size: var(--folio-size, 1.05cqw); line-height: var(--folio-lh, 1.2); color: var(--folio-colour, #6b655c); font-weight: var(--folio-weight, 400); font-style: var(--folio-style, normal); letter-spacing: var(--folio-ls, normal); text-transform: var(--folio-tt, none); pointer-events: none; }
 
   .templates { flex: none; border-top: 1px solid var(--line); border-bottom: 0; overflow-x: auto; overflow-y: hidden; flex-wrap: nowrap; }
   .templates > * { flex: none; }
