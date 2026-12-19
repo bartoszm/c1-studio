@@ -405,6 +405,7 @@ fn role_class(role: TextRole) -> &'static str {
         TextRole::Title => "title",
         TextRole::Text => "text",
         TextRole::Caption => "cap",
+        TextRole::Added => "added",
         TextRole::Folio => "folio",
     }
 }
@@ -414,6 +415,7 @@ fn text_markup(text: &str, role: TextRole, at: &MmRect, align: Align, valign: VA
         Align::Start => "start",
         Align::Centre => "center",
         Align::End => "end",
+        Align::Justify => "justify",
     };
     let valign = match valign {
         VAlign::Top => "flex-start",
@@ -433,15 +435,21 @@ fn text_markup(text: &str, role: TextRole, at: &MmRect, align: Align, valign: VA
 /// How a role's texts are set: their size in hundredths of the page's width.
 fn style_css(role: TextRole, style: &TextStyle, page_w: f64) -> String {
     let size = style.size_pt / PT_PER_MM / page_w.max(1.0) * 100.0;
-    let families: Vec<String> =
-        style.families.iter().map(|f| format!("\"{}\"", f.replace(['"', '\\', '<'], ""))).collect();
     let [r, g, b] = style.colour;
     format!(
         ".tx.{} {{ font-family: {}, serif; font-size: {size:.4}cqw; line-height: {:.3}; color: rgb({r} {g} {b}); }}\n",
         role_class(role),
-        families.join(", "),
+        families_css(style),
         style.leading
     )
+}
+
+/// A style's fonts as a CSS list, each name quoted, with what could end the quote or the
+/// style taken out.
+fn families_css(style: &TextStyle) -> String {
+    let families: Vec<String> =
+        style.families.iter().map(|f| format!("\"{}\"", f.replace(['"', '\\', '<', '{', '}', ';'], ""))).collect();
+    families.join(", ")
 }
 
 /// The captions of a page, as plain text: what a phone shows under it.
@@ -498,9 +506,11 @@ fn page_html(
     out.push_str("<style>\n");
     out.push_str(ZINE_CSS);
     let styles = &doc.styles;
-    for role in [TextRole::Title, TextRole::Text, TextRole::Caption, TextRole::Folio] {
+    for role in [TextRole::Title, TextRole::Text, TextRole::Caption, TextRole::Added, TextRole::Folio] {
         out.push_str(&style_css(role, styles.of(role), page_w));
     }
+    // Below the page on a phone, on the dark ground: the captions' font, light letters.
+    let _ = writeln!(out, ".caps {{ font-family: {}, serif; }}", families_css(&styles.caption));
     out.push_str("</style>\n</head>\n");
     let rtl = doc.binding == c1export::Binding::Right;
     let _ = writeln!(

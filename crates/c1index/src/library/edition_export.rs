@@ -51,7 +51,8 @@ pub struct ExportPreset {
     /// Pages with their bleed around them, and where to cut: for a print shop. Only for
     /// layouts at the book's own size.
     pub bleed: bool,
-    /// Page numbers, as the book window shows them.
+    /// Page numbers on the pages the book numbers (its *Page numbers* say which); off,
+    /// none (`c1cat --no-folios`).
     pub folios: bool,
     /// How a zine is written: a folder to put on a site, or one file to send.
     pub form: Form,

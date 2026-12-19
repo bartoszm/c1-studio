@@ -1799,6 +1799,36 @@ export type ChapterOpening = "continue" | "title_page" | "title_spread" | "unkno
 export type Pairing = "facing" | "one_per_spread" | "unknown";
 /** Which captions a book shows: Capture One's unless typed, only those typed, none. */
 export type CaptionMode = "from_c1" | "typed" | "none" | "unknown";
+/** How large a text is set: points, or as large as fits its frame. */
+export type TextSize = number | "auto" | "unknown";
+export type TextAlign = "start" | "centre" | "end" | "justify" | "unknown";
+export type TextVAlign = "top" | "middle" | "bottom" | "unknown";
+/** What a book sets of a text's look; what is left out is the book window's. */
+export type TextStyle = {
+  font?: string;
+  size?: TextSize;
+  /** #rrggbb */
+  colour?: string;
+  align?: TextAlign;
+  valign?: TextVAlign;
+  /** The line's height, in sizes of the font. */
+  leading?: number;
+};
+/** A kind of text: its look, and its default box in fractions of the page's margin box. */
+export type TextKind = { style: TextStyle; frame?: BookRect };
+/** Captions: their look, their frame's height and gap below the photo (fractions of the page's height). */
+export type CaptionKind = { style: TextStyle; height?: number; gap?: number };
+/** A book's Text styles. */
+export type TextStyles = { title: TextKind; text: TextKind; caption: CaptionKind; added: TextKind; folio: TextStyle };
+export type FolioSkip = "full_bleed" | "title_page" | "blank" | "unknown";
+/** Which pages show their numbers. */
+export type Folios = { show: boolean; not_on: FolioSkip[] };
+/** A text's look with every value set; `pt`: the size it is set in. `font` null: the book window's serif. */
+export type Look = { font: string | null; size: TextSize; pt: number; colour: string; align: TextAlign; valign: TextVAlign; leading: number };
+export type TextBoxes = { title: BookRect; text: BookRect; added: BookRect; caption: { h: number; gap: number } };
+export type Looks = { title: Look; text: Look; caption: Look; added: Look; folio: Look };
+/** The font families on this machine. */
+export const fonts = () => invoke<string[]>("fonts");
 /** A book's Default layout: the layout of its photo pages that have none of their own.
  *  "rhythm": a book from before page layouts, laid out as it was (spread by spread, on the
  *  rhythm of templates); new books start on "margin"; "varied" gives Margin, Window,
@@ -1879,6 +1909,9 @@ export type Edition = {
         pages?: Record<string, PageLayout>;
         /** The own layouts of its photo pages, by the slot that leads the page. */
         slots?: Record<SlotId, PageLayout>;
+        styles?: TextStyles;
+        /** null: a book from before the setting (a number on every page). */
+        folios?: Folios | null;
       }
     | ({ type: "walls" } & Walls)
     | { type: "unknown" };
@@ -2018,6 +2051,8 @@ export type LaidSpread = {
   review: ReviewWhy[];
   cover: boolean;
   pages: [number | null, number | null];
+  /** Whether each page shows its number (the book's Page numbers). */
+  folios: [boolean, boolean];
   after: SlotId | null;
   slots: SlotId[];
   frames: LaidFrame[];
@@ -2060,6 +2095,13 @@ export type EditionLayout = {
     pairing: Pairing;
     captions: CaptionMode;
     default_layout: PageDefault;
+    /** Its Text styles as set. */
+    styles: TextStyles;
+    /** How each kind of text looks, every value set. */
+    looks: Looks;
+    /** Where each kind of text goes, every box set (fractions of the margin box). */
+    boxes: TextBoxes;
+    folios: Folios;
   };
   /** The walls hung; null for a book. */
   walls: WallsLayout | null;
@@ -2099,6 +2141,9 @@ export type BookAction =
   | { action: "set_first_page"; page: FirstPage }
   | { action: "set_pairing"; pairing: Exclude<Pairing, "unknown"> }
   | { action: "set_captions"; mode: Exclude<CaptionMode, "unknown"> }
+  /** All of the book's Text styles; a run of them is one change. */
+  | { action: "set_text_styles"; styles: TextStyles }
+  | { action: "set_folios"; folios: Folios }
   /** Pages' own layouts (by `PageInfo.key`), several at once in one change, each page
    *  following the photo it started with; null: the book's default again. */
   | { action: "set_layout"; pages: number[]; template: BookTemplate | null }
@@ -2201,7 +2246,7 @@ export type ExportPreset = {
   clear_edge: boolean;
   /** Pages with their bleed around them, and where to cut. Not for the layouts on paper. */
   bleed: boolean;
-  /** Page numbers, as the book window shows them. */
+  /** Page numbers on the pages the book numbers (its Text styles); false: none (c1cat --no-folios). */
   folios: boolean;
 };
 /** Something wrong with an export: a `warning` is missing or prints badly, a `note` is worth a look. */
