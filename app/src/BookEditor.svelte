@@ -1826,7 +1826,7 @@
                 data-frame={fr.id}
                 data-h={r.h}
                 use:overflows={{ h: r.h, text: words, caption: { rect: r, photos: spread.frames.filter((g) => g.content.type === "slot").map(rectOf) } }}
-                use:autofit={{ auto: fr.look?.size === "auto", min: cqwOf(CAPTION_FIT_MIN_PT, f), max: fitMaxCqw(r.h, f), key: `${words}|${r.w}|${r.h}|${fr.look?.font}|${fr.look?.leading}` }}
+                use:autofit={{ auto: fr.look?.size === "auto", min: cqwOf(CAPTION_FIT_MIN_PT, f), max: fitMaxCqw(r.h, f), key: `${words}|${r.w}|${r.h}|${fr.look?.font}|${fr.look?.leading}|${fr.look?.weight}|${fr.look?.italic}|${fr.look?.tracking}|${fr.look?.case}` }}
                 style="left:{pct(r.x / 2)};top:{pct(r.y)};width:{pct(r.w / 2)};min-height:{pct(r.h)};{fr.look ? frameLook(fr.look, f, false) : ''}"
               >
                 {#if !readOnly}<button class="eye" aria-label={fr.hidden ? "Show this caption" : "Hide this caption"} title={fr.hidden ? "Show it again" : "Hide it: it prints nowhere"} onpointerdown={(e) => e.stopPropagation()} onclick={() => eye(fr)}>{fr.hidden ? "◌" : "◉"}</button>{/if}
@@ -1894,7 +1894,7 @@
                 class:hidden={fr.hidden}
                 data-frame={fr.id}
                 title={fr.content.type === "section" ? `Chapter page of “${w.text}”: Remove chapter page in the bar above (or Delete) takes it out of this book` : undefined}
-                use:autofit={{ auto: fr.look?.size === "auto", min: cqwOf(FIT_MIN_PT, f), max: fitMaxCqw(r.h, f), key: `${w.text}|${r.w}|${r.h}|${fr.look?.font}|${fr.look?.leading}|${editing === fr.id}` }}
+                use:autofit={{ auto: fr.look?.size === "auto", min: cqwOf(FIT_MIN_PT, f), max: fitMaxCqw(r.h, f), key: `${w.text}|${r.w}|${r.h}|${fr.look?.font}|${fr.look?.leading}|${fr.look?.weight}|${fr.look?.italic}|${fr.look?.tracking}|${fr.look?.case}|${editing === fr.id}` }}
                 style="{boxStyle(r)};{fr.look ? frameLook(fr.look, f) : ''}"
               >
                 {#if fr.look && !readOnly && editing !== fr.id}<button class="eye" aria-label={fr.hidden ? "Show this text" : "Hide this text"} title={fr.content.type === "section" ? "Take this chapter's title page out of this book" : storyText(fr) ? "Leave this text out of this book (the story keeps it)" : fr.hidden ? "Show it again" : "Hide it: it stays here, faint, and prints nowhere"} onpointerdown={(e) => e.stopPropagation()} onclick={() => eye(fr)}>{fr.hidden ? "◌" : "◉"}</button>{/if}

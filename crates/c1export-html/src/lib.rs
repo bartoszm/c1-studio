@@ -419,25 +419,26 @@ fn own_css(style: &TextStyle, page_w: f64) -> String {
         "font-family:{}, serif;font-size:{size:.4}cqw;line-height:{:.3};color:rgb({r} {g} {b}){}",
         families_css(style).replace('"', "'"),
         style.leading,
-        face_css(style)
+        face_css(style, true)
     )
 }
 
 /// A style's weight, slant, letter spacing and capitals as CSS declarations, each after a
-/// `;`; none for what is as the browser sets it anyway.
-fn face_css(style: &TextStyle) -> String {
+/// `;`. `all`: every one (a text's own look, over its kind's); else none for what is as the
+/// browser sets it anyway.
+fn face_css(style: &TextStyle, all: bool) -> String {
     let mut out = String::new();
-    if style.weight != 400 {
+    if all || style.weight != 400 {
         let _ = write!(out, ";font-weight:{}", style.weight);
     }
-    if style.italic {
-        out.push_str(";font-style:italic");
+    if all || style.italic {
+        out.push_str(if style.italic { ";font-style:italic" } else { ";font-style:normal" });
     }
-    if style.tracking != 0.0 {
+    if all || style.tracking != 0.0 {
         let _ = write!(out, ";letter-spacing:{:.3}em", style.tracking / 1000.0);
     }
-    if style.upper {
-        out.push_str(";text-transform:uppercase");
+    if all || style.upper {
+        out.push_str(if style.upper { ";text-transform:uppercase" } else { ";text-transform:none" });
     }
     out
 }
@@ -481,7 +482,7 @@ fn style_css(role: TextRole, style: &TextStyle, page_w: f64) -> String {
         role_class(role),
         families_css(style),
         style.leading,
-        face_css(style).replace(';', "; ").replace(':', ": ")
+        face_css(style, false).replace(';', "; ").replace(':', ": ")
     )
 }
 

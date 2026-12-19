@@ -277,8 +277,15 @@ pub fn families() -> Vec<Family> {
             let faces = family.fonts();
             let first = faces.first()?;
             let kind = first.load(None).map_or(FontKind::Other, |blob| kind_of(&name, blob.as_ref(), first.index()));
-            let mut weights: Vec<u16> =
-                faces.iter().map(|f| ((f.weight().value() / 100.0).round().clamp(1.0, 9.0) as u16) * 100).collect();
+            let hundred = |w: f32| ((w / 100.0).round().clamp(1.0, 9.0) as u16) * 100;
+            // A variable face has every weight its weight axis spans.
+            let mut weights: Vec<u16> = faces
+                .iter()
+                .flat_map(|f| match f.axes().iter().find(|a| a.tag.to_be_bytes() == *b"wght") {
+                    Some(a) => (hundred(a.min)..=hundred(a.max)).step_by(100).collect(),
+                    None => vec![hundred(f.weight().value())],
+                })
+                .collect();
             weights.sort_unstable();
             weights.dedup();
             let italic = faces.iter().any(|f| f.style() != parley::fontique::FontStyle::Normal);
@@ -419,6 +426,14 @@ mod kinds {
         }
         if let Some(georgia) = all.iter().find(|f| f.name == "Georgia") {
             assert!(georgia.weights.contains(&400) && georgia.weights.contains(&700) && georgia.italic);
+        }
+        // A variable family (one face, a weight axis) lists the weights it spans.
+        if let Some(bahnschrift) = all.iter().find(|f| f.name == "Bahnschrift") {
+            assert!(
+                bahnschrift.weights.contains(&300) && bahnschrift.weights.contains(&700),
+                "{:?}",
+                bahnschrift.weights
+            );
         }
     }
 }

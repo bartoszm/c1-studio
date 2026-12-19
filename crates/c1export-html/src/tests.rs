@@ -314,7 +314,28 @@ fn weight_slant_spacing_and_capitals_are_written_and_nothing_when_unset() {
     });
     let page = html(&written(&d, Form::Folder, &Sharing::default()));
     assert!(page.contains("font-weight: 700; text-transform: uppercase; }"), "the titles' rule");
-    assert!(page.contains(";font-style:italic;letter-spacing:0.050em"), "the caption's own");
+    assert!(
+        page.contains(";font-weight:400;font-style:italic;letter-spacing:0.050em;text-transform:none"),
+        "the caption's own"
+    );
+    // A title set back to plain over its bold, capitalised kind says so.
+    let mut d = book();
+    d.styles.title.weight = 700;
+    d.styles.title.upper = true;
+    let plain = TextStyle { weight: 400, upper: false, ..d.styles.title.clone() };
+    d.pages[0].items.push(Item::Text {
+        text: "Plain".into(),
+        role: TextRole::Title,
+        at: rect(10.0, 20.0, 128.0, 20.0),
+        align: Align::Start,
+        valign: VAlign::Top,
+        style: Some(Box::new(plain)),
+    });
+    let page = html(&written(&d, Form::Folder, &Sharing::default()));
+    assert!(
+        page.contains(";font-weight:400;font-style:normal;letter-spacing:0.000em;text-transform:none"),
+        "the title's own"
+    );
     let plain = html(&written(&book(), Form::Folder, &Sharing::default()));
     assert!(!plain.contains("font-weight") && !plain.contains("letter-spacing") && !plain.contains("text-transform"));
 }
