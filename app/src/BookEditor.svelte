@@ -539,6 +539,15 @@
     }
     startMove(e, f, r, false);
   }
+  /** How tall a caption's words make its box (px): the words and the box's padding, not the
+   *  grip and number beside them, which are the window's own and a fixed size on screen. */
+  function captionPx(el: HTMLElement): number {
+    const words = el.querySelector<HTMLElement>(".words");
+    if (!words) return el.offsetHeight;
+    const cs = getComputedStyle(el);
+    const px = (v: string) => parseFloat(v) || 0;
+    return words.offsetHeight + px(cs.paddingTop) + px(cs.paddingBottom) + px(cs.borderTopWidth) + px(cs.borderBottomWidth);
+  }
   /** A frame as it is drawn: a caption's box as tall as its words have grown it, so a
    *  corner dragged starts from where it shows. */
   function shownRect(f: LaidFrame): BookRect {
@@ -546,7 +555,7 @@
     if (f.content.type !== "caption") return r;
     const el = spreadEl?.querySelector<HTMLElement>(`.capf[data-frame="${f.id}"]`);
     const page = (el?.offsetParent as HTMLElement | null)?.clientHeight;
-    return el && page ? { ...r, h: Math.max(r.h, el.offsetHeight / page) } : r;
+    return el && page ? { ...r, h: Math.max(r.h, captionPx(el) / page) } : r;
   }
   /** Where a frame's edges snap: the other frames, captions apart (a caption snaps to all). */
   const othersOf = (f: LaidFrame, caption = false) =>
@@ -826,7 +835,7 @@
   function captionOver(node: HTMLElement, c: CaptionAt): string {
     const page = (node.offsetParent as HTMLElement | null)?.clientHeight;
     if (!page) return "";
-    const grown = node.offsetHeight / page;
+    const grown = captionPx(node) / page;
     if (grown <= c.rect.h + 0.002) return "";
     if (c.rect.y + grown > 1.001) return "The caption runs off the page: make its box wider, or its words fewer";
     const r = c.rect;
