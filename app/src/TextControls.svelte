@@ -55,12 +55,15 @@
 
   // The size field: what is typed until Enter or leaving it.
   let sizeTyped = $state<string | null>(null);
+  const autoOk = $derived(!folio && !noAuto);
   /** Forgets what was typed and not kept (another text or kind is shown). */
   export function forget() {
     sizeTyped = null;
   }
-  const sizeShown = $derived(sizeTyped ?? sizeField(style.size));
-  const autoOk = $derived(!folio && !noAuto);
+  // A kind with one size for all (captions, page numbers) shows an Auto stored before as
+  // what it is set in: its kind's size (the book sets it so).
+  const ownSize = $derived(!autoOk && style.size === "auto" ? undefined : style.size);
+  const sizeShown = $derived(sizeTyped ?? sizeField(ownSize));
   const sizeBad = $derived(sizeTyped !== null && (parseSize(sizeTyped) === null || (!autoOk && parseSize(sizeTyped) === "auto")));
   /** Keeps what was typed in the size field, if it is a size. */
   export function commitSize() {

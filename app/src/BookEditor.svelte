@@ -1294,7 +1294,8 @@
   function nudge(f: LaidFrame, dx: number, dy: number, grow: boolean) {
     if (!format || !spread || readOnly) return;
     if (held && held.id !== f.id) flushNudge();
-    const base = rectOf(f);
+    // Grown from the box as drawn (a caption's, as tall as its words made it), as a corner is.
+    const base = grow && held?.id !== f.id ? shownRect(f) : rectOf(f);
     let rect: BookRect;
     if (grow) {
       const w = Math.max(leastMm(f) / format.width, base.w + dx / format.width);
