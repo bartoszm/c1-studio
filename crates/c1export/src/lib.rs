@@ -198,11 +198,21 @@ pub const DEFAULT_FAMILIES: [&str; 10] = [
     "Noto Sans CJK JP",
 ];
 
+/// The size of a caption in the book window, in hundredths of the spread's width: 1.2 at
+/// most, less on pages so low that two lines would not fit the caption's frame
+/// (`CAPTION_H` of the page's height). As `captionFont` in `BookEditor.svelte`, rounded the
+/// same way; never below 0.1, which only a page over three times as wide as high reaches.
+pub fn caption_cqw(page_width_mm: f64, page_height_mm: f64) -> f64 {
+    let fit = (c1projects::book::CAPTION_H * 50.0 * page_height_mm / page_width_mm - 0.6) / 2.6;
+    ((fit * 1000.0).round() / 1000.0).clamp(0.1, 1.2)
+}
+
 impl Styles {
-    /// The styles the book window shows a page `page_width_mm` wide in: its sizes follow
-    /// the page's width (`.words-frame`, `.capf` and `.folio` in `BookEditor.svelte`, whose
-    /// `cqw` is a hundredth of the spread's width).
-    pub fn of_book(page_width_mm: f64) -> Self {
+    /// The styles the book window shows a page `page_width_mm` by `page_height_mm` in: its
+    /// sizes follow the page's width (`.words-frame`, `.capf` and `.folio` in
+    /// `BookEditor.svelte`, whose `cqw` is a hundredth of the spread's width), captions made
+    /// small enough for two lines to fit their frame ([`caption_cqw`]).
+    pub fn of_book(page_width_mm: f64, page_height_mm: f64) -> Self {
         let families: Vec<String> = DEFAULT_FAMILIES.iter().map(|f| (*f).to_owned()).collect();
         let style = |cqw: f64, leading: f64, colour: [u8; 3]| TextStyle {
             families: families.clone(),
@@ -213,7 +223,7 @@ impl Styles {
         Self {
             title: style(3.1, 1.15, [0x2a, 0x26, 0x22]),
             text: style(3.1, 1.15, [0x2a, 0x26, 0x22]),
-            caption: style(1.2, 1.3, [0x3a, 0x35, 0x2f]),
+            caption: style(caption_cqw(page_width_mm, page_height_mm), 1.3, [0x3a, 0x35, 0x2f]),
             folio: style(1.05, 1.2, [0x6b, 0x65, 0x5c]),
         }
     }

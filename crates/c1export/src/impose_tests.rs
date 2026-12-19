@@ -9,7 +9,7 @@ fn doc_of(trim: SizeMm, sides: &[Side]) -> ExportDoc {
         schema: SCHEMA,
         title: String::new(),
         binding: Binding::Left,
-        styles: Styles::of_book(trim.w),
+        styles: Styles::of_book(trim.w, trim.h),
         pages: sides.iter().map(page).collect(),
     }
 }
