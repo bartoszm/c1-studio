@@ -8,7 +8,7 @@
   import { dateTree, weekText } from "./lib/dates";
   import { albumTree, byCount, cityWithoutLocation, flatValues, hideRare, pathTree, placeText, placeTree, showsFind, treeSize, usesWithin, type Node } from "./lib/tree";
   import { treeFind, type TreeFind } from "./lib/treeFind.svelte";
-  import { keepChoice, keepFlag, readChoice, readFlag } from "./lib/stored";
+  import { keepChoice, keepFlag, keepJson, readChoice, readFlag, readJson, readKept } from "./lib/stored";
   import { allowPlaceLookups } from "./lib/placeHints";
   import { SECTION_DIMS, type SectionKey } from "./lib/sections";
   import { HELP, ORIENTATIONS, RANGES, parseSearch, rangeChip, withSearch, type Parsed } from "./lib/search";
@@ -140,16 +140,7 @@
   // the analysis, the history and the AI suggestions; and the projects, with the grid under
   // them to drag photos from. While the map follows, the grid shows what the map shows.
   type Tab = "photos" | "map" | "analysis" | "history" | "ai" | "projects";
-  function rememberedTab(): Tab {
-    try {
-      const t = localStorage.getItem("tab");
-      if (t === "map" || t === "analysis" || t === "history" || t === "ai" || t === "projects") return t;
-    } catch {
-      // Opens on the photos.
-    }
-    return "photos";
-  }
-  let tab = $state<Tab>(rememberedTab());
+  let tab = $state<Tab>(readChoice("tab", ["photos", "map", "analysis", "history", "ai", "projects"], "photos"));
   let mapOn = $derived(tab === "map");
   /** The grid is a strip under the view: on the map, the analysis, the history, the AI and the projects tab. */
   let stripped = $derived(mapOn || tab === "analysis" || tab === "history" || tab === "ai" || tab === "projects");
@@ -157,12 +148,8 @@
   /** A photo picked on the map: the panel shows it and edits reach it when nothing else is picked. */
   let mapRow = $state<number | null>(null);
   $effect(() => {
-    try {
-      localStorage.setItem("map", JSON.stringify(follow ? [] : ["free"]));
-      localStorage.setItem("tab", tab);
-    } catch {
-      // Not remembered, that's all.
-    }
+    keepJson("map", follow ? [] : ["free"]);
+    keepChoice("tab", tab);
   });
   let followTimer: ReturnType<typeof setTimeout>;
   /** What the map shows now, for when a picked tile is let go. */
@@ -409,7 +396,7 @@
   /** Asking before deleting photos in the trash for good: all of them, or the picked `rows`. */
   let emptying = $state<{ rows?: number[] } | null>(null);
   /** How tall the strip of photos under the map and the analysis is: dragged, remembered. */
-  let stripH = $state(storedStrip((() => { try { return localStorage.getItem("strip"); } catch { return null; } })()));
+  let stripH = $state(storedStrip(readKept("strip")));
   let paneEl = $state<HTMLDivElement>();
   let paneH = $state(0);
   /** The strip as shown: the stored height kept within what this window leaves room for. */
@@ -417,7 +404,7 @@
   let splitting = $state(false);
   function setStrip(px: number, keep = true) {
     stripH = clampStrip(px, paneEl?.clientHeight ?? 900);
-    if (keep) try { localStorage.setItem("strip", String(stripH)); } catch { /* not remembered */ }
+    if (keep) keepChoice("strip", String(stripH));
   }
   function splitStart(e: PointerEvent) {
     const handle = e.currentTarget as HTMLElement;
@@ -472,13 +459,7 @@
   }
 
   /** The order of the grid and of the strip under the map and the analysis. */
-  const storedSort = (() => {
-    try {
-      return restore(localStorage.getItem("sortBy"), localStorage.getItem("sort"));
-    } catch {
-      return restore(null, null);
-    }
-  })();
+  const storedSort = restore(readKept("sortBy"), readKept("sort"));
   let sortField = $state<SortField>(storedSort.field);
   /** The direction is the other way round from the field's usual one. */
   let sortReversed = $state(storedSort.reversed);
@@ -490,7 +471,7 @@
     // Best match depends on what is picked, and nothing is picked at the next start.
     // Best match and Album grade depend on what is shown, which the next start does not show.
     const stored = sortField === "match" || sortField === "grade" ? { field: "date", reversed: false } : { field: sortField, reversed: sortReversed };
-    try { localStorage.setItem("sortBy", JSON.stringify(stored)); } catch { /* not remembered */ }
+    keepJson("sortBy", stored);
   };
   /** A new field starts in its usual direction. */
   function setSortField(next: SortField) {
@@ -515,7 +496,7 @@
     }
   });
   /** One photo per burst or duplicate group: its sharpest. */
-  let stack = $state((() => { try { return localStorage.getItem("stack") === "1"; } catch { return false; } })());
+  let stack = $state(readFlag("stack"));
   /** The filter with Match applied, and the stacking when it is on: what the grid shows. */
   const asking = (f: Filter): Filter => ({
     ...compiled(f),
@@ -524,14 +505,14 @@
   });
   function toggleStack() {
     stack = !stack;
-    try { localStorage.setItem("stack", stack ? "1" : "0"); } catch { /* not remembered */ }
+    keepFlag("stack", stack);
     run();
   }
   /** One photo per image: of its variants that match, the lowest-numbered. */
-  let collapse = $state((() => { try { return localStorage.getItem("variants") === "1"; } catch { return false; } })());
+  let collapse = $state(readFlag("variants"));
   function toggleCollapse() {
     collapse = !collapse;
-    try { localStorage.setItem("variants", collapse ? "1" : "0"); } catch { /* not remembered */ }
+    keepFlag("variants", collapse);
     run();
   }
   /** Every variant of the image of the photo at `i`, within the other filters. */
@@ -668,11 +649,7 @@
 
   // Sidebar layout survives restarts: which branches are open, which sections folded.
   function remembered(key: string): string[] {
-    try {
-      return JSON.parse(localStorage.getItem(key) ?? "[]");
-    } catch {
-      return [];
-    }
+    return readJson<string[]>(key, []);
   }
   const expanded = new SvelteSet<string>(remembered("expanded"));
   const folded = new SvelteSet<string>(remembered("folded"));
@@ -682,28 +659,18 @@
   let showTimeline = $state(!remembered("folded").includes("timeline"));
   // Tile size and shape, remembered too.
   function rememberedTiles(): { tiles: Tiles; shape: Shape } {
-    try {
-      const t = JSON.parse(localStorage.getItem("tiles") ?? "null");
-      const tiles: Tiles =
-        t?.by === "count" && t.n >= 1 ? { by: "count", n: Math.min(MAX_COUNT, Math.round(t.n)) }
-        : t?.by === "size" && t.px >= MIN_TILE ? { by: "size", px: Math.round(t.px) }
-        : DEFAULT_TILES;
-      return { tiles, shape: t?.shape === "1:1" ? "1:1" : "3:2" };
-    } catch {
-      return { tiles: DEFAULT_TILES, shape: "3:2" };
-    }
+    const t = readJson<(Tiles & { shape?: Shape }) | null>("tiles", null);
+    const tiles: Tiles =
+      t?.by === "count" && t.n >= 1 ? { by: "count", n: Math.min(MAX_COUNT, Math.round(t.n)) }
+      : t?.by === "size" && t.px >= MIN_TILE ? { by: "size", px: Math.round(t.px) }
+      : DEFAULT_TILES;
+    return { tiles, shape: t?.shape === "1:1" ? "1:1" : "3:2" };
   }
   const start = rememberedTiles();
   let tiles = $state<Tiles>(start.tiles);
   let shape = $state<Shape>(start.shape);
   let layout = $state<Layout>({ cols: 1, width: 170, room: 1000 });
-  $effect(() => {
-    try {
-      localStorage.setItem("tiles", JSON.stringify({ ...tiles, shape }));
-    } catch {
-      // Not remembered, that's all.
-    }
-  });
+  $effect(() => keepJson("tiles", { ...tiles, shape }));
   /** Tiles per row from the box in the header: kept as the window changes. */
   function setCount(value: string) {
     const n = Math.round(+value);
@@ -711,13 +678,9 @@
   }
 
   $effect(() => {
-    try {
-      localStorage.setItem("expanded", JSON.stringify([...expanded]));
-      const hidden = [...(showInfo ? [] : ["info"]), ...(showTimeline ? [] : ["timeline"])];
-      localStorage.setItem("folded", JSON.stringify([...folded, ...hidden]));
-    } catch {
-      // Storage unavailable: the layout just isn't remembered.
-    }
+    keepJson("expanded", [...expanded]);
+    const hidden = [...(showInfo ? [] : ["info"]), ...(showTimeline ? [] : ["timeline"])];
+    keepJson("folded", [...folded, ...hidden]);
   });
 
   /** The groups the result on screen was counted with. */
@@ -1289,12 +1252,8 @@
   // and which fields to take from it; it survives restarts.
   type Clipboard = { from: api.Photo; fields: api.CopyField[] };
   function rememberedClip(): Clipboard | null {
-    try {
-      const c = JSON.parse(localStorage.getItem("clipboard") ?? "null");
-      return c?.from && Array.isArray(c.fields) ? c : null;
-    } catch {
-      return null;
-    }
+    const c = readJson<Clipboard | null>("clipboard", null);
+    return c?.from && Array.isArray(c.fields) ? c : null;
   }
   let clipboard = $state<Clipboard | null>(rememberedClip());
   let copying = $state<api.Photo | null>(null);
@@ -1347,29 +1306,12 @@
   let pasting = $state<number[] | null>(null);
   /** What was pasted last, and how: Ctrl+V does the same again. */
   function rememberedPaste(): api.CopyField[] | null {
-    try {
-      const f = JSON.parse(localStorage.getItem("pasteFields") ?? "null");
-      return Array.isArray(f) ? f : null;
-    } catch {
-      return null;
-    }
+    const f = readJson<unknown>("pasteFields", null);
+    return Array.isArray(f) ? f : null;
   }
   let pasteFields = $state<api.CopyField[] | null>(rememberedPaste());
-  $effect(() => {
-    try {
-      localStorage.setItem("pasteFields", JSON.stringify(pasteFields));
-    } catch {
-      // Not remembered, that's all.
-    }
-  });
-
-  $effect(() => {
-    try {
-      localStorage.setItem("clipboard", JSON.stringify(clipboard));
-    } catch {
-      // Not remembered across restarts, that's all.
-    }
-  });
+  $effect(() => keepJson("pasteFields", pasteFields));
+  $effect(() => keepJson("clipboard", clipboard));
   let clipText = $derived(
     clipboard &&
       `${clipboard.from.file.name}: ${[...new Set(clipboard.fields.map((f) => FIELD_NAMES[f] ?? f))].join(", ")}`,
@@ -2385,7 +2327,7 @@
       const at = start === undefined ? firstUnpicked(list) : Math.max(0, ids.indexOf(start));
       const chosen = culling?.picked;
       culling = { series: kind, groups: ids, at, filter: f, done: list.filter((g) => g.picked).map((g) => g.id), picked: chosen };
-      try { localStorage.setItem("cullKind", kind ? "series" : "duplicates"); } catch { /* not remembered */ }
+      keepChoice("cullKind", kind ? "series" : "duplicates");
     } catch (e) {
       editError = String(e);
     }
@@ -2899,7 +2841,7 @@
   });
   /** How the grid is ordered, as every query asks: with the album shown, its grades come
    *  with each page and Album grade sorts by them. */
-  let ordered = $derived<{ sort: api.Sort; grade_album?: string }>({ sort: sortBy, ...(shownAlbum ? { grade_album: shownAlbum.id } : {}) });
+  let ordered = $derived<api.Ordering>({ sort: sortBy, ...(shownAlbum ? { grade_album: shownAlbum.id } : {}) });
 
   // The filter as terms, one per value, that the filter bar groups into pills (see
   // `filterLine`); × on a term drops just that value.

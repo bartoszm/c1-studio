@@ -795,13 +795,7 @@ fn remap(
         anyhow::bail!("{}: {why}", remap.label);
     }
     let froms: Vec<String> = remap.map.iter().map(|(f, _)| f.to_pipe()).collect();
-    let carrying = Filter {
-        keywords_under: froms,
-        trashed: c1index::Trashed::Include,
-        hidden: c1index::Hidden::Include,
-        bin: c1index::Bin::Include,
-        ..Filter::default()
-    };
+    let carrying = Filter { keywords_under: froms, ..Filter::everything() };
     let photos = session.library.query(&carrying, &QueryOptions { limit: Some(0), ..QueryOptions::default() })?.total;
     let report = if flags.apply {
         let plan = ApplyPlan { remaps: vec![remap.clone()], ..ApplyPlan::default() };
@@ -875,13 +869,7 @@ fn show_album(catalog: &SourceArgs, album: &str, order: bool, json: bool) -> any
         let order = session.source.album_order(&CollectionId(id.clone()))?;
         (Some(order.sort), order.photos)
     } else {
-        let filter = Filter {
-            collections_any: vec![id.clone()],
-            trashed: c1index::Trashed::Include,
-            hidden: c1index::Hidden::Include,
-            bin: c1index::Bin::Include,
-            ..Filter::default()
-        };
+        let filter = Filter { collections_any: vec![id.clone()], ..Filter::everything() };
         let rows = session.library.query(&filter, &QueryOptions { sort: Sort::Row, ..QueryOptions::default() })?.rows;
         (None, rows.iter().filter_map(|r| session.library.photo_id(*r)).collect())
     };

@@ -212,7 +212,7 @@ export function slotName(slot: Slot, photoName: (key: string) => string): string
 
 /** The smallest tile, and the biggest on any board, in px. */
 export const TILE_MIN = 12;
-export const TILE_CAP = 1200;
+const TILE_CAP = 1200;
 /** The biggest tile never goes under this, however small the board. */
 const MAX_FLOOR = 96;
 

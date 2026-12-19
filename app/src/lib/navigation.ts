@@ -33,7 +33,7 @@ export const KEPT = 50;
 export const KEPT_PICKS = 10_000;
 
 /** Same filter, order, joins and mode: going there changes nothing on screen. */
-export const sameView = (a: Shown, b: Shown) =>
+const sameView = (a: Shown, b: Shown) =>
   JSON.stringify([a.filter, a.sortField, a.sortReversed, a.combine, a.either, a.bin, a.hidden]) ===
   JSON.stringify([b.filter, b.sortField, b.sortReversed, b.combine, b.either, b.bin, b.hidden]);
 

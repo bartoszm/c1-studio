@@ -3,6 +3,7 @@
   import * as api from "./lib/api";
   import { source } from "./lib/source.svelte";
   import { geoText } from "./lib/format";
+  import { keepFlag, readFlag } from "./lib/stored";
 
   // Choose what to copy from one photo; pasting then puts those fields on others. With
   // `sync`, the fields go straight onto the other selected photos; with `paste`, the
@@ -22,21 +23,8 @@
   /** How many photos the fields go onto; absent for a copy. */
   let onto = $derived(sync ?? paste);
 
-  function rememberedFill() {
-    try {
-      return localStorage.getItem("syncFill") === "1";
-    } catch {
-      return false;
-    }
-  }
-  let fill = $state(rememberedFill());
-  $effect(() => {
-    try {
-      localStorage.setItem("syncFill", fill ? "1" : "0");
-    } catch {
-      // Not remembered, that's all.
-    }
-  });
+  let fill = $state(readFlag("syncFill"));
+  $effect(() => keepFlag("syncFill", fill));
   let filling = $derived(onto !== undefined && fill);
 
   type Item = [api.CopyField, string, string | null];

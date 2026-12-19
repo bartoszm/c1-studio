@@ -16,7 +16,7 @@
   import { settings } from "./lib/settings.svelte";
   import UnplacedTray from "./UnplacedTray.svelte";
   import { BASIS, LEVELS, percent, radiusText as km } from "./lib/aiPlace";
-  import { keepFlag, readFlag } from "./lib/stored";
+  import { keepFlag, readFlag, readJson } from "./lib/stored";
   import {
     circle, circleBounds, guessAim, guessNote as guessText, guessPins, ownPosition, pinPicks, pointTicked, precisePin, type GuessPin,
   } from "./lib/aiGuesses";
@@ -138,13 +138,10 @@
   let key = $derived(JSON.stringify({ ...filter, within: undefined }));
 
   function remembered(): { center: [number, number]; zoom: number } {
-    try {
-      const v = JSON.parse(localStorage.getItem(START) ?? "null");
-      // Stored unwrapped before (a centre of 499.77 after panning round the world).
-      if (Array.isArray(v?.center) && typeof v.zoom === "number") return { center: [wrapLon(v.center[0]), v.center[1]], zoom: v.zoom };
-    } catch {
-      // Starts over the world instead.
-    }
+    const v = readJson<{ center?: [number, number]; zoom?: number } | null>(START, null);
+    // Stored unwrapped before (a centre of 499.77 after panning round the world).
+    if (Array.isArray(v?.center) && typeof v.zoom === "number") return { center: [wrapLon(v.center[0]), v.center[1]], zoom: v.zoom };
+    // Starts over the world instead.
     return { center: [15, 30], zoom: 1.5 };
   }
 

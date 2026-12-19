@@ -6,6 +6,7 @@
   import { COMBINE_NOTE, barRule, cardHint, type Card } from "./lib/explain";
   import { LIGHT_PROBLEMS, modeOf, type AllOf, type PickMode } from "./lib/criteria";
   import AlikePanel from "./AlikePanel.svelte";
+  import { keepChoice, readChoice } from "./lib/stored";
 
   type Key = "shape" | "hues" | "light" | "focus";
   let {
@@ -71,18 +72,11 @@
   let measured = $derived(flag("analysed"));
 
   type Part = "look" | "alike";
-  function rememberedPart(): Part {
-    try {
-      return localStorage.getItem("analysisPart") === "alike" ? "alike" : "look";
-    } catch {
-      return "look";
-    }
-  }
-  let part = $state<Part>(rememberedPart());
+  let part = $state<Part>(readChoice("analysisPart", ["look", "alike"], "look"));
   const PARTS: [Part, string][] = [["look", "Look"], ["alike", "Alike"]];
   function show(next: Part) {
     part = next;
-    try { localStorage.setItem("analysisPart", next); } catch { /* not remembered */ }
+    keepChoice("analysisPart", next);
   }
   /** Arrow keys move between the tabs, and focus goes with them. */
   function partKey(e: KeyboardEvent, key: Part) {

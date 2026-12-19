@@ -26,7 +26,7 @@ export const FIELDS: FieldInfo[] = [
   { key: "grade", label: "Album grade", first: "Best first", second: "Worst first", sorts: ["AlbumGrade", "AlbumGradeWorst"] },
 ];
 
-export const DEFAULT_FIELD: SortField = "date";
+const DEFAULT_FIELD: SortField = "date";
 
 export const info = (field: SortField): FieldInfo => FIELDS.find((f) => f.key === field) ?? FIELDS[0];
 

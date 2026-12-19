@@ -8,6 +8,7 @@ import type {
   ChangeEntry, Glanced, RevisionInfo, SectionId, SessionRange, SessionRevisions, SlotId, TimelineOrigin, TimelinePage, TimelineQuery, TimelineSession,
   TimelineSummary, VersionId,
 } from "./api";
+import { plural } from "./format";
 import { TAGS } from "./versions";
 
 /** Where the History panel reads a document's timeline from: a version's (or, later, a
@@ -29,10 +30,9 @@ export type TimelineSource = {
 const pad = (n: number) => String(n).padStart(2, "0");
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** A time of day: "14:05". */
-export const hm = (at: number) => {
+const hm = (at: number) => {
   const d = new Date(at);
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
@@ -41,7 +41,7 @@ const dayOf = (at: number) => {
   return d.getFullYear() * 10000 + d.getMonth() * 100 + d.getDate();
 };
 /** "3 Dec", with the year when it is not this year's. */
-export function shortDate(at: number, now = Date.now()): string {
+function shortDate(at: number, now = Date.now()): string {
   const d = new Date(at);
   const year = d.getFullYear() === new Date(now).getFullYear() ? "" : ` ${d.getFullYear()}`;
   return `${d.getDate()} ${MONTHS[d.getMonth()]}${year}`;
@@ -192,7 +192,7 @@ export type Row = {
 
 export const sessionKey = (s: TimelineSession) => `s:${s.first}`;
 export const undoneKey = (s: TimelineSession) => `u:${s.first}`;
-export const rawKey = (rev: number) => `r:${rev}`;
+const rawKey = (rev: number) => `r:${rev}`;
 export const MADE_KEY = "m";
 
 /** The rows of the sessions read (newest first), under day headings: each session (a

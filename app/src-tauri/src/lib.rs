@@ -647,11 +647,7 @@ async fn no_preview_count(app: State<'_, App>) -> Result<Option<usize>, String> 
 /// else asks the source afresh: previews built since are left out.
 #[tauri::command]
 async fn rows_without_preview(app: State<'_, App>, filter: Filter) -> Result<Vec<u64>, String> {
-    let s = app.session()?;
-    tauri::async_runtime::spawn_blocking(move || rows_without_preview_in(&s, &filter, NO_PREVIEW_KEPT))
-        .await
-        .map_err(text)?
-        .map_err(text_of)
+    blocking(app, move |s| rows_without_preview_in(s, &filter, NO_PREVIEW_KEPT)).await
 }
 
 /// What `/large/<row>` last sent for the photo: `"original"` when it stood in for a
@@ -878,11 +874,7 @@ async fn set_class_settings(
     app: State<'_, App>,
     settings: c1analysis::ClassSettings,
 ) -> Result<c1analysis::ClassSettings, String> {
-    let s = app.session()?;
-    tauri::async_runtime::spawn_blocking(move || s.library.set_class_settings(&settings))
-        .await
-        .map_err(text)?
-        .map_err(|e| format!("{e:#}"))
+    blocking(app, move |s| s.library.set_class_settings(&settings)).await
 }
 
 /// How many photos these settings would put in each class, without applying them.
@@ -891,11 +883,7 @@ async fn preview_classes(
     app: State<'_, App>,
     settings: c1analysis::ClassSettings,
 ) -> Result<c1index::ClassPreview, String> {
-    let s = app.session()?;
-    tauri::async_runtime::spawn_blocking(move || s.library.preview_classes(&settings))
-        .await
-        .map_err(text)?
-        .map_err(|e| format!("{e:#}"))
+    blocking(app, move |s| s.library.preview_classes(&settings)).await
 }
 
 /// The system dialog for a GPX track; None if cancelled.
@@ -969,6 +957,15 @@ fn gpx_matches(s: &Session, filter: &Filter, set: &GpxSettings) -> Result<GpxMat
 
 fn text_of(e: anyhow::Error) -> String {
     format!("{e:#}")
+}
+
+/// Runs `work` on the open session off the async runtime: a change waits for the disk.
+pub(crate) async fn blocking<T: Send + 'static>(
+    app: State<'_, App>,
+    work: impl FnOnce(&Session) -> anyhow::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    let s: Arc<Session> = app.session()?;
+    tauri::async_runtime::spawn_blocking(move || work(&s).map_err(text_of)).await.map_err(|e| e.to_string())?
 }
 
 /// What importing the track would do to the photos `filter` selects.
@@ -1083,7 +1080,7 @@ async fn status(app: State<'_, App>) -> Result<Status, String> {
 
 #[tauri::command]
 async fn query(app: State<'_, App>, filter: Filter, options: QueryOptions) -> Result<QueryResult, String> {
-    app.session()?.library.query(&filter, &options).map_err(|e| format!("{e:#}"))
+    app.session()?.library.query(&filter, &options).map_err(text_of)
 }
 
 /// Where `row` is among the photos `filter` selects, in `options`' order; None when it is
@@ -1095,7 +1092,7 @@ async fn position(
     options: QueryOptions,
     row: u64,
 ) -> Result<Option<usize>, String> {
-    app.session()?.library.position(&filter, &options, row).map_err(|e| format!("{e:#}"))
+    app.session()?.library.position(&filter, &options, row).map_err(text_of)
 }
 
 /// Where each of `rows` is among the photos `filter` selects: (row, position) for those it
@@ -1107,19 +1104,19 @@ async fn positions(
     options: QueryOptions,
     rows: Vec<u64>,
 ) -> Result<Vec<(u64, usize)>, String> {
-    app.session()?.library.positions(&filter, &options, &rows).map_err(|e| format!("{e:#}"))
+    app.session()?.library.positions(&filter, &options, &rows).map_err(text_of)
 }
 
 /// The map's markers for the photos `filter` selects, clustered for what the map shows.
 #[tauri::command]
 async fn map(app: State<'_, App>, filter: Filter, view: c1index::MapView) -> Result<c1index::MapResult, String> {
-    app.session()?.library.map(&filter, &view).map_err(|e| format!("{e:#}"))
+    app.session()?.library.map(&filter, &view).map_err(text_of)
 }
 
 /// Where photos are (their own positions, or their places'), for the map to show them all.
 #[tauri::command]
 async fn area(app: State<'_, App>, rows: Vec<u64>) -> Result<c1index::Area, String> {
-    app.session()?.library.area(&rows).map_err(|e| format!("{e:#}"))
+    app.session()?.library.area(&rows).map_err(text_of)
 }
 
 /// Where a place is by the offline gazetteer, at the finest level it knows it: where the
@@ -1133,13 +1130,13 @@ async fn place_point(place: Place) -> Option<c1geo::Approx> {
 /// that were not looked up online yet.
 #[tauri::command]
 async fn unresolved_places(app: State<'_, App>, filter: Filter) -> Result<Vec<c1index::Unresolved>, String> {
-    app.session()?.library.unresolved_places(&filter).map_err(|e| format!("{e:#}"))
+    app.session()?.library.unresolved_places(&filter).map_err(text_of)
 }
 
 /// What online lookups found for places (or that they found nothing).
 #[tauri::command]
 async fn set_place_points(app: State<'_, App>, items: Vec<c1index::PlaceLookup>) -> Result<(), String> {
-    app.session()?.library.set_place_points(&items).map_err(|e| format!("{e:#}"))
+    app.session()?.library.set_place_points(&items).map_err(text_of)
 }
 
 /// Gives the photos at each place (of those `filter` selects, with no position) the
@@ -1148,7 +1145,7 @@ async fn set_place_points(app: State<'_, App>, items: Vec<c1index::PlaceLookup>)
 async fn promote_places(app: State<'_, App>, filter: Filter, paths: Vec<String>) -> Result<Vec<(u64, Op)>, String> {
     let s = app.session()?;
     s.touched();
-    s.library.promote(&filter, &paths).map_err(|e| format!("{e:#}"))
+    s.library.promote(&filter, &paths).map_err(text_of)
 }
 
 /// Gives the photos among `rows` with no position their place's position.
@@ -1156,13 +1153,13 @@ async fn promote_places(app: State<'_, App>, filter: Filter, paths: Vec<String>)
 async fn promote_rows(app: State<'_, App>, rows: Vec<u64>) -> Result<Vec<(u64, Op)>, String> {
     let s = app.session()?;
     s.touched();
-    s.library.promote_rows(&rows).map_err(|e| format!("{e:#}"))
+    s.library.promote_rows(&rows).map_err(text_of)
 }
 
 /// For the photos among `rows` with a position, the place fields it would fill.
 #[tauri::command]
 async fn fill_plan(app: State<'_, App>, rows: Vec<u64>) -> Result<Vec<c1index::FillGroup>, String> {
-    app.session()?.library.fill_plan(&rows).map_err(|e| format!("{e:#}"))
+    app.session()?.library.fill_plan(&rows).map_err(text_of)
 }
 
 /// Fills the empty place fields of the photos among `rows` from their positions.
@@ -1170,7 +1167,7 @@ async fn fill_plan(app: State<'_, App>, rows: Vec<u64>) -> Result<Vec<c1index::F
 async fn fill_places(app: State<'_, App>, rows: Vec<u64>) -> Result<Vec<(u64, Op)>, String> {
     let s = app.session()?;
     s.touched();
-    s.library.fill_places(&rows).map_err(|e| format!("{e:#}"))
+    s.library.fill_places(&rows).map_err(text_of)
 }
 
 /// What placing `filter`'s photos from the photos taken just before and after would do.
@@ -1180,7 +1177,7 @@ async fn neighbour_plan(
     filter: Filter,
     settings: c1index::NeighbourSettings,
 ) -> Result<c1index::NeighbourPlan, String> {
-    app.session()?.library.neighbour_plan(&filter, &settings).map_err(|e| format!("{e:#}"))
+    app.session()?.library.neighbour_plan(&filter, &settings).map_err(text_of)
 }
 
 #[tauri::command]
@@ -1191,48 +1188,48 @@ async fn neighbour_apply(
 ) -> Result<Vec<(u64, Op)>, String> {
     let s = app.session()?;
     s.touched();
-    s.library.neighbour_apply(&filter, &settings).map_err(|e| format!("{e:#}"))
+    s.library.neighbour_apply(&filter, &settings).map_err(text_of)
 }
 
 /// Smart album id → how many photos it holds under `filter` (its album pick aside).
 #[tauri::command]
 async fn smart_counts(app: State<'_, App>, filter: Filter) -> Result<Vec<(String, u64)>, String> {
-    app.session()?.library.smart_counts(&filter).map_err(|e| format!("{e:#}"))
+    app.session()?.library.smart_counts(&filter).map_err(text_of)
 }
 
 /// The trips, each counted under `filter` (its own trip aside), and the trip settings.
 #[tauri::command]
 async fn trips(app: State<'_, App>, filter: Filter) -> Result<c1index::TripList, String> {
-    app.session()?.library.trips(&filter).map_err(|e| format!("{e:#}"))
+    app.session()?.library.trips(&filter).map_err(text_of)
 }
 
 /// Photos per day under `filter`: (local midnight in ms, count), in date order.
 #[tauri::command]
 async fn timeline(app: State<'_, App>, filter: Filter) -> Result<Vec<(i64, usize)>, String> {
-    app.session()?.library.timeline(&filter).map_err(|e| format!("{e:#}"))
+    app.session()?.library.timeline(&filter).map_err(text_of)
 }
 
 /// The span of the shoot the photo at `row` is part of: no two photos more than `gap_ms` apart.
 #[tauri::command]
 async fn session_around(app: State<'_, App>, row: u64, gap_ms: i64) -> Result<Option<c1index::TimeRange>, String> {
-    app.session()?.library.session_around(row, gap_ms).map_err(|e| format!("{e:#}"))
+    app.session()?.library.session_around(row, gap_ms).map_err(text_of)
 }
 
 /// The photos `filter` selects that have a position, in the order they were taken.
 #[tauri::command]
 async fn route(app: State<'_, App>, filter: Filter) -> Result<Vec<c1index::RoutePoint>, String> {
-    app.session()?.library.route(&filter).map_err(|e| format!("{e:#}"))
+    app.session()?.library.route(&filter).map_err(text_of)
 }
 
 #[tauri::command]
 async fn set_trip_settings(app: State<'_, App>, settings: c1index::trips::TripSettings) -> Result<(), String> {
-    app.session()?.library.set_trip_settings(&settings).map_err(|e| format!("{e:#}"))
+    app.session()?.library.set_trip_settings(&settings).map_err(text_of)
 }
 
 /// Renames, keeps, merges, splits, dismisses or makes a trip; returns the trip to select.
 #[tauri::command]
 async fn edit_trips(app: State<'_, App>, edit: c1index::trips::TripEdit) -> Result<Option<u64>, String> {
-    app.session()?.library.edit_trips(edit).map_err(|e| format!("{e:#}"))
+    app.session()?.library.edit_trips(edit).map_err(text_of)
 }
 
 /// A photo as the details panel shows it: what its source holds, and whether it is hidden
@@ -1263,11 +1260,7 @@ async fn photo(app: State<'_, App>, row: u64) -> Result<Option<PhotoView>, Strin
 /// mark changed, for undo. A mark of C1 Studio's own: nothing is written to the source.
 #[tauri::command]
 async fn set_hidden(app: State<'_, App>, rows: Vec<u64>, hidden: bool) -> Result<Vec<u64>, String> {
-    let s = app.session()?;
-    tauri::async_runtime::spawn_blocking(move || s.library.set_hidden(&rows, hidden))
-        .await
-        .map_err(text)?
-        .map_err(|e| format!("{e:#}"))
+    blocking(app, move |s| s.library.set_hidden(&rows, hidden)).await
 }
 
 /// Grades photos in an album (1–5), or takes the grade away (`null`), each photo its own:
@@ -1279,22 +1272,14 @@ async fn set_album_grades(
     album: String,
     grades: Vec<(u64, Option<u8>)>,
 ) -> Result<Vec<(u64, Option<u8>)>, String> {
-    let s = app.session()?;
-    tauri::async_runtime::spawn_blocking(move || s.library.set_album_grades(&album, &grades))
-        .await
-        .map_err(text)?
-        .map_err(|e| format!("{e:#}"))
+    blocking(app, move |s| s.library.set_album_grades(&album, &grades)).await
 }
 
 /// How many of the photos `filter` selects are not graded in `album`, and how many have
 /// each grade there: `[none, 1, 2, 3, 4, 5]`, for the Grade row's counts.
 #[tauri::command]
 async fn album_grade_counts(app: State<'_, App>, filter: Filter, album: String) -> Result<[u64; 6], String> {
-    let s = app.session()?;
-    tauri::async_runtime::spawn_blocking(move || s.library.album_grade_counts(&filter, &album))
-        .await
-        .map_err(text)?
-        .map_err(|e| format!("{e:#}"))
+    blocking(app, move |s| s.library.album_grade_counts(&filter, &album)).await
 }
 
 /// These photos' grades in `album`, in order (`null`: not graded there).
@@ -1331,7 +1316,7 @@ async fn set_binned(app: State<'_, App>, rows: Vec<u64>, binned: bool) -> Result
     })
     .await
     .map_err(text)?
-    .map_err(|e: anyhow::Error| format!("{e:#}"))
+    .map_err(|e: anyhow::Error| text_of(e))
 }
 
 /// What emptying the trash did.
@@ -1356,7 +1341,7 @@ fn empty_trash(app: &AppHandle, rows: Option<Vec<u64>>) -> Result<EmptyReport, S
     let s = app.state::<App>().session()?;
     // Held until the source is read back, so no refresh comes in between.
     let _one = s.syncing.lock().unwrap_or_else(|e| e.into_inner());
-    let mut going = s.library.bin_photos().map_err(|e| format!("{e:#}"))?;
+    let mut going = s.library.bin_photos().map_err(text_of)?;
     if let Some(rows) = &rows {
         going.retain(|(row, _)| rows.contains(row));
     }
@@ -1373,7 +1358,7 @@ fn empty_trash(app: &AppHandle, rows: Option<Vec<u64>>) -> Result<EmptyReport, S
         &format!("Deleted {} photo(s) for good in {name}", report.removed.len()),
         &report.backup.iter().map(|b| format!("backup first: {b}")).chain(report.warnings.clone()).collect::<Vec<_>>(),
     );
-    s.library.emptied(&report.removed).map_err(|e| format!("{e:#}"))?;
+    s.library.emptied(&report.removed).map_err(text_of)?;
     let named = |id: &PhotoId| {
         let row = going.iter().find(|(_, i)| i == id).map(|(row, _)| *row);
         row.and_then(|row| s.library.photo(row).ok().flatten()).map_or_else(|| id.to_string(), |p| p.file.name)
@@ -1414,9 +1399,7 @@ fn sync_held(app: &AppHandle, s: &Session, recheck: bool, origin: Origin) -> Res
         }
         // Ends the poller also if the sync panics, or the scope would wait for it for ever.
         let _ends = FinishOnDrop(&done);
-        s.library
-            .sync_with(s.source.as_ref(), origin, &mut |step| boot.sync_step(app, step))
-            .map_err(|e| format!("{e:#}"))
+        s.library.sync_with(s.source.as_ref(), origin, &mut |step| boot.sync_step(app, step)).map_err(text_of)
     });
     // Stopped (Abort, or the library closing): nothing went wrong with the source.
     if report.is_err() && s.library.stopped() {
@@ -1522,13 +1505,6 @@ async fn photo_history(app: State<'_, App>, row: u64) -> Result<PhotoHistory, St
     let albums = s.library.album_names(&events).map_err(text)?.into_iter().map(|(id, name)| (id.0, name)).collect();
     let history_off = s.library.history_off().map_err(text)?;
     Ok(PhotoHistory { events: events.iter().map(c1index::EventView::of).collect(), albums, history_off })
-}
-
-/// The newest `limit` entries of the change log.
-#[tauri::command]
-async fn change_log(app: State<'_, App>, limit: usize) -> Result<Vec<c1index::EventView>, String> {
-    let events = app.session()?.library.events(limit).map_err(text)?;
-    Ok(events.iter().map(c1index::EventView::of).collect())
 }
 
 /// A page of the change log, newest first, in groups of one batch each.
@@ -1748,7 +1724,7 @@ async fn edit(app: State<'_, App>, rows: Vec<u64>, edit: Edit) -> Result<Vec<(u6
     s.touched();
     s.library
         .edit_photos(&rows, |_, photo| Ok(vec![op_for(&edit, photo).map_err(anyhow::Error::msg)?]))
-        .map_err(|e| format!("{e:#}"))
+        .map_err(text_of)
 }
 
 /// A place path's levels, `Poland|—|Kraków` → country, no state, city: a level the
@@ -1789,22 +1765,16 @@ async fn move_place(
     if target.last().is_none_or(|l| l.is_none()) {
         return Err("the new name cannot be empty".into());
     }
-    let filter = Filter {
-        places_under: vec![from],
-        trashed: c1index::Trashed::Include,
-        hidden: c1index::Hidden::Include,
-        bin: c1index::Bin::Include,
-        ..Filter::default()
-    };
+    let filter = Filter { places_under: vec![from], ..Filter::everything() };
     let options = QueryOptions { sort: c1index::Sort::Row, ..QueryOptions::default() };
-    let rows = s.library.query(&filter, &options).map_err(|e| format!("{e:#}"))?.rows;
+    let rows = s.library.query(&filter, &options).map_err(text_of)?.rows;
     s.touched();
     s.library
         .edit_photos(&rows, |_, photo| {
             let value = moved_place(&photo.place, &target, code.as_deref());
             Ok(vec![Op::SetPlace { base: photo.place.clone(), value }])
         })
-        .map_err(|e| format!("{e:#}"))
+        .map_err(text_of)
 }
 
 /// Photos in view with a country but no ISO country code, by country.
@@ -1813,7 +1783,7 @@ async fn missing_country_codes(app: State<'_, App>, filter: Filter) -> Result<Ve
     let s = app.session()?;
     let filter = Filter { no_country_code: true, ..filter };
     let options = QueryOptions { sort: c1index::Sort::Row, ..QueryOptions::default() };
-    let rows = s.library.query(&filter, &options).map_err(|e| format!("{e:#}"))?.rows;
+    let rows = s.library.query(&filter, &options).map_err(text_of)?.rows;
     let mut by_country: BTreeMap<String, Vec<u64>> = BTreeMap::new();
     for row in rows {
         if let Some(country) = s.library.photo(row).map_err(text)?.and_then(|p| p.place.country) {
@@ -1841,7 +1811,7 @@ async fn set_country_codes(app: State<'_, App>, items: Vec<(Vec<u64>, String)>) 
             let value = Place { country_code: Some(code.clone()), ..photo.place.clone() };
             Ok(vec![Op::SetPlace { base: photo.place.clone(), value }])
         })
-        .map_err(|e| format!("{e:#}"))
+        .map_err(text_of)
 }
 
 /// Pastes fields copied from one photo (as it was when copied) onto others, as one
@@ -1859,7 +1829,7 @@ async fn paste(
     s.touched();
     s.library
         .edit_photos(&rows, |_, photo| paste_ops(&from, &fields, photo, fill).map_err(anyhow::Error::msg))
-        .map_err(|e| format!("{e:#}"))
+        .map_err(text_of)
 }
 
 /// Applies ops returned by [`edit`] (undo and redo).
@@ -1867,13 +1837,13 @@ async fn paste(
 async fn edit_ops(app: State<'_, App>, changes: Vec<(u64, Op)>) -> Result<Vec<(u64, Op)>, String> {
     let s = app.session()?;
     s.touched();
-    s.library.edit(&changes).map_err(|e| format!("{e:#}"))
+    s.library.edit(&changes).map_err(text_of)
 }
 
 /// Every keyword in the catalog's tree with how many photos carry it, for completion.
 #[tauri::command]
 async fn keywords(app: State<'_, App>) -> Result<Vec<(String, u32)>, String> {
-    let nodes = app.session()?.library.keywords().map_err(|e| format!("{e:#}"))?;
+    let nodes = app.session()?.library.keywords().map_err(text_of)?;
     Ok(nodes.into_iter().map(|n| (n.path.to_pipe(), n.uses)).collect())
 }
 
@@ -1932,7 +1902,7 @@ async fn remap_keywords(app: State<'_, App>, request: RemapRequest) -> Result<u6
             let children: Vec<KeywordPath> = s
                 .library
                 .keywords()
-                .map_err(|e| format!("{e:#}"))?
+                .map_err(text_of)?
                 .into_iter()
                 .map(|n| n.path)
                 .filter(|p| p.0.len() == group.0.len() + 1 && p.0.starts_with(&group.0))
@@ -1944,7 +1914,7 @@ async fn remap_keywords(app: State<'_, App>, request: RemapRequest) -> Result<u6
         }
     };
     s.touched();
-    s.library.remap_keywords(remap).map_err(|e| format!("{e:#}"))
+    s.library.remap_keywords(remap).map_err(text_of)
 }
 
 /// Drops a queued keyword tree change; the photos it touched are read from the source
@@ -1954,7 +1924,7 @@ async fn undo_remap(app: AppHandle, seq: u64) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let s = app.state::<App>().session()?;
         s.touched();
-        s.library.undo_remap(seq).map_err(|e| format!("{e:#}"))?;
+        s.library.undo_remap(seq).map_err(text_of)?;
         run_sync(&app).map(|_| ())
     })
     .await
@@ -1964,7 +1934,7 @@ async fn undo_remap(app: AppHandle, seq: u64) -> Result<(), String> {
 /// Queued keyword tree changes: number and what they do.
 #[tauri::command]
 async fn remaps(app: State<'_, App>) -> Result<Vec<(u64, String)>, String> {
-    let list = app.session()?.library.remaps().map_err(|e| format!("{e:#}"))?;
+    let list = app.session()?.library.remaps().map_err(text_of)?;
     Ok(list.into_iter().map(|(seq, q)| (seq, q.remap.label)).collect())
 }
 
@@ -1994,7 +1964,7 @@ async fn change_collection(
     }
     let s = app.session()?;
     s.touched();
-    let seq = s.library.change_collection(change.clone()).map_err(|e| format!("{e:#}"))?;
+    let seq = s.library.change_collection(change.clone()).map_err(text_of)?;
     Ok((seq, change))
 }
 
@@ -2002,47 +1972,41 @@ async fn change_collection(
 async fn undo_collection(app: State<'_, App>, seq: u64) -> Result<(), String> {
     let s = app.session()?;
     s.touched();
-    s.library.undo_collection(seq).map_err(|e| format!("{e:#}"))
+    s.library.undo_collection(seq).map_err(text_of)
 }
 
 /// Queued album changes: number, what it does, and the collection it is about.
 #[tauri::command]
 async fn collection_changes(app: State<'_, App>) -> Result<Vec<(u64, String, String)>, String> {
-    let list = app.session()?.library.collection_changes().map_err(|e| format!("{e:#}"))?;
+    let list = app.session()?.library.collection_changes().map_err(text_of)?;
     Ok(list.into_iter().map(|(seq, q)| (seq, q.label, q.change.id().0.clone())).collect())
 }
 
 /// How many photos carry any of these keywords (or keywords under them).
 #[tauri::command]
 async fn keyword_users(app: State<'_, App>, paths: Vec<String>) -> Result<usize, String> {
-    let filter = Filter {
-        keywords_under: paths,
-        trashed: c1index::Trashed::Include,
-        hidden: c1index::Hidden::Include,
-        bin: c1index::Bin::Include,
-        ..Filter::default()
-    };
+    let filter = Filter { keywords_under: paths, ..Filter::everything() };
     let options = QueryOptions { limit: Some(0), ..QueryOptions::default() };
-    Ok(app.session()?.library.query(&filter, &options).map_err(|e| format!("{e:#}"))?.total)
+    Ok(app.session()?.library.query(&filter, &options).map_err(text_of)?.total)
 }
 
 #[tauri::command]
 async fn pending(app: State<'_, App>) -> Result<Vec<PendingEdit>, String> {
-    app.session()?.library.pending().map_err(|e| format!("{e:#}"))
+    app.session()?.library.pending().map_err(text_of)
 }
 
 #[tauri::command]
 async fn discard(app: State<'_, App>, keys: Vec<String>) -> Result<(), String> {
     let s = app.session()?;
     s.touched();
-    s.library.discard(&keys).map_err(|e| format!("{e:#}"))
+    s.library.discard(&keys).map_err(text_of)
 }
 
 #[tauri::command]
 async fn resolve(app: State<'_, App>, keys: Vec<String>, keep_mine: bool) -> Result<(), String> {
     let s = app.session()?;
     s.touched();
-    s.library.resolve(&keys, keep_mine).map_err(|e| format!("{e:#}"))
+    s.library.resolve(&keys, keep_mine).map_err(text_of)
 }
 
 /// What writing the queue to the source would do, after pulling its latest state.
@@ -2077,12 +2041,12 @@ struct Carried {
 
 /// The plan, what it shows, and the queued keyword tree and album changes it carries.
 fn plan_writes(s: &Session) -> Result<(WritePlan, c1model::ApplyPlan, Carried), String> {
-    let pending = s.library.pending().map_err(|e| format!("{e:#}"))?;
+    let pending = s.library.pending().map_err(text_of)?;
     let (conflicts, ready): (Vec<_>, Vec<_>) = pending.into_iter().partition(|p| p.pending.theirs.is_some());
     let changes: Vec<Change> = ready.iter().map(|p| p.pending.change.clone()).collect();
     let mut remaps = Vec::new();
     let mut blocked_remaps = Vec::new();
-    let queued = s.library.remaps().map_err(|e| format!("{e:#}"))?;
+    let queued = s.library.remaps().map_err(text_of)?;
     let whys = s.source.check_remaps(&queued.iter().map(|(_, q)| q.remap.clone()).collect::<Vec<_>>()).map_err(text)?;
     for ((seq, queued), why) in queued.into_iter().zip(whys) {
         match why {
@@ -2093,7 +2057,7 @@ fn plan_writes(s: &Session) -> Result<(WritePlan, c1model::ApplyPlan, Carried), 
     let ok: Vec<KeywordRemap> = remaps.iter().map(|(_, r)| r.clone()).collect();
     let mut collections: Vec<(u64, String, CollectionChange)> = Vec::new();
     let mut blocked_collections = Vec::new();
-    for (seq, queued) in s.library.collection_changes().map_err(|e| format!("{e:#}"))? {
+    for (seq, queued) in s.library.collection_changes().map_err(text_of)? {
         let earlier: Vec<CollectionChange> = collections.iter().map(|(_, _, c)| c.clone()).collect();
         match s.source.check_collection(&earlier, &queued.change).map_err(text)? {
             None => collections.push((seq, queued.label, queued.change)),
@@ -2216,12 +2180,10 @@ fn write_queue(app: &AppHandle) -> Result<Outcome, String> {
             s.log.event(&format!("Warning: {warning}"), &[]);
         }
         let done: Vec<Change> = plan.apply.iter().chain(&plan.no_ops).cloned().collect();
-        s.library.settle_remaps(&carried.remaps).map_err(|e| format!("{e:#}"))?;
-        s.library.settle_collections(&carried.collections).map_err(|e| format!("{e:#}"))?;
-        s.library.settle(&done).map_err(|e| format!("{e:#}"))?;
-        s.library
-            .log_written(&plan.apply, carried.collections.len(), carried.remaps.len())
-            .map_err(|e| format!("{e:#}"))?;
+        s.library.settle_remaps(&carried.remaps).map_err(text_of)?;
+        s.library.settle_collections(&carried.collections).map_err(text_of)?;
+        s.library.settle(&done).map_err(text_of)?;
+        s.library.log_written(&plan.apply, carried.collections.len(), carried.remaps.len()).map_err(text_of)?;
         let blocked = summary.blocked.len() + summary.blocked_remaps.len() + summary.blocked_collections.len();
         if report.applied == 0 && blocked > 0 {
             return Ok(Outcome::Attention { conflicts: 0, blocked });
@@ -2589,7 +2551,7 @@ fn open_in_background(app: &AppHandle, spec: SourceSpec, remember: bool, run: Op
     std::thread::spawn(move || {
         let OpenRun { ticket, ctl, before, done: _done } = run;
         let session = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let_go(&before, &ctl).and_then(|()| open(&spec, &ctl)).map(Arc::new).map_err(|e| format!("{e:#}"))
+            let_go(&before, &ctl).and_then(|()| open(&spec, &ctl)).map(Arc::new).map_err(text_of)
         }))
         .unwrap_or_else(|_| Err("opening the library crashed".into()));
         let ready = session.is_ok();
@@ -2942,7 +2904,7 @@ async fn open_source(app: AppHandle, spec: SourceSpec) -> Result<(), String> {
     let opened = {
         let spec = spec.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            let_go(&before, &ctl).and_then(|()| open(&spec, &ctl)).map_err(|e| format!("{e:#}"))
+            let_go(&before, &ctl).and_then(|()| open(&spec, &ctl)).map_err(text_of)
         })
         .await
         .map_err(text)
@@ -3130,7 +3092,6 @@ pub fn run() {
             projects::project_glances,
             projects::project_compare_at,
             projects::project_version_cards,
-            projects::project_doc_at,
             projects::project_name_revision,
             projects::project_compare,
             projects::project_cherry_pick,
@@ -3183,7 +3144,6 @@ pub fn run() {
             settings_problem,
             selection_summary,
             photo_history,
-            change_log,
             change_log_page,
             history_compare,
             growth,
