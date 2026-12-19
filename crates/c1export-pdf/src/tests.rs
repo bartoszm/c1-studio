@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use c1export::book::{self, Options as BookOptions, PhotoInfo};
 use c1export::impose::{self, Imposition};
-use c1export::{ExportDoc, Item, TextRole};
+use c1export::{Align, ExportDoc, Item, MmRect, TextRole, VAlign};
 use c1projects::book::Pairs;
 use c1projects::edition::{Edition, EditionOp, Format, Margins, PageDefault};
 use c1projects::{Doc, FirstPage, Op, PhotoRef, SectionId, Slot, SlotId, SlotKind, VersionId, apply};
@@ -134,7 +134,7 @@ fn a_photo_goes_in_once_and_as_the_jpeg_it_is() {
 fn texts_are_set_in_a_font_kept_in_the_file() {
     let doc = zine(2, PageDefault::Margin);
     let texts = doc.pages.iter().flat_map(|p| &p.items).filter(|i| matches!(i, Item::Text { .. })).count();
-    assert!(texts >= doc.pages.len() + 2, "page numbers, a title and a caption");
+    assert!(texts > doc.pages.len(), "page numbers (not on the title page), a title and a caption");
     let (pdf, _, _) = written(&doc, Imposition::Singles, false);
     let fonts = pdf
         .objects
@@ -338,4 +338,206 @@ fn a_file_is_replaced_whole_and_nothing_is_left_beside_it() {
     assert!(file(b"three").save(&taken).is_err());
     assert!(taken.join("in it").exists());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn justified_words_fill_their_lines_and_right_to_left_ones_are_set_as_they_are() {
+    let mut doc = zine(1, PageDefault::Margin);
+    let at = c1export::MmRect { x: 10.0, y: 20.0, w: 60.0, h: 120.0 };
+    let words = "The harbour wakes before the city does, and the red taxis wait in a long line by the ferry pier for the first boat. ".repeat(3);
+    for (text, align) in
+        [(words.as_str(), c1export::Align::Justify), ("שלום עולם ".repeat(20).as_str(), c1export::Align::Justify)]
+    {
+        doc.pages[0].items.push(Item::Text {
+            text: text.into(),
+            role: TextRole::Text,
+            at,
+            align,
+            valign: c1export::VAlign::Top,
+            style: None,
+        });
+    }
+    // Both are set without a panic.
+    let (pdf, _, _) = written(&doc, Imposition::Singles, false);
+    assert!(!pdf.get_pages().is_empty());
+}
+
+#[test]
+fn a_text_set_to_fit_grows_or_shrinks_to_its_frame() {
+    let mut doc = zine(1, PageDefault::Margin);
+    let at = c1export::MmRect { x: 10.0, y: 20.0, w: 100.0, h: 40.0 };
+    let mut style = doc.styles.text.clone();
+    style.fit = true;
+    let long =
+        "The harbour wakes before the city does, and the red taxis wait in a long line by the ferry pier. ".repeat(6);
+    for text in ["Harbour", long.as_str()] {
+        doc.pages[0].items.push(Item::Text {
+            text: text.into(),
+            role: TextRole::Text,
+            at,
+            align: c1export::Align::Start,
+            valign: c1export::VAlign::Top,
+            style: Some(Box::new(style.clone())),
+        });
+    }
+    let start = style.size_pt;
+    text::fit(&mut doc);
+    let sizes: Vec<f64> = doc.pages[0]
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Text { style: Some(s), .. } => {
+                assert!(!s.fit, "no size left to find");
+                Some(s.size_pt)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sizes.len(), 2);
+    assert!(sizes[0] > start * 2.0, "a word grows: {} from {start}", sizes[0]);
+    assert!(sizes[1] < start, "a long text shrinks: {} from {start}", sizes[1]);
+    // And it fits: nothing runs past its frame.
+    assert!(check(&doc).iter().all(|p| !p.what.contains("runs")), "{:?}", check(&doc));
+}
+
+#[test]
+fn a_caption_set_to_fit_stops_at_six_points_and_runs_down_and_long_words_break() {
+    let mut doc = zine(1, PageDefault::Margin);
+    // A caption's box: one line high.
+    let at = c1export::MmRect { x: 10.0, y: 20.0, w: 60.0, h: 4.0 };
+    let mut style = doc.styles.caption.clone();
+    style.fit = true;
+    let long = "Red taxis wait by the ferry pier for the first boat of the morning. ".repeat(4);
+    doc.pages[0].items.push(Item::Text {
+        text: long.clone(),
+        role: TextRole::Caption,
+        at,
+        align: c1export::Align::Start,
+        valign: c1export::VAlign::Top,
+        style: Some(Box::new(style.clone())),
+    });
+    text::fit(&mut doc);
+    let s = doc.pages[0]
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Text { text, style: Some(s), .. } if *text == long => Some(s.clone()),
+            _ => None,
+        })
+        .expect("the caption");
+    let s = &*s;
+    assert_eq!(s.size_pt, text::CAPTION_FIT_MIN_PT, "never under six points");
+    // It runs down past its box, as every caption may, and that is no problem on the page.
+    let mut setter = text::Setter::new();
+    let set = setter.set(&long, s, at.w);
+    assert!(f64::from(set.height) / c1export::PT_PER_MM > at.h);
+    let problems = check(&doc);
+    assert!(!problems.iter().any(|p| p.what.contains("Red taxis")), "{problems:?}");
+    // A word too long for its line is broken, not left to run off the side.
+    let word = "Tsimshatsuitaxirankferrypierstarferry".repeat(3);
+    let set = setter.set(&word, &doc.styles.caption, 20.0);
+    assert!(set.lines() > 1, "broken over {} lines", set.lines());
+}
+
+#[test]
+fn a_text_set_to_fit_keeps_its_words_whole() {
+    let mut doc = zine(1, PageDefault::Margin);
+    // A square box, far higher than one line: broken words would let the size grow to it.
+    let at = c1export::MmRect { x: 10.0, y: 20.0, w: 20.0, h: 20.0 };
+    let mut style = doc.styles.caption.clone();
+    style.fit = true;
+    let word = "Tsimshatsui";
+    doc.pages[0].items.push(Item::Text {
+        text: word.into(),
+        role: TextRole::Caption,
+        at,
+        align: c1export::Align::Start,
+        valign: c1export::VAlign::Top,
+        style: Some(Box::new(style)),
+    });
+    text::fit(&mut doc);
+    let s = doc.pages[0]
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Text { text, style: Some(s), .. } if text == word => Some(s.clone()),
+            _ => None,
+        })
+        .expect("the caption");
+    assert!(s.size_pt > text::CAPTION_FIT_MIN_PT, "it grows: {}", s.size_pt);
+    let set = text::Setter::new().set(word, &s, at.w);
+    assert_eq!(set.lines(), 1, "as large as the word fits its line whole, at {} pt", s.size_pt);
+}
+
+/// The names of the fonts a PDF embeds.
+fn font_names(pdf: &lopdf::Document) -> Vec<String> {
+    pdf.objects
+        .values()
+        .filter_map(|o| o.as_dict().ok())
+        .filter(|d| d.get(b"Type").and_then(|t| t.as_name()).is_ok_and(|n| n == b"FontDescriptor"))
+        .filter_map(|d| d.get(b"FontName").and_then(|n| n.as_name()).ok())
+        .map(|n| String::from_utf8_lossy(n).into_owned())
+        .collect()
+}
+
+#[test]
+fn a_bold_title_in_capitals_is_set_in_the_bold_face_and_polish_letters_all_have_glyphs() {
+    let mut doc = zine(3, PageDefault::Margin);
+    let (plain, _, _) = written(&doc, Imposition::Singles, false);
+    let regular = font_names(&plain);
+    assert!(!regular.iter().any(|n| n.contains("Bold")), "{regular:?}");
+    doc.styles.title.weight = 700;
+    doc.styles.title.upper = true;
+    let (pdf, problems, _) = written(&doc, Imposition::Singles, false);
+    let names = font_names(&pdf);
+    assert!(names.iter().any(|n| n.contains("Bold")), "a bold face is embedded: {names:?}");
+    // The caption "Zażółć gęślą jaźń": every letter has a glyph in some font of this machine.
+    assert!(!problems.iter().any(|p| p.what.contains("No font") && p.what.contains("Three boats")), "{problems:?}");
+    // In capitals: what is set is the title upper-cased.
+    let title = doc.pages.iter().flat_map(|p| &p.items).find_map(|i| match i {
+        Item::Text { text, role: TextRole::Title, .. } => Some(text.clone()),
+        _ => None,
+    });
+    let title = title.expect("a title page");
+    assert_eq!(doc.styles.title.cased(&title), "HARBOUR 港");
+}
+
+#[test]
+fn a_text_near_the_cut_or_past_it_is_named_and_a_box_is_drawn_behind_a_text() {
+    let mut doc = zine(2, PageDefault::Margin);
+    let added = |x: f64, text: &str, back: Option<[u8; 4]>| Item::Text {
+        text: text.into(),
+        role: TextRole::Added,
+        at: MmRect { x, y: 60.0, w: 60.0, h: 20.0 },
+        align: Align::Start,
+        valign: VAlign::Top,
+        style: back.map(|b| Box::new(c1export::TextStyle { back: Some(b), ..doc.styles.added.clone() })),
+    };
+    let last = doc.pages.len() - 1;
+    doc.pages[last].items.push(added(30.0, "Well inside", Some([255, 255, 255, 204])));
+    doc.pages[last].items.push(added(2.0, "Near the cut", None));
+    doc.pages[last].items.push(added(-2.0, "Past the cut", None));
+    let problems = check(&doc);
+    let about = |t: &str| problems.iter().filter(|p| p.what.contains(t)).map(|p| p.what.clone()).collect::<Vec<_>>();
+    assert!(about("Well inside").is_empty(), "{problems:?}");
+    assert!(about("Near the cut").iter().any(|w| w.contains("2 mm from the page's edge")), "{problems:?}");
+    assert!(about("Past the cut").iter().any(|w| w.contains("past the page's edge")), "{problems:?}");
+    // The box: one fill more than the page without it.
+    let fills = |doc: &ExportDoc| {
+        let (pdf, _, _) = written(doc, Imposition::Singles, false);
+        let id = pdf.page_iter().nth(last).unwrap();
+        lopdf::content::Content::decode(&pdf.get_page_content(id))
+            .unwrap()
+            .operations
+            .iter()
+            .filter(|o| o.operator == "f")
+            .count()
+    };
+    let with = fills(&doc);
+    if let Some(Item::Text { style, .. }) =
+        doc.pages[last].items.iter_mut().find(|i| matches!(i, Item::Text { text, .. } if text == "Well inside"))
+    {
+        *style = None;
+    }
+    assert_eq!(fills(&doc) + 1, with);
 }

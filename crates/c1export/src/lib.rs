@@ -16,6 +16,8 @@
 //! library no longer has. What depends on the size pages have on their sheets (a photo that
 //! prints soft, words too small to read) is said by [`checks`].
 
+use c1projects::edition::Format;
+use c1projects::text::{Look, Looks};
 use serde::{Deserialize, Serialize};
 
 pub mod book;
@@ -126,7 +128,16 @@ pub enum Item {
     Image { key: String, clip: MmRect, photo: MmRect },
     /// Words, set in the style of their `role` and wrapped to the width of `at`. They are
     /// not cut where they run past it: a writer says so instead ([`Problem`]).
-    Text { text: String, role: TextRole, at: MmRect, align: Align, valign: VAlign },
+    /// `style`: its own, where it is not its role's.
+    Text {
+        text: String,
+        role: TextRole,
+        at: MmRect,
+        align: Align,
+        valign: VAlign,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        style: Option<Box<TextStyle>>,
+    },
 }
 
 /// What a text is, which names its style.
@@ -138,6 +149,8 @@ pub enum TextRole {
     /// Words on a page of their own.
     Text,
     Caption,
+    /// Words added on a page by hand.
+    Added,
     /// A page's number.
     Folio,
 }
@@ -149,6 +162,8 @@ pub enum Align {
     Start,
     Centre,
     End,
+    /// To both edges, the last line of a paragraph at the start.
+    Justify,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,6 +187,94 @@ pub struct TextStyle {
     pub leading: f64,
     /// Red, green, blue.
     pub colour: [u8; 3],
+    /// Across its frame: for page numbers `Start` is the outer edge, `End` the inner.
+    #[serde(default)]
+    pub align: Align,
+    /// Up and down its frame.
+    #[serde(default)]
+    pub valign: VAlign,
+    /// As large as fits its frame: `size_pt` is a start, and the size is found before the
+    /// export is written ([`ExportDoc`]s a writer gets have none left).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fit: bool,
+    /// 100 (thin) to 900 (black); 400 regular.
+    #[serde(default = "regular", skip_serializing_if = "is_regular")]
+    pub weight: u16,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub italic: bool,
+    /// Room added between letters, in thousandths of the size.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub tracking: f64,
+    /// In capitals, whatever the case typed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub upper: bool,
+    /// A box behind the words: red, green, blue, opacity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back: Option<[u8; 4]>,
+}
+
+pub use c1projects::book::SAFE_MM;
+
+/// A font file an online zine carries, for readers whose computer lacks the font: one face
+/// of `family`, for the weights `weight` (one, or a variable face's span) and slant.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FontFile {
+    pub family: String,
+    pub weight: (u16, u16),
+    pub italic: bool,
+    /// The font file as it is (TrueType or OpenType).
+    pub data: Vec<u8>,
+}
+
+/// The box behind a caption set on a photo, when its style sets none: white, a fifth see-through
+/// (as the book window draws it).
+pub const ON_PHOTO: [u8; 4] = [255, 255, 255, 204];
+
+fn regular() -> u16 {
+    400
+}
+
+fn is_regular(w: &u16) -> bool {
+    *w == 400
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+impl TextStyle {
+    /// How a text of the look `look` is set: its font (then the book window's serif and
+    /// fonts with Japanese), size, colour, alignment and line height.
+    pub fn of_look(look: &Look) -> Self {
+        TextStyle {
+            families: look.font.iter().cloned().chain(DEFAULT_FAMILIES.iter().map(|f| (*f).to_owned())).collect(),
+            size_pt: look.pt,
+            leading: look.leading,
+            colour: c1projects::text::rgb(&look.colour).unwrap_or([0x2a, 0x26, 0x22]),
+            align: match look.align {
+                c1projects::text::Align::Centre => Align::Centre,
+                c1projects::text::Align::End => Align::End,
+                c1projects::text::Align::Justify => Align::Justify,
+                c1projects::text::Align::Start | c1projects::text::Align::Unknown => Align::Start,
+            },
+            valign: match look.valign {
+                c1projects::text::VAlign::Middle => VAlign::Middle,
+                c1projects::text::VAlign::Bottom => VAlign::Bottom,
+                c1projects::text::VAlign::Top | c1projects::text::VAlign::Unknown => VAlign::Top,
+            },
+            fit: look.size == c1projects::text::TextSize::Auto,
+            weight: look.weight,
+            italic: look.italic,
+            tracking: look.tracking,
+            upper: look.case == c1projects::text::Case::Upper,
+            back: look.back.as_deref().and_then(c1projects::text::rgba).filter(|c| c[3] > 0),
+        }
+    }
+
+    /// `text` as it is set: in capitals when the style says so.
+    pub fn cased<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
+        if self.upper { std::borrow::Cow::Owned(text.to_uppercase()) } else { std::borrow::Cow::Borrowed(text) }
+    }
 }
 
 /// The styles of an export, one for each [`TextRole`].
@@ -180,6 +283,10 @@ pub struct Styles {
     pub title: TextStyle,
     pub text: TextStyle,
     pub caption: TextStyle,
+    /// Texts added on a page by hand. An export written before them reads with the book
+    /// window's.
+    #[serde(default = "Styles::default_added")]
+    pub added: TextStyle,
     pub folio: TextStyle,
 }
 
@@ -198,24 +305,38 @@ pub const DEFAULT_FAMILIES: [&str; 10] = [
     "Noto Sans CJK JP",
 ];
 
+pub use c1projects::text::caption_cqw;
+
 impl Styles {
-    /// The styles the book window shows a page `page_width_mm` wide in: its sizes follow
-    /// the page's width (`.words-frame`, `.capf` and `.folio` in `BookEditor.svelte`, whose
-    /// `cqw` is a hundredth of the spread's width).
-    pub fn of_book(page_width_mm: f64) -> Self {
-        let families: Vec<String> = DEFAULT_FAMILIES.iter().map(|f| (*f).to_owned()).collect();
-        let style = |cqw: f64, leading: f64, colour: [u8; 3]| TextStyle {
-            families: families.clone(),
-            size_pt: cqw / 100.0 * 2.0 * page_width_mm * PT_PER_MM,
-            leading,
-            colour,
-        };
+    /// The styles of a book of the looks `looks`: each kind's font (then the book window's
+    /// serif and fonts with Japanese), size, colour, alignment and line height.
+    pub fn of_looks(looks: &Looks) -> Self {
+        let style = TextStyle::of_look;
         Self {
-            title: style(3.1, 1.15, [0x2a, 0x26, 0x22]),
-            text: style(3.1, 1.15, [0x2a, 0x26, 0x22]),
-            caption: style(1.2, 1.3, [0x3a, 0x35, 0x2f]),
-            folio: style(1.05, 1.2, [0x6b, 0x65, 0x5c]),
+            title: style(&looks.title),
+            text: style(&looks.text),
+            caption: style(&looks.caption),
+            added: style(&looks.added),
+            // A page number keeps its size: it has no frame of its own to fit.
+            folio: TextStyle { fit: false, ..style(&looks.folio) },
         }
+    }
+
+    fn default_added() -> TextStyle {
+        Self::of_book(240.0, 300.0).added
+    }
+
+    /// The styles the book window shows a page `page_width_mm` by `page_height_mm` in when
+    /// the book sets none: sizes that follow the page's width (hundredths of the spread's),
+    /// captions small enough for two lines to fit their frame ([`caption_cqw`]).
+    pub fn of_book(page_width_mm: f64, page_height_mm: f64) -> Self {
+        let format = Format { width: page_width_mm, height: page_height_mm, ..Format::default() };
+        Self::of_looks(&Looks::of_format(&format))
+    }
+
+    /// The style a text of `role` is set in: its own, else its role's.
+    pub fn of_text<'a>(&'a self, role: TextRole, own: &'a Option<Box<TextStyle>>) -> &'a TextStyle {
+        own.as_deref().unwrap_or_else(|| self.of(role))
     }
 
     pub fn of(&self, role: TextRole) -> &TextStyle {
@@ -223,6 +344,7 @@ impl Styles {
             TextRole::Title => &self.title,
             TextRole::Text => &self.text,
             TextRole::Caption => &self.caption,
+            TextRole::Added => &self.added,
             TextRole::Folio => &self.folio,
         }
     }
@@ -254,5 +376,30 @@ impl Problem {
 
     pub fn note(page: Option<u32>, what: impl Into<String>) -> Self {
         Self { level: Level::Note, page, what: what.into() }
+    }
+}
+
+#[cfg(test)]
+mod compat_tests {
+    use super::*;
+
+    #[test]
+    fn page_numbers_and_captions_set_to_auto_keep_one_size() {
+        let mut styles = c1projects::text::TextStyles::default();
+        styles.folio.size = Some(c1projects::text::TextSize::Auto);
+        styles.caption.style.size = Some(c1projects::text::TextSize::Auto);
+        styles.text.style.size = Some(c1projects::text::TextSize::Auto);
+        let s = Styles::of_looks(&Looks::of(&styles, &Format::default()));
+        assert!(!s.folio.fit, "no frame of its own to fit");
+        assert!(!s.caption.fit, "captions share one size; their boxes grow");
+        assert!(s.text.fit);
+    }
+
+    #[test]
+    fn styles_written_before_added_texts_still_read() {
+        let mut json = serde_json::to_value(Styles::of_book(148.0, 210.0)).unwrap();
+        json.as_object_mut().unwrap().remove("added");
+        let back: Styles = serde_json::from_value(json).unwrap();
+        assert_eq!(back.added, Styles::of_book(240.0, 300.0).added);
     }
 }

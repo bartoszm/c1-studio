@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { BookFormat } from "../src/lib/api";
 import { centred, clamped, fitZoom, isValid, panned, placement, ppi, scaled, visible } from "../src/lib/bookCrop";
-import { moved, nearest, pageMargins, resized, snapLines } from "../src/lib/book";
+import { moved, nearCut, nearest, pageMargins, resized, snapLines } from "../src/lib/book";
 
 type Vector = {
   aspect: number;
@@ -93,4 +93,69 @@ test("a frame resized snaps its edges and keeps its least size", () => {
   const up = resized(format, rect, "n", 0, 1, []);
   close(up.rect.h, 15 / 300, "15 mm at least");
   close(up.rect.y + up.rect.h, 0.7, "the bottom edge stays");
+});
+
+test("a frame's centre snaps to a page's centre and to another frame's", () => {
+  const rect = { x: 0.1, y: 0.1, w: 0.3, h: 0.2 };
+  // Its centre 1 mm right of the left page's centre (0.5).
+  const m = moved(format, rect, 0.5 - 0.25 + 1 / 240, 0, []);
+  close(m.rect.x + m.rect.w / 2, 0.5, "centred on the page");
+  assert.ok(m.guides.some((g) => "x" in g && Math.abs(g.x - 0.5) < 1e-9));
+  const other = { x: 1.2, y: 0.6, w: 0.4, h: 0.3 };
+  const c = moved(format, rect, 1.4 - 0.25 - 1 / 240, 0, [other]);
+  close(c.rect.x + c.rect.w / 2, 1.4, "centred under the other frame");
+});
+
+test("a frame between two others snaps to equal gaps, or to a gap as wide as another", () => {
+  const a = { x: 1.1, y: 0.3, w: 0.2, h: 0.2 };
+  const b = { x: 1.6, y: 0.3, w: 0.2, h: 0.2 };
+  const rect = { x: 0.2, y: 0.32, w: 0.08, h: 0.1 };
+  const to = (x: number, others: typeof a[]) => moved(format, rect, x - rect.x, 0, others);
+  // Between them (a ends at 1.3, b starts at 1.6): equal gaps put it at 1.41; 1 mm off.
+  const m = to(1.41 + 1 / 240, [a, b]);
+  close(m.rect.x, 1.41, "equal gaps");
+  assert.equal(m.guides.filter((g) => "gap" in g).length, 2);
+  // Right of c, as far from it as c is from a (0.2).
+  const c = { x: 1.5, y: 0.3, w: 0.1, h: 0.2 };
+  const n = to(1.8 + 1 / 240, [a, c]);
+  close(n.rect.x, 1.8, "the same gap");
+  assert.ok(n.guides.some((g) => "gap" in g && Math.abs(g.from - 1.3) < 1e-9 && Math.abs(g.to - 1.5) < 1e-9), "the gap it matches is marked");
+});
+
+test("a text frame is resized down to 5 mm", () => {
+  const rect = { x: 0.2, y: 0.2, w: 0.5, h: 0.5 };
+  close(resized(format, rect, "e", -1, 0, [], 5).rect.w, 5 / 240, "5 mm");
+});
+
+test("a corner dragged past the page stops at the bleed's edge and the frame stays where it was", () => {
+  const caption = { x: 0.06, y: 0.93, w: 0.5, h: 0.04 };
+  const r = resized(format, caption, "se", 0.1, 0.5, [], 5).rect;
+  close(r.y, 0.93, "its top stays");
+  close(r.y + r.h, 1.02, "its bottom at the bleed's edge");
+  const l = resized(format, caption, "nw", -1, -2, [], 5).rect;
+  close(l.x, -0.02, "its left at the bleed's edge");
+  close(l.y, -0.02, "its top at the bleed's edge");
+});
+
+test("equal gaps: none between frames butted together, and only along the row it is dragged to", () => {
+  const a = { x: 1.1, y: 0.3, w: 0.2, h: 0.2 };
+  const b = { x: 1.3, y: 0.3, w: 0.2, h: 0.2 }; // butted to a
+  const rect = { x: 0.2, y: 0.32, w: 0.08, h: 0.1 };
+  const m = moved(format, rect, 1.6 - 0.2, 0, [a, b]);
+  assert.ok(!m.guides.some((g) => "gap" in g && g.to - g.from < 1e-6), "no gap of nothing");
+  // Two frames 0.3 apart; dragged diagonally well below their row: no equal gap across.
+  const c = { x: 1.1, y: 0.1, w: 0.1, h: 0.1 };
+  const d = { x: 1.5, y: 0.1, w: 0.1, h: 0.1 };
+  const n = moved(format, { x: 1.31, y: 0.12, w: 0.08, h: 0.06 }, 0.0, 0.6, [c, d]);
+  assert.ok(!n.guides.some((g) => "gap" in g && g.gap === "x"), "not the row it left");
+});
+
+test("a text nearer the cut than 5 mm is named, and one past the edge more so", () => {
+  const f = { width: 200, height: 250 };
+  // 20 mm in from every edge of the right page: safe.
+  assert.equal(nearCut({ x: 1.1, y: 0.08, w: 0.8, h: 0.5 }, f), "");
+  // 2 mm from the left page's outer edge.
+  assert.match(nearCut({ x: 0.01, y: 0.2, w: 0.5, h: 0.1 }, f), /2 mm from the page's edge/);
+  // Its bottom 2.5 mm past the trim.
+  assert.match(nearCut({ x: 1.1, y: 0.9, w: 0.5, h: 0.11 }, f), /past the page's edge/);
 });

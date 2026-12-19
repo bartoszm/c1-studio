@@ -437,6 +437,11 @@ impl Filter {
         *self == Filter::default()
     }
 
+    /// Every photo: the trashed, the hidden and those in the bin too.
+    pub fn everything() -> Filter {
+        Filter { trashed: Trashed::Include, hidden: Hidden::Include, bin: Bin::Include, ..Filter::default() }
+    }
+
     /// This filter with the parts that pick values of `dim` left out: what a sidebar
     /// group counts over, so that picking one value leaves its alternatives visible.
     /// The exclusions of the dimension go too, so an excluded value stays listed to be let go of.

@@ -54,8 +54,8 @@ pub fn printed(
                         out.push(Problem::note(page.number, what));
                     }
                 }
-                Item::Text { role, .. } => {
-                    let size = doc.styles.of(*role).size_pt * scale;
+                Item::Text { role, style, .. } => {
+                    let size = doc.styles.of_text(*role, style).size_pt * scale;
                     smallest.entry(*role).and_modify(|s| *s = s.min(size)).or_insert(size);
                 }
             }
@@ -63,7 +63,12 @@ pub fn printed(
         before = here;
     }
     // Page numbers are small on purpose.
-    let words = [(TextRole::Title, "Chapter titles"), (TextRole::Text, "Texts"), (TextRole::Caption, "Captions")];
+    let words = [
+        (TextRole::Title, "Chapter titles"),
+        (TextRole::Text, "Texts"),
+        (TextRole::Added, "Added texts"),
+        (TextRole::Caption, "Captions"),
+    ];
     for (role, words) in words {
         if let Some(size) = smallest.get(&role).filter(|s| **s < SMALL_PT) {
             out.push(Problem::note(None, format!("{words} print at {size:.1} pt, which may be too small to read")));
@@ -88,7 +93,8 @@ mod tests {
         let page = |i: usize| {
             let at = MmRect { x: 10.0, y: 250.0, w: 100.0, h: 20.0 };
             let (align, valign) = (Align::Start, VAlign::Top);
-            let mut items = vec![Item::Text { text: "Words".into(), role: TextRole::Caption, at, align, valign }];
+            let mut items =
+                vec![Item::Text { text: "Words".into(), role: TextRole::Caption, at, align, valign, style: None }];
             if i < 2 {
                 let photo = MmRect { x: -240.0 * i as f64, y: 0.0, w: 480.0, h: 320.0 };
                 items.push(Item::Image { key: "k".into(), clip: photo, photo });
@@ -105,7 +111,7 @@ mod tests {
             schema: SCHEMA,
             title: String::new(),
             binding: Binding::Left,
-            styles: Styles::of_book(240.0),
+            styles: Styles::of_book(240.0, 300.0),
             pages: (0..n).map(page).collect(),
         }
     }
@@ -128,8 +134,9 @@ mod tests {
         turned.pages[0].side = Side::Right;
         turned.pages[1].side = Side::Left;
         assert_eq!(found(&turned, Imposition::Spreads, 2560).len(), 2);
-        // On A5 pages it is sharp.
-        assert!(found(&doc, Imposition::Booklet, 2560).is_empty());
+        // On A5 pages it is sharp (its captions, shrunk to A5, are another matter).
+        let a5 = found(&doc, Imposition::Booklet, 2560);
+        assert!(a5.iter().all(|p| !p.what.contains("ppi")), "{a5:?}");
         assert!(found(&doc, Imposition::Spreads, 6000).is_empty());
     }
 

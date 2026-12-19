@@ -70,7 +70,7 @@ export default {
     await d.sleep(300);
     check("a plain click leaves one again", await d.evaluate(ONE), await d.evaluate(PICKED));
 
-    // Compare's zoom and pan (its gesture math is shared with lib/panzoom now).
+    // Compare's zoom and pan.
     p = await at(3);
     await d.clickAt(p.x, p.y, { modifiers: 2 });
     await d.sleep(300);

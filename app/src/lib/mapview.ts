@@ -184,6 +184,29 @@ export function mapPadding(c: Covers): Padding {
   return { top: Math.floor(top * v), bottom: Math.floor(bottom * v), left: Math.floor(side * h), right: Math.floor(side * h) };
 }
 
+/** Below this zoom photos spread over a tile are a circle with their count. */
+export const FAR_ZOOM = 5;
+
+/** A circle's diameter in px, following the number of photos in it. */
+export const discSize = (count: number) => Math.round(22 + 9 * Math.log10(Math.max(1, count)));
+
+/** How photos are drawn: a circle with their count far out, or at any zoom with thumbnails
+ *  turned off (`numbersOnly`); else the photo on a stem. */
+export function pinShape(zoom: number, count: number, numbersOnly: boolean): "disc" | "photo" {
+  return numbersOnly || (zoom < FAR_ZOOM && count > 1) ? "disc" : "photo";
+}
+
+/**
+ * The photos a pin moves when dragged: one photo, or a stack all at one spot (`rows`) once
+ * zoomed in. Photos spread over a tile move none, as dropping them would heap them on one
+ * spot. Far out a circle moves none either, not even of one photo (`numbersOnly`): a slip
+ * of the hand there is tens of kilometres, and a circle has no thumbnail to say what moved.
+ */
+export function pinMoves(c: { count: number; best: number; rows?: number[] | null }, zoom: number, numbersOnly: boolean): number[] {
+  if (zoom < FAR_ZOOM) return c.count === 1 && !numbersOnly ? [c.best] : [];
+  return c.count === 1 ? [c.best] : (c.rows ?? []);
+}
+
 /** How many photos are where: all of them, and those in view. */
 export type Counted = { located: number; inView: number };
 

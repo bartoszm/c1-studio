@@ -8,7 +8,8 @@
   import { source } from "./lib/source.svelte";
   import type { BBox, Cluster, Filter, PlaceCluster } from "./lib/api";
   import {
-    LEVEL_ZOOM, hitView, mapPadding, parseHits, positionsText, routeStep, viewBox, wrapLon, type Camera, type Hit, type NominatimRow,
+    FAR_ZOOM, LEVEL_ZOOM, discSize, hitView, mapPadding, parseHits, pinMoves, pinShape, positionsText, routeStep, viewBox, wrapLon,
+    type Camera, type Hit, type NominatimRow,
   } from "./lib/mapview";
   import { movingOf } from "./lib/pins";
   import { pointFor, resolveGeo } from "./lib/placeHints";
@@ -16,7 +17,7 @@
   import { settings } from "./lib/settings.svelte";
   import UnplacedTray from "./UnplacedTray.svelte";
   import { BASIS, LEVELS, percent, radiusText as km } from "./lib/aiPlace";
-  import { keepFlag, readFlag } from "./lib/stored";
+  import { keepFlag, readFlag, readJson } from "./lib/stored";
   import {
     circle, circleBounds, guessAim, guessNote as guessText, guessPins, ownPosition, pinPicks, pointTicked, precisePin, type GuessPin,
   } from "./lib/aiGuesses";
@@ -113,6 +114,23 @@
   /** The diameter of the dot a photo's pin stands on (matches `.pin .dot`). */
   const DOT = 10;
   let asked = 0;
+  /** Thumbnails are off: every photo, place, guess and the route's head is a circle or a
+   *  dot, at any zoom. */
+  const numbersKept = readFlag("map-numbers");
+  let numbersOnly = $state(numbersKept);
+  let numbersDrawn = numbersKept;
+  $effect(() => {
+    keepFlag("map-numbers", numbersOnly);
+    if (numbersOnly === numbersDrawn) return;
+    numbersDrawn = numbersOnly;
+    untrack(() => {
+      refresh();
+      drawAi();
+      head?.remove();
+      head = undefined;
+      drawRoute();
+    });
+  });
 
   // What covers the map, measured: zooms and flights keep the photos clear of it. Where each
   // sits is as in the styles below: the find box 8px from the top, the note 8px, the tray
@@ -138,13 +156,10 @@
   let key = $derived(JSON.stringify({ ...filter, within: undefined }));
 
   function remembered(): { center: [number, number]; zoom: number } {
-    try {
-      const v = JSON.parse(localStorage.getItem(START) ?? "null");
-      // Stored unwrapped before (a centre of 499.77 after panning round the world).
-      if (Array.isArray(v?.center) && typeof v.zoom === "number") return { center: [wrapLon(v.center[0]), v.center[1]], zoom: v.zoom };
-    } catch {
-      // Starts over the world instead.
-    }
+    const v = readJson<{ center?: [number, number]; zoom?: number } | null>(START, null);
+    // Stored unwrapped before (a centre of 499.77 after panning round the world).
+    if (Array.isArray(v?.center) && typeof v.zoom === "number") return { center: [wrapLon(v.center[0]), v.center[1]], zoom: v.zoom };
+    // Starts over the world instead.
     return { center: [15, 30], zoom: 1.5 };
   }
 
@@ -248,7 +263,7 @@
 
   /** Photos placed by name: hollow, dashed and marked ≈, never draggable. */
   function drawApprox(list: PlaceCluster[], zoom: number) {
-    const bucket = zoom < 5 ? "far" : "near";
+    const bucket = numbersOnly || zoom < FAR_ZOOM ? "far" : "near";
     const seen = new Set<string>();
     for (const c of list) {
       const id = `${bucket}:${c.best}:${c.count}:${c.level}:${c.place ?? ""}:${c.lat.toFixed(5)}:${c.lon.toFixed(5)}`;
@@ -257,9 +272,8 @@
       const el = document.createElement("div");
       el.className = "pin approx";
       if (bucket === "far") {
-        const px = Math.round(22 + 9 * Math.log10(Math.max(1, c.count)));
         el.classList.add("disc");
-        el.style.width = el.style.height = `${px}px`;
+        el.style.width = el.style.height = `${discSize(c.count)}px`;
         el.textContent = `≈${short(c.count)}`;
       } else {
         const card = document.createElement("div");
@@ -345,12 +359,11 @@
   function pinFor(c: Cluster, zoom: number): HTMLElement {
     const el = document.createElement("div");
     el.className = "pin";
-    if (zoom < 5 && c.count > 1) {
-      // Far out: a disc, its size following the number of photos.
-      const px = Math.round(22 + 9 * Math.log10(c.count));
+    if (pinShape(zoom, c.count, numbersOnly) === "disc") {
+      // Far out, or thumbnails off: a disc, its size following the number of photos.
       el.classList.add("disc");
-      el.style.width = el.style.height = `${px}px`;
-      el.textContent = c.count > 999 ? `${Math.round(c.count / 100) / 10}k` : String(c.count);
+      el.style.width = el.style.height = `${discSize(c.count)}px`;
+      el.textContent = short(c.count);
       return el;
     }
     // Near: the photo on a stem, the dot at its foot being exactly where it is.
@@ -384,7 +397,7 @@
   /** The photos with a position, and those AI Locate gave one (`ai`, accepted as
    *  approximate): drawn the same way, the AI's in their own colour. */
   function draw(clusters: Cluster[], zoom: number, ai: Cluster[] = []) {
-    const bucket = zoom < 5 ? "far" : "near";
+    const bucket = numbersOnly ? (zoom < FAR_ZOOM ? "num-far" : "num") : zoom < FAR_ZOOM ? "far" : "near";
     const seen = new Set<string>();
     const all = [...clusters.map((c) => [c, false] as const), ...ai.map((c) => [c, true] as const)];
     for (const [c, byAi] of all) {
@@ -398,9 +411,11 @@
       const pinned = !el.classList.contains("disc");
       // One photo, or a stack of them all at one spot, moves by its pin; photos spread
       // over a tile do not, as dropping them would heap them on one spot.
-      const moves = single ? [c.best] : pinned ? (c.rows ?? []) : [];
+      const moves = pinMoves(c, zoom, numbersOnly);
       el.title = (single
-        ? "Drag to move; the dot is where it goes"
+        ? moves.length
+          ? `Drag to move; the ${pinned ? "dot" : "circle's centre"} is where it goes`
+          : "1 photo · zoom in to move it"
         : moves.length
           ? `${c.count.toLocaleString()} photos at one spot · drag to move them together, or pick some of them below to move just those`
           : `${c.count.toLocaleString()} photos`) + (byAi ? " · placed by AI Locate, about here (≈)" : "");
@@ -669,7 +684,7 @@
     for (const pin of aiPins) {
       const count = pin.members.length + 1;
       const locked = ownPosition(pin.lead);
-      const key = `${pin.lat}:${pin.lon}:${pin.p}:${pin.radius_km}:${count}:${locked}`;
+      const key = `${pin.lat}:${pin.lon}:${pin.p}:${pin.radius_km}:${count}:${locked}:${numbersOnly}`;
       shown.add(pin.lead.row);
       const had = aiMarkers.get(pin.lead.row);
       if (had?.key === key) {
@@ -677,11 +692,20 @@
         continue;
       }
       had?.marker.remove();
-      const el = stemPin(pin.lead.row, count > 1 ? `AI ${count}` : `AI ${percent(pin.p)}`);
+      let el: HTMLElement;
+      if (numbersOnly) {
+        // Thumbnails off: a circle on the point, with the scene's count or how sure the guess is.
+        el = document.createElement("div");
+        el.className = "pin disc";
+        el.style.width = el.style.height = "34px";
+        el.textContent = count > 1 ? String(count) : percent(pin.p);
+      } else {
+        el = stemPin(pin.lead.row, count > 1 ? `AI ${count}` : `AI ${percent(pin.p)}`);
+      }
       el.classList.add("ai");
       el.title = `AI: ${guessLabel(pin)} · ${percent(pin.p)}, within ${km(pin.radius_km)} · click to review, drag to move`;
       const at = movedPins.get(pin.lead.row) ?? null;
-      const marker = new maplibregl.Marker({ element: el, anchor: "bottom", draggable: !locked })
+      const marker = new maplibregl.Marker({ element: el, anchor: numbersOnly ? "center" : "bottom", draggable: !locked })
         .setLngLat(at ? [at[1], at[0]] : [pin.lon, pin.lat])
         .addTo(map);
       const ref = { current: pin };
@@ -1055,12 +1079,18 @@
     if (!head) {
       const el = document.createElement("div");
       el.className = "route-head";
-      headImg = document.createElement("img");
-      headImg.alt = "";
-      el.append(headImg);
+      headImg = undefined;
+      if (numbersOnly) {
+        el.classList.add("plain");
+      } else {
+        headImg = document.createElement("img");
+        headImg.alt = "";
+        el.append(headImg);
+      }
       head = new maplibregl.Marker({ element: el }).setLngLat(at).addTo(map);
     }
     head.setLngLat(at);
+    if (!headImg) return;
     const row = route[Math.min(Math.round(along), route.length - 1)].row;
     const src = api.thumbUrl(row);
     if (headImg && headImg.getAttribute("src") !== src) headImg.src = src;
@@ -1271,6 +1301,13 @@
     title="Show the places AI Locate found that are not reviewed yet: a pin each (or each scene) with the circle it may be off by. Click one to accept or reject it, drag it to put it right."
     onclick={() => (showAi = !showAi)}
   >AI guesses{showAi && aiPins.length ? ` ${aiPins.length.toLocaleString()}` : ""}</button>
+  <button
+    class="numbers-toggle"
+    class:on={numbersOnly}
+    aria-pressed={numbersOnly}
+    title="Show photos as circles with their count, without thumbnails, at every zoom."
+    onclick={() => (numbersOnly = !numbersOnly)}
+  >Numbers only</button>
   {#if aiPopup}
     {@const pin = aiPopup.pin}
     {@const g = pin.lead.suggestion.place}
@@ -1404,6 +1441,14 @@
     background: rgba(20, 20, 20, 0.9); border: 1px dashed #c084fc; color: #e9d5ff;
   }
   .ai-toggle.on { background: #6b21a8; border-style: solid; color: #fff; }
+  .numbers-toggle {
+    position: absolute; right: 10px; top: 108px; z-index: 4; padding: 2px 8px; font-size: 12px; border-radius: 3px;
+    background: rgba(20, 20, 20, 0.9); border: 1px solid var(--line, #444);
+  }
+  .numbers-toggle.on { background: #e5484d; border-color: #fff; color: #fff; }
+  /* Thumbnails off: a guess is a purple dashed circle, the route's head a dot. */
+  .canvas :global(.pin.disc.ai) { background: rgba(126, 34, 206, 0.85); border: 2px dashed #c084fc; font-size: 11px; }
+  .canvas :global(.route-head.plain) { width: 14px; height: 14px; background: #fbbf24; border-color: #fff; box-shadow: 0 0 3px rgba(0, 0, 0, 0.9); }
   .popup.ai { border-color: #c084fc; width: 300px; }
   .popup .clue { font-style: italic; }
   .popup .link { padding: 0; border: 0; color: #c084fc; }
@@ -1472,15 +1517,22 @@
   .canvas :global(.pin.moving) { cursor: grabbing; z-index: 3; }
   .canvas :global(.pin.moving .card) { opacity: 0.45; }
   .canvas :global(.pin.moving .dot) { position: relative; background: #fbbf24; }
+  /* A circle moved: see-through, the cross at its centre (maplibre positions it by transform). */
+  .canvas :global(.pin.disc.moving) { background: rgba(229, 72, 77, 0.35); color: transparent; }
+  .canvas :global(.pin.disc.focus) { border-color: #3b82f6; box-shadow: 0 0 0 3px #3b82f6; }
   .canvas :global(.pin.moving .dot::before),
   .canvas :global(.pin.moving .dot::after),
+  .canvas :global(.pin.disc.moving::before),
+  .canvas :global(.pin.disc.moving::after),
   .aim::before,
   .aim::after {
     content: ""; position: absolute; left: 50%; top: 50%; background: #fbbf24; box-shadow: 0 0 2px rgba(0, 0, 0, 0.9);
   }
   .canvas :global(.pin.moving .dot::before),
+  .canvas :global(.pin.disc.moving::before),
   .aim::before { width: 44px; height: 1px; transform: translate(-50%, -50%); }
   .canvas :global(.pin.moving .dot::after),
+  .canvas :global(.pin.disc.moving::after),
   .aim::after { width: 1px; height: 44px; transform: translate(-50%, -50%); }
   /* Photos dragged from the grid land at the cross. */
   .aim {

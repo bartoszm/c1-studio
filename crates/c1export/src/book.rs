@@ -13,10 +13,12 @@ use std::collections::HashMap;
 
 use c1projects::book::{BookLayout, Laid, LaidFrame};
 use c1projects::crop::Crop;
-use c1projects::edition::{Content, Edition, Format, InsertKind, Rect};
+use c1projects::edition::{CaptionMode, Content, Edition, Format, InsertKind, Rect};
 use c1projects::{Doc, PlaceholderKind, SlotId, SlotKind};
 
-use crate::{Align, Binding, ExportDoc, Item, MmRect, Page, Problem, SCHEMA, Side, SizeMm, Styles, TextRole, VAlign};
+use crate::{
+    Align, Binding, ExportDoc, Item, MmRect, Page, Problem, SCHEMA, Side, SizeMm, Styles, TextRole, TextStyle, VAlign,
+};
 
 /// A photo as the library has it: what a book needs to place it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -34,7 +36,8 @@ pub struct PhotoInfo {
 /// How a book is turned into pages.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Options {
-    /// Whether pages show their numbers, as the book window does.
+    /// Whether the pages the book numbers show their numbers (its *Page numbers* say which);
+    /// off, none does.
     pub folios: bool,
     /// Whether photos at a page's edge go on into the bleed. They are enlarged a little for
     /// it; without, they are cut just as the book window shows them.
@@ -81,12 +84,14 @@ pub fn build(
             schema: SCHEMA,
             title: title.to_owned(),
             binding: Binding::Left,
-            styles: Styles::of_book(format.width),
+            styles: Styles::of_looks(&layout.looks),
             pages: Vec::new(),
         },
         problems: Vec::new(),
     };
-    let words = Words { edition, doc, photos };
+    let styles = built.doc.styles.clone();
+    let words = Words { edition, doc, photos, captions: layout.captions, styles: &styles };
+    let edition_folios = &layout.folios;
     for spread in &layout.spreads {
         for side in 0..2 {
             // The inside of the cover is no page of the book.
@@ -101,8 +106,14 @@ pub fn build(
             for frame in &spread.frames {
                 place(frame, spread, side, format, &words, &mut page, &mut built.problems);
             }
-            if options.folios {
-                page.items.push(folio(number, side, format, &built.doc.styles));
+            if options.folios && spread.folios[side] {
+                page.items.push(folio(
+                    edition_folios.number(number),
+                    side,
+                    format,
+                    &built.doc.styles,
+                    edition_folios.at_top(),
+                ));
             }
             built.doc.pages.push(page);
         }
@@ -115,6 +126,10 @@ struct Words<'a> {
     edition: &'a Edition,
     doc: &'a Doc,
     photos: &'a HashMap<String, PhotoInfo>,
+    /// Which captions the book shows (*Captions*).
+    captions: CaptionMode,
+    /// How each kind of text is set.
+    styles: &'a Styles,
 }
 
 impl Words<'_> {
@@ -131,10 +146,12 @@ impl Words<'_> {
         if title.is_empty() { format!("Part {}", at + 1) } else { title.to_owned() }
     }
 
-    /// A slot's caption: the edition's own, else the source's.
+    /// A slot's caption: the edition's own, else the source's, unless the book shows only
+    /// the captions typed in it (`captionText` in the book window).
     fn caption(&self, slot: SlotId, key: Option<&str>) -> String {
         match self.edition.captions.get(&slot) {
             Some(own) => own.clone(),
+            None if self.captions == CaptionMode::Typed => String::new(),
             None => key.and_then(|k| self.photos.get(k)).and_then(|p| p.caption.clone()).unwrap_or_default(),
         }
     }
@@ -151,20 +168,43 @@ fn place(
     page: &mut Page,
     problems: &mut Vec<Problem>,
 ) {
-    let text = |text: String, role: TextRole, align: Align, valign: VAlign| {
+    // A text the book hides, or one with no words, prints nothing.
+    let set = |text: String, role: TextRole| {
         let text = text.trim_end().to_owned();
-        (frame.rect.side() == side && !text.is_empty()).then(|| Item::Text {
+        let mut own = frame.look.as_ref().map(TextStyle::of_look).filter(|s| s != words.styles.of(role));
+        // A caption set on a photo gets a box behind its words, unless its style has one.
+        let r = &frame.rect;
+        let on_photo = spread.frames.iter().any(|g| {
+            let q = &g.rect;
+            matches!(g.content, Content::Slot { .. })
+                && r.x < q.x + q.w
+                && q.x < r.x + r.w
+                && r.y < q.y + q.h
+                && q.y < r.y + r.h
+        });
+        // (A box set to none, `#…00`, is a choice too: no box.)
+        let set_back = frame.look.as_ref().is_some_and(|l| l.back.is_some());
+        if role == TextRole::Caption && on_photo && !set_back {
+            let base = own.clone().unwrap_or_else(|| words.styles.of(role).clone());
+            own = Some(TextStyle { back: Some(crate::ON_PHOTO), ..base });
+        }
+        let style = own.as_ref().unwrap_or_else(|| words.styles.of(role));
+        // A caption starts at its box's top and runs down as far as its words need (as the
+        // book window draws it): it has no up-and-down place in its box.
+        let valign = if role == TextRole::Caption { VAlign::Top } else { style.valign };
+        let align = style.align;
+        (frame.rect.side() == side && !text.is_empty() && !frame.hidden).then(|| Item::Text {
             text,
             role,
             at: on_page(&frame.rect, side, format),
             align,
             valign,
+            style: own.map(Box::new),
         })
     };
-    let centred = |words: String, role: TextRole| text(words, role, Align::Centre, VAlign::Middle);
     let item = match &frame.content {
         Content::Slot { slot } => match words.slot(*slot) {
-            Some(SlotKind::Text { text }) => centred(text.clone(), TextRole::Text),
+            Some(SlotKind::Text { text }) => set(text.clone(), TextRole::Text),
             Some(SlotKind::Placeholder { kind: PlaceholderKind::Wanted, label }) => {
                 if frame.rect.side() == side {
                     let what = if label.trim().is_empty() {
@@ -179,17 +219,15 @@ fn place(
             Some(SlotKind::Photo { .. }) => photo(frame, spread, side, format, words, page, problems),
             _ => None,
         },
-        Content::Section { section } => centred(words.title(*section), TextRole::Title),
-        Content::Text { text } => centred(text.clone(), TextRole::Text),
+        Content::Section { section } => set(words.title(*section), TextRole::Title),
+        Content::Text { text, added } => set(text.clone(), if *added { TextRole::Added } else { TextRole::Text }),
         Content::Insert { insert } => words
             .edition
             .inserts()
             .iter()
             .find(|i| i.id == *insert && i.kind == InsertKind::Text)
-            .and_then(|i| centred(i.text.clone(), TextRole::Text)),
-        Content::Caption { slot } => {
-            text(words.caption(*slot, frame.key.as_deref()), TextRole::Caption, Align::Start, VAlign::Top)
-        }
+            .and_then(|i| set(i.text.clone(), TextRole::Text)),
+        Content::Caption { slot } => set(words.caption(*slot, frame.key.as_deref()), TextRole::Caption),
         Content::Empty | Content::Unknown => None,
     };
     page.items.extend(item);
@@ -274,17 +312,29 @@ fn on_page(r: &Rect, side: usize, format: &Format) -> MmRect {
     }
 }
 
-/// The number of the page `side`, at its outer bottom corner.
-fn folio(number: u32, side: usize, format: &Format, styles: &Styles) -> Item {
+/// The number of the page `side`, at its bottom (`top`: its head): at its outer corner, its
+/// inner one or its middle, as the page numbers' style says.
+fn folio(number: u32, side: usize, format: &Format, styles: &Styles, top: bool) -> Item {
     let (w, h) = (format.width, format.height);
     let line = styles.folio.size_pt * styles.folio.leading / crate::PT_PER_MM;
     let width = w * (1.0 - 2.0 * FOLIO_IN);
+    let (outer, inner) = if side == 0 { (Align::Start, Align::End) } else { (Align::End, Align::Start) };
     Item::Text {
         text: number.to_string(),
         role: TextRole::Folio,
-        at: MmRect { x: w * FOLIO_IN, y: h * (1.0 - FOLIO_UP) - line, w: width, h: line },
-        align: if side == 0 { Align::Start } else { Align::End },
-        valign: VAlign::Bottom,
+        at: MmRect {
+            x: w * FOLIO_IN,
+            y: if top { h * FOLIO_UP } else { h * (1.0 - FOLIO_UP) - line },
+            w: width,
+            h: line,
+        },
+        align: match styles.folio.align {
+            Align::Centre => Align::Centre,
+            Align::End => inner,
+            Align::Start | Align::Justify => outer,
+        },
+        valign: if top { VAlign::Top } else { VAlign::Bottom },
+        style: None,
     }
 }
 
@@ -448,6 +498,8 @@ mod tests {
         let (doc, mut photos) = story(2, "Harbour");
         photos.get_mut("k0").unwrap().caption = Some("Three boats \n".into());
         let mut edition = book_of(PageDefault::Margin);
+        let every = c1projects::text::Folios::default();
+        c1projects::edition::apply(&mut edition, &[EditionOp::SetFolios { folios: every }]).unwrap();
         let second = doc.sequence.slots().nth(1).unwrap().id;
         edition.captions.insert(second, "Kept in this book".into());
         let out = built(&edition, &doc, &photos, FirstPage::Left);
@@ -468,11 +520,214 @@ mod tests {
     }
 
     #[test]
+    fn page_numbers_count_on_from_the_start_set_and_stand_at_the_head_when_asked() {
+        use c1projects::text::{FolioAt, Folios};
+        let (doc, photos) = story(2, "Harbour");
+        let mut edition = book_of(PageDefault::Margin);
+        let folios = Folios { start: Some(11), at: Some(FolioAt::Top), ..Folios::default() };
+        c1projects::edition::apply(&mut edition, &[EditionOp::SetFolios { folios }]).unwrap();
+        let out = built(&edition, &doc, &photos, FirstPage::Left);
+        for page in &out.doc.pages {
+            let Some((text, at, valign)) = page.items.iter().find_map(|i| match i {
+                Item::Text { role: TextRole::Folio, text, at, valign, .. } => Some((text.clone(), *at, *valign)),
+                _ => None,
+            }) else {
+                continue;
+            };
+            assert_eq!(text, (page.number.unwrap() + 10).to_string());
+            assert!(at.y < page.trim.h / 4.0 && valign == VAlign::Top, "{at:?}");
+        }
+        assert!(out.doc.pages.iter().any(|p| !texts(p, TextRole::Folio).is_empty()));
+    }
+
+    #[test]
+    fn pages_show_the_numbers_the_book_shows_and_its_styles() {
+        use c1projects::text::{Align as A, Folios, TextSize, TextStyle, TextStyles};
+        let (doc, photos) = story(2, "Harbour");
+        let mut edition = book_of(PageDefault::Margin);
+        // A new book leaves the title page unnumbered.
+        let out = built(&edition, &doc, &photos, FirstPage::Left);
+        let numbered = |out: &Built| out.doc.pages.iter().filter(|p| !texts(p, TextRole::Folio).is_empty()).count();
+        let titled = out.doc.pages.iter().filter(|p| !texts(p, TextRole::Title).is_empty()).count();
+        assert_eq!(titled, 1);
+        assert!(
+            out.doc.pages.iter().all(|p| texts(p, TextRole::Title).is_empty() || texts(p, TextRole::Folio).is_empty())
+        );
+        assert!(numbered(&out) > 0);
+        let styles = TextStyles {
+            caption: c1projects::text::CaptionKind {
+                style: TextStyle {
+                    font: Some("Inter".into()),
+                    size: Some(TextSize::Pt(7.5)),
+                    colour: Some("#102030".into()),
+                    align: Some(A::Justify),
+                    ..TextStyle::default()
+                },
+                ..Default::default()
+            },
+            folio: TextStyle { align: Some(A::Centre), ..TextStyle::default() },
+            ..TextStyles::default()
+        };
+        let off = Folios { show: false, ..Folios::default() };
+        c1projects::edition::apply(&mut edition, &[EditionOp::SetTextStyles { styles: Box::new(styles) }]).unwrap();
+        let out = built(&edition, &doc, &photos, FirstPage::Left);
+        let caption = &out.doc.styles.caption;
+        assert_eq!((caption.families[0].as_str(), caption.size_pt, caption.colour), ("Inter", 7.5, [0x10, 0x20, 0x30]));
+        assert_eq!(caption.families[1], "Georgia", "then the book window's fonts");
+        assert!(out.doc.pages.iter().flat_map(|p| &p.items).all(|i| match i {
+            Item::Text { role: TextRole::Caption, align, .. } => *align == Align::Justify,
+            Item::Text { role: TextRole::Folio, align, .. } => *align == Align::Centre,
+            _ => true,
+        }));
+        c1projects::edition::apply(&mut edition, &[EditionOp::SetFolios { folios: off }]).unwrap();
+        assert_eq!(numbered(&built(&edition, &doc, &photos, FirstPage::Left)), 0);
+    }
+
+    #[test]
+    fn a_text_of_its_own_look_prints_so_and_a_hidden_one_not_at_all() {
+        use c1projects::text::{TextOf, TextOwn, TextSize, TextStyle as Own};
+        let (doc, mut photos) = story(2, "Harbour");
+        photos.get_mut("k0").unwrap().caption = Some("Boats".into());
+        photos.get_mut("k1").unwrap().caption = Some("Taxis".into());
+        let mut edition = book_of(PageDefault::Margin);
+        let slots: Vec<_> = doc.sequence.slots().map(|s| s.id).collect();
+        let own = |slot, size: f64, hidden| {
+            let style = Own { size: Some(TextSize::Pt(size)), colour: Some("#aa0000".into()), ..Own::default() };
+            EditionOp::SetTextOwn { own: Box::new(TextOwn { of: TextOf::Caption { slot }, style, hidden }) }
+        };
+        c1projects::edition::apply(&mut edition, &[own(slots[0], 11.0, false), own(slots[1], 9.0, true)]).unwrap();
+        let out = built(&edition, &doc, &photos, FirstPage::Left);
+        let captions: Vec<_> = out
+            .doc
+            .pages
+            .iter()
+            .flat_map(|p| &p.items)
+            .filter_map(|i| match i {
+                Item::Text { text, role: TextRole::Caption, style, .. } => Some((text.as_str(), style.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(captions.len(), 1, "the hidden one is left out");
+        let style = captions[0].1.as_ref().expect("a style of its own");
+        assert_eq!((captions[0].0, style.size_pt, style.colour), ("Boats", 11.0, [0xaa, 0, 0]));
+        assert!(
+            out.doc.pages.iter().flat_map(|p| &p.items).all(|i| match i {
+                Item::Text { role: TextRole::Title, style, .. } => style.is_none(),
+                _ => true,
+            }),
+            "the others keep their role's"
+        );
+    }
+
+    #[test]
     fn an_untitled_chapter_is_named_by_its_place() {
         let (doc, photos) = story(1, " ");
         let edition = book_of(PageDefault::Margin);
-        let words = Words { edition: &edition, doc: &doc, photos: &photos };
+        let styles = Styles::of_book(240.0, 300.0);
+        let words =
+            Words { edition: &edition, doc: &doc, photos: &photos, captions: CaptionMode::FromC1, styles: &styles };
         assert_eq!(words.title(doc.sequence.sections[0].id), "Part 1");
+    }
+
+    #[test]
+    fn a_book_of_typed_captions_prints_only_those_typed_in_it() {
+        let (doc, mut photos) = story(2, "Harbour");
+        photos.get_mut("k0").unwrap().caption = Some("From Capture One".into());
+        photos.get_mut("k1").unwrap().caption = Some("Also from Capture One".into());
+        let mut edition = book_of(PageDefault::Margin);
+        let second = doc.sequence.slots().nth(1).unwrap().id;
+        edition.captions.insert(second, "Typed here".into());
+        let captions = |edition: &Edition| {
+            let out = built(edition, &doc, &photos, FirstPage::Left);
+            out.doc.pages.iter().flat_map(|p| texts(p, TextRole::Caption)).map(str::to_owned).collect::<Vec<_>>()
+        };
+        assert_eq!(captions(&edition), ["From Capture One", "Typed here"]);
+        c1projects::edition::apply(&mut edition, &[EditionOp::SetCaptionMode { mode: CaptionMode::Typed }]).unwrap();
+        assert_eq!(captions(&edition), ["Typed here"], "as the book window shows it");
+        c1projects::edition::apply(&mut edition, &[EditionOp::SetCaptionMode { mode: CaptionMode::None }]).unwrap();
+        assert!(captions(&edition).is_empty());
+    }
+
+    #[test]
+    fn a_caption_on_a_photo_gets_a_light_box_behind_it_and_one_below_none() {
+        let (doc, mut photos) = story(2, "Harbour");
+        for p in photos.values_mut() {
+            p.caption = Some("Red taxis".into());
+        }
+        let backs = |default: PageDefault| {
+            let out = built(&book_of(default), &doc, &photos, FirstPage::Left);
+            let styles = out.doc.styles.clone();
+            out.doc
+                .pages
+                .iter()
+                .flat_map(|p| p.items.clone())
+                .filter_map(|i| match i {
+                    Item::Text { role: TextRole::Caption, style, .. } => {
+                        Some(styles.of_text(TextRole::Caption, &style).back)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let on = backs(PageDefault::Full);
+        assert!(!on.is_empty() && on.iter().all(|b| *b == Some(crate::ON_PHOTO)), "{on:?}");
+        let below = backs(PageDefault::Margin);
+        assert!(!below.is_empty() && below.iter().all(Option::is_none), "{below:?}");
+        // One caption's box turned off (#…00): none in the export either.
+        let mut edition = book_of(PageDefault::Full);
+        let slot = doc.sequence.slots().next().unwrap().id;
+        let own = c1projects::text::TextStyle { back: Some("#ffffff00".into()), ..Default::default() };
+        let op = EditionOp::SetTextOwn {
+            own: Box::new(c1projects::text::TextOwn {
+                of: c1projects::text::TextOf::Caption { slot },
+                style: own,
+                hidden: false,
+            }),
+        };
+        c1projects::edition::apply(&mut edition, &[op]).unwrap();
+        let out = built(&edition, &doc, &photos, FirstPage::Left);
+        let styles = out.doc.styles.clone();
+        let backs: Vec<_> = out
+            .doc
+            .pages
+            .iter()
+            .flat_map(|p| p.items.clone())
+            .filter_map(|i| match i {
+                Item::Text { role: TextRole::Caption, style, .. } => {
+                    Some(styles.of_text(TextRole::Caption, &style).back)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(backs.iter().filter(|b| b.is_none()).count(), 1, "{backs:?}");
+    }
+
+    #[test]
+    fn captions_are_as_large_as_the_book_window_shows_them() {
+        // `captionFont` in BookEditor.svelte, worked out for each format: 1.2 cqw at most,
+        // smaller on low pages; a cqw is a hundredth of the spread (two pages) wide.
+        for (w, h, cqw) in [
+            (240.0, 300.0, 0.731),
+            (148.0, 210.0, 0.861),
+            (182.0, 257.0, 0.855),
+            (300.0, 210.0, 0.308),
+            (100.0, 300.0, 1.2),
+            // A strip far wider than high: still a size a caption can be set in.
+            (600.0, 150.0, 0.1),
+        ] {
+            let styles = Styles::of_book(w, h);
+            let pt = cqw / 100.0 * 2.0 * w * crate::PT_PER_MM;
+            assert!(
+                (styles.caption.size_pt - pt).abs() < 1e-9,
+                "{w}x{h}: {} pt, the window {pt} pt",
+                styles.caption.size_pt
+            );
+        }
+        let (doc, photos) = story(1, "");
+        let edition = book_of(PageDefault::Margin);
+        let out = built(&edition, &doc, &photos, FirstPage::Left);
+        let f = Format::default();
+        assert_eq!(out.doc.styles, Styles::of_book(f.width, f.height), "a book's export takes its page's height too");
     }
 
     #[test]

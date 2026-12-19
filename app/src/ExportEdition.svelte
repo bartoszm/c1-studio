@@ -21,6 +21,7 @@
   import ExportSteps from "./ExportSteps.svelte";
   import { GOALS, HOME_LAYOUTS, SCREEN_LAYOUTS, ZINE_FORMS, sharingFrom, sharingKept, sharingOf, choiceFrom, fileText, finalCounts, finalsOf, finalsText, foldingSteps, lineText, onPages, planText, presetOf, printText, problemLines, runText, sizeText, sourceFrom } from "./lib/exportEdition";
   import type { Choice, PhotoSource } from "./lib/exportEdition";
+  import { keepJson, readJson } from "./lib/stored";
 
   let { edition, name, onclose }: {
     edition: EditionId;
@@ -30,43 +31,15 @@
   } = $props();
 
   const KEPT = "export-edition";
-  function kept(): Choice {
-    try {
-      return choiceFrom(JSON.parse(localStorage.getItem(KEPT) ?? "null"));
-    } catch {
-      return choiceFrom(null);
-    }
-  }
-  let choice = $state(kept());
+  let choice = $state<Choice>(choiceFrom(readJson(KEPT, null)));
   let preset = $derived<ExportPreset>(presetOf(choice));
-  $effect(() => {
-    const now = JSON.stringify(choice);
-    try {
-      localStorage.setItem(KEPT, now);
-    } catch {
-      // Not kept: the next export starts from the default.
-    }
-  });
+  $effect(() => keepJson(KEPT, choice));
 
   // Where the photos come from is kept for each book.
   const SOURCE = untrack(() => `export-photos:${edition}`);
-  function keptSource(): PhotoSource {
-    try {
-      return sourceFrom(JSON.parse(localStorage.getItem(SOURCE) ?? "null"));
-    } catch {
-      return sourceFrom(null);
-    }
-  }
-  let source = $state(keptSource());
+  let source = $state<PhotoSource>(sourceFrom(readJson(SOURCE, null)));
   let finals = $derived(finalsOf(source));
-  $effect(() => {
-    const now = JSON.stringify(source);
-    try {
-      localStorage.setItem(SOURCE, now);
-    } catch {
-      // Not kept: the next export takes the previews.
-    }
-  });
+  $effect(() => keepJson(SOURCE, source));
   async function chooseFolder() {
     try {
       const folder = await api.projectEditionExportFolder();
@@ -92,25 +65,11 @@
   // What a zine says of itself: the book's own, and the author and rights of every book.
   const SHARE = untrack(() => `export-share:${edition}`);
   const SHARE_ALL = "export-share";
-  function keptSharing(): Sharing {
-    const read = (key: string) => {
-      try {
-        return JSON.parse(localStorage.getItem(key) ?? "null");
-      } catch {
-        return null;
-      }
-    };
-    return sharingFrom(read(SHARE), read(SHARE_ALL));
-  }
-  let sharing = $state(keptSharing());
+  let sharing = $state<Sharing>(sharingFrom(readJson(SHARE, null), readJson(SHARE_ALL, null)));
   $effect(() => {
     const { book, all } = sharingKept({ ...sharing });
-    try {
-      localStorage.setItem(SHARE, JSON.stringify(book));
-      localStorage.setItem(SHARE_ALL, JSON.stringify(all));
-    } catch {
-      // Not kept: typed again next time.
-    }
+    keepJson(SHARE, book);
+    keepJson(SHARE_ALL, all);
   });
   let online = $derived(choice.goal === "online");
 
@@ -331,7 +290,6 @@
               <input type="checkbox" bind:checked={choice.bleed} /><span>With bleed{plan ? ` (${plan.format.bleed} mm)` : ""}<small>One page at a time; the file says where to cut</small></span>
             </label>
           {/if}
-          <label class="option"><input type="checkbox" bind:checked={choice.folios} /><span>Page numbers</span></label>
           <div class="photos" role="radiogroup" aria-label="Photos">
             <b>Photos</b>
             <label class="option"><input type="radio" name="photos" checked={!source.final} onchange={() => fromFolder(false)} /><span>From the library's previews<small>2560 px: enough for a screen, and A5 at home</small></span></label>

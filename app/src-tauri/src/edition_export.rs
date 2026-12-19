@@ -50,6 +50,17 @@ pub(crate) struct ExportDone {
     problems: Vec<Problem>,
 }
 
+/// The font families on this machine, read once a session: what a book's texts can be set in.
+#[tauri::command]
+pub(crate) async fn fonts() -> Result<Vec<c1export_pdf::text::Family>, String> {
+    static FONTS: std::sync::OnceLock<Vec<c1export_pdf::text::Family>> = std::sync::OnceLock::new();
+    if let Some(fonts) = FONTS.get() {
+        return Ok(fonts.clone());
+    }
+    let found = tauri::async_runtime::spawn_blocking(c1export_pdf::text::families).await.map_err(text)?;
+    Ok(FONTS.get_or_init(|| found).clone())
+}
+
 /// What exporting the book `edition` would give, and what is wrong with it:
 /// nothing is written.
 #[tauri::command]

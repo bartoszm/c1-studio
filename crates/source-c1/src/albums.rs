@@ -16,7 +16,6 @@
 //! order, and so did numbers rewritten in an album already sorted by hand.
 
 use std::cmp::Ordering;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use c1model::change::collection_problem;
 use c1model::source::Result;
@@ -24,6 +23,7 @@ use c1model::{Collection, CollectionChange, CollectionId, CollectionKind, Source
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::catalog::db_err;
+use crate::write::unix_now;
 use crate::{extract, smart};
 
 const ROOT: i64 = 1;
@@ -41,10 +41,6 @@ const DEFAULT_SEARCH: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<Mat
     <Operator>6</Operator>\r\n      <Criterion></Criterion>\r\n    </Condition>\r\n  </MatchOperator>\r\n\
     </MatchOperator>";
 const DEFAULT_FILTER: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<MatchOperator Kind=\"AND\" />";
-
-fn unix_now() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
-}
 
 /// The row of a collection: its own pk, or for one made in the app, the row written
 /// with its uuid. `None` when there is no such row.

@@ -5,6 +5,7 @@
   import { GROUPS, mergeFields, sameSettings, shown, withField } from "./lib/classes";
   import { groupBadge, groupCount, moreLabel } from "./lib/analysis";
   import SortControl from "./SortControl.svelte";
+  import { keepChoice, keepFlag, readChoice, readFlag } from "./lib/stored";
 
   // Duplicates and series in one place: the groups of alike photos under the current filter,
   // in the order asked for, and the lines that decide what counts as one (applied on request;
@@ -39,20 +40,9 @@
     { key: "Newest", label: "Date", first: "Newest first", second: "Oldest first" },
     { key: "Sharpest", label: "Sharpness", first: "Sharpest first", second: "Softest first" },
   ];
-  const remembered = <T extends string>(key: string, allowed: readonly T[], fallback: T): T => {
-    try {
-      const v = localStorage.getItem(key) as T | null;
-      return v && allowed.includes(v) ? v : fallback;
-    } catch {
-      return fallback;
-    }
-  };
-  const remember = (key: string, value: string) => {
-    try { localStorage.setItem(key, value); } catch { /* not remembered */ }
-  };
-  let kind = $state<Kind>(remembered("alikeKind", ["duplicates", "series"], "duplicates"));
-  let sort = $state<GroupSort>(remembered("alikeSort", SORTS.map((s) => s.key), "Matched"));
-  let reversed = $state(remembered("alikeReversed", ["1", "0"], "0") === "1");
+  let kind = $state<Kind>(readChoice("alikeKind", ["duplicates", "series"], "duplicates"));
+  let sort = $state<GroupSort>(readChoice("alikeSort", SORTS.map((s) => s.key), "Matched"));
+  let reversed = $state(readFlag("alikeReversed"));
   const sortInfo = $derived(SORTS.find((s) => s.key === sort) ?? SORTS[0]);
 
   // The groups, a page at a time: read again from the first page when the filter, the kind or
@@ -176,7 +166,7 @@
   <div class="top">
     <div class="kinds" role="group" aria-label="Kind of group">
       {#each KINDS as [key, label] (key)}
-        <button class:on={kind === key} aria-pressed={kind === key} onclick={() => { kind = key; remember("alikeKind", key); }}>
+        <button class:on={kind === key} aria-pressed={kind === key} onclick={() => { kind = key; keepChoice("alikeKind", key); }}>
           {label}
           <span class="n">{counts[key].toLocaleString()}</span>
         </button>
@@ -187,8 +177,8 @@
       field={sort}
       words={reversed ? sortInfo.second : sortInfo.first}
       label="Sort groups by"
-      onfield={(key) => { sort = key as GroupSort; reversed = false; remember("alikeSort", sort); remember("alikeReversed", "0"); }}
-      onflip={() => { reversed = !reversed; remember("alikeReversed", reversed ? "1" : "0"); }}
+      onfield={(key) => { sort = key as GroupSort; reversed = false; keepChoice("alikeSort", sort); keepFlag("alikeReversed", false); }}
+      onflip={() => { reversed = !reversed; keepFlag("alikeReversed", reversed); }}
     />
   </div>
 

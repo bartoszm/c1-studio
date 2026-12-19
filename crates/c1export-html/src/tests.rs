@@ -1,4 +1,5 @@
 use super::*;
+use c1export::FontFile;
 use c1export::{Binding, SCHEMA, Side, SizeMm, Styles};
 
 const W: f64 = 148.0;
@@ -9,7 +10,13 @@ fn page(number: u32, side: Side, items: Vec<Item>) -> Page {
 }
 
 fn doc(pages: Vec<Page>) -> ExportDoc {
-    ExportDoc { schema: SCHEMA, title: "Halloween".into(), binding: Binding::Left, styles: Styles::of_book(W), pages }
+    ExportDoc {
+        schema: SCHEMA,
+        title: "Halloween".into(),
+        binding: Binding::Left,
+        styles: Styles::of_book(W, H),
+        pages,
+    }
 }
 
 fn image(key: &str, clip: MmRect, photo: MmRect) -> Item {
@@ -23,6 +30,7 @@ fn caption(text: &str) -> Item {
         at: MmRect { x: 10.0, y: 180.0, w: 128.0, h: 0.0 },
         align: Align::Start,
         valign: VAlign::Top,
+        style: None,
     }
 }
 
@@ -55,7 +63,7 @@ fn book() -> ExportDoc {
 
 fn written(doc: &ExportDoc, form: Form, sharing: &Sharing) -> Zine {
     let mut photo = |key: &str| Ok(Some(if key == "b" { halves(2960, 1000) } else { halves(1500, 1000) }));
-    write(doc, sharing, form, &mut photo, &mut |_, _| true).unwrap().unwrap()
+    write(doc, sharing, form, &[], &mut photo, &mut |_, _| true).unwrap().unwrap()
 }
 
 fn html(z: &Zine) -> String {
@@ -126,7 +134,7 @@ fn a_photo_across_the_gutter_is_cut_in_two_halves_that_meet() {
 #[test]
 fn a_picture_is_never_made_larger_and_keeps_no_metadata() {
     let mut photo = |_: &str| Ok(Some(halves(300, 200)));
-    let z = write(&book(), &Sharing::default(), Form::Folder, &mut photo, &mut |_, _| true).unwrap().unwrap();
+    let z = write(&book(), &Sharing::default(), Form::Folder, &[], &mut photo, &mut |_, _| true).unwrap().unwrap();
     let a = decoded(&z, "img/001-1.jpg");
     assert!(a.width() <= 300);
     for (name, bytes) in &z.files[1..] {
@@ -185,7 +193,7 @@ fn a_links_picture_shows_only_what_the_book_shows() {
     )]);
     let mut photo = |key: &str| Ok(Some(if key == "b" { halves(400, 400) } else { halves(1500, 1000) }));
     let sharing = Sharing { picture: Some("b".into()), ..Sharing::default() };
-    let z = write(&d, &sharing, Form::Folder, &mut photo, &mut |_, _| true).unwrap().unwrap();
+    let z = write(&d, &sharing, Form::Folder, &[], &mut photo, &mut |_, _| true).unwrap().unwrap();
     let link = decoded(&z, "link.jpg");
     for (x, y, px) in link.enumerate_pixels() {
         assert!(px.0[2] > 150 && px.0[0] < 90, "red at {x},{y}: {:?}", px.0);
@@ -203,7 +211,7 @@ fn a_links_picture_shows_only_what_the_book_shows() {
 #[test]
 fn a_photo_that_cannot_be_had_is_said_and_the_rest_written() {
     let mut photo = |key: &str| Ok((key == "a").then(|| halves(600, 400)));
-    let z = write(&book(), &Sharing::default(), Form::Folder, &mut photo, &mut |_, _| true).unwrap().unwrap();
+    let z = write(&book(), &Sharing::default(), Form::Folder, &[], &mut photo, &mut |_, _| true).unwrap().unwrap();
     assert_eq!(z.files.iter().filter(|(n, _)| n.starts_with("img/")).count(), 1);
     assert_eq!(z.problems.len(), 1, "said once, though on two pages: {:?}", z.problems);
     assert!(z.problems[0].what.contains("The photo b is left out"));
@@ -218,7 +226,7 @@ fn a_photo_that_cannot_be_had_is_asked_for_once_and_the_link_takes_the_next() {
     };
     let mut d = book();
     d.pages.push(page(4, Side::Left, vec![image("a", rect(10.0, 10.0, 50.0, 50.0), rect(10.0, 10.0, 50.0, 50.0))]));
-    let z = write(&d, &Sharing::default(), Form::Folder, &mut photo, &mut |_, _| true).unwrap().unwrap();
+    let z = write(&d, &Sharing::default(), Form::Folder, &[], &mut photo, &mut |_, _| true).unwrap().unwrap();
     assert_eq!(asked.iter().filter(|k| *k == "a").count(), 1, "{asked:?}");
     assert_eq!(z.problems.len(), 1, "{:?}", z.problems);
     assert!(z.files.iter().any(|(n, _)| n == "link.jpg"), "the link shows b");
@@ -228,7 +236,7 @@ fn a_photo_that_cannot_be_had_is_asked_for_once_and_the_link_takes_the_next() {
 fn a_stopped_export_gives_nothing() {
     let mut photo = |_: &str| Ok(Some(halves(60, 40)));
     let mut stop = |done: usize, _: usize| done < 2;
-    assert!(write(&book(), &Sharing::default(), Form::Folder, &mut photo, &mut stop).unwrap().is_none());
+    assert!(write(&book(), &Sharing::default(), Form::Folder, &[], &mut photo, &mut stop).unwrap().is_none());
 }
 
 #[test]
@@ -289,4 +297,79 @@ fn needed_pixels_follow_the_photos_size_on_the_page() {
     assert_eq!(needed["b"], (2.0 * W * ppmm).ceil() as u32);
     let size = estimate(&book(), Form::Folder);
     assert!(size > 100_000 && size < estimate(&book(), Form::OneFile));
+}
+
+#[test]
+fn weight_slant_spacing_and_capitals_are_written_and_nothing_when_unset() {
+    let mut d = book();
+    d.styles.title.weight = 700;
+    d.styles.title.upper = true;
+    let own = TextStyle { italic: true, tracking: 50.0, ..d.styles.caption.clone() };
+    d.pages[0].items.push(Item::Text {
+        text: "Harbour".into(),
+        role: TextRole::Caption,
+        at: rect(10.0, 190.0, 128.0, 0.0),
+        align: Align::Start,
+        valign: VAlign::Top,
+        style: Some(Box::new(own)),
+    });
+    let page = html(&written(&d, Form::Folder, &Sharing::default()));
+    assert!(page.contains("font-weight: 700; text-transform: uppercase; }"), "the titles' rule");
+    assert!(
+        page.contains(";font-weight:400;font-style:italic;letter-spacing:0.050em;text-transform:none"),
+        "the caption's own"
+    );
+    // A title set back to plain over its bold, capitalised kind says so.
+    let mut d = book();
+    d.styles.title.weight = 700;
+    d.styles.title.upper = true;
+    let plain = TextStyle { weight: 400, upper: false, ..d.styles.title.clone() };
+    d.pages[0].items.push(Item::Text {
+        text: "Plain".into(),
+        role: TextRole::Title,
+        at: rect(10.0, 20.0, 128.0, 20.0),
+        align: Align::Start,
+        valign: VAlign::Top,
+        style: Some(Box::new(plain)),
+    });
+    let page = html(&written(&d, Form::Folder, &Sharing::default()));
+    assert!(
+        page.contains(";font-weight:400;font-style:normal;letter-spacing:0.000em;text-transform:none"),
+        "the title's own"
+    );
+    let plain = html(&written(&book(), Form::Folder, &Sharing::default()));
+    assert!(!plain.contains("font-weight") && !plain.contains("letter-spacing") && !plain.contains("text-transform"));
+}
+
+#[test]
+fn a_box_behind_a_text_is_its_background() {
+    let mut d = book();
+    let own = TextStyle { back: Some([255, 255, 255, 204]), ..d.styles.caption.clone() };
+    d.pages[0].items.push(Item::Text {
+        text: "On the photo".into(),
+        role: TextRole::Caption,
+        at: rect(10.0, 20.0, 60.0, 0.0),
+        align: Align::Start,
+        valign: VAlign::Top,
+        style: Some(Box::new(own)),
+    });
+    let page = html(&written(&d, Form::Folder, &Sharing::default()));
+    assert!(page.contains(";background:rgb(255 255 255 / 0.800)"), "the caption's box");
+}
+
+#[test]
+fn fonts_carried_are_files_beside_the_page_or_in_it_with_their_faces() {
+    let fonts = [
+        FontFile { family: "Inter".into(), weight: (100, 900), italic: false, data: b"\0\x01\0\0font".to_vec() },
+        FontFile { family: "Lora".into(), weight: (400, 400), italic: true, data: b"OTTOfont".to_vec() },
+    ];
+    let mut photo = |_: &str| Ok(None);
+    let z = write(&book(), &Sharing::default(), Form::Folder, &fonts, &mut photo, &mut |_, _| true).unwrap().unwrap();
+    let page = html(&z);
+    assert!(page.contains(r#"@font-face { font-family: "Inter"; src: url("fonts/01-inter.ttf"); font-weight: 100 900; font-style: normal;"#), "{page}");
+    assert!(page.contains(r#"src: url("fonts/02-lora.otf"); font-weight: 400; font-style: italic;"#));
+    assert!(z.files.iter().any(|(n, d)| n == "fonts/01-inter.ttf" && d == &fonts[0].data));
+    let z = write(&book(), &Sharing::default(), Form::OneFile, &fonts, &mut photo, &mut |_, _| true).unwrap().unwrap();
+    assert!(html(&z).contains("url(\"data:font/otf;base64,"));
+    assert!(!z.files.iter().any(|(n, _)| n.starts_with("fonts/")));
 }

@@ -221,6 +221,9 @@ export type QueryOptions = {
   grade_album?: string;
 };
 
+/** The order photos are in: a sort, and the album an AlbumGrade sort reads. */
+export type Ordering = { sort: Sort; grade_album?: string };
+
 export type QueryResult = {
   total: number;
   rows: number[];
@@ -617,11 +620,11 @@ export const forgetSource = (spec: SourceSpec) => invoke<void>("forget_source", 
 export const setProviders = (ids: string[]) => invoke<void>("set_providers", { ids });
 export const query = (filter: Filter, options: QueryOptions) => invoke<QueryResult>("query", { filter, options });
 /** Where a photo is among those the filter selects, in that order (null: not among them). */
-export const position = (filter: Filter, options: { sort: Sort; grade_album?: string }, row: number) =>
+export const position = (filter: Filter, options: Ordering, row: number) =>
   invoke<number | null>("position", { filter, options, row });
 /** Where each of `rows` is among the photos the filter selects: [row, position] for those
  *  it selects, in that order. */
-export const positions = (filter: Filter, options: { sort: Sort; grade_album?: string }, rows: number[]) =>
+export const positions = (filter: Filter, options: Ordering, rows: number[]) =>
   invoke<[number, number][]>("positions", { filter, options, rows });
 /** The photos the filter selects that have a position, clustered for the map's view. */
 export const map = (filter: Filter, view: { bounds: BBox; zoom: number }) => invoke<MapResult>("map", { filter, view });
@@ -905,8 +908,6 @@ export const emptyBin = (rows?: number[]) => invoke<EmptyReport>("empty_bin", { 
 /** `history_off`: when History was off, oldest first. */
 export const photoHistory = (row: number) =>
   invoke<{ events: LogEvent[]; albums: Record<string, string>; history_off: HistoryOff[] }>("photo_history", { row });
-/** The newest entries of the change log. */
-export const changeLog = (limit: number) => invoke<LogEvent[]>("change_log", { limit });
 /** A page of the change log, newest first, in groups of one batch each. */
 export const changeLogPage = (query: LogQuery) => invoke<LogPage>("change_log_page", { query });
 /** What changed between two times (inclusive); `to` of null is now. */
@@ -1693,8 +1694,6 @@ export const projectSessionRevisions = (version: VersionId, ranges: SessionRange
 export const projectCompareAt = (a: At, b: At) => invoke<Comparison>("project_compare_at", { a, b });
 /** Every version of a project as a card, with its first `tiles` photos. */
 export const projectVersionCards = (id: ProjectId, tiles: number) => invoke<VersionCard[]>("project_version_cards", { id, tiles });
-/** A version as it was at `rev`, to look at; its head stays. */
-export const projectDocAt = (version: VersionId, rev: number) => invoke<DocView>("project_doc_at", { version, rev });
 /** Names a revision (null or blank takes the name off); not undone. Answers with that
  *  revision as listed now, and the head. */
 export const projectNameRevision = (version: VersionId, rev: number, name: string | null) =>
@@ -1745,8 +1744,6 @@ export const projectAlbumPlan = (version: VersionId, target: AlbumTarget | null)
  *  notes as captions. Refused when the album changed since the plan. */
 export const projectAlbumQueue = (version: VersionId, target: AlbumTarget, remove: string[] | null, captions: boolean) =>
   invoke<AlbumQueued>("project_album_queue", { version, target, remove, captions });
-/** An album's photos in the order the source shows them by hand, by row, read from the source itself. */
-export const albumOrder = (album: string) => invoke<{ manual: boolean; sort: string; rows: number[] }>("album_order", { album });
 
 // Editions of a project (books; exhibitions later): crates/c1projects/src/edition.rs and
 // book.rs, kept by crates/c1index/src/projects/editions.rs. An edition lays out one version;
@@ -1782,7 +1779,8 @@ export type FrameContent =
   | { type: "empty" }
   | { type: "slot"; slot: SlotId }
   | { type: "section"; section: SectionId }
-  | { type: "text"; text: string }
+  /** `added`: put on its page with Add text (the Added kind of Text styles). */
+  | { type: "text"; text: string; added?: boolean }
   | { type: "caption"; slot: SlotId }
   /** The words of a text page of the book's own (`Edition.layout.inserts`). */
   | { type: "insert"; insert: InsertId }
@@ -1802,6 +1800,72 @@ export type ChapterOpening = "continue" | "title_page" | "title_spread" | "unkno
 export type Pairing = "facing" | "one_per_spread" | "unknown";
 /** Which captions a book shows: Capture One's unless typed, only those typed, none. */
 export type CaptionMode = "from_c1" | "typed" | "none" | "unknown";
+/** How large a text is set: points, or as large as fits its frame. */
+export type TextSize = number | "auto" | "unknown";
+export type TextAlign = "start" | "centre" | "end" | "justify" | "unknown";
+export type TextVAlign = "top" | "middle" | "bottom" | "unknown";
+/** What a book sets of a text's look; what is left out is the book window's. */
+export type TextStyle = {
+  font?: string;
+  size?: TextSize;
+  /** #rrggbb */
+  colour?: string;
+  align?: TextAlign;
+  valign?: TextVAlign;
+  /** The line's height, in sizes of the font. */
+  leading?: number;
+  /** 100 (thin) to 900 (black); 400 regular, 700 bold. */
+  weight?: number;
+  italic?: boolean;
+  /** Room added between letters, in thousandths of the size. */
+  tracking?: number;
+  case?: TextCase;
+  /** A box behind the words, `#rrggbbaa`. */
+  back?: string;
+};
+/** As typed, or in capitals. */
+export type TextCase = "as_typed" | "upper" | "unknown";
+/** A kind of text: its look, and its default box in fractions of the page's margin box. */
+export type TextKind = { style: TextStyle; frame?: BookRect };
+/** Captions: their look, their frame's height and gap below the photo (fractions of the page's height). */
+export type CaptionKind = { style: TextStyle; height?: number; gap?: number };
+/** A book's Text styles. */
+export type TextStyles = { title: TextKind; text: TextKind; caption: CaptionKind; added: TextKind; folio: TextStyle };
+export type FolioSkip = "full_bleed" | "title_page" | "blank" | "unknown";
+/** Which pages show their numbers. */
+export type Folios = {
+  show: boolean;
+  not_on: FolioSkip[];
+  /** The number the book's first page carries; left out: 1. */
+  start?: number;
+  /** Left out: at the foot. */
+  at?: FolioAt;
+};
+export type FolioAt = "bottom" | "top" | "unknown";
+/** A text's look with every value set; `pt`: the size it is set in. `font` null: the book window's serif. */
+export type Look = {
+  font: string | null; size: TextSize; pt: number; colour: string; align: TextAlign; valign: TextVAlign; leading: number;
+  weight: number; italic: boolean; tracking: number; case: TextCase;
+  back: string | null;
+};
+/** Which text a look of its own is for: named by what it is, so it follows the text. */
+export type TextOf =
+  | { type: "caption"; slot: SlotId }
+  | { type: "section"; section: SectionId }
+  | { type: "slot"; slot: SlotId }
+  | { type: "insert"; insert: InsertId }
+  | { type: "frame"; spread: SpreadId; frame: FrameId }
+  | { type: "unknown" };
+/** One text's own look over its kind's, and whether the book hides it. */
+export type TextOwn = { of: TextOf; style: TextStyle; hidden?: boolean };
+export type TextBoxes = { title: BookRect; text: BookRect; added: BookRect; caption: { h: number; gap: number } };
+export type Looks = { title: Look; text: Look; caption: Look; added: Look; folio: Look };
+/** The font families on this machine. */
+/** What kind of face a font family is. */
+export type FontKind = "serif" | "sans" | "script" | "display" | "mono" | "other";
+/** A font family of this machine: its kind, the weights it has faces for, whether it has an italic. */
+export type FontFamily = { name: string; kind: FontKind; weights: number[]; italic: boolean };
+export const fonts = () => invoke<FontFamily[]>("fonts");
 /** A book's Default layout: the layout of its photo pages that have none of their own.
  *  "rhythm": a book from before page layouts, laid out as it was (spread by spread, on the
  *  rhythm of templates); new books start on "margin"; "varied" gives Margin, Window,
@@ -1882,6 +1946,9 @@ export type Edition = {
         pages?: Record<string, PageLayout>;
         /** The own layouts of its photo pages, by the slot that leads the page. */
         slots?: Record<SlotId, PageLayout>;
+        styles?: TextStyles;
+        /** null: a book from before the setting (a number on every page). */
+        folios?: Folios | null;
       }
     | ({ type: "walls" } & Walls)
     | { type: "unknown" };
@@ -2010,6 +2077,10 @@ export type LaidFrame = {
   key: string | null;
   crop: BookCrop | null;
   number: number | null;
+  /** For a text: how it looks (its kind's look with its own over it). */
+  look: Look | null;
+  /** A text the book hides: faint in the window, in no export. */
+  hidden: boolean;
 };
 /** A spread as laid out. `pinned`: kept as the user changed it; `cover`: the first spread
  *  of a book starting on the right (its left page is the inside cover); `pages`: page
@@ -2021,6 +2092,8 @@ export type LaidSpread = {
   review: ReviewWhy[];
   cover: boolean;
   pages: [number | null, number | null];
+  /** Whether each page shows its number (the book's Page numbers). */
+  folios: [boolean, boolean];
   after: SlotId | null;
   slots: SlotId[];
   frames: LaidFrame[];
@@ -2063,6 +2136,17 @@ export type EditionLayout = {
     pairing: Pairing;
     captions: CaptionMode;
     default_layout: PageDefault;
+    /** Its Text styles as set. */
+    styles: TextStyles;
+    /** How each kind of text looks, every value set. */
+    looks: Looks;
+    /** Where each kind of text goes, every box set (fractions of the margin box). */
+    boxes: TextBoxes;
+    folios: Folios;
+    /** Texts with a look of their own, or hidden. */
+    texts: TextOwn[];
+    /** Page numbers shown or hidden by hand, by page number (as text: JSON's keys). */
+    folio_pages: Record<string, boolean>;
   };
   /** The walls hung; null for a book. */
   walls: WallsLayout | null;
@@ -2078,6 +2162,8 @@ export type BookAction =
   | { action: "move_frame"; spread: SpreadId; frame: FrameId; rect: BookRect }
   | { action: "swap_frames"; spread: SpreadId; a: FrameId; b: FrameId }
   | { action: "set_text"; spread: SpreadId; frame: FrameId; text: string }
+  | { action: "add_text"; spread: SpreadId; side: "left" | "right"; frame: FrameId; rect?: BookRect }
+  | { action: "remove_text"; spread: SpreadId; frame: FrameId }
   | { action: "set_crop"; slot: SlotId; crop: BookCrop | null }
   | { action: "set_caption"; slot: SlotId; text: string | null }
   | { action: "choose"; slot: SlotId; key: string | null }
@@ -2102,6 +2188,13 @@ export type BookAction =
   | { action: "set_first_page"; page: FirstPage }
   | { action: "set_pairing"; pairing: Exclude<Pairing, "unknown"> }
   | { action: "set_captions"; mode: Exclude<CaptionMode, "unknown"> }
+  /** All of the book's Text styles; a run of them is one change. */
+  | { action: "set_text_styles"; styles: TextStyles }
+  | { action: "set_folios"; folios: Folios }
+  /** One text's own look and hidden mark; one that changes nothing goes. A run of them on one text is one change. */
+  | { action: "set_text_own"; own: TextOwn }
+  /** A page's number shown or hidden by hand; null: as the rules say. */
+  | { action: "set_folio_page"; page: number; show: boolean | null }
   /** Pages' own layouts (by `PageInfo.key`), several at once in one change, each page
    *  following the photo it started with; null: the book's default again. */
   | { action: "set_layout"; pages: number[]; template: BookTemplate | null }
@@ -2204,7 +2297,7 @@ export type ExportPreset = {
   clear_edge: boolean;
   /** Pages with their bleed around them, and where to cut. Not for the layouts on paper. */
   bleed: boolean;
-  /** Page numbers, as the book window shows them. */
+  /** Page numbers on the pages the book numbers (its Text styles); false: none (c1cat --no-folios). */
   folios: boolean;
 };
 /** Something wrong with an export: a `warning` is missing or prints badly, a `note` is worth a look. */

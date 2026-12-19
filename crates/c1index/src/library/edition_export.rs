@@ -51,7 +51,8 @@ pub struct ExportPreset {
     /// Pages with their bleed around them, and where to cut: for a print shop. Only for
     /// layouts at the book's own size.
     pub bleed: bool,
-    /// Page numbers, as the book window shows them.
+    /// Page numbers on the pages the book numbers (its *Page numbers* say which); off,
+    /// none (`c1cat --no-folios`).
     pub folios: bool,
     /// How a zine is written: a folder to put on a site, or one file to send.
     pub form: Form,
@@ -239,7 +240,9 @@ impl Library {
         let options = book::Options { folios: preset.folios, bleed: preset.bleeds() };
         let name = laid.view.meta.name.trim();
         let name = if name.is_empty() { "Book".to_owned() } else { name.to_owned() };
-        let built = book::build(&laid.book, &laid.view.doc, &doc, &photos, &name, options);
+        let mut built = book::build(&laid.book, &laid.view.doc, &doc, &photos, &name, options);
+        // Texts set to fit their frames get their sizes now, the same for a PDF and a zine.
+        c1export_pdf::text::fit(&mut built.doc);
         for w in &mut wanted {
             w.pages = built
                 .doc
@@ -412,7 +415,8 @@ impl Library {
             Some(path) => final_jpeg(path, needed.get(key).copied(), key, &wanted, &mut changed, &mut broken).map(Some),
             None => rows.get(key).map_or(Ok(None), |row| picture(*row)),
         };
-        let written = c1export_html::write(&built.doc, sharing, preset.form, &mut photo, progress)?;
+        let (fonts, mut font_problems) = c1export_pdf::text::zine_fonts(&built.doc);
+        let written = c1export_html::write(&built.doc, sharing, preset.form, &fonts, &mut photo, progress)?;
         let Some(mut zine) = written else {
             return Ok(None);
         };
@@ -423,6 +427,7 @@ impl Library {
         // What the plan said of the texts, said again with the rest, as for a PDF.
         problems.extend(c1export_pdf::check(&built.doc));
         problems.append(&mut zine.problems);
+        problems.append(&mut font_problems);
         // Made smaller, or a JPEG: as every photo of a zine is. Only a change of colour is news.
         changed.retain(|p| p.what.contains("CMYK"));
         problems.append(&mut changed);

@@ -234,11 +234,6 @@ impl Gazetteer {
         self.cities.get(id as usize).and_then(|c| c.state)
     }
 
-    pub fn country_name(&self, code: &str) -> Option<&str> {
-        let id = self.country_by_code.get(&code.trim().to_ascii_uppercase())?;
-        Some(&self.countries[*id as usize].name)
-    }
-
     fn country(&self, place: &Place) -> Option<u32> {
         let code = place.country_code.as_deref().map(|c| c.trim().to_ascii_uppercase());
         if let Some(id) = code.and_then(|c| self.country_by_code.get(&c)) {

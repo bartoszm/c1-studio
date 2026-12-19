@@ -675,6 +675,8 @@ dependencies = [
  "krilla",
  "lopdf",
  "parley",
+ "serde",
+ "skrifa",
  "tempfile",
 ]
 
@@ -770,6 +772,7 @@ dependencies = [
  "c1build",
  "c1export",
  "c1export-html",
+ "c1export-pdf",
  "c1geo",
  "c1image",
  "c1index",

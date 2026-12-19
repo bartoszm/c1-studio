@@ -21,7 +21,7 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, anyhow, bail};
 use c1export::impose::{self, Imposition};
-use c1export::{Align, ExportDoc, Item, MmRect, PT_PER_MM, Page, Problem, TextRole, TextStyle, VAlign};
+use c1export::{Align, ExportDoc, FontFile, Item, MmRect, PT_PER_MM, Page, Problem, TextRole, TextStyle, VAlign};
 use image::RgbImage;
 use image::imageops::FilterType;
 use serde::{Deserialize, Serialize};
@@ -124,13 +124,15 @@ fn trimmed(page: &Page) -> MmRect {
 
 /// Writes `doc` as a zine.
 ///
-/// `photo` gives a photo's picture by its key, as a JPEG or a PNG (none: it cannot be had,
+/// `fonts`: font files it carries (beside the page, or in it as one file), for readers
+/// without those fonts. `photo` gives a photo's picture by its key, as a JPEG or a PNG (none: it cannot be had,
 /// and its frames stay empty, reported). `progress` is told how many pages of how many are
 /// done before each, and stops the writing by answering false: then nothing is returned.
 pub fn write(
     doc: &ExportDoc,
     sharing: &Sharing,
     form: Form,
+    fonts: &[FontFile],
     photo: &mut dyn FnMut(&str) -> anyhow::Result<Option<Vec<u8>>>,
     progress: &mut dyn FnMut(usize, usize) -> bool,
 ) -> anyhow::Result<Option<Zine>> {
@@ -165,8 +167,9 @@ pub fn write(
                         files.push((name, jpeg));
                     }
                 }
-                Item::Text { text, role, at, align, valign } => {
-                    let _ = write!(markup, "{}", text_markup(text, *role, at, *align, *valign, page));
+                Item::Text { text, role, at, align, valign, style } => {
+                    let own = style.as_deref().map(|s| own_css(s, page.trim.w));
+                    let _ = write!(markup, "{}", text_markup(text, *role, at, (*align, *valign), own.as_deref(), page));
                 }
             }
         }
@@ -185,17 +188,55 @@ pub fn write(
         }
         _ => None,
     };
-    let html =
-        page_html(doc, sharing, &pages, icon.as_deref(), link_src.as_ref().map(|(src, size)| (src.as_str(), *size)));
+    let (faces, mut font_files) = font_faces(fonts, form);
+    let html = page_html(
+        doc,
+        sharing,
+        &pages,
+        &faces,
+        icon.as_deref(),
+        link_src.as_ref().map(|(src, size)| (src.as_str(), *size)),
+    );
     let mut out = vec![("index.html".to_owned(), html.into_bytes())];
     if let (Some((jpeg, _)), Form::Folder) = (link, form) {
         out.push((link_name.to_owned(), jpeg));
     }
     out.append(&mut files);
+    out.append(&mut font_files);
     if !progress(doc.pages.len() + 1, doc.pages.len() + 1) {
         return Ok(None);
     }
     Ok(Some(Zine { files: out, problems: pictures.problems }))
+}
+
+/// The `@font-face` rules of the fonts a zine carries, and their files when beside the page.
+fn font_faces(fonts: &[FontFile], form: Form) -> (String, Vec<(String, Vec<u8>)>) {
+    let mut css = String::new();
+    let mut files = Vec::new();
+    for (i, f) in fonts.iter().enumerate() {
+        let open_type = f.data.starts_with(b"OTTO");
+        let (mime, ext) = if open_type { ("font/otf", "otf") } else { ("font/ttf", "ttf") };
+        let slug: String =
+            f.family.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+        let name = format!("fonts/{:02}-{slug}.{ext}", i + 1);
+        let src = match form {
+            Form::Folder => name.clone(),
+            Form::OneFile => data_uri(mime, &f.data),
+        };
+        let weight =
+            if f.weight.0 == f.weight.1 { f.weight.0.to_string() } else { format!("{} {}", f.weight.0, f.weight.1) };
+        let family = f.family.replace(['"', '\\', '<', '{', '}', ';'], "");
+        let _ = writeln!(
+            css,
+            "@font-face {{ font-family: \"{family}\"; src: url(\"{}\"); font-weight: {weight}; font-style: {}; font-display: swap; }}",
+            esc(&src),
+            if f.italic { "italic" } else { "normal" }
+        );
+        if form == Form::Folder {
+            files.push((name, f.data.clone()));
+        }
+    }
+    (css, files)
 }
 
 /// `name` at the web address `address`, or as it is beside the page when there is none.
@@ -405,15 +446,63 @@ fn role_class(role: TextRole) -> &'static str {
         TextRole::Title => "title",
         TextRole::Text => "text",
         TextRole::Caption => "cap",
+        TextRole::Added => "added",
         TextRole::Folio => "folio",
     }
 }
 
-fn text_markup(text: &str, role: TextRole, at: &MmRect, align: Align, valign: VAlign, page: &Page) -> String {
+/// A text's own style, as CSS declarations set on it.
+fn own_css(style: &TextStyle, page_w: f64) -> String {
+    let size = style.size_pt / PT_PER_MM / page_w.max(1.0) * 100.0;
+    let [r, g, b] = style.colour;
+    format!(
+        "font-family:{}, serif;font-size:{size:.4}cqw;line-height:{:.3};color:rgb({r} {g} {b}){}",
+        families_css(style).replace('"', "'"),
+        style.leading,
+        face_css(style, true)
+    )
+}
+
+/// A style's weight, slant, letter spacing and capitals as CSS declarations, each after a
+/// `;`. `all`: every one (a text's own look, over its kind's); else none for what is as the
+/// browser sets it anyway.
+fn face_css(style: &TextStyle, all: bool) -> String {
+    let mut out = String::new();
+    if all || style.weight != 400 {
+        let _ = write!(out, ";font-weight:{}", style.weight);
+    }
+    if all || style.italic {
+        out.push_str(if style.italic { ";font-style:italic" } else { ";font-style:normal" });
+    }
+    if all || style.tracking != 0.0 {
+        let _ = write!(out, ";letter-spacing:{:.3}em", style.tracking / 1000.0);
+    }
+    if all || style.upper {
+        out.push_str(if style.upper { ";text-transform:uppercase" } else { ";text-transform:none" });
+    }
+    match style.back {
+        Some([r, g, b, a]) => {
+            let _ = write!(out, ";background:rgb({r} {g} {b} / {:.3})", f64::from(a) / 255.0);
+        }
+        None if all => out.push_str(";background:none"),
+        None => {}
+    }
+    out
+}
+
+fn text_markup(
+    text: &str,
+    role: TextRole,
+    at: &MmRect,
+    (align, valign): (Align, VAlign),
+    own: Option<&str>,
+    page: &Page,
+) -> String {
     let align = match align {
         Align::Start => "start",
         Align::Centre => "center",
         Align::End => "end",
+        Align::Justify => "justify",
     };
     let valign = match valign {
         VAlign::Top => "flex-start",
@@ -423,9 +512,10 @@ fn text_markup(text: &str, role: TextRole, at: &MmRect, align: Align, valign: VA
     // A caption has no frame to fit: it runs down from where it starts.
     let height = role != TextRole::Caption;
     format!(
-        "<div class=\"tx {}\" style=\"{};text-align:{align};justify-content:{valign}\"><span>{}</span></div>",
+        "<div class=\"tx {}\" style=\"{};text-align:{align};justify-content:{valign}{}\"><span>{}</span></div>",
         role_class(role),
         place(at, page, height),
+        own.map(|o| format!(";{}", esc(o))).unwrap_or_default(),
         esc(text)
     )
 }
@@ -433,15 +523,22 @@ fn text_markup(text: &str, role: TextRole, at: &MmRect, align: Align, valign: VA
 /// How a role's texts are set: their size in hundredths of the page's width.
 fn style_css(role: TextRole, style: &TextStyle, page_w: f64) -> String {
     let size = style.size_pt / PT_PER_MM / page_w.max(1.0) * 100.0;
-    let families: Vec<String> =
-        style.families.iter().map(|f| format!("\"{}\"", f.replace(['"', '\\', '<'], ""))).collect();
     let [r, g, b] = style.colour;
     format!(
-        ".tx.{} {{ font-family: {}, serif; font-size: {size:.4}cqw; line-height: {:.3}; color: rgb({r} {g} {b}); }}\n",
+        ".tx.{} {{ font-family: {}, serif; font-size: {size:.4}cqw; line-height: {:.3}; color: rgb({r} {g} {b}){}; }}\n",
         role_class(role),
-        families.join(", "),
-        style.leading
+        families_css(style),
+        style.leading,
+        face_css(style, false).replace(';', "; ").replace(':', ": ")
     )
+}
+
+/// A style's fonts as a CSS list, each name quoted, with what could end the quote or the
+/// style taken out.
+fn families_css(style: &TextStyle) -> String {
+    let families: Vec<String> =
+        style.families.iter().map(|f| format!("\"{}\"", f.replace(['"', '\\', '<', '{', '}', ';'], ""))).collect();
+    families.join(", ")
 }
 
 /// The captions of a page, as plain text: what a phone shows under it.
@@ -460,6 +557,7 @@ fn page_html(
     doc: &ExportDoc,
     sharing: &Sharing,
     pages: &[String],
+    faces: &str,
     icon: Option<&str>,
     link: Option<(&str, (u32, u32))>,
 ) -> String {
@@ -496,11 +594,14 @@ fn page_html(
         let _ = writeln!(out, "<link rel=\"icon\" href=\"{}\">", esc(icon));
     }
     out.push_str("<style>\n");
+    out.push_str(faces);
     out.push_str(ZINE_CSS);
     let styles = &doc.styles;
-    for role in [TextRole::Title, TextRole::Text, TextRole::Caption, TextRole::Folio] {
+    for role in [TextRole::Title, TextRole::Text, TextRole::Caption, TextRole::Added, TextRole::Folio] {
         out.push_str(&style_css(role, styles.of(role), page_w));
     }
+    // Below the page on a phone, on the dark ground: the captions' font, light letters.
+    let _ = writeln!(out, ".caps {{ font-family: {}, serif; }}", families_css(&styles.caption));
     out.push_str("</style>\n</head>\n");
     let rtl = doc.binding == c1export::Binding::Right;
     let _ = writeln!(
@@ -605,9 +706,11 @@ impl Zine {
                 std::fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
             }
         }
-        let img = dir.join("img");
-        if std::fs::read_dir(&img).is_ok_and(|mut d| d.next().is_none()) {
-            let _ = std::fs::remove_dir(&img);
+        for sub in ["img", "fonts"] {
+            let sub = dir.join(sub);
+            if std::fs::read_dir(&sub).is_ok_and(|mut d| d.next().is_none()) {
+                let _ = std::fs::remove_dir(&sub);
+            }
         }
         marker(new.iter().map(|n| (*n).to_owned()).collect())
     }

@@ -196,7 +196,7 @@ export function parseRange(key: RangeKey, text: string): Range | undefined {
 }
 
 /** A range as typed: the slack taken back off. */
-export function typedRange(key: RangeKey, r: Range): { min?: number; max?: number; minEx: boolean; maxEx: boolean } {
+function typedRange(key: RangeKey, r: Range): { min?: number; max?: number; minEx: boolean; maxEx: boolean } {
   const minEx = !!r.min_exclusive;
   const maxEx = !!r.max_exclusive;
   const both = r.min !== undefined && r.max !== undefined;
@@ -211,7 +211,7 @@ export function typedRange(key: RangeKey, r: Range): { min?: number; max?: numbe
 const round = (v: number, places = 2) => +v.toFixed(places);
 
 /** A value as people say it: `f/2.8`, `1/250 s`, `30 MB`. */
-export function valueText(key: RangeKey, v: number): string {
+function valueText(key: RangeKey, v: number): string {
   switch (key) {
     case "aperture": return `f/${round(v, 1)}`;
     case "focal": return `${round(v, 1)} mm`;

@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use tantivy::collector::{Count, DocSetCollector, TopDocs};
 use tantivy::columnar::StrColumn;
 use tantivy::directory::MmapDirectory;
+use tantivy::fastfield::FastFieldReaders;
 use tantivy::query::{AllQuery, Query};
 use tantivy::{
     DocAddress, DocId, Index, IndexReader, IndexWriter, Order, ReloadPolicy, Score, Searcher, SegmentReader, Term,
@@ -29,7 +30,7 @@ use crate::edits::{
     self, Before, Edits, Event, Origin, Pending, QueuedCollection, QueuedRemap, What, now_ms, pending_key,
 };
 use crate::facets::{Counts, FacetCollector};
-use crate::filter::{Bin, Distinct, Filter, Hidden, Presence, Range, TimeRange, Trashed};
+use crate::filter::{Distinct, Filter, Hidden, Presence, Range, TimeRange};
 use crate::grades::{GradeBook, Grades, grade_in};
 use crate::looks::{Look, Looks, Record};
 use crate::marks::MarkBook;
@@ -1272,13 +1273,7 @@ impl Library {
             assets.sort();
             assets.dedup();
             if !assets.is_empty() {
-                let siblings = Filter {
-                    assets,
-                    trashed: Trashed::Include,
-                    hidden: Hidden::Include,
-                    bin: Bin::Include,
-                    ..Filter::default()
-                };
+                let siblings = Filter { assets, ..Filter::everything() };
                 rows.extend(self.query(&siblings, &QueryOptions { sort: Sort::Row, ..QueryOptions::default() })?.rows);
             }
         }
@@ -2525,8 +2520,7 @@ impl Library {
     /// join two shoots; for a photo that is one of them, all photos do. None for a photo with
     /// no capture time, or no photo at `row`.
     pub fn session_around(&self, row: u64, gap_ms: i64) -> anyhow::Result<Option<TimeRange>> {
-        let everything =
-            Filter { trashed: Trashed::Include, hidden: Hidden::Include, bin: Bin::Include, ..Filter::default() };
+        let everything = Filter::everything();
         for filter in [Filter::default(), everything] {
             let taken = self.capture_times(&filter)?;
             let Some(&(at, _)) = taken.iter().find(|t| t.1 == row) else { continue };
@@ -2541,26 +2535,18 @@ impl Library {
     /// The photos `filter` selects that have a position and a capture time, in the order
     /// they were taken: a route to draw. A filter's own `within` is set aside, as for the map.
     pub fn route(&self, filter: &Filter) -> anyhow::Result<Vec<RoutePoint>> {
-        let query = self.compile(&Filter { within: None, gps: Some(true), ..filter.clone() })?;
-        let searcher = self.reader.searcher();
-        let docs = searcher.search(query.as_ref(), &DocSetCollector)?;
-        let mut columns = Vec::new();
-        for segment in searcher.segment_readers() {
-            let fast = segment.fast_fields();
-            columns.push((fast.i64("captured_sort")?, fast.u64("row")?, fast.f64("lat")?, fast.f64("lon")?));
-        }
-        let mut points: Vec<RoutePoint> = docs
-            .iter()
-            .filter_map(|a| {
-                let (captured, row, lat, lon) = &columns[a.segment_ord as usize];
+        let mut points = self.scan(
+            &Filter { within: None, gps: Some(true), ..filter.clone() },
+            |fast| Ok((fast.i64("captured_sort")?, fast.u64("row")?, fast.f64("lat")?, fast.f64("lon")?)),
+            |(captured, row, lat, lon), doc| {
                 Some(RoutePoint {
-                    at: captured.first(a.doc_id).and_then(schema::captured_of_sort_key)?,
-                    lat: lat.first(a.doc_id)?,
-                    lon: lon.first(a.doc_id)?,
-                    row: row.first(a.doc_id)?,
+                    at: captured.first(doc).and_then(schema::captured_of_sort_key)?,
+                    lat: lat.first(doc)?,
+                    lon: lon.first(doc)?,
+                    row: row.first(doc)?,
                 })
-            })
-            .collect();
+            },
+        )?;
         points.sort_by_key(|p| (p.at, p.row));
         Ok(points)
     }
@@ -2662,53 +2648,45 @@ impl Library {
         Ok(shots)
     }
 
-    /// The photos `filter` selects that have a capture time.
+    /// What `read` makes of each photo `filter` selects, from the columns `open` opens in
+    /// each segment; the photos it gives nothing for are left out. In no order.
+    fn scan<C, T>(
+        &self,
+        filter: &Filter,
+        open: impl Fn(&FastFieldReaders) -> tantivy::Result<C>,
+        read: impl Fn(&C, DocId) -> Option<T>,
+    ) -> anyhow::Result<Vec<T>> {
+        let query = self.compile(filter)?;
+        let searcher = self.reader.searcher();
+        let docs = searcher.search(query.as_ref(), &DocSetCollector)?;
+        let columns =
+            searcher.segment_readers().iter().map(|s| open(s.fast_fields())).collect::<Result<Vec<_>, _>>()?;
+        Ok(docs.iter().filter_map(|a| read(&columns[a.segment_ord as usize], a.doc_id)).collect())
+    }
+
     /// When each photo `filter` selects was taken, with its row; those with no capture time
     /// are left out. In no order.
     fn capture_times(&self, filter: &Filter) -> anyhow::Result<Vec<(i64, u64)>> {
-        let query = self.compile(filter)?;
-        let searcher = self.reader.searcher();
-        let docs = searcher.search(query.as_ref(), &DocSetCollector)?;
-        let mut columns = Vec::new();
-        for segment in searcher.segment_readers() {
-            let fast = segment.fast_fields();
-            columns.push((fast.i64("captured_sort")?, fast.u64("row")?));
-        }
-        Ok(docs
-            .iter()
-            .filter_map(|a| {
-                let (captured, row) = &columns[a.segment_ord as usize];
-                Some((captured.first(a.doc_id).and_then(schema::captured_of_sort_key)?, row.first(a.doc_id)?))
-            })
-            .collect())
+        self.scan(
+            filter,
+            |fast| Ok((fast.i64("captured_sort")?, fast.u64("row")?)),
+            |(captured, row), doc| Some((captured.first(doc).and_then(schema::captured_of_sort_key)?, row.first(doc)?)),
+        )
     }
 
     fn taken(&self, filter: &Filter) -> anyhow::Result<Vec<Taken>> {
-        let query = self.compile(filter)?;
-        let searcher = self.reader.searcher();
-        let docs = searcher.search(query.as_ref(), &DocSetCollector)?;
-        let mut columns = Vec::new();
-        for segment in searcher.segment_readers() {
-            let fast = segment.fast_fields();
-            columns.push((
-                fast.i64("captured_sort")?,
-                fast.u64("row")?,
-                fast.u64("rating_sort")?,
-                fast.f64("sharpness")?,
-            ));
-        }
-        Ok(docs
-            .iter()
-            .filter_map(|a| {
-                let (captured, row, rating, sharp) = &columns[a.segment_ord as usize];
+        self.scan(
+            filter,
+            |fast| Ok((fast.i64("captured_sort")?, fast.u64("row")?, fast.u64("rating_sort")?, fast.f64("sharpness")?)),
+            |(captured, row, rating, sharp), doc| {
                 Some(Taken {
-                    at: captured.first(a.doc_id).and_then(schema::captured_of_sort_key)?,
-                    row: row.first(a.doc_id)?,
-                    rating: rating.first(a.doc_id).unwrap_or(0) >> 32,
-                    sharpness: sharp.first(a.doc_id).unwrap_or(0.0),
+                    at: captured.first(doc).and_then(schema::captured_of_sort_key)?,
+                    row: row.first(doc)?,
+                    rating: rating.first(doc).unwrap_or(0) >> 32,
+                    sharpness: sharp.first(doc).unwrap_or(0.0),
                 })
-            })
-            .collect())
+            },
+        )
     }
 
     fn compile(&self, filter: &Filter) -> anyhow::Result<Box<dyn Query>> {
@@ -2925,7 +2903,6 @@ impl Library {
         Ok(QueryResult { total, rows, offline, variants, marks, grades, facets, micros: 0 })
     }
 
-    /// The rows of `docs`, and the positions among them of the photos flagged offline.
     /// The rows of `docs`, the positions of those offline, and the rating and colour of
     /// those with either ([`QueryResult::marks`]).
     #[allow(clippy::type_complexity)]
@@ -3114,13 +3091,7 @@ impl Library {
         let mut members = Vec::new();
         if matches!(change, CollectionChange::Delete { .. }) {
             for album in albums.iter().filter(|c| c.kind != CollectionKind::Smart) {
-                let filter = Filter {
-                    collections_any: vec![album.id.0.clone()],
-                    trashed: Trashed::Include,
-                    hidden: Hidden::Include,
-                    bin: Bin::Include,
-                    ..Filter::default()
-                };
+                let filter = Filter { collections_any: vec![album.id.0.clone()], ..Filter::everything() };
                 let rows = self.query(&filter, &QueryOptions { sort: Sort::Row, ..QueryOptions::default() })?.rows;
                 let photos: Vec<PhotoId> = rows.into_iter().filter_map(|row| self.photo_id(row)).collect();
                 if !photos.is_empty() {
@@ -3243,10 +3214,7 @@ impl Library {
         let _writing = self.writing.lock().unwrap();
         let carrying = Filter {
             keywords_under: remap.map.iter().map(|(from, _)| from.to_pipe()).collect(),
-            trashed: Trashed::Include,
-            hidden: Hidden::Include,
-            bin: Bin::Include,
-            ..Filter::default()
+            ..Filter::everything()
         };
         let rows = self.query(&carrying, &QueryOptions { sort: Sort::Row, ..QueryOptions::default() })?.rows;
         let writer = self.writer()?;
@@ -3316,13 +3284,7 @@ impl Library {
         let what = What::Undone { label: queued.remap.label.clone() };
         edits.log(&Event::new(now_ms(), Origin::App, what))?;
         let moved: Vec<String> = queued.remap.map.iter().map(|(_, to)| to.to_pipe()).collect();
-        let carrying = Filter {
-            keywords_under: moved,
-            trashed: Trashed::Include,
-            hidden: Hidden::Include,
-            bin: Bin::Include,
-            ..Filter::default()
-        };
+        let carrying = Filter { keywords_under: moved, ..Filter::everything() };
         let rows = self.query(&carrying, &QueryOptions { sort: Sort::Row, ..QueryOptions::default() })?.rows;
         let mut batch = self.store.batch()?;
         for row in rows {
@@ -3534,8 +3496,7 @@ fn expand(filter: &Filter, smart: &Expansion) -> anyhow::Result<Filter> {
             }
         }
         // Trashed, hidden and binned photos are left to the outer filter.
-        let open =
-            Filter { trashed: Trashed::Include, hidden: Hidden::Include, bin: Bin::Include, ..Filter::default() };
+        let open = Filter::everything();
         either.push(Filter { collections_any: albums, ..open.clone() });
         f.all_of.push(Filter { any_of: either, ..open });
     }
@@ -3557,8 +3518,7 @@ fn expand(filter: &Filter, smart: &Expansion) -> anyhow::Result<Filter> {
 pub fn smart_filter(rule: &SmartRule) -> anyhow::Result<Filter> {
     let mut parts = Vec::new();
     for condition in &rule.conditions {
-        let mut f =
-            Filter { trashed: Trashed::Include, hidden: Hidden::Include, bin: Bin::Include, ..Filter::default() };
+        let mut f = Filter::everything();
         match condition {
             Condition::KeywordContains(text) => f.keywords_containing = vec![text.clone()],
             Condition::Rating { min, max } => {
@@ -3570,7 +3530,7 @@ pub fn smart_filter(rule: &SmartRule) -> anyhow::Result<Filter> {
         }
         parts.push(f);
     }
-    let mut f = Filter { trashed: Trashed::Include, hidden: Hidden::Include, bin: Bin::Include, ..Filter::default() };
+    let mut f = Filter::everything();
     if rule.match_all {
         f.all_of = parts;
     } else {

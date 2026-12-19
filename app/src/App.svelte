@@ -5,21 +5,21 @@
   import * as api from "./lib/api";
   import type { Dim, Filter, QueryResult } from "./lib/api";
   import { COLORS, COLOR_NAMES, FIELD_NAMES, HUES, gradeText, stars } from "./lib/format";
-  import { dateTree, weekText } from "./lib/dates";
   import { albumTree, byCount, cityWithoutLocation, flatValues, hideRare, pathTree, placeText, placeTree, showsFind, treeSize, usesWithin, type Node } from "./lib/tree";
   import { treeFind, type TreeFind } from "./lib/treeFind.svelte";
-  import { keepChoice, keepFlag, readChoice, readFlag } from "./lib/stored";
+  import { keepChoice, keepFlag, keepJson, readChoice, readFlag, readJson, readKept } from "./lib/stored";
   import { allowPlaceLookups } from "./lib/placeHints";
   import { SECTION_DIMS, type SectionKey } from "./lib/sections";
-  import { HELP, ORIENTATIONS, RANGES, parseSearch, rangeChip, withSearch, type Parsed } from "./lib/search";
+  import { HELP, ORIENTATIONS, parseSearch, withSearch, type Parsed } from "./lib/search";
   import {
-    LIGHT_PROBLEMS, RATING_OPS, allOfCards, flipJoin, joinOf, joined, keptCombine, modeOf, pick as pickIn, pickHint, pickOf, pickPlace, placePick, ratingFor, ratingParts, gradeKept, gradeFilterText, gradeCount,
-    ratingText, sameRating,
+    LIGHT_PROBLEMS, RATING_OPS, allOfCards, flipJoin, joinOf, joined, keptCombine, modeOf, pick as pickIn, pickHint, pickOf, pickPlace, placePick, ratingFor, ratingParts, gradeKept, gradeCount,
+    sameRating,
     type Combine, type CombineKey, type Pick, type PickMode, type RatingOp,
   } from "./lib/criteria";
   import {
     eitherPicks, eitherText, joinWord, keptEither, pillOf, pillText, pills as toPills, tidyEither, type Pill, type Term,
   } from "./lib/filterLine";
+  import { filterTerms } from "./lib/filterTerms";
   import { settings } from "./lib/settings.svelte";
   import Grid, { DEFAULT_TILES, MAX_COUNT, MIN_TILE, type Layout, type Shape, type Tiles } from "./Grid.svelte";
   import AlbumDialog, { rows as ruleRows } from "./AlbumDialog.svelte";
@@ -33,7 +33,6 @@
   import MapPane from "./MapPane.svelte";
   import AnalysisPane from "./AnalysisPane.svelte";
   import HistoryPane from "./HistoryPane.svelte";
-  import { pickText } from "./lib/history";
   import { inverted } from "./lib/pick";
   import AiPane from "./AiPane.svelte";
   import GpxDialog from "./GpxDialog.svelte";
@@ -45,12 +44,13 @@
   import Tree from "./Tree.svelte";
   import Timeline from "./Timeline.svelte";
   import TripsSection from "./TripsSection.svelte";
+  import DatesSection from "./DatesSection.svelte";
   import { tripDates, tripName } from "./lib/trips";
   import { focusCamera, shouldFollow, type Camera } from "./lib/mapview";
   import { PAGE, refreshPages, rowAt as rowIn } from "./lib/pages";
   import { ASK_ABOVE, describeEdit, needsAsk, editingNote, followStep, keptPicks, sameRows, wantedRows, type Picks } from "./lib/batch";
   import { followFilter } from "./lib/follow";
-  import { aroundRange, dayOf, dayStart, isEmpty, wholeDays, within, type Around } from "./lib/around";
+  import { aroundRange, isEmpty, within, type Around } from "./lib/around";
   import { Trail, type Shown } from "./lib/navigation";
   import { hiddenNote, hides, withHidden } from "./lib/hidden";
   import { binNote, deleteAction, withBin } from "./lib/bin";
@@ -140,16 +140,7 @@
   // the analysis, the history and the AI suggestions; and the projects, with the grid under
   // them to drag photos from. While the map follows, the grid shows what the map shows.
   type Tab = "photos" | "map" | "analysis" | "history" | "ai" | "projects";
-  function rememberedTab(): Tab {
-    try {
-      const t = localStorage.getItem("tab");
-      if (t === "map" || t === "analysis" || t === "history" || t === "ai" || t === "projects") return t;
-    } catch {
-      // Opens on the photos.
-    }
-    return "photos";
-  }
-  let tab = $state<Tab>(rememberedTab());
+  let tab = $state<Tab>(readChoice("tab", ["photos", "map", "analysis", "history", "ai", "projects"], "photos"));
   let mapOn = $derived(tab === "map");
   /** The grid is a strip under the view: on the map, the analysis, the history, the AI and the projects tab. */
   let stripped = $derived(mapOn || tab === "analysis" || tab === "history" || tab === "ai" || tab === "projects");
@@ -157,12 +148,8 @@
   /** A photo picked on the map: the panel shows it and edits reach it when nothing else is picked. */
   let mapRow = $state<number | null>(null);
   $effect(() => {
-    try {
-      localStorage.setItem("map", JSON.stringify(follow ? [] : ["free"]));
-      localStorage.setItem("tab", tab);
-    } catch {
-      // Not remembered, that's all.
-    }
+    keepJson("map", follow ? [] : ["free"]);
+    keepChoice("tab", tab);
   });
   let followTimer: ReturnType<typeof setTimeout>;
   /** What the map shows now, for when a picked tile is let go. */
@@ -409,7 +396,7 @@
   /** Asking before deleting photos in the trash for good: all of them, or the picked `rows`. */
   let emptying = $state<{ rows?: number[] } | null>(null);
   /** How tall the strip of photos under the map and the analysis is: dragged, remembered. */
-  let stripH = $state(storedStrip((() => { try { return localStorage.getItem("strip"); } catch { return null; } })()));
+  let stripH = $state(storedStrip(readKept("strip")));
   let paneEl = $state<HTMLDivElement>();
   let paneH = $state(0);
   /** The strip as shown: the stored height kept within what this window leaves room for. */
@@ -417,7 +404,7 @@
   let splitting = $state(false);
   function setStrip(px: number, keep = true) {
     stripH = clampStrip(px, paneEl?.clientHeight ?? 900);
-    if (keep) try { localStorage.setItem("strip", String(stripH)); } catch { /* not remembered */ }
+    if (keep) keepChoice("strip", String(stripH));
   }
   function splitStart(e: PointerEvent) {
     const handle = e.currentTarget as HTMLElement;
@@ -472,13 +459,7 @@
   }
 
   /** The order of the grid and of the strip under the map and the analysis. */
-  const storedSort = (() => {
-    try {
-      return restore(localStorage.getItem("sortBy"), localStorage.getItem("sort"));
-    } catch {
-      return restore(null, null);
-    }
-  })();
+  const storedSort = restore(readKept("sortBy"), readKept("sort"));
   let sortField = $state<SortField>(storedSort.field);
   /** The direction is the other way round from the field's usual one. */
   let sortReversed = $state(storedSort.reversed);
@@ -490,7 +471,7 @@
     // Best match depends on what is picked, and nothing is picked at the next start.
     // Best match and Album grade depend on what is shown, which the next start does not show.
     const stored = sortField === "match" || sortField === "grade" ? { field: "date", reversed: false } : { field: sortField, reversed: sortReversed };
-    try { localStorage.setItem("sortBy", JSON.stringify(stored)); } catch { /* not remembered */ }
+    keepJson("sortBy", stored);
   };
   /** A new field starts in its usual direction. */
   function setSortField(next: SortField) {
@@ -515,7 +496,7 @@
     }
   });
   /** One photo per burst or duplicate group: its sharpest. */
-  let stack = $state((() => { try { return localStorage.getItem("stack") === "1"; } catch { return false; } })());
+  let stack = $state(readFlag("stack"));
   /** The filter with Match applied, and the stacking when it is on: what the grid shows. */
   const asking = (f: Filter): Filter => ({
     ...compiled(f),
@@ -524,14 +505,14 @@
   });
   function toggleStack() {
     stack = !stack;
-    try { localStorage.setItem("stack", stack ? "1" : "0"); } catch { /* not remembered */ }
+    keepFlag("stack", stack);
     run();
   }
   /** One photo per image: of its variants that match, the lowest-numbered. */
-  let collapse = $state((() => { try { return localStorage.getItem("variants") === "1"; } catch { return false; } })());
+  let collapse = $state(readFlag("variants"));
   function toggleCollapse() {
     collapse = !collapse;
-    try { localStorage.setItem("variants", collapse ? "1" : "0"); } catch { /* not remembered */ }
+    keepFlag("variants", collapse);
     run();
   }
   /** Every variant of the image of the photo at `i`, within the other filters. */
@@ -668,11 +649,7 @@
 
   // Sidebar layout survives restarts: which branches are open, which sections folded.
   function remembered(key: string): string[] {
-    try {
-      return JSON.parse(localStorage.getItem(key) ?? "[]");
-    } catch {
-      return [];
-    }
+    return readJson<string[]>(key, []);
   }
   const expanded = new SvelteSet<string>(remembered("expanded"));
   const folded = new SvelteSet<string>(remembered("folded"));
@@ -682,28 +659,18 @@
   let showTimeline = $state(!remembered("folded").includes("timeline"));
   // Tile size and shape, remembered too.
   function rememberedTiles(): { tiles: Tiles; shape: Shape } {
-    try {
-      const t = JSON.parse(localStorage.getItem("tiles") ?? "null");
-      const tiles: Tiles =
-        t?.by === "count" && t.n >= 1 ? { by: "count", n: Math.min(MAX_COUNT, Math.round(t.n)) }
-        : t?.by === "size" && t.px >= MIN_TILE ? { by: "size", px: Math.round(t.px) }
-        : DEFAULT_TILES;
-      return { tiles, shape: t?.shape === "1:1" ? "1:1" : "3:2" };
-    } catch {
-      return { tiles: DEFAULT_TILES, shape: "3:2" };
-    }
+    const t = readJson<(Tiles & { shape?: Shape }) | null>("tiles", null);
+    const tiles: Tiles =
+      t?.by === "count" && t.n >= 1 ? { by: "count", n: Math.min(MAX_COUNT, Math.round(t.n)) }
+      : t?.by === "size" && t.px >= MIN_TILE ? { by: "size", px: Math.round(t.px) }
+      : DEFAULT_TILES;
+    return { tiles, shape: t?.shape === "1:1" ? "1:1" : "3:2" };
   }
   const start = rememberedTiles();
   let tiles = $state<Tiles>(start.tiles);
   let shape = $state<Shape>(start.shape);
   let layout = $state<Layout>({ cols: 1, width: 170, room: 1000 });
-  $effect(() => {
-    try {
-      localStorage.setItem("tiles", JSON.stringify({ ...tiles, shape }));
-    } catch {
-      // Not remembered, that's all.
-    }
-  });
+  $effect(() => keepJson("tiles", { ...tiles, shape }));
   /** Tiles per row from the box in the header: kept as the window changes. */
   function setCount(value: string) {
     const n = Math.round(+value);
@@ -711,13 +678,9 @@
   }
 
   $effect(() => {
-    try {
-      localStorage.setItem("expanded", JSON.stringify([...expanded]));
-      const hidden = [...(showInfo ? [] : ["info"]), ...(showTimeline ? [] : ["timeline"])];
-      localStorage.setItem("folded", JSON.stringify([...folded, ...hidden]));
-    } catch {
-      // Storage unavailable: the layout just isn't remembered.
-    }
+    keepJson("expanded", [...expanded]);
+    const hidden = [...(showInfo ? [] : ["info"]), ...(showTimeline ? [] : ["timeline"])];
+    keepJson("folded", [...folded, ...hidden]);
   });
 
   /** The groups the result on screen was counted with. */
@@ -1290,12 +1253,8 @@
   // and which fields to take from it; it survives restarts.
   type Clipboard = { from: api.Photo; fields: api.CopyField[] };
   function rememberedClip(): Clipboard | null {
-    try {
-      const c = JSON.parse(localStorage.getItem("clipboard") ?? "null");
-      return c?.from && Array.isArray(c.fields) ? c : null;
-    } catch {
-      return null;
-    }
+    const c = readJson<Clipboard | null>("clipboard", null);
+    return c?.from && Array.isArray(c.fields) ? c : null;
   }
   let clipboard = $state<Clipboard | null>(rememberedClip());
   let copying = $state<api.Photo | null>(null);
@@ -1348,29 +1307,12 @@
   let pasting = $state<number[] | null>(null);
   /** What was pasted last, and how: Ctrl+V does the same again. */
   function rememberedPaste(): api.CopyField[] | null {
-    try {
-      const f = JSON.parse(localStorage.getItem("pasteFields") ?? "null");
-      return Array.isArray(f) ? f : null;
-    } catch {
-      return null;
-    }
+    const f = readJson<unknown>("pasteFields", null);
+    return Array.isArray(f) ? f : null;
   }
   let pasteFields = $state<api.CopyField[] | null>(rememberedPaste());
-  $effect(() => {
-    try {
-      localStorage.setItem("pasteFields", JSON.stringify(pasteFields));
-    } catch {
-      // Not remembered, that's all.
-    }
-  });
-
-  $effect(() => {
-    try {
-      localStorage.setItem("clipboard", JSON.stringify(clipboard));
-    } catch {
-      // Not remembered across restarts, that's all.
-    }
-  });
+  $effect(() => keepJson("pasteFields", pasteFields));
+  $effect(() => keepJson("clipboard", clipboard));
   let clipText = $derived(
     clipboard &&
       `${clipboard.from.file.name}: ${[...new Set(clipboard.fields.map((f) => FIELD_NAMES[f] ?? f))].join(", ")}`,
@@ -2108,75 +2050,6 @@
     run();
   }
 
-  // Dates: the tree of years, months and weeks, or a custom range of days. Picking one
-  // lets go of the other, so the filter never asks for dates that contradict.
-  let dateNodes = $derived(
-    dateTree(result?.facets.year ?? [], result?.facets.month ?? [], result?.facets.week ?? []),
-  );
-  let dateSelected = $derived(
-    filter.week ? "d:" + filter.week : filter.month ? "d:" + filter.month : filter.year ? "d:" + filter.year : undefined,
-  );
-
-  /** A year, month or week: it opens to show what is under it. Picking the one picked
-   *  goes up a level. */
-  function pickDate(node: Node) {
-    const v = node.value;
-    const at = (key: string) => ({
-      year: +key.slice(0, 4),
-      month: key.length >= 7 ? key.slice(0, 7) : undefined,
-      week: key.length > 7 ? key : undefined,
-      captured: undefined,
-    });
-    if (dateSelected === node.key) {
-      const up = v.length > 7 ? v.slice(0, 7) : v.length > 4 ? v.slice(0, 4) : "";
-      filter = { ...filter, ...(up ? at(up) : { year: undefined, month: undefined, week: undefined }) };
-    } else {
-      filter = { ...filter, ...at(v) };
-      expanded.add(node.key);
-    }
-    run();
-  }
-
-  // Range ends are local days (`dayOf`, `dayStart` in lib/around.ts).
-  let rangeFrom = $derived(filter.captured?.from === undefined ? "" : dayOf(filter.captured.from));
-  let rangeTo = $derived(filter.captured?.to === undefined ? "" : dayOf(filter.captured.to));
-
-  /** Days `from` to `to`, both included; "" leaves that end open. */
-  function setRange(from: string, to: string) {
-    // Typing a year in a date box passes through 0002, 0020…: wait for a whole one.
-    if ([from, to].some((d) => d && +d.slice(0, 4) < 1800)) return;
-    if (from && to && from > to) [from, to] = [to, from];
-    const captured = from || to
-      ? { from: from ? dayStart(from) : undefined, to: to ? dayStart(to, 1) - 1 : undefined }
-      : undefined;
-    filter = captured
-      ? { ...filter, captured, year: undefined, month: undefined, week: undefined }
-      : { ...filter, captured };
-    run();
-  }
-
-  /** The custom range being typed, both ends optional; null while closed. */
-  let custom = $state<{ from: string; to: string } | null>(null);
-  function openCustom() {
-    custom = custom ? null : { from: rangeFrom, to: rangeTo };
-  }
-  function closeOnEscape(e: KeyboardEvent) {
-    if (e.key === "Escape") custom = null;
-  }
-  function applyCustom(e?: Event) {
-    e?.preventDefault();
-    if (!custom) return;
-    setRange(custom.from, custom.to);
-    custom = null;
-  }
-
-  // Ranges ending today, left open so photos taken later today join.
-  const PRESETS: [string, number][] = [["7 days", 7], ["30 days", 30], ["90 days", 90], ["365 days", 365]];
-  function presetFrom(days: number) {
-    return dayOf(dayStart(dayOf(Date.now()), 1 - days));
-  }
-  const isPreset = (days: number) => rangeFrom === presetFrom(days) && rangeTo === "";
-
   // Trips: loaded here for both the sidebar and the timeline, counted under the filter.
   let tripList = $state.raw<api.TripList | null>(null);
   let tripsAsked = 0;
@@ -2386,7 +2259,7 @@
       const at = start === undefined ? firstUnpicked(list) : Math.max(0, ids.indexOf(start));
       const chosen = culling?.picked;
       culling = { series: kind, groups: ids, at, filter: f, done: list.filter((g) => g.picked).map((g) => g.id), picked: chosen };
-      try { localStorage.setItem("cullKind", kind ? "series" : "duplicates"); } catch { /* not remembered */ }
+      keepChoice("cullKind", kind ? "series" : "duplicates");
     } catch (e) {
       editError = String(e);
     }
@@ -2815,11 +2688,6 @@
   }
 
   let byId = $derived(new Map(collections.map((c) => [c.id, c])));
-  /** An album's name in the filter bar; a group says it stands for its albums. */
-  const albumText = (id: string) => {
-    const c = byId.get(id);
-    return c ? (c.kind === "Group" ? `${c.name || "(unnamed)"} (group)` : c.name) : id;
-  };
 
   // Drag and drop in the Albums tree: photos onto an album put them in it; an album or
   // group onto a group (or the Albums title, for the top level) moves it there.
@@ -2900,121 +2768,12 @@
   });
   /** How the grid is ordered, as every query asks: with the album shown, its grades come
    *  with each page and Album grade sorts by them. */
-  let ordered = $derived<{ sort: api.Sort; grade_album?: string }>({ sort: sortBy, ...(shownAlbum ? { grade_album: shownAlbum.id } : {}) });
+  let ordered = $derived<api.Ordering>({ sort: sortBy, ...(shownAlbum ? { grade_album: shownAlbum.id } : {}) });
 
-  // The filter as terms, one per value, that the filter bar groups into pills (see
-  // `filterLine`); × on a term drops just that value.
-  // `rest` is what the field holds without it (undefined lets go of the field).
-  type TermText = { out?: boolean; what?: string; text: string; value?: string; title?: string; dot?: string; stars?: boolean; rest?: unknown };
-  const without = <T,>(list: T[], v: T) => {
-    const left = list.filter((x) => x !== v);
-    return left.length ? left : undefined;
-  };
-  /** The search box's number tokens: ISO, aperture, shutter, size… */
-  const rangeChips = Object.fromEntries(
-    RANGES.map(({ key, field, what }) => [field, (v: api.Range) => [{ what, text: rangeChip(key, v) }]]),
-  ) as { [K in "iso" | "aperture" | "focal" | "shutter" | "file_size" | "megapixels" | "width" | "height"]: (v: api.Range) => TermText[] };
-  /** Every filter field, in the order its terms come. A new field needs a line here. */
-  const TERMS: { [K in keyof Filter]-?: (v: NonNullable<Filter[K]>) => TermText[] } = {
-    text: (v) => [{ what: "Search", text: `“${v}”` }],
-    rating: (v) => [{ text: ratingText(v), stars: typeof v === "object" }],
-    album_grade: (v) => [{ what: "Grade", text: gradeFilterText(v.grade) }],
-    color: (v) =>
-      typeof v === "string"
-        ? [{ what: "Colour", text: v === "None" ? "none" : "any" }]
-        : v.Values.map((c) => {
-            const rest = without(v.Values, c);
-            return { what: "Colour", text: c.toLowerCase(), value: c, dot: COLORS[c.toLowerCase()], rest: rest && { Values: rest } };
-          }),
-    // A week carries its month and year: one term, and dropping it goes up a level.
-    year: (v) => (filter.month ? [] : [{ text: String(v) }]),
-    month: (v) => (filter.week ? [] : [{ text: monthText(v) }]),
-    week: (v) => [{ text: weekText(v) }],
-    captured: (v) => [{ text: rangeText(v) }],
-    trip: (v) => [{ what: "Trip", text: shownTrip ? tripName(shownTrip) : rangeText(v), title: rangeText(v) }],
-    camera: (v) => [{ what: "Camera", text: v }],
-    cameras: (v) => v.map((c) => ({ what: "Camera", text: c, value: c, rest: without(v, c) })),
-    cameras_not: (v) => v.map((c) => ({ what: "Camera", text: c, out: true, value: c, rest: without(v, c) })),
-    make: (v) => [{ what: "Make", text: v }],
-    makes: (v) => v.map((c) => ({ what: "Make", text: c, value: c, rest: without(v, c) })),
-    makes_not: (v) => v.map((c) => ({ what: "Make", text: c, out: true, value: c, rest: without(v, c) })),
-    lens: (v) => [{ what: "Lens", text: v }],
-    lenses: (v) => v.map((c) => ({ what: "Lens", text: c, value: c, rest: without(v, c) })),
-    lenses_not: (v) => v.map((c) => ({ what: "Lens", text: c, out: true, value: c, rest: without(v, c) })),
-    ...rangeChips,
-    ext: (v) => v.map((x) => ({ what: "Format", text: x.toUpperCase(), value: x, rest: without(v, x) })),
-    ext_not: (v) => v.map((x) => ({ what: "Format", text: x.toUpperCase(), out: true, value: x, rest: without(v, x) })),
-    orientation: (v) => v.map((x) => ({ what: "Orientation", text: x, value: x, rest: without(v, x) })),
-    orientation_not: (v) => v.map((x) => ({ what: "Orientation", text: x, out: true, value: x, rest: without(v, x) })),
-    colors_not: (v) =>
-      v.map((c) => ({ what: "Colour", text: c.toLowerCase(), out: true, dot: COLORS[c.toLowerCase()], value: c, rest: without(v, c) })),
-    country: (v) => [{ what: "Country", text: v }],
-    keywords_under: (v) => v.map((p) => ({ what: "Keyword", text: p.split("|").join(" › "), title: p, value: p, rest: without(v, p) })),
-    keywords_under_not: (v) =>
-      v.map((p) => ({ what: "Keyword", text: p.split("|").join(" › "), out: true, title: p, value: p, rest: without(v, p) })),
-    unkeyworded: (v) => (v ? [{ text: "no keywords" }] : []),
-    collections: (v) =>
-      v.map((id) => ({ what: "Album", text: albumText(id), title: byId.get(id)?.path, value: id, rest: without(v, id) })),
-    not_in_collections: (v) =>
-      v.map((id) => ({ what: "Album", text: albumText(id), out: true, title: byId.get(id)?.path, value: id, rest: without(v, id) })),
-    uncollected: (v) => [{ what: "Album", text: v ? "none" : "any" }],
-    all_of: () => [],
-    any_of: () => [],
-    folder: (v) => [{ what: "Folder", text: v }],
-    places_under: (v) => v.map((p) => ({ what: "Place", text: placeText(p), title: p, value: p, rest: without(v, p) })),
-    places_under_not: (v) =>
-      v.map((p) => ({ what: "Place", text: placeText(p), out: true, title: p, value: p, rest: without(v, p) })),
-    gps: (v) => [{ what: "GPS", text: v ? "has a position" : "no position" }],
-    placed: (v) => [{ what: "Place", text: v ? "has a place" : "no place" }],
-    located: (v) => [{ text: v ? "has a location" : "no location" }],
-    approx: (v) => [{ what: "GPS", text: v ? "none of its own" : "its own" }],
-    no_country_code: (v) => (v ? [{ text: "no ISO country code" }] : []),
-    shape: (v) => v.map((x) => ({ what: "Shape", text: x, rest: without(v, x) })),
-    hues: (v) => v.map((x) => ({ what: "Main colour", text: x, rest: without(v, x) })),
-    light: (v) => v.map((x) => ({ what: "Light", text: x, rest: without(v, x) })),
-    focus: (v) => v.map((x) => ({ what: "Focus", text: x, rest: without(v, x) })),
-    history: (v) => [{ what: "History", text: pickText(v, (id) => (byId.get(id) ? `“${byId.get(id)?.name}”` : id)), title: "Photos the change log says changed" }],
-    group: (v) => [{ text: v.startsWith("dup:") ? "one photo's duplicates" : "one series" }],
-    duplicates: (v) => (v ? [{ text: "duplicates" }] : []),
-    series: (v) => (v ? [{ text: "in a series" }] : []),
-    analysed: (v) => [{ text: v ? "measured" : "not measured yet" }],
-    // Set by the header's Hidden button, not a filter the user picks.
-    hidden: () => [],
-    // Set by the Trash row, whose bar says so; the source's own trash is never shown.
-    bin: () => [],
-    trashed: () => [],
-    // Set from the header's Stack button, not a filter the user picks.
-    stacked: () => [],
-    // Set from the header's Variants button.
-    collapse_variants: () => [],
-    variants_of: () => [{ text: "one image's variants", title: "Esc goes back" }],
-    offline: (v) => [{ text: v ? "offline" : "online" }],
-    within: (v) => [{ what: "Map", text: sameBox(v, mapTile) ? "one tile" : "area" }],
-  };
-  function monthText(key: string) {
-    const [y, m] = key.split("-").map(Number);
-    return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
-  }
-  function rangeText(r: api.TimeRange) {
-    const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-    if (r.from !== undefined && r.to !== undefined && !wholeDays(r)) {
-      // Photos around one (a shoot, an hour either side): the times say more than the day.
-      const time = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-      if (r.from === r.to) return `${day(r.from)} ${time(r.from)}`;
-      return day(r.from) === day(r.to)
-        ? `${day(r.from)} ${time(r.from)} – ${time(r.to)}`
-        : `${day(r.from)} ${time(r.from)} – ${day(r.to)} ${time(r.to)}`;
-    }
-    if (r.from !== undefined && r.to !== undefined) return `${day(r.from)} – ${day(r.to)}`;
-    return r.from !== undefined ? `from ${day(r.from)}` : r.to !== undefined ? `until ${day(r.to)}` : "any";
-  }
   /** The filter line: one pill per section, in the sidebar's order (see `filterLine`). */
   let pills = $derived(
     toPills(
-      (Object.keys(TERMS) as (keyof Filter)[]).flatMap((key): Term[] => {
-        const v = filter[key];
-        return v === undefined ? [] : TERMS[key](v as never).map((c) => ({ ...c, key }));
-      }),
+      filterTerms(filter, { albums: byId, trip: shownTrip ? tripName(shownTrip) : null, oneTile: sameBox(filter.within, mapTile) }),
       settings.sections.map((s) => s.key),
       filter,
       combine,
@@ -3183,38 +2942,7 @@
 {#snippet dates()}
   <section>
     {@render head("date")}
-    {#if !folded.has("date")}
-      <Tree nodes={dateNodes} selected={dateSelected} {expanded} onpick={pickDate} />
-      <div class="custom">
-        {#if filter.captured}
-          <button class="range-on" class:open={custom} title="Change the range" onclick={openCustom}>
-            {rangeText(filter.captured)}
-          </button>
-          <button class="drop" title="Any date" onclick={() => { custom = null; setRange("", ""); }}>×</button>
-        {:else}
-          <button class:open={custom} onclick={openCustom}>Custom range…</button>
-        {/if}
-      </div>
-      {#if custom}
-        <form class="range" onsubmit={applyCustom}>
-          <label>From <input type="date" bind:value={custom.from} onkeydown={closeOnEscape} /></label>
-          <label>To <input type="date" bind:value={custom.to} onkeydown={closeOnEscape} /></label>
-          <p class="hint">Either end can stay empty: from a day on, or up to one.</p>
-          <div class="presets">
-            Last
-            {#each PRESETS as [name, days]}
-              <button type="button" class:on={isPreset(days)} onclick={() => { custom = null; setRange(presetFrom(days), ""); }}>
-                {name}
-              </button>
-            {/each}
-          </div>
-          <div class="actions">
-            <button type="button" onclick={() => (custom = null)}>Cancel</button>
-            <button type="submit" class="primary">Apply</button>
-          </div>
-        </form>
-      {/if}
-    {/if}
+    <DatesSection open={!folded.has("date")} {filter} facets={result?.facets} {expanded} onfilter={(patch) => { filter = { ...filter, ...patch }; run(); }} />
   </section>
 {/snippet}
 

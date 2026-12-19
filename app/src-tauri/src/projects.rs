@@ -2,8 +2,6 @@
 //! version of a project is a document changed by batches of ops, one revision each,
 //! kept with the library (`c1index::projects`). Nothing here reaches the catalog.
 
-use std::sync::Arc;
-
 use anyhow::{Context, bail};
 use c1index::edits::now_ms;
 use c1index::library::{AlbumPlan, AlbumQueued, AlbumTarget, BookPhoto};
@@ -21,16 +19,7 @@ use c1projects::{Op, Project, ProjectId, SectionId, Slot, SlotId, SlotKind, Stat
 use serde_json::Value;
 use tauri::State;
 
-use crate::{App, Session, text_of};
-
-/// Runs `work` on the open session off the async runtime: a change waits for the disk.
-async fn blocking<T: Send + 'static>(
-    app: State<'_, App>,
-    work: impl FnOnce(&Session) -> anyhow::Result<T> + Send + 'static,
-) -> Result<T, String> {
-    let s: Arc<Session> = app.session()?;
-    tauri::async_runtime::spawn_blocking(move || work(&s).map_err(text_of)).await.map_err(|e| e.to_string())?
-}
+use crate::{App, Session, blocking, text_of};
 
 /// Every project, the one changed last first.
 #[tauri::command]
@@ -395,12 +384,6 @@ pub(crate) async fn project_version_cards(
         cards.into_iter().map(|card| Ok(Card { shown: s.library.project_photos(&card.glance.keys)?, card })).collect()
     })
     .await
-}
-
-/// A version as it was at the revision `rev`, to look at; its head stays.
-#[tauri::command]
-pub(crate) async fn project_doc_at(app: State<'_, App>, version: VersionId, rev: Rev) -> Result<DocView, String> {
-    blocking(app, move |s| s.library.projects().doc_at(version, rev)).await
 }
 
 /// Names a revision, to find it again (a blank name takes it off). Not undone. Answers
