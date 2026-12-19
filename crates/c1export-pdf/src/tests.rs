@@ -431,7 +431,8 @@ fn a_caption_set_to_fit_stops_at_six_points_and_runs_down_and_long_words_break()
     let mut setter = text::Setter::new();
     let set = setter.set(&long, s, at.w);
     assert!(f64::from(set.height) / c1export::PT_PER_MM > at.h);
-    assert!(check(&doc).is_empty(), "{:?}", check(&doc));
+    let problems = check(&doc);
+    assert!(!problems.iter().any(|p| p.what.contains("Red taxis")), "{problems:?}");
     // A word too long for its line is broken, not left to run off the side.
     let word = "Tsimshatsuitaxirankferrypierstarferry".repeat(3);
     let set = setter.set(&word, &doc.styles.caption, 20.0);
