@@ -1475,6 +1475,18 @@ fn a_text_added_anywhere_takes_the_added_look_stays_through_a_layout_and_goes_wh
     act(&mut edition, &doc, RIGHT, Action::SetTemplate { spread: s.id, side: Side::Left, template: Template::Four });
     let l = layout(&edition, &doc, RIGHT);
     assert!(l.spreads.iter().find(|x| x.id == s.id).unwrap().frames.iter().any(|f| f.id == id));
+    // A layout with a text frame of its own: the added text stays one, and where it was.
+    let rect = l.spreads.iter().find(|x| x.id == s.id).unwrap().frames.iter().find(|f| f.id == id).unwrap().rect;
+    act(&mut edition, &doc, RIGHT, Action::SetTemplate { spread: s.id, side: Side::Left, template: Template::Text });
+    let l = layout(&edition, &doc, RIGHT);
+    let frames = &l.spreads.iter().find(|x| x.id == s.id).unwrap().frames;
+    let added: Vec<_> = frames.iter().filter(|f| matches!(f.content, Content::Text { added: true, .. })).collect();
+    assert_eq!(added.len(), 1, "not copied into the layout's text frame");
+    assert_eq!((added[0].id, added[0].rect), (id, rect));
+    assert!(
+        frames.iter().any(|f| f.content == Content::Text { text: String::new(), added: false }),
+        "the layout's own text frame"
+    );
     // A template's text frame is not taken away so; the added one is.
     let photo = l.spreads.iter().find(|x| x.id == s.id).unwrap().frames.iter().find(|f| f.id != id).unwrap().id;
     assert!(plan(&edition, &doc, RIGHT, &[Action::RemoveText { spread: s.id, frame: photo }]).is_err());

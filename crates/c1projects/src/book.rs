@@ -2093,8 +2093,13 @@ fn rebuild(
         Content::Slot { slot } => doc.sequence.slot(*slot).is_none_or(|s| class(s) == Class::Photo),
         _ => false,
     };
-    let mut frames: Vec<&LaidFrame> =
-        s.frames.iter().filter(|f| !matches!(f.content, Content::Caption { .. })).collect();
+    // Captions go with their photos; texts added anywhere stay where they are (not flowed
+    // into the new layout's text frames).
+    let mut frames: Vec<&LaidFrame> = s
+        .frames
+        .iter()
+        .filter(|f| !matches!(f.content, Content::Caption { .. } | Content::Text { added: true, .. }))
+        .collect();
     frames.sort_by(|a, b| reading(&a.rect, &b.rect));
     let mut photos: VecDeque<Content> =
         frames.iter().filter(|f| is_photo(&f.content)).map(|f| f.content.clone()).collect();

@@ -79,7 +79,7 @@ function snapSpan(start: number, size: number, lines: number[], centres: number[
 /** Equal gaps along one axis: `r` (moved to `start`) between its neighbours on that axis
  *  (frames beside it, overlapping it across) with gaps alike, or one gap as wide as a gap
  *  between two other frames beside one another. */
-function equalGap(start: number, r: BookRect, others: BookRect[], axis: "x" | "y", tol: number): Span | null {
+function equalGap(start: number, r: BookRect, others: BookRect[], axis: "x" | "y", tol: number, least: number): Span | null {
   const [p, size, q, qs] = axis === "x" ? (["x", "w", "y", "h"] as const) : (["y", "h", "x", "w"] as const);
   const across = (o: BookRect) => o[q] < r[q] + r[qs] && r[q] < o[q] + o[qs];
   const row = others.filter(across);
@@ -93,13 +93,16 @@ function equalGap(start: number, r: BookRect, others: BookRect[], axis: "x" | "y
     const v = (before[p] + before[size] + after[p] - r[size]) / 2;
     if (v - (before[p] + before[size]) > 0) found.push({ v, d: Math.abs(v - start), guides: [mark(before[p] + before[size], v), mark(v + r[size], after[p])] });
   }
-  // The gaps between other frames side by side, along this axis.
+  // The gaps between other frames side by side along this axis (next to one another, with
+  // none between them), of `least` at least: frames butted together have none.
   const gaps: { g: number; from: number; to: number; at: number }[] = [];
+  const between = (m: BookRect, n: BookRect) =>
+    others.some((o) => o !== m && o !== n && o[p] >= m[p] + m[size] && o[p] + o[size] <= n[p] && o[q] < Math.min(m[q] + m[qs], n[q] + n[qs]) && Math.max(m[q], n[q]) < o[q] + o[qs]);
   for (const m of others)
     for (const n of others) {
       const g = n[p] - (m[p] + m[size]);
       const overlap = m[q] < n[q] + n[qs] && n[q] < m[q] + m[qs];
-      if (m !== n && g > 0 && overlap) gaps.push({ g, from: m[p] + m[size], to: n[p], at: Math.max(m[q], n[q]) + Math.min(m[q] + m[qs] - Math.max(m[q], n[q]), n[q] + n[qs] - Math.max(m[q], n[q])) / 2 });
+      if (m !== n && g >= least && overlap && !between(m, n)) gaps.push({ g, from: m[p] + m[size], to: n[p], at: Math.max(m[q], n[q]) + Math.min(m[q] + m[qs] - Math.max(m[q], n[q]), n[q] + n[qs] - Math.max(m[q], n[q])) / 2 });
     }
   for (const { g, from, to, at: gat } of gaps) {
     const other = { gap: axis, from, to, at: gat } as Guide;
@@ -122,7 +125,7 @@ function snapAxis(f: BookFormat, rect: BookRect, start: number, others: BookRect
   const size = axis === "x" ? rect.w : rect.h;
   const span = snapSpan(start, size, axis === "x" ? lines.xs : lines.ys, axis === "x" ? lines.cxs : lines.cys, tol, GRID_MM / mm, axis);
   const moving = axis === "x" ? { ...rect, x: start } : { ...rect, y: start };
-  const gap = equalGap(start, moving, others, axis, tol);
+  const gap = equalGap(start, moving, others, axis, tol, 0.5 / mm);
   if (gap && (span.d === null || gap.d < span.d)) return gap;
   return span;
 }
@@ -130,7 +133,8 @@ function snapAxis(f: BookFormat, rect: BookRect, start: number, others: BookRect
 /** `rect` moved by (dx, dy) (fractions of a page), snapped, and kept on the spread. */
 export function moved(f: BookFormat, rect: BookRect, dx: number, dy: number, others: BookRect[]) {
   const lines = snapLines(f, others);
-  const x = snapAxis(f, rect, rect.x + dx, others, "x", lines);
+  // Across at the height it is dragged to; then down at the place across it snapped to.
+  const x = snapAxis(f, { ...rect, y: rect.y + dy }, rect.x + dx, others, "x", lines);
   const y = snapAxis(f, { ...rect, x: x.v }, rect.y + dy, others, "y", lines);
   const guides: Guide[] = [...x.guides, ...y.guides];
   const out = {

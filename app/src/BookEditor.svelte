@@ -59,6 +59,7 @@
     onqueued,
     onexport,
     onstory,
+    onstoryedit,
     onchanged,
     onslot,
   }: {
@@ -85,6 +86,9 @@
     /** The story (the version's sequence) was changed from the book (Apply to story): the
      *  tab reads it again. */
     onstory?: () => void;
+    /** A change to the story made from the book (a missing photo's note): the tab makes it
+     *  on the version it shows, as its own change (its Ctrl+Z undoes it). */
+    onstoryedit?: (ops: api.ProjectOp[], label: string) => Promise<boolean>;
     /** The book was changed (`undone`: by an undo or redo; `withStory`: with the story, by
      *  Apply to story): the tab counts its changes again and keeps the change for its own
      *  Ctrl+Z. */
@@ -707,7 +711,7 @@
     const f = frameAt(spread.frames, p.x, p.y, (x) => x.content.type !== "caption");
     if (!f) return;
     if (isPhoto(f)) startCrop(f);
-    else if (isText(f) || ownText(f) || placeholderOf(f)) editText(f);
+    else if (isText(f) || ownText(f) || noteable(f)) editText(f);
     else if (f.content.type === "section") say("A chapter's title is the sequence's: rename the chapter in the Story tab. Remove chapter page (or Delete) takes the page out of this book");
   }
 
@@ -1088,21 +1092,22 @@
     return s?.kind.type === "placeholder" ? (s as api.Slot & { kind: { type: "placeholder" } }) : null;
   }
   /** The note on a missing photo, typed on its frame: the story's (every book shows it), in no export. */
+  /** Whether a missing photo's note is typed here: the book lays out the version the tab
+   *  shows (whose story the tab changes). */
+  const notesHere = () => !readOnly && !!onstoryedit && !!layout && layout.version === docVersion;
+  /** A missing photo picked to type its note, if it can be here. */
+  function noteable(f: LaidFrame): boolean {
+    if (!placeholderOf(f)) return false;
+    if (notesHere()) return true;
+    say("This book lays out another version of the story: note the missing photo in that version's Story tab");
+    return false;
+  }
   function setPlaceholderNote(f: LaidFrame, label: string) {
     const s = placeholderOf(f);
-    const version = layout?.version;
-    if (!s || !version || readOnly || label === s.kind.label) return;
-    chain = chain.then(async () => {
-      try {
-        await api.projectEdit(version, [{ op: "set_kind", id: s.id, kind: { type: "placeholder", kind: s.kind.kind, label } }], "Note on a missing photo");
-        ownDoc = null;
-        onstory?.();
-        await relayout();
-        onchanged?.(false, true);
-        say(label ? "Note kept on the missing photo: the story's, so every book shows it; exports leave the frame empty" : "Note taken off the missing photo");
-      } catch (e) {
-        fail(e);
-      }
+    if (!s || !notesHere() || !onstoryedit || label === s.kind.label) return;
+    const op: api.ProjectOp = { op: "set_kind", id: s.id, kind: { type: "placeholder", kind: s.kind.kind, label } };
+    void onstoryedit([op], "Note on a missing photo").then((ok) => {
+      if (ok) say(label ? "Note kept on the missing photo: the story's, so every book shows it; exports leave the frame empty (Ctrl+Z undoes it)" : "Note taken off the missing photo");
     });
   }
   function setFolioPage(page: number, show: boolean) {
@@ -1359,7 +1364,7 @@
     }
     if (f && e.key === "Enter") {
       if (isPhoto(f)) startCrop(f);
-      else if (isText(f) || ownText(f) || placeholderOf(f)) editText(f);
+      else if (isText(f) || ownText(f) || noteable(f)) editText(f);
       return true;
     }
     if (e.key === "Escape" && sel) {
@@ -1819,8 +1824,8 @@
                 class:hidden={fr.hidden}
                 data-frame={fr.id}
                 title={fr.content.type === "section" ? `Chapter page of “${w.text}”: Remove chapter page in the bar above (or Delete) takes it out of this book` : undefined}
-                use:autofit={{ auto: !w.muted && fr.look?.size === "auto", min: cqwOf(FIT_MIN_PT, f), max: fitMaxCqw(r.h, f), key: `${w.text}|${r.w}|${r.h}|${fr.look?.font}|${fr.look?.leading}|${editing === fr.id}` }}
-                style="{boxStyle(r)};{fr.look && !w.muted ? frameLook(fr.look, f) : ''}"
+                use:autofit={{ auto: fr.look?.size === "auto", min: cqwOf(FIT_MIN_PT, f), max: fitMaxCqw(r.h, f), key: `${w.text}|${r.w}|${r.h}|${fr.look?.font}|${fr.look?.leading}|${editing === fr.id}` }}
+                style="{boxStyle(r)};{fr.look ? frameLook(fr.look, f) : ''}"
               >
                 {#if fr.look && !readOnly && editing !== fr.id}<button class="eye" aria-label={fr.hidden ? "Show this text" : "Hide this text"} title={fr.content.type === "section" ? "Take this chapter's title page out of this book" : storyText(fr) ? "Leave this text out of this book (the story keeps it)" : fr.hidden ? "Show it again" : "Hide it: it stays here, faint, and prints nowhere"} onpointerdown={(e) => e.stopPropagation()} onclick={() => eye(fr)}>{fr.hidden ? "◌" : "◉"}</button>{/if}
                 {#if editing === fr.id && fr.content.type === "insert"}

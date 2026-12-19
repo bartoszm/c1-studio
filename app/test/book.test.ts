@@ -126,3 +126,16 @@ test("a text frame is resized down to 5 mm", () => {
   const rect = { x: 0.2, y: 0.2, w: 0.5, h: 0.5 };
   close(resized(format, rect, "e", -1, 0, [], 5).rect.w, 5 / 240, "5 mm");
 });
+
+test("equal gaps: none between frames butted together, and only along the row it is dragged to", () => {
+  const a = { x: 1.1, y: 0.3, w: 0.2, h: 0.2 };
+  const b = { x: 1.3, y: 0.3, w: 0.2, h: 0.2 }; // butted to a
+  const rect = { x: 0.2, y: 0.32, w: 0.08, h: 0.1 };
+  const m = moved(format, rect, 1.6 - 0.2, 0, [a, b]);
+  assert.ok(!m.guides.some((g) => "gap" in g && g.to - g.from < 1e-6), "no gap of nothing");
+  // Two frames 0.3 apart; dragged diagonally well below their row: no equal gap across.
+  const c = { x: 1.1, y: 0.1, w: 0.1, h: 0.1 };
+  const d = { x: 1.5, y: 0.1, w: 0.1, h: 0.1 };
+  const n = moved(format, { x: 1.31, y: 0.12, w: 0.08, h: 0.06 }, 0.0, 0.6, [c, d]);
+  assert.ok(!n.guides.some((g) => "gap" in g && g.gap === "x"), "not the row it left");
+});
