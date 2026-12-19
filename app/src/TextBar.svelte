@@ -23,6 +23,7 @@
     onhide,
     onhideall,
     used = [],
+    under = null,
   }: {
     of: TextOf;
     /** Its entry in the book, if it has one. */
@@ -38,6 +39,8 @@
     onhideall?: () => void;
     /** Fonts already in this book. */
     used?: readonly string[];
+    /** The box behind it with none of its own (its kind's, or a caption's on a photo). */
+    under?: string | null;
   } = $props();
 
   let style = $state<TextStyle>(structuredClone(untrack(() => $state.snapshot(own?.style ?? {}))));
@@ -103,7 +106,7 @@
 <div class="templates textbar" role="toolbar" aria-label="Text: {label}">
   <span class="muted name">{label}</span>
   {#if hasOwn}<span class="chip own" title="This text has a look of its own, over its kind's (Book settings ▸ Text styles…)">own</span>{/if}
-  <TextControls bind:this={controls} {style} {look} {readOnly} {used} compact vertical={of.type !== "caption"} onpatch={patch} />
+  <TextControls bind:this={controls} {style} {look} {readOnly} {used} {under} compact vertical={of.type !== "caption"} onpatch={patch} />
   <span class="end">
     {#if hasOwn}
       <button class="toggle" disabled={readOnly} title="Its kind's look again (Text styles)" onclick={() => { controls?.forget(); patch(UNSET); }}>As its kind</button>

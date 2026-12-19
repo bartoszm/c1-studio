@@ -90,7 +90,7 @@ pub fn template_frames(
         _ => 0.0,
     };
     // One photo inside the margins: only what a small bottom margin lacks ([`caption_below`]).
-    let lacks = captions.map_or(0.0, |c| (1.0 - m.bottom - caption_below(&m, c)).max(0.0));
+    let lacks = captions.map_or(0.0, |c| (1.0 - m.bottom - caption_below(&m, format, c)).max(0.0));
     let at = |x: f64, y: f64, w: f64, h: f64| Rect { x: x + side as f64, y, w, h };
     let photo = |r: Rect| (Kind::Photo, r);
     match template {
@@ -135,14 +135,23 @@ pub fn photos_in(template: Template) -> usize {
     }
 }
 
-/// The lowest a caption below a photo may end: the margin box, or a hair from the page edge.
-fn caption_limit(m: &PageMargins) -> f64 {
-    (1.0 - m.bottom).max(0.99)
+/// How far in from the trim a text should keep (mm): the cut may wander this much.
+pub const SAFE_MM: f64 = 5.0;
+
+/// The lowest a caption below a photo may end: the margin box, or as far down as the cut
+/// leaves it safe ([`SAFE_MM`]).
+fn caption_limit(m: &PageMargins, format: &Format) -> f64 {
+    // As the build before page layouts had it: a hair from the edge.
+    #[cfg(test)]
+    if page_tests::NO_ROOM.get() {
+        return (1.0 - m.bottom).max(0.99);
+    }
+    (1.0 - m.bottom).max(1.0 - SAFE_MM / format.height.max(1.0))
 }
 
 /// The lowest a photo can end for its caption to go below it.
-fn caption_below(m: &PageMargins, c: CaptionBox) -> f64 {
-    caption_limit(m) - c.h - c.gap
+fn caption_below(m: &PageMargins, format: &Format, c: CaptionBox) -> f64 {
+    caption_limit(m, format) - c.h - c.gap
 }
 
 /// Where the caption of the `number`th photo of a spread goes when the user has not moved
@@ -153,10 +162,11 @@ pub fn caption_rect(photo: &Rect, number: u32, format: &Format, c: CaptionBox) -
     let side = photo.side();
     let m = format.page_margins(side);
     let below = photo.y + photo.h + c.gap;
-    if below + c.h <= caption_limit(&m) + 1e-9 && photo.w <= 1.01 {
+    let limit = caption_limit(&m, format);
+    if below + c.h <= limit + 1e-9 && photo.w <= 1.01 {
         return Rect { x: photo.x, y: below, w: photo.w.min(0.5), h: c.h };
     }
-    let y = (1.0 - m.bottom + 0.01 + f64::from(number.saturating_sub(1)) * 0.03).min(0.94);
+    let y = (1.0 - m.bottom + 0.01 + f64::from(number.saturating_sub(1)) * 0.03).min(0.94).min(limit - c.h);
     Rect { x: side as f64 + m.left, y, w: 0.45, h: c.h }
 }
 

@@ -141,6 +141,9 @@ pub struct TextStyle {
     pub tracking: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub case: Option<Case>,
+    /// A box drawn behind the words, `#rrggbbaa` (the last two: how opaque).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back: Option<String>,
 }
 
 impl TextStyle {
@@ -160,6 +163,7 @@ impl TextStyle {
         size && self.leading.is_none_or(good_leading)
             && self.weight.is_none_or(good_weight)
             && self.tracking.is_none_or(good_tracking)
+            && self.back.as_deref().is_none_or(|c| rgba(c).is_some())
             && self.colour.as_deref().is_none_or(|c| rgb(c).is_some())
             && self.font.as_deref().is_none_or(good_font)
     }
@@ -194,6 +198,7 @@ impl TextStyle {
             italic: self.italic.unwrap_or(base.italic),
             tracking: self.tracking.filter(|t| good_tracking(*t)).unwrap_or(base.tracking),
             case: self.case.filter(|c| *c != Case::Unknown).unwrap_or(base.case),
+            back: self.back.clone().filter(|c| rgba(c).is_some()).or_else(|| base.back.clone()),
         }
     }
 }
@@ -233,6 +238,16 @@ pub fn rgb(colour: &str) -> Option<[u8; 3]> {
     }
     let at = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
     Some([at(0)?, at(2)?, at(4)?])
+}
+
+/// `#rrggbbaa` as its red, green, blue and opacity.
+pub fn rgba(colour: &str) -> Option<[u8; 4]> {
+    let hex = colour.strip_prefix('#')?;
+    if hex.len() != 8 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let at = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+    Some([at(0)?, at(2)?, at(4)?, at(6)?])
 }
 
 /// A kind of text: its look, and the box it gets when no one moved it.
@@ -521,6 +536,8 @@ pub struct Look {
     /// Thousandths of the font's size.
     pub tracking: f64,
     pub case: Case,
+    /// The box behind its words, `#rrggbbaa`; none: no box.
+    pub back: Option<String>,
 }
 
 /// The look of each kind of text in a book.
@@ -559,6 +576,7 @@ impl Looks {
             italic: false,
             tracking: 0.0,
             case: Case::AsTyped,
+            back: None,
         };
         Self {
             title: look(3.1, "#2a2622", Align::Centre, VAlign::Middle, 1.15),
@@ -598,6 +616,22 @@ mod tests {
         let back = serde_json::to_string(&TextStyle { size: Some(TextSize::Auto), ..TextStyle::default() }).unwrap();
         assert_eq!(back, r#"{"size":"auto"}"#);
         assert_eq!(serde_json::to_string(&TextStyle::default()).unwrap(), "{}", "nothing set, nothing written");
+    }
+
+    #[test]
+    fn a_box_colour_is_four_hex_pairs_and_one_written_wrong_is_not_kept() {
+        assert_eq!(rgba("#ffffffcc"), Some([255, 255, 255, 204]));
+        assert_eq!(rgba("#fffc"), None);
+        assert_eq!(rgba("#ffffff"), None);
+        let good = TextStyle { back: Some("#10203040".into()), ..TextStyle::default() };
+        assert!(good.is_valid());
+        let bad = TextStyle { back: Some("white".into()), ..TextStyle::default() };
+        assert!(!bad.is_valid());
+        let base = Looks::of_format(&Format::default()).caption;
+        assert_eq!(base.back, None);
+        assert_eq!(good.over(&base).back.as_deref(), Some("#10203040"));
+        // Unset: not written, so a book without boxes reads and writes as before.
+        assert_eq!(serde_json::to_string(&TextStyle::default()).unwrap(), "{}");
     }
 
     #[test]

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use c1export::book::{self, Options as BookOptions, PhotoInfo};
 use c1export::impose::{self, Imposition};
-use c1export::{ExportDoc, Item, TextRole};
+use c1export::{Align, ExportDoc, Item, MmRect, TextRole, VAlign};
 use c1projects::book::Pairs;
 use c1projects::edition::{Edition, EditionOp, Format, Margins, PageDefault};
 use c1projects::{Doc, FirstPage, Op, PhotoRef, SectionId, Slot, SlotId, SlotKind, VersionId, apply};
@@ -500,4 +500,44 @@ fn a_bold_title_in_capitals_is_set_in_the_bold_face_and_polish_letters_all_have_
     });
     let title = title.expect("a title page");
     assert_eq!(doc.styles.title.cased(&title), "HARBOUR 港");
+}
+
+#[test]
+fn a_text_near_the_cut_or_past_it_is_named_and_a_box_is_drawn_behind_a_text() {
+    let mut doc = zine(2, PageDefault::Margin);
+    let added = |x: f64, text: &str, back: Option<[u8; 4]>| Item::Text {
+        text: text.into(),
+        role: TextRole::Added,
+        at: MmRect { x, y: 60.0, w: 60.0, h: 20.0 },
+        align: Align::Start,
+        valign: VAlign::Top,
+        style: back.map(|b| Box::new(c1export::TextStyle { back: Some(b), ..doc.styles.added.clone() })),
+    };
+    let last = doc.pages.len() - 1;
+    doc.pages[last].items.push(added(30.0, "Well inside", Some([255, 255, 255, 204])));
+    doc.pages[last].items.push(added(2.0, "Near the cut", None));
+    doc.pages[last].items.push(added(-2.0, "Past the cut", None));
+    let problems = check(&doc);
+    let about = |t: &str| problems.iter().filter(|p| p.what.contains(t)).map(|p| p.what.clone()).collect::<Vec<_>>();
+    assert!(about("Well inside").is_empty(), "{problems:?}");
+    assert!(about("Near the cut").iter().any(|w| w.contains("2 mm from the page's edge")), "{problems:?}");
+    assert!(about("Past the cut").iter().any(|w| w.contains("past the page's edge")), "{problems:?}");
+    // The box: one fill more than the page without it.
+    let fills = |doc: &ExportDoc| {
+        let (pdf, _, _) = written(doc, Imposition::Singles, false);
+        let id = pdf.page_iter().nth(last).unwrap();
+        lopdf::content::Content::decode(&pdf.get_page_content(id))
+            .unwrap()
+            .operations
+            .iter()
+            .filter(|o| o.operator == "f")
+            .count()
+    };
+    let with = fills(&doc);
+    if let Some(Item::Text { style, .. }) =
+        doc.pages[last].items.iter_mut().find(|i| matches!(i, Item::Text { text, .. } if text == "Well inside"))
+    {
+        *style = None;
+    }
+    assert_eq!(fills(&doc) + 1, with);
 }

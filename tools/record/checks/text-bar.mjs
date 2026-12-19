@@ -103,7 +103,8 @@ export default {
       check("Auto sets it to fit its frame", !!book);
       const fitted = await when(`(() => { const e = document.querySelector('.book .spread .capf[data-frame="${capId}"]'); const w = e?.querySelector(".words"); if (!w || !w.style.fontSize) return null; return { size: w.style.fontSize, fits: w.scrollHeight <= e.clientHeight + 1 }; })()`);
       check("the window measures it so it fits", fitted && fitted.fits, fitted);
-      check("and does not mark it as running over", (await when(`!document.querySelector('.book .spread .capf.over[data-frame="${capId}"]')`)) === true);
+      const unmarked = (await when(`!document.querySelector('.book .spread .capf.over[data-frame="${capId}"]')`)) === true;
+      check("and does not mark it as running over", unmarked, (await d.evaluate(`(() => { const e = document.querySelector('.book .spread .capf[data-frame="${capId}"]'); return { why: e?.title, h: e?.offsetHeight, page: e?.offsetParent?.clientHeight, dataH: e?.dataset.h, style: e?.getAttribute("style"), words: e?.querySelector(".words")?.offsetHeight, text: e?.querySelector(".words")?.textContent }; })()`)));
       // The frame's style rewritten (a new colour): the fitted size stays.
       await d.evaluate(`(() => { const c = document.querySelector('.textbar input[type=color]'); c.value = "#aa2200"; c.dispatchEvent(new Event("input", { bubbles: true })); })()`);
       const kept = await poll(async () => (await lay()).texts[0]?.style.colour === "#aa2200" && (await d.evaluate(`document.querySelector('.book .spread .capf[data-frame="${capId}"] .words')?.style.fontSize`)), 4000);

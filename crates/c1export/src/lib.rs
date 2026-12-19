@@ -208,7 +208,16 @@ pub struct TextStyle {
     /// In capitals, whatever the case typed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub upper: bool,
+    /// A box behind the words: red, green, blue, opacity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back: Option<[u8; 4]>,
 }
+
+pub use c1projects::book::SAFE_MM;
+
+/// The box behind a caption set on a photo, when its style sets none: white, a fifth see-through
+/// (as the book window draws it).
+pub const ON_PHOTO: [u8; 4] = [255, 255, 255, 204];
 
 fn regular() -> u16 {
     400
@@ -247,6 +256,7 @@ impl TextStyle {
             italic: look.italic,
             tracking: look.tracking,
             upper: look.case == c1projects::text::Case::Upper,
+            back: look.back.as_deref().and_then(c1projects::text::rgba).filter(|c| c[3] > 0),
         }
     }
 

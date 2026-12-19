@@ -164,7 +164,23 @@ fn place(
     // A text the book hides, or one with no words, prints nothing.
     let set = |text: String, role: TextRole| {
         let text = text.trim_end().to_owned();
-        let own = frame.look.as_ref().map(TextStyle::of_look).filter(|s| s != words.styles.of(role));
+        let mut own = frame.look.as_ref().map(TextStyle::of_look).filter(|s| s != words.styles.of(role));
+        // A caption set on a photo gets a box behind its words, unless its style has one.
+        let r = &frame.rect;
+        let on_photo = spread.frames.iter().any(|g| {
+            let q = &g.rect;
+            matches!(g.content, Content::Slot { .. })
+                && r.x < q.x + q.w
+                && q.x < r.x + r.w
+                && r.y < q.y + q.h
+                && q.y < r.y + r.h
+        });
+        // (A box set to none, `#…00`, is a choice too: no box.)
+        let set_back = frame.look.as_ref().is_some_and(|l| l.back.is_some());
+        if role == TextRole::Caption && on_photo && !set_back {
+            let base = own.clone().unwrap_or_else(|| words.styles.of(role).clone());
+            own = Some(TextStyle { back: Some(crate::ON_PHOTO), ..base });
+        }
         let style = own.as_ref().unwrap_or_else(|| words.styles.of(role));
         // A caption starts at its box's top and runs down as far as its words need (as the
         // book window draws it): it has no up-and-down place in its box.
@@ -597,6 +613,60 @@ mod tests {
         assert_eq!(captions(&edition), ["Typed here"], "as the book window shows it");
         c1projects::edition::apply(&mut edition, &[EditionOp::SetCaptionMode { mode: CaptionMode::None }]).unwrap();
         assert!(captions(&edition).is_empty());
+    }
+
+    #[test]
+    fn a_caption_on_a_photo_gets_a_light_box_behind_it_and_one_below_none() {
+        let (doc, mut photos) = story(2, "Harbour");
+        for p in photos.values_mut() {
+            p.caption = Some("Red taxis".into());
+        }
+        let backs = |default: PageDefault| {
+            let out = built(&book_of(default), &doc, &photos, FirstPage::Left);
+            let styles = out.doc.styles.clone();
+            out.doc
+                .pages
+                .iter()
+                .flat_map(|p| p.items.clone())
+                .filter_map(|i| match i {
+                    Item::Text { role: TextRole::Caption, style, .. } => {
+                        Some(styles.of_text(TextRole::Caption, &style).back)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let on = backs(PageDefault::Full);
+        assert!(!on.is_empty() && on.iter().all(|b| *b == Some(crate::ON_PHOTO)), "{on:?}");
+        let below = backs(PageDefault::Margin);
+        assert!(!below.is_empty() && below.iter().all(Option::is_none), "{below:?}");
+        // One caption's box turned off (#…00): none in the export either.
+        let mut edition = book_of(PageDefault::Full);
+        let slot = doc.sequence.slots().next().unwrap().id;
+        let own = c1projects::text::TextStyle { back: Some("#ffffff00".into()), ..Default::default() };
+        let op = EditionOp::SetTextOwn {
+            own: Box::new(c1projects::text::TextOwn {
+                of: c1projects::text::TextOf::Caption { slot },
+                style: own,
+                hidden: false,
+            }),
+        };
+        c1projects::edition::apply(&mut edition, &[op]).unwrap();
+        let out = built(&edition, &doc, &photos, FirstPage::Left);
+        let styles = out.doc.styles.clone();
+        let backs: Vec<_> = out
+            .doc
+            .pages
+            .iter()
+            .flat_map(|p| p.items.clone())
+            .filter_map(|i| match i {
+                Item::Text { role: TextRole::Caption, style, .. } => {
+                    Some(styles.of_text(TextRole::Caption, &style).back)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(backs.iter().filter(|b| b.is_none()).count(), 1, "{backs:?}");
     }
 
     #[test]

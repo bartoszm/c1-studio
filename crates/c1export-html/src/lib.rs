@@ -440,6 +440,13 @@ fn face_css(style: &TextStyle, all: bool) -> String {
     if all || style.upper {
         out.push_str(if style.upper { ";text-transform:uppercase" } else { ";text-transform:none" });
     }
+    match style.back {
+        Some([r, g, b, a]) => {
+            let _ = write!(out, ";background:rgb({r} {g} {b} / {:.3})", f64::from(a) / 255.0);
+        }
+        None if all => out.push_str(";background:none"),
+        None => {}
+    }
     out
 }
 
