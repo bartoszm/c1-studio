@@ -10,7 +10,7 @@ book [printed at home as a booklet or written as a PDF](docs/FEATURES.md#a-book-
 from previews or your final files, or [put online as a zine](docs/FEATURES.md#a-book-as-an-online-zine)
 to page through in a browser and on a phone, with [text styles, captions and page numbers](docs/FEATURES.md#text-in-a-book)
 set as on paper; [part of a past state brought back](docs/FEATURES.md#bring-back-part-of-a-past-state)
-from a version's History; and [album grades](docs/FEATURES.md#albums-and-smart-albums), a
+from a version's History; a project's pool to widen, with bigger photos; and [album grades](docs/FEATURES.md#albums-and-smart-albums), a
 rating within one album.
 
 **New in 0.13.0:** [Projects](docs/FEATURES.md#projects-photos-in-order) put photos in

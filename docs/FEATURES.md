@@ -364,7 +364,9 @@ order), or hold a photo on a tile to stack it there as an alternate: `[` `]` swi
 place, and a *1/3* counter opens the strip to choose. Every drag has a key or a menu item
 too (Alt+← →, *Move to position…*, *Move to chapter ▸*, cut and paste), a *Missing
 photo* keeps room for one still to be found, and every change is a step for Ctrl+Z. The
-pool marks each photo *in sequence* or *alternate*, and *unused only* shows the rest.
+pool marks each photo *in sequence* or *alternate*, and *unused only* shows the rest; it
+widens by its edge and shows 1 to 5 photos per row, and Enter opens a pool photo in the
+viewer.
 Ctrl+B, Ctrl+J and `f` give the sequence the whole window.
 
 ![A photo dragged in from the grid, a tile moved, a photo stacked on another as its alternate and switched with ] and [, the pool's unused photos, and the zoom](media/features/projects.gif)
