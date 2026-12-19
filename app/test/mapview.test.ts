@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Area } from "../src/lib/api";
 import {
-  focusCamera, hitView, mapPadding, parseHits, placeZoom, positionsText, routeStep, shouldFollow, viewBox, wrapLon, type NominatimRow,
+  discSize, focusCamera, hitView, mapPadding, parseHits, pinMoves, pinShape, placeZoom, positionsText, routeStep, shouldFollow, viewBox, wrapLon,
+  type NominatimRow,
 } from "../src/lib/mapview";
 
 // The map in #21: 892×543.
@@ -211,6 +212,28 @@ test("show on map: photos either side of the 180th meridian are fitted the short
 
 test("show on map: photos nowhere known have no view", () => {
   assert.equal(focusCamera(area({ unknown: 3 })), null);
+});
+
+test("thumbnails off: circles at every zoom, a single photo too", () => {
+  // On: far out only groups are circles.
+  assert.equal(pinShape(3, 500, false), "disc");
+  assert.equal(pinShape(3, 1, false), "photo");
+  assert.equal(pinShape(5, 500, false), "photo");
+  assert.equal(pinShape(16, 1, false), "photo");
+  for (const zoom of [2, 5, 16]) for (const count of [1, 500]) assert.equal(pinShape(zoom, count, true), "disc");
+});
+
+test("a pin moves one photo, or a stack at one spot once zoomed in", () => {
+  assert.deepEqual(pinMoves({ count: 1, best: 7 }, 3), [7]);
+  assert.deepEqual(pinMoves({ count: 1, best: 7 }, 16), [7]);
+  assert.deepEqual(pinMoves({ count: 3, best: 7, rows: [7, 8, 9] }, 12), [7, 8, 9]);
+  assert.deepEqual(pinMoves({ count: 3, best: 7, rows: [7, 8, 9] }, 3), []);
+  // Spread over a tile: none.
+  assert.deepEqual(pinMoves({ count: 3, best: 7 }, 12), []);
+});
+
+test("a circle grows with its count", () => {
+  assert.deepEqual([0, 1, 10, 1000].map(discSize), [22, 22, 31, 49]);
 });
 
 test("the map's note counts photos placed by AI, shown or hidden, also when they are all it has", () => {
