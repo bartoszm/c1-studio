@@ -26,6 +26,10 @@ export default {
     await room(d, { strip: false, name: TAXIS });
     await d.waitFor(".book .stage .spread [data-frame]", null);
     await d.settle();
+    // Focus: only the book and its strip, so the spread is large enough to read its texts.
+    await d.press("button", /^Focus$/);
+    await d.sleep(1200);
+    await d.settle();
     s = (await layout(d, edition)).book.spreads;
     const show = async (id) => {
       await d.evaluate(`document.querySelector('.book .strip .mini[data-spread="${id}"]')?.scrollIntoView({ inline: "nearest" })`);
@@ -86,7 +90,7 @@ export default {
         await d.click(`${sel} .grip`);
         await d.sleep(600);
         const se = await d.evaluate(BOX(`${sel} .handle[data-handle="se"]`));
-        if (se) await d.drag(se.x, se.y, se.x - 60, se.y + 10, { ms: 700 });
+        if (se) await d.drag(se.x, se.y, se.x + 70, se.y - 1, { ms: 700 });
         await d.sleep(800);
         const words = await d.evaluate(BOX(`${sel} .words`));
         await d.clickAt(words.x, words.y);
@@ -95,7 +99,7 @@ export default {
         await d.key("Enter");
         await d.sleep(1600);
 
-        await d.caption("+ Text puts a text on the page shown; dragged, it snaps to the page's centre");
+        await d.caption("+ Text puts a text on the page shown, typed in at once");
         const at = s.findIndex((x, i) => i > capSpread && x.pages[0] != null && x.template[0] !== "spread" && x.frames.some((f) => f.key));
         await show(s[at].id);
         await d.click(".book .templates button", "left");
@@ -105,6 +109,11 @@ export default {
         await d.type("Kowloon, 6 a.m.", 70);
         await d.key("Enter");
         await d.sleep(600);
+        await d.caption("Box puts a light box behind its words, so they read over the photo");
+        await d.waitFor(".textbar", null);
+        await d.click(".textbar button", "Off");
+        await d.sleep(1200);
+        await d.caption("Dragged, a text snaps to the page's centre and to other frames");
         const fr = (await layout(d, edition)).book.spreads[at].frames.find((f) => f.content.type === "text" && f.content.added);
         const tsel = `.book .spread [data-frame="${fr.id}"]`;
         const spread = await d.evaluate(BOX(".book .stage .spread"));
@@ -124,6 +133,9 @@ export default {
         await d.sleep(2600);
       });
     } finally {
+      // The first Esc lets the frame go, the second leaves Focus.
+      await d.key("Escape");
+      await d.sleep(200);
       await d.key("Escape");
       await untaxis(d);
       await unroom(d);
