@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { PoolOutcome, Project } from "../src/lib/api";
-import { conflicted, copyName, outcomeText, reached, reachedCount, scopeText, stateText, statusLabel, versionNames } from "../src/lib/projects";
+import { conflicted, copyName, outcomeText, poolCols, poolStep, reached, reachedCount, scopeText, stateText, statusLabel, versionNames } from "../src/lib/projects";
 
 const version = (id: string, name: string, receives = true) => ({
   id,
@@ -49,4 +49,29 @@ test("labels", () => {
   assert.equal(statusLabel("unknown"), "Unknown status");
   assert.equal(stateText("Ok"), null);
   assert.match(stateText("Missing")!, /no longer in the library/);
+});
+
+test("the pool shows one to five photos per row", () => {
+  assert.equal(poolCols("2"), 2);
+  assert.equal(poolCols("0"), 1);
+  assert.equal(poolCols("9"), 5);
+  assert.equal(poolCols(""), 3);
+  assert.equal(poolCols("junk"), 3);
+  assert.equal(poolCols(null), 3);
+});
+
+test("the arrows move by a photo or by a row, and stop at the pool's ends", () => {
+  // 14 photos, 3 per row: the last row holds 12 and 13.
+  assert.equal(poolStep(-1, 3, 3, 14), 0);
+  assert.equal(poolStep(4, 1, 3, 14), 5);
+  assert.equal(poolStep(2, 1, 3, 14), 3);
+  assert.equal(poolStep(13, 1, 3, 14), 13);
+  assert.equal(poolStep(0, -1, 3, 14), 0);
+  assert.equal(poolStep(4, 3, 3, 14), 7);
+  assert.equal(poolStep(4, -3, 3, 14), 1);
+  assert.equal(poolStep(1, -3, 3, 14), 1);
+  // Nothing below 11, but a row is: its end.
+  assert.equal(poolStep(11, 3, 3, 14), 13);
+  assert.equal(poolStep(10, 3, 3, 14), 13);
+  assert.equal(poolStep(12, 3, 3, 14), 12);
 });
