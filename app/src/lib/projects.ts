@@ -87,3 +87,28 @@ export function stateText(state: PhotoState | undefined): string | null {
       return null;
   }
 }
+
+export const POOL_COLS_DEFAULT = 3;
+/** More than this per row and the pool's photos are too small to tell apart. */
+export const POOL_COLS_MAX = 5;
+
+/** A count of pool photos per row (typed in, or stored) within 1..`POOL_COLS_MAX`; the
+ *  default for anything that is not a number. */
+export function poolCols(text: string | null): number {
+  const n = text === null || text.trim() === "" ? NaN : Number(text);
+  return Number.isFinite(n) ? Math.max(1, Math.min(POOL_COLS_MAX, Math.round(n))) : POOL_COLS_DEFAULT;
+}
+
+/**
+ * Where an arrow key takes the focus in the pool, from the photo at `i` (-1: none yet, so
+ * the first) of `count` in rows of `cols`: `by` is 1 or -1 (the next, the previous, across
+ * rows too) or `cols` or -`cols` (a row down or up). Up from the first row and down from
+ * the last stay; down onto a last row too short to have a photo below goes to its end.
+ */
+export function poolStep(i: number, by: number, cols: number, count: number): number {
+  if (i < 0) return 0;
+  const to = i + by;
+  if (to >= 0 && to < count) return to;
+  if (Math.abs(by) === 1) return i;
+  return to >= count && Math.floor(i / cols) < Math.floor((count - 1) / cols) ? count - 1 : i;
+}

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { STRIP_DEFAULT, clampStrip, dragged, storedStrip } from "../src/lib/splitter";
+import { POOL_DEFAULT, STRIP_DEFAULT, clampPool, clampStrip, dragged, storedPool, storedStrip } from "../src/lib/splitter";
 
 test("the strip stays between its least and what leaves the map room", () => {
   assert.equal(clampStrip(10, 900), 80);
@@ -22,4 +22,22 @@ test("a stored height is used only when it is one", () => {
   assert.equal(storedStrip("5"), STRIP_DEFAULT);
   assert.equal(storedStrip("junk"), STRIP_DEFAULT);
   assert.equal(storedStrip(null), STRIP_DEFAULT);
+});
+
+test("the pool stays between its least and what leaves the sequence room", () => {
+  assert.equal(clampPool(10, 1400), 200);
+  assert.equal(clampPool(500, 1400), 500);
+  assert.equal(clampPool(1200, 1400), 900);
+  assert.equal(clampPool(800, 1000), 640);
+  assert.equal(clampPool(Number.NaN, 1400), POOL_DEFAULT);
+  // A pane too small for both: the least wins.
+  assert.equal(clampPool(400, 300), 200);
+});
+
+test("a stored pool width is used only when it is one", () => {
+  assert.equal(storedPool("420"), 420);
+  assert.equal(storedPool("5000"), 900);
+  assert.equal(storedPool("50"), POOL_DEFAULT);
+  assert.equal(storedPool("junk"), POOL_DEFAULT);
+  assert.equal(storedPool(null), POOL_DEFAULT);
 });

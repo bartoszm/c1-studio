@@ -1300,8 +1300,13 @@ without opening the strip. `s` stacks the picked photo slots onto the first of t
 
 **The pool** is docked at the right. Each photo says how this version uses it (*in
 sequence*, *alternate*) and which other versions use it (*in Version 2*); *unused only*
-leaves out the photos the sequence uses. Drag a photo into the sequence, or double-click
-it (or Enter) to put it after the focused slot. Shift+Enter (or right-click › *Add as
+leaves out the photos the sequence uses. Its photos can be made bigger: drag the pool's
+left edge to widen it (the arrow keys move the edge too, Home or a double-click resets
+it), and set how many photos a row shows, 1 to 5, with − and + or the number at its top,
+Ctrl+wheel over the pool, or Ctrl+plus and Ctrl+minus (Ctrl+0: 3 again). Both are kept.
+Double-click a photo (or Enter) to open it in the viewer; ← → step through the photos the
+pool shows, Esc comes back. Drag a photo into the sequence, or press Ctrl+Enter (or
+right-click › *Add after the focused slot*) to put it after the focused slot. Shift+Enter (or right-click › *Add as
 alternates of …*) stacks it onto the focused slot, as a drop on the tile's middle does;
 photos from the grid get there through the pool. Drop a tile on the pool to take it out of
 the sequence. Delete (or right-click › *Remove from the pool…*) asks first.
@@ -1885,12 +1890,13 @@ the prints then hang in it. New frames in *Frames ▾* are named the same way un
 | `s` (projects) | Stack the picked photo slots into one, as alternates |
 | `n` (projects) | Insert the pool's next unused photo after the focused slot |
 | Shift+Enter (projects) | In the pool: add the picked photos as alternates of the focused slot |
+| Ctrl+Enter (projects) | In the pool: add the picked photos after the focused slot |
 | Delete, Backspace (projects) | Take the picked slots out of the sequence; their photos stay in the pool |
-| Enter (projects) | Open the focused slot's photo in the viewer (comparing versions, the focused tile's); Esc comes back to it |
+| Enter (projects) | Open the focused slot's photo in the viewer (in the pool, the focused photo's; comparing versions, the focused tile's); Esc comes back to it |
 | Ctrl+X, Ctrl+V (projects) | Cut the picked slots; put them after the focused slot |
 | Ctrl+A, Ctrl+Z, Ctrl+Y (projects) | Pick every slot; undo, redo in the version shown |
 | `f` (projects) | Focus: only the story, a book (or two versions compared), without the sidebar, the photo strip and the pool; `f` again or Esc brings them back |
-| Ctrl+wheel, Ctrl+plus, Ctrl+minus, Ctrl+0 (projects) | Bigger, smaller tiles; Ctrl+0 makes them fit the board. Comparing versions, the strips' tiles, a size of their own |
+| Ctrl+wheel, Ctrl+plus, Ctrl+minus, Ctrl+0 (projects) | Bigger, smaller tiles; Ctrl+0 makes them fit the board. Comparing versions, the strips' tiles, a size of their own. Over the pool, fewer or more photos per row (1 to 5); Ctrl+0 back to 3 |
 | Ctrl+J (projects) | Show or hide the photo strip under the sequence |
 | Ctrl+Alt+B (projects) | Fold the pool to a rail, or unfold it |
 | ↑ ↓ Home End (history) | Move between the sessions (and the changes shown); the board shows the one reached a moment later |
