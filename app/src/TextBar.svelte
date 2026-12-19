@@ -21,6 +21,7 @@
     readOnly,
     onown,
     onhide,
+    onhideall,
   }: {
     of: TextOf;
     /** Its entry in the book, if it has one. */
@@ -32,6 +33,8 @@
     onown: (own: TextOwn) => void;
     /** For a text that is hidden otherwise than by its own mark (a chapter's title, a story's text). */
     onhide: () => void;
+    /** For a caption: no captions in this book at all (Book settings or Text styles bring them back). */
+    onhideall?: () => void;
   } = $props();
 
   let style = $state<TextStyle>(structuredClone(untrack(() => $state.snapshot(own?.style ?? {}))));
@@ -109,6 +112,9 @@
       disabled={readOnly}
       title={of.type === "section" ? "Take this chapter's title page out of this book" : of.type === "slot" ? "Leave this text out of this book (the story keeps it)" : hidden ? "Show it again" : "Hide it: it stays here, faint, and prints nowhere"}
       onclick={hide}>{hidden ? "Show" : "Hide"}</button>
+    {#if of.type === "caption" && onhideall}
+      <button class="toggle" disabled={readOnly} title="No captions in this book, and no room kept for them (Text styles ▸ Captions brings them back)" onclick={() => { flush(); onhideall?.(); }}>Hide all captions</button>
+    {/if}
   </span>
 </div>
 

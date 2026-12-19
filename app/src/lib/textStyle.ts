@@ -233,6 +233,9 @@ export function frameLook(l: Look, f: Pick<BookFormat, "width">, vertical = true
 
 /** The smallest size an Auto text is set in, points (as FIT_MIN_PT in c1export-pdf). */
 export const FIT_MIN_PT = 4;
+/** The smallest size an Auto caption is set in, points: under it, its box grows instead
+ *  (as CAPTION_FIT_MIN_PT in c1export-pdf). */
+export const CAPTION_FIT_MIN_PT = 6;
 
 /** The largest size an Auto text in a frame `h` (fraction of the page's height) high can be, in cqw. */
 export const fitMaxCqw = (h: number, f: Pick<BookFormat, "width" | "height">) => cqwOf(Math.min(400, h * f.height * PT_PER_MM), f);

@@ -10,7 +10,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import TextControls from "./TextControls.svelte";
-  import type { BookFormat, BookRect, Folios, Looks, TextBoxes, TextStyles } from "./lib/api";
+  import type { BookFormat, BookRect, CaptionMode, Folios, Looks, TextBoxes, TextStyles } from "./lib/api";
   import { pageMargins } from "./lib/book";
   import {
     Echoes, FOLIO_SKIPS, KINDS, boxMoved, boxResized, fontStack, isOwn, skips, styleOf, withBox, withCaption, withSkip, withStyle, type KindId,
@@ -19,16 +19,20 @@
   let {
     styles,
     folios,
+    captions,
     looks,
     boxes,
     format,
     readOnly,
     onstyles,
     onfolios,
+    oncaptions,
     onclose,
   }: {
     styles: TextStyles;
     folios: Folios;
+    /** Where the book's captions come from, or none. */
+    captions: CaptionMode;
     /** As the book sets them now: what a value left unset shows. */
     looks: Looks;
     boxes: TextBoxes;
@@ -36,6 +40,7 @@
     readOnly: boolean;
     onstyles: (s: TextStyles) => void;
     onfolios: (f: Folios) => void;
+    oncaptions: (mode: Exclude<CaptionMode, "unknown">) => void;
     onclose: () => void;
   } = $props();
 
@@ -137,6 +142,12 @@
     if (Number.isFinite(v) && v >= lo && v <= hi) send(withCaption(draft, { [which]: Math.round(v * 1e5) / 1e5 }));
   }
 
+  const CAPTION_MODES: { id: Exclude<CaptionMode, "unknown">; name: string; title: string }[] = [
+    { id: "from_c1", name: "From Capture One", title: "The caption (or description) of Capture One, unless one is typed here" },
+    { id: "typed", name: "Typed here", title: "Only the captions typed in this book" },
+    { id: "none", name: "None", title: "No captions, and no room kept for them on the pages" },
+  ];
+
   function setFolios(next: Folios) {
     pages = next;
     onfolios(echoes.folios.sent(next));
@@ -178,6 +189,7 @@
         {look}
         {readOnly}
         folio={kind === "folio"}
+        noAuto={kind === "caption"}
         vertical={kind !== "folio" && kind !== "caption"}
         leading={kind !== "folio"}
         onpatch={(patch, soon) => (soon ? sendSoon : send)(withStyle(draft, kind, patch))}
@@ -208,6 +220,16 @@
         </div>
       {/if}
       {#if kind === "caption"}
+        {#if captions !== "unknown"}
+          <div class="field">
+            <span>Captions</span>
+            <span class="seg" role="group" aria-label="Captions">
+              {#each CAPTION_MODES as c (c.id)}
+                <button class="toggle" class:on={captions === c.id} aria-pressed={captions === c.id} title={c.title} disabled={readOnly} onclick={() => oncaptions(c.id)}>{c.name}</button>
+              {/each}
+            </span>
+          </div>
+        {/if}
         <label>
           <span>Frame height</span>
           <span class="row"><input class="num" disabled={readOnly} value={mm(draft.caption.height ?? boxes.caption.h)} onchange={(e) => setCaption("height", e.currentTarget.value)} /> mm</span>
@@ -233,7 +255,7 @@
       {/if}
     </div>
   </div>
-  <p class="muted">These are this book's own. Sizes left empty follow the page's width, as before.</p>
+  <p class="muted">These are this book's own. Sizes left empty follow the page's width, as before.{kind === "caption" ? " All captions share one size; a caption's box grows down when its words need more room, and its corners size it in the book." : ""}</p>
   <div class="buttons"><button class="toggle" onclick={onclose}>Close</button></div>
 </div>
 
@@ -255,6 +277,8 @@
   .row { display: flex; gap: 6px; align-items: center; }
   .num { width: 70px; padding: 3px 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; color: var(--text); }
   .toggle { padding: 2px 9px; font-size: 12px; }
+  .seg { display: inline-flex; flex-wrap: wrap; gap: 2px; }
+  .toggle.on { color: var(--text); border-color: var(--queued); }
   .toggle:disabled { opacity: 0.45; }
   .reset { align-self: flex-start; }
   .boxcol { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }

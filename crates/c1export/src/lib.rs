@@ -331,13 +331,15 @@ mod compat_tests {
     use super::*;
 
     #[test]
-    fn a_page_number_set_to_auto_keeps_a_size() {
+    fn page_numbers_and_captions_set_to_auto_keep_one_size() {
         let mut styles = c1projects::text::TextStyles::default();
         styles.folio.size = Some(c1projects::text::TextSize::Auto);
         styles.caption.style.size = Some(c1projects::text::TextSize::Auto);
+        styles.text.style.size = Some(c1projects::text::TextSize::Auto);
         let s = Styles::of_looks(&Looks::of(&styles, &Format::default()));
         assert!(!s.folio.fit, "no frame of its own to fit");
-        assert!(s.caption.fit);
+        assert!(!s.caption.fit, "captions share one size; their boxes grow");
+        assert!(s.text.fit);
     }
 
     #[test]

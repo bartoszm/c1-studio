@@ -166,7 +166,10 @@ fn place(
         let text = text.trim_end().to_owned();
         let own = frame.look.as_ref().map(TextStyle::of_look).filter(|s| s != words.styles.of(role));
         let style = own.as_ref().unwrap_or_else(|| words.styles.of(role));
-        let (align, valign) = (style.align, style.valign);
+        // A caption starts at its box's top and runs down as far as its words need (as the
+        // book window draws it): it has no up-and-down place in its box.
+        let valign = if role == TextRole::Caption { VAlign::Top } else { style.valign };
+        let align = style.align;
         (frame.rect.side() == side && !text.is_empty() && !frame.hidden).then(|| Item::Text {
             text,
             role,

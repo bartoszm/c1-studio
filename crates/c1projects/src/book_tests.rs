@@ -1224,6 +1224,35 @@ fn a_spread_pinned_or_rebuilt_with_captions_off_keeps_its_caption_frames_for_lat
 }
 
 #[test]
+fn a_captions_box_sized_by_hand_stays_so_and_captions_share_one_size() {
+    use crate::edition::CaptionMode;
+    use crate::text::{TextSize, TextStyles};
+    let doc = story(&[("", 4)]);
+    let mut edition = legacy_book();
+    let first = layout(&edition, &doc, RIGHT).spreads[0].clone();
+    let cap = first.frames.iter().find(|f| matches!(f.content, Content::Caption { .. })).unwrap().clone();
+    // Its corner dragged: twice as high and a little narrower.
+    let rect = Rect { w: cap.rect.w * 0.8, h: cap.rect.h * 2.0, ..cap.rect };
+    act(&mut edition, &doc, RIGHT, Action::MoveFrame { spread: first.id, frame: cap.id, rect });
+    let find = |e: &Edition| {
+        let s = layout(e, &doc, RIGHT).spreads[0].clone();
+        s.frames.iter().find(|f| f.content == cap.content).map(|f| (f.id, f.rect))
+    };
+    assert_eq!(find(&edition), Some((cap.id, rect)), "kept where it was sized, the spread pinned");
+    // Captions off and on again: the box is as it was sized.
+    act(&mut edition, &doc, RIGHT, Action::SetCaptions { mode: CaptionMode::None });
+    assert_eq!(find(&edition), None);
+    act(&mut edition, &doc, RIGHT, Action::SetCaptions { mode: CaptionMode::FromC1 });
+    assert_eq!(find(&edition), Some((cap.id, rect)));
+    // Captions share one size: the kind takes no Auto (a caption of its own still may).
+    let mut styles = TextStyles::default();
+    styles.caption.style.size = Some(TextSize::Auto);
+    act(&mut edition, &doc, RIGHT, Action::SetTextStyles { styles: Box::new(styles) });
+    let looks = layout(&edition, &doc, RIGHT).looks;
+    assert!(matches!(looks.caption.size, TextSize::Pt(_)), "{:?}", looks.caption.size);
+}
+
+#[test]
 fn photos_keep_their_size_when_no_captions_are_shown() {
     let format = Format::default();
     for template in [Template::TwoWide, Template::Four] {
