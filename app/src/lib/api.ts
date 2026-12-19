@@ -1779,7 +1779,8 @@ export type FrameContent =
   | { type: "empty" }
   | { type: "slot"; slot: SlotId }
   | { type: "section"; section: SectionId }
-  | { type: "text"; text: string }
+  /** `added`: put on its page with Add text (the Added kind of Text styles). */
+  | { type: "text"; text: string; added?: boolean }
   | { type: "caption"; slot: SlotId }
   /** The words of a text page of the book's own (`Edition.layout.inserts`). */
   | { type: "insert"; insert: InsertId }
@@ -2135,6 +2136,8 @@ export type BookAction =
   | { action: "move_frame"; spread: SpreadId; frame: FrameId; rect: BookRect }
   | { action: "swap_frames"; spread: SpreadId; a: FrameId; b: FrameId }
   | { action: "set_text"; spread: SpreadId; frame: FrameId; text: string }
+  | { action: "add_text"; spread: SpreadId; side: "left" | "right"; frame: FrameId; rect?: BookRect }
+  | { action: "remove_text"; spread: SpreadId; frame: FrameId }
   | { action: "set_crop"; slot: SlotId; crop: BookCrop | null }
   | { action: "set_caption"; slot: SlotId; text: string | null }
   | { action: "choose"; slot: SlotId; key: string | null }

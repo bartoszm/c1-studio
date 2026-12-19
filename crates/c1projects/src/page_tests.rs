@@ -128,7 +128,7 @@ fn signature(l: &BookLayout, edition: &Edition, doc: &Doc) -> String {
                 Content::Empty => "empty".to_owned(),
                 Content::Slot { slot } => format!("slot {}", s(slot)),
                 Content::Section { section: c } => format!("section {}", section[c]),
-                Content::Text { text } => format!("text {text:?}"),
+                Content::Text { text, .. } => format!("text {text:?}"),
                 Content::Caption { slot } => format!("caption {}", s(slot)),
                 Content::Insert { insert } => format!("insert {}", x(insert)),
                 Content::Unknown => "unknown".to_owned(),
@@ -386,7 +386,12 @@ fn a_pages_own_layout_pulls_the_next_photos_or_sends_them_on() {
     assert_eq!(e.as_book().unwrap().pages[&4].template, Template::Text, "a page with no photo is kept by number");
     let l = layout(&e, &doc, LEFT);
     assert!(l.spreads.iter().all(|s| !s.pinned));
-    assert!(l.spreads.iter().flat_map(|s| &s.frames).any(|f| f.content == Content::Text { text: "Hello".into() }));
+    assert!(
+        l.spreads
+            .iter()
+            .flat_map(|s| &s.frames)
+            .any(|f| f.content == Content::Text { text: "Hello".into(), added: false })
+    );
     // Back to the book's default: the photo is on page 4 again.
     act(&mut e, &doc, LEFT, Action::SetLayout { pages: vec![4], template: None });
     assert_eq!(page(&layout(&e, &doc, LEFT), 4).slots, [ids[6]]);

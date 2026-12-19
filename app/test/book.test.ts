@@ -94,3 +94,35 @@ test("a frame resized snaps its edges and keeps its least size", () => {
   close(up.rect.h, 15 / 300, "15 mm at least");
   close(up.rect.y + up.rect.h, 0.7, "the bottom edge stays");
 });
+
+test("a frame's centre snaps to a page's centre and to another frame's", () => {
+  const rect = { x: 0.1, y: 0.1, w: 0.3, h: 0.2 };
+  // Its centre 1 mm right of the left page's centre (0.5).
+  const m = moved(format, rect, 0.5 - 0.25 + 1 / 240, 0, []);
+  close(m.rect.x + m.rect.w / 2, 0.5, "centred on the page");
+  assert.ok(m.guides.some((g) => "x" in g && Math.abs(g.x - 0.5) < 1e-9));
+  const other = { x: 1.2, y: 0.6, w: 0.4, h: 0.3 };
+  const c = moved(format, rect, 1.4 - 0.25 - 1 / 240, 0, [other]);
+  close(c.rect.x + c.rect.w / 2, 1.4, "centred under the other frame");
+});
+
+test("a frame between two others snaps to equal gaps, or to a gap as wide as another", () => {
+  const a = { x: 1.1, y: 0.3, w: 0.2, h: 0.2 };
+  const b = { x: 1.6, y: 0.3, w: 0.2, h: 0.2 };
+  const rect = { x: 0.2, y: 0.32, w: 0.08, h: 0.1 };
+  const to = (x: number, others: typeof a[]) => moved(format, rect, x - rect.x, 0, others);
+  // Between them (a ends at 1.3, b starts at 1.6): equal gaps put it at 1.41; 1 mm off.
+  const m = to(1.41 + 1 / 240, [a, b]);
+  close(m.rect.x, 1.41, "equal gaps");
+  assert.equal(m.guides.filter((g) => "gap" in g).length, 2);
+  // Right of c, as far from it as c is from a (0.2).
+  const c = { x: 1.5, y: 0.3, w: 0.1, h: 0.2 };
+  const n = to(1.8 + 1 / 240, [a, c]);
+  close(n.rect.x, 1.8, "the same gap");
+  assert.ok(n.guides.some((g) => "gap" in g && Math.abs(g.from - 1.3) < 1e-9 && Math.abs(g.to - 1.5) < 1e-9), "the gap it matches is marked");
+});
+
+test("a text frame is resized down to 5 mm", () => {
+  const rect = { x: 0.2, y: 0.2, w: 0.5, h: 0.5 };
+  close(resized(format, rect, "e", -1, 0, [], 5).rect.w, 5 / 240, "5 mm");
+});

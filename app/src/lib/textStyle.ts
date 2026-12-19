@@ -17,6 +17,7 @@ export const KINDS: { id: KindId; name: string; hint: string }[] = [
   { id: "title", name: "Chapter titles", hint: "A chapter's title page" },
   { id: "text", name: "Text pages", hint: "The story's texts and the book's own text pages" },
   { id: "caption", name: "Captions", hint: "Under a photo, or in the margin below" },
+  { id: "added", name: "Added texts", hint: "Texts added anywhere on a page (Add text)" },
   { id: "folio", name: "Page numbers", hint: "At the foot of the page" },
 ];
 

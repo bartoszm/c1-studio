@@ -194,7 +194,7 @@ fn place(
             _ => None,
         },
         Content::Section { section } => set(words.title(*section), TextRole::Title),
-        Content::Text { text } => set(text.clone(), TextRole::Text),
+        Content::Text { text, added } => set(text.clone(), if *added { TextRole::Added } else { TextRole::Text }),
         Content::Insert { insert } => words
             .edition
             .inserts()
