@@ -8,12 +8,12 @@ export const PT_PER_MM = 72 / 25.4;
  *  width (as `FOLIO_IN` in c1export's book.rs). */
 export const FOLIO_IN = 0.056;
 
-/** The kinds of text a book styles, in the order the window lists them. */
+/** The kinds of text the Text styles window lists, in its order. Texts added by hand
+ *  ("added") have a style in the book too, offered here once a page can have them. */
 export type KindId = "title" | "text" | "added" | "caption" | "folio";
 export const KINDS: { id: KindId; name: string; hint: string }[] = [
   { id: "title", name: "Chapter titles", hint: "A chapter's title page" },
   { id: "text", name: "Text pages", hint: "The story's texts and the book's own text pages" },
-  { id: "added", name: "Added texts", hint: "Texts put on a page by hand" },
   { id: "caption", name: "Captions", hint: "Under a photo, or in the margin below" },
   { id: "folio", name: "Page numbers", hint: "At the foot of the page" },
 ];
@@ -99,12 +99,14 @@ export function parseSize(text: string): TextSize | undefined | null {
 /** Whether a page-number rule is on. */
 export const skips = (f: Folios, k: FolioSkip) => f.not_on.includes(k);
 
-/** Page numbers with a rule turned on or off. */
+/** Page numbers with a rule turned on or off; the rules in the book's order (as it sends them back). */
 export function withSkip(f: Folios, k: FolioSkip, on: boolean): Folios {
   const not_on = f.not_on.filter((x) => x !== k);
   if (on) not_on.push(k);
-  return { ...f, not_on };
+  const at = (x: FolioSkip) => FOLIO_ORDER.indexOf(x);
+  return { ...f, not_on: not_on.sort((a, b) => at(a) - at(b)) };
 }
+const FOLIO_ORDER: FolioSkip[] = ["full_bleed", "title_page", "blank", "unknown"];
 
 export const FOLIO_SKIPS: { id: FolioSkip; name: string }[] = [
   { id: "full_bleed", name: "Photos to the edge" },
@@ -143,4 +145,15 @@ export function boxResized(r: BookRect, dx: number, dy: number): BookRect {
     return Math.round((clamp(snapped, start + MIN, 1) - start) * 1e6) / 1e6;
   };
   return { ...r, w: edge(r.x, r.x + r.w + dx), h: edge(r.y, r.y + r.h + dy) };
+}
+
+/** A value as JSON with its keys sorted at every level: the same for the same styles,
+ *  whichever order their keys were set in (the book sends them back in its own). */
+export function canon(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canon).join(",")}]`;
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o).filter((k) => o[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canon(o[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v);
 }

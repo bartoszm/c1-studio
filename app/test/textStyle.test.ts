@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Look, Looks, TextStyles } from "../src/lib/api";
 import {
-  boxMoved, boxResized, cqwOf, folioAlign, fontStack, isOwn, lookVars, parseSize, PT_PER_MM, styleOf, withBox, withCaption, withSkip, withStyle,
+  boxMoved, boxResized, canon, cqwOf, folioAlign, fontStack, isOwn, lookVars, parseSize, PT_PER_MM, styleOf, withBox, withCaption, withSkip, withStyle,
 } from "../src/lib/textStyle";
 
 const EMPTY: TextStyles = { title: { style: {} }, text: { style: {} }, caption: { style: {} }, added: { style: {} }, folio: {} };
@@ -56,7 +56,7 @@ test("the size field reads points, nothing for the window's size, and refuses th
 
 test("page number rules turn on and off", () => {
   const f = withSkip({ show: true, not_on: ["blank"] }, "title_page", true);
-  assert.deepEqual(f.not_on, ["blank", "title_page"]);
+  assert.deepEqual(f.not_on, ["title_page", "blank"], "in the book's order");
   assert.deepEqual(withSkip(f, "blank", false).not_on, ["title_page"]);
 });
 
@@ -70,4 +70,10 @@ test("a default box snaps to the margin box's edges and middle and stays inside 
   assert.equal(boxResized(r, 0.39, 0).w, 0.9);
   assert.ok(Math.abs(boxResized(r, 0.385, 0).w - 0.9) < 1e-9, "to the right edge");
   assert.equal(boxResized(r, -1, -1).w, 0.05);
+});
+
+test("the same styles read the same whichever order their keys were set in", () => {
+  assert.equal(canon({ b: 1, a: { d: [1, { y: 2, x: 1 }], c: "s" } }), canon({ a: { c: "s", d: [1, { x: 1, y: 2 }] }, b: 1 }));
+  assert.equal(canon({ a: undefined, b: 2 }), canon({ b: 2 }));
+  assert.notEqual(canon({ a: 1 }), canon({ a: 2 }));
 });

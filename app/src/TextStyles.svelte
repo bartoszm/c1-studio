@@ -18,7 +18,7 @@
   import type { BookFormat, BookRect, Folios, Looks, TextAlign, TextBoxes, TextStyles, TextVAlign } from "./lib/api";
   import { pageMargins } from "./lib/book";
   import {
-    FOLIO_SKIPS, KINDS, boxMoved, boxResized, fontStack, isOwn, parseSize, sizeText, skips, styleOf, withBox, withCaption, withSkip, withStyle,
+    FOLIO_SKIPS, KINDS, boxMoved, canon, boxResized, fontStack, isOwn, parseSize, sizeText, skips, styleOf, withBox, withCaption, withSkip, withStyle,
     type KindId,
   } from "./lib/textStyle";
 
@@ -45,9 +45,37 @@
     onclose: () => void;
   } = $props();
 
-  // What the window shows: set from the book once, then only by you.
+  // What the window shows: set from the book when it opens, then by you. What the book
+  // comes back with after your own changes is not shown again (a field would jump while
+  // you type); a change from elsewhere (Ctrl+Z, say) is.
   let draft = $state<TextStyles>(structuredClone(untrack(() => $state.snapshot(styles))));
   let pages = $state<Folios>(structuredClone(untrack(() => $state.snapshot(folios))));
+  /** What was sent and may not be back yet, as JSON; the last of them. */
+  let inflight = { styles: new Set<string>(), folios: new Set<string>() };
+  let lastSent = { styles: "", folios: "" };
+  $effect(() => {
+    const now = canon(styles);
+    untrack(() => {
+      if (now === lastSent.styles) inflight.styles.clear();
+      else if (!inflight.styles.has(now) && !later) {
+        draft = JSON.parse(now);
+        sizeTyped = null;
+      }
+    });
+  });
+  $effect(() => {
+    const now = canon(folios);
+    untrack(() => {
+      if (now === lastSent.folios) inflight.folios.clear();
+      else if (!inflight.folios.has(now)) pages = JSON.parse(now);
+    });
+  });
+  function out(next: TextStyles) {
+    const json = canon(next);
+    inflight.styles.add(json);
+    lastSent.styles = json;
+    onstyles(JSON.parse(json));
+  }
   let kind = $state<KindId>("title");
 
   let families = $state<string[]>(cached ?? []);
@@ -62,21 +90,26 @@
   const own = $derived(styleOf(draft, kind));
   const look = $derived(looks[kind]);
 
-  function send(next: TextStyles) {
-    draft = next;
-    onstyles($state.snapshot(next) as TextStyles);
-  }
   // A colour being dragged across: sent when it rests a moment.
   let later = 0;
+  function send(next: TextStyles) {
+    clearTimeout(later);
+    later = 0;
+    draft = next;
+    out($state.snapshot(next) as TextStyles);
+  }
   function sendSoon(next: TextStyles) {
     draft = next;
     clearTimeout(later);
-    later = window.setTimeout(() => onstyles($state.snapshot(draft) as TextStyles), 200);
+    later = window.setTimeout(() => {
+      later = 0;
+      out($state.snapshot(draft) as TextStyles);
+    }, 200);
   }
   onDestroy(() => {
     if (later) {
       clearTimeout(later);
-      onstyles($state.snapshot(draft) as TextStyles);
+      out($state.snapshot(draft) as TextStyles);
     }
   });
 
@@ -149,7 +182,10 @@
 
   function setFolios(next: Folios) {
     pages = next;
-    onfolios($state.snapshot(next) as Folios);
+    const json = canon(next);
+    inflight.folios.add(json);
+    lastSent.folios = json;
+    onfolios(JSON.parse(json));
   }
 
   function resetKind() {

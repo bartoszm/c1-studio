@@ -192,7 +192,9 @@ pub struct Styles {
     pub title: TextStyle,
     pub text: TextStyle,
     pub caption: TextStyle,
-    /// Texts added on a page by hand.
+    /// Texts added on a page by hand. An export written before them reads with the book
+    /// window's.
+    #[serde(default = "Styles::default_added")]
     pub added: TextStyle,
     pub folio: TextStyle,
 }
@@ -244,6 +246,10 @@ impl Styles {
         }
     }
 
+    fn default_added() -> TextStyle {
+        Self::of_book(240.0, 300.0).added
+    }
+
     /// The styles the book window shows a page `page_width_mm` by `page_height_mm` in when
     /// the book sets none: sizes that follow the page's width (hundredths of the spread's),
     /// captions small enough for two lines to fit their frame ([`caption_cqw`]).
@@ -289,5 +295,18 @@ impl Problem {
 
     pub fn note(page: Option<u32>, what: impl Into<String>) -> Self {
         Self { level: Level::Note, page, what: what.into() }
+    }
+}
+
+#[cfg(test)]
+mod compat_tests {
+    use super::*;
+
+    #[test]
+    fn styles_written_before_added_texts_still_read() {
+        let mut json = serde_json::to_value(Styles::of_book(148.0, 210.0)).unwrap();
+        json.as_object_mut().unwrap().remove("added");
+        let back: Styles = serde_json::from_value(json).unwrap();
+        assert_eq!(back.added, Styles::of_book(240.0, 300.0).added);
     }
 }

@@ -53,7 +53,8 @@ pub enum VAlign {
 }
 
 /// How large a text is set: in points, or as large as fits its frame. In JSON a number or
-/// `"auto"`.
+/// `"auto"`. This build reads `Auto` but sets such a text in its kind's default size (no
+/// window offers it yet): fitting it to its frame comes with the text bar.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TextSize {
     Pt(f64),
@@ -129,29 +130,33 @@ impl TextStyle {
     /// Whether every value it sets is one a book can be set in.
     pub fn is_valid(&self) -> bool {
         let size = match self.size {
-            Some(TextSize::Pt(pt)) => pt.is_finite() && (MIN_PT..=MAX_PT).contains(&pt),
+            Some(TextSize::Pt(pt)) => good_pt(pt),
             _ => true,
         };
-        let leading = self.leading.is_none_or(|l| l.is_finite() && (0.5..=4.0).contains(&l));
-        let colour = self.colour.as_deref().is_none_or(|c| rgb(c).is_some());
-        let font = self.font.as_deref().is_none_or(|f| !f.trim().is_empty() && f.len() <= 200);
-        size && leading && colour && font
+        size && self.leading.is_none_or(good_leading)
+            && self.colour.as_deref().is_none_or(|c| rgb(c).is_some())
+            && self.font.as_deref().is_none_or(good_font)
     }
 
-    /// This style's values over `base`'s.
+    /// This style's values over `base`'s. A value no book can be set in (one written by
+    /// hand, say: only changes made here are checked) is left out, as if unset.
     pub fn over(&self, base: &Look) -> Look {
-        let size = self.size.unwrap_or(base.size);
+        let size = match self.size {
+            Some(TextSize::Pt(pt)) if !good_pt(pt) => base.size,
+            Some(size) => size,
+            None => base.size,
+        };
         Look {
-            font: self.font.clone().or_else(|| base.font.clone()),
+            font: self.font.clone().filter(|f| good_font(f)).or_else(|| base.font.clone()),
             size,
             pt: match size {
                 TextSize::Pt(pt) => pt,
                 TextSize::Auto | TextSize::Unknown => base.pt,
             },
-            colour: self.colour.clone().unwrap_or_else(|| base.colour.clone()),
+            colour: self.colour.clone().filter(|c| rgb(c).is_some()).unwrap_or_else(|| base.colour.clone()),
             align: self.align.unwrap_or(base.align),
             valign: self.valign.unwrap_or(base.valign),
-            leading: self.leading.unwrap_or(base.leading),
+            leading: self.leading.filter(|l| good_leading(*l)).unwrap_or(base.leading),
         }
     }
 }
@@ -160,10 +165,23 @@ impl TextStyle {
 pub const MIN_PT: f64 = 2.0;
 pub const MAX_PT: f64 = 400.0;
 
+fn good_pt(pt: f64) -> bool {
+    pt.is_finite() && (MIN_PT..=MAX_PT).contains(&pt)
+}
+
+fn good_leading(l: f64) -> bool {
+    l.is_finite() && (0.5..=4.0).contains(&l)
+}
+
+/// A font family's name: not empty, not long, no control characters.
+fn good_font(f: &str) -> bool {
+    !f.trim().is_empty() && f.len() <= 200 && !f.chars().any(char::is_control)
+}
+
 /// `#rrggbb` as its red, green and blue.
 pub fn rgb(colour: &str) -> Option<[u8; 3]> {
     let hex = colour.strip_prefix('#')?;
-    if hex.len() != 6 || !hex.is_ascii() {
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let at = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
@@ -209,6 +227,23 @@ pub struct TextStyles {
     pub folio: TextStyle,
 }
 
+/// How high a caption's frame can be, and how far below its photo, in fractions of the
+/// page's height: small enough that four photos with their captions still fit a page.
+pub const CAPTION_H_RANGE: (f64, f64) = (0.005, 0.12);
+pub const CAPTION_GAP_RANGE: (f64, f64) = (0.0, 0.06);
+
+/// A default box that fits the page: in fractions of the margin box, at most half of it
+/// past the margins, and not too small to hold a line.
+fn good_box(r: &Rect) -> bool {
+    [r.x, r.y, r.w, r.h].iter().all(|v| v.is_finite())
+        && r.w > 0.01
+        && r.h > 0.005
+        && r.x >= -0.5
+        && r.y >= -0.5
+        && r.x + r.w <= 1.5
+        && r.y + r.h <= 1.5
+}
+
 /// A caption's frame: how high, and how far below its photo, in fractions of the page's height.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct CaptionBox {
@@ -239,34 +274,39 @@ impl TextStyles {
         let styles = [&self.title.style, &self.text.style, &self.caption.style, &self.added.style, &self.folio]
             .iter()
             .all(|s| s.is_valid());
-        let boxes = [&self.title.frame, &self.text.frame, &self.added.frame].iter().all(|f| {
-            f.is_none_or(|r| {
-                [r.x, r.y, r.w, r.h].iter().all(|v| v.is_finite())
-                    && r.w > 0.01
-                    && r.h > 0.005
-                    && r.x >= -0.5
-                    && r.y >= -0.5
-                    && r.x + r.w <= 1.5
-                    && r.y + r.h <= 1.5
-            })
-        });
-        let fraction = |v: Option<f64>, lo: f64, hi: f64| v.is_none_or(|v| v.is_finite() && (lo..=hi).contains(&v));
-        styles && boxes && fraction(self.caption.height, 0.005, 0.3) && fraction(self.caption.gap, 0.0, 0.2)
+        let boxes =
+            [&self.title.frame, &self.text.frame, &self.added.frame].iter().all(|f| f.is_none_or(|r| good_box(&r)));
+        let fraction = |v: Option<f64>, (lo, hi): (f64, f64)| v.is_none_or(|v| v.is_finite() && (lo..=hi).contains(&v));
+        styles
+            && boxes
+            && fraction(self.caption.height, CAPTION_H_RANGE)
+            && fraction(self.caption.gap, CAPTION_GAP_RANGE)
     }
 
+    /// The caption frame's height and gap; a value out of its range (one written by hand)
+    /// is the usual one.
     pub fn caption_box(&self) -> CaptionBox {
         let d = CaptionBox::default();
-        CaptionBox { h: self.caption.height.unwrap_or(d.h), gap: self.caption.gap.unwrap_or(d.gap) }
+        let within = |v: Option<f64>, (lo, hi): (f64, f64)| v.filter(|v| v.is_finite() && (lo..=hi).contains(v));
+        CaptionBox {
+            h: within(self.caption.height, CAPTION_H_RANGE).unwrap_or(d.h),
+            gap: within(self.caption.gap, CAPTION_GAP_RANGE).unwrap_or(d.gap),
+        }
+    }
+
+    /// A kind's box as set, if it is one that fits the page.
+    fn frame(kind: &TextKind) -> Option<Rect> {
+        kind.frame.filter(good_box)
     }
 
     /// Where a chapter's title goes on the page `side`, in fractions of a page (x 0..2).
     pub fn title_box(&self, format: &Format, side: usize) -> Rect {
-        self.title.frame.map_or_else(|| text_band(format, side), |f| in_margins(&f, format, side))
+        Self::frame(&self.title).map_or_else(|| text_band(format, side), |f| in_margins(&f, format, side))
     }
 
     /// Where a text page's words go on the page `side`.
     pub fn text_box(&self, format: &Format, side: usize) -> Rect {
-        self.text.frame.map_or_else(|| text_band(format, side), |f| in_margins(&f, format, side))
+        Self::frame(&self.text).map_or_else(|| text_band(format, side), |f| in_margins(&f, format, side))
     }
 
     /// Where a text added by hand goes on the page `side`.
@@ -278,9 +318,9 @@ impl TextStyles {
     pub fn boxes(&self, format: &Format) -> Boxes {
         let band = of_margins(&text_band(format, 1), format, 1);
         Boxes {
-            title: self.title.frame.unwrap_or(band),
-            text: self.text.frame.unwrap_or(band),
-            added: self.added.frame.unwrap_or(Rect { x: 0.0, y: 0.42, w: 1.0, h: 0.12 }),
+            title: Self::frame(&self.title).unwrap_or(band),
+            text: Self::frame(&self.text).unwrap_or(band),
+            added: Self::frame(&self.added).unwrap_or(Rect { x: 0.0, y: 0.42, w: 1.0, h: 0.12 }),
             caption: self.caption_box(),
         }
     }
@@ -502,7 +542,38 @@ mod tests {
         s.added.frame = Some(Rect { x: 0.2, y: 0.2, w: 0.0, h: 0.1 });
         assert!(!s.is_valid());
         assert_eq!(rgb("#0a0B0c"), Some([10, 11, 12]));
+        assert_eq!(rgb("#+1+2+3"), None);
         assert_eq!(rgb("#0a0b0"), None);
+    }
+
+    #[test]
+    fn values_written_by_hand_that_no_book_can_have_are_left_out() {
+        let f = Format::default();
+        let base = Looks::of_format(&f);
+        let mut s = TextStyles::default();
+        s.caption.style = TextStyle {
+            font: Some("A\nB".into()),
+            size: Some(TextSize::Pt(1e9)),
+            colour: Some("red;background:url(x)".into()),
+            leading: Some(0.0),
+            ..TextStyle::default()
+        };
+        s.caption.height = Some(0.9);
+        s.title.frame = Some(Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 });
+        let looks = Looks::of(&s, &f);
+        assert_eq!(looks.caption, base.caption);
+        assert_eq!(s.caption_box(), CaptionBox::default());
+        assert_eq!(s.title_box(&f, 0), text_band(&f, 0));
+        // The largest captions still leave four photos room.
+        s.caption.height = Some(CAPTION_H_RANGE.1);
+        s.caption.gap = Some(CAPTION_GAP_RANGE.1);
+        assert!(s.is_valid());
+        for side in 0..2 {
+            for (_, r) in crate::book::template_frames(crate::edition::Template::Four, side, &f, Some(s.caption_box()))
+            {
+                assert!(r.h > 0.1, "{r:?}");
+            }
+        }
     }
 
     #[test]

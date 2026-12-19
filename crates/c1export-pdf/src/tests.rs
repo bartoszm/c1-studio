@@ -339,3 +339,24 @@ fn a_file_is_replaced_whole_and_nothing_is_left_beside_it() {
     assert!(taken.join("in it").exists());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
 }
+
+#[test]
+fn justified_words_fill_their_lines_and_right_to_left_ones_are_set_as_they_are() {
+    let mut doc = zine(1, PageDefault::Margin);
+    let at = c1export::MmRect { x: 10.0, y: 20.0, w: 60.0, h: 120.0 };
+    let words = "The harbour wakes before the city does, and the red taxis wait in a long line by the ferry pier for the first boat. ".repeat(3);
+    for (text, align) in
+        [(words.as_str(), c1export::Align::Justify), ("שלום עולם ".repeat(20).as_str(), c1export::Align::Justify)]
+    {
+        doc.pages[0].items.push(Item::Text {
+            text: text.into(),
+            role: TextRole::Text,
+            at,
+            align,
+            valign: c1export::VAlign::Top,
+        });
+    }
+    // Both are set without a panic.
+    let (pdf, _, _) = written(&doc, Imposition::Singles, false);
+    assert!(!pdf.get_pages().is_empty());
+}

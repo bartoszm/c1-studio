@@ -96,6 +96,29 @@ export default {
       check("the book window draws them that size", Math.abs(parseFloat(css) - want) < 0.001, { css, want });
       check("the size field was never drawn again", await d.evaluate(`document.querySelectorAll(".ts .controls input.num")[0].__mark === 1`));
 
+      // Ctrl+Z with the window open: the window shows the size before.
+      await d.clickAt(size.x, size.y);
+      await d.key("a", { modifiers: 2 });
+      await d.type("11", 30);
+      await d.key("Enter");
+      await poll(async () => (await lay()).looks.caption.pt === 11);
+      await d.click(".ts > b", "Text styles");
+      await d.key("z", { modifiers: 2 });
+      // (a run of style changes is one step: it may go back past 9 too)
+      const undone = await poll(async () => {
+        const b = await lay();
+        return b.looks.caption.pt !== 11 && b;
+      });
+      const before = undone ? String(undone.styles.caption.style.size ?? "") : "?";
+      const back = await when(`document.querySelectorAll(".ts .controls input.num")[0].value === ${JSON.stringify(before)}`);
+      check("Ctrl+Z while the window is open shows the size before in it", back === true, { before, field: await d.evaluate(`document.querySelectorAll(".ts .controls input.num")[0].value`) });
+      // Typed again for the steps below.
+      await d.clickAt(size.x, size.y);
+      await d.key("a", { modifiers: 2 });
+      await d.type("9", 30);
+      await d.key("Enter");
+      await poll(async () => (await lay()).looks.caption.pt === 9);
+
       const font = await d.evaluate(`(() => { const s = document.querySelector(".ts select"); const o = [...s.options].find((o) => /^(Arial|Segoe UI|Verdana|Calibri)$/.test(o.value)); return o ? o.value : null; })()`);
       if (font) {
         await d.choose(".ts select", font);

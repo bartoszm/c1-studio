@@ -101,15 +101,19 @@ impl Setter {
                     Align::Centre => free / 2.0,
                     Align::End => free,
                 };
-            // Justified: a wrapped line's free room shared among its spaces (not the ones it
-            // ends with); a paragraph's last line stays at the start.
+            // Justified: a wrapped line's free room shared among the spaces between its first
+            // and last word (not those it starts or ends with); a paragraph's last line stays
+            // at the start, and so does a line with right-to-left words (its trailing space
+            // stands first, in visual order).
             let spaces: Vec<bool> = line
                 .runs()
                 .flat_map(|r| r.visual_clusters().map(|c| c.is_space_or_nbsp()).collect::<Vec<_>>())
                 .collect();
+            let first_word = spaces.iter().position(|s| !s).unwrap_or(0);
             let last_word = spaces.iter().rposition(|s| !s).unwrap_or(0);
-            let inner = spaces[..last_word].iter().filter(|s| **s).count();
-            let extra = if align == Align::Justify && line.break_reason() == BreakReason::Regular && inner > 0 {
+            let inner = spaces.get(first_word..last_word).map_or(0, |s| s.iter().filter(|s| **s).count());
+            let ltr = line.runs().all(|r| !r.is_rtl());
+            let extra = if align == Align::Justify && ltr && line.break_reason() == BreakReason::Regular && inner > 0 {
                 free / inner as f32
             } else {
                 0.0
@@ -130,8 +134,16 @@ impl Setter {
                         }
                         continue;
                     }
-                    let widen = if extra > 0.0 && i < last_word && cluster.is_space_or_nbsp() { extra } else { 0.0 };
+                    let between = i > first_word && i < last_word;
+                    let widen = if extra > 0.0 && between && cluster.is_space_or_nbsp() { extra } else { 0.0 };
                     let n = cluster.glyphs().count();
+                    if n == 0 && widen > 0.0 {
+                        // A space with no glyph of its own: the glyph before it takes the room.
+                        if let Some(last) = glyphs.last_mut() {
+                            last.x_advance += widen / size;
+                        }
+                        x += widen;
+                    }
                     for (k, glyph) in cluster.glyphs().enumerate() {
                         let advance = glyph.advance + if k + 1 == n { widen } else { 0.0 };
                         glyphs.push(KrillaGlyph::new(
