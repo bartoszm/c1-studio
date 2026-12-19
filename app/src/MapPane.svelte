@@ -8,7 +8,7 @@
   import { source } from "./lib/source.svelte";
   import type { BBox, Cluster, Filter, PlaceCluster } from "./lib/api";
   import {
-    LEVEL_ZOOM, discSize, hitView, mapPadding, parseHits, pinMoves, pinShape, positionsText, routeStep, viewBox, wrapLon,
+    FAR_ZOOM, LEVEL_ZOOM, discSize, hitView, mapPadding, parseHits, pinMoves, pinShape, positionsText, routeStep, viewBox, wrapLon,
     type Camera, type Hit, type NominatimRow,
   } from "./lib/mapview";
   import { movingOf } from "./lib/pins";
@@ -263,7 +263,7 @@
 
   /** Photos placed by name: hollow, dashed and marked ≈, never draggable. */
   function drawApprox(list: PlaceCluster[], zoom: number) {
-    const bucket = numbersOnly || zoom < 5 ? "far" : "near";
+    const bucket = numbersOnly || zoom < FAR_ZOOM ? "far" : "near";
     const seen = new Set<string>();
     for (const c of list) {
       const id = `${bucket}:${c.best}:${c.count}:${c.level}:${c.place ?? ""}:${c.lat.toFixed(5)}:${c.lon.toFixed(5)}`;
@@ -397,9 +397,9 @@
   /** The photos with a position, and those AI Locate gave one (`ai`, accepted as
    *  approximate): drawn the same way, the AI's in their own colour. */
   function draw(clusters: Cluster[], zoom: number, ai: Cluster[] = []) {
-    const bucket = numbersOnly ? (zoom < 5 ? "num-far" : "num") : zoom < 5 ? "far" : "near";
+    const bucket = numbersOnly ? (zoom < FAR_ZOOM ? "num-far" : "num") : zoom < FAR_ZOOM ? "far" : "near";
     const seen = new Set<string>();
-    const all =[...clusters.map((c) => [c, false] as const), ...ai.map((c) => [c, true] as const)];
+    const all = [...clusters.map((c) => [c, false] as const), ...ai.map((c) => [c, true] as const)];
     for (const [c, byAi] of all) {
       const id = `${byAi ? "ai:" : ""}${bucket}:${c.best}:${c.count}:${c.lat.toFixed(6)}:${c.lon.toFixed(6)}`;
       seen.add(id);
@@ -411,9 +411,11 @@
       const pinned = !el.classList.contains("disc");
       // One photo, or a stack of them all at one spot, moves by its pin; photos spread
       // over a tile do not, as dropping them would heap them on one spot.
-      const moves = pinMoves(c, zoom);
+      const moves = pinMoves(c, zoom, numbersOnly);
       el.title = (single
-        ? `Drag to move; the ${pinned ? "dot" : "circle's centre"} is where it goes`
+        ? moves.length
+          ? `Drag to move; the ${pinned ? "dot" : "circle's centre"} is where it goes`
+          : "1 photo · zoom in to move it"
         : moves.length
           ? `${c.count.toLocaleString()} photos at one spot · drag to move them together, or pick some of them below to move just those`
           : `${c.count.toLocaleString()} photos`) + (byAi ? " · placed by AI Locate, about here (≈)" : "");
@@ -1446,7 +1448,7 @@
   .numbers-toggle.on { background: #e5484d; border-color: #fff; color: #fff; }
   /* Thumbnails off: a guess is a purple dashed circle, the route's head a dot. */
   .canvas :global(.pin.disc.ai) { background: rgba(126, 34, 206, 0.85); border: 2px dashed #c084fc; font-size: 11px; }
-  .canvas :global(.route-head.plain) { width: 14px; height: 14px; background: #fbbf24; border-color: #fff; }
+  .canvas :global(.route-head.plain) { width: 14px; height: 14px; background: #fbbf24; border-color: #fff; box-shadow: 0 0 3px rgba(0, 0, 0, 0.9); }
   .popup.ai { border-color: #c084fc; width: 300px; }
   .popup .clue { font-style: italic; }
   .popup .link { padding: 0; border: 0; color: #c084fc; }

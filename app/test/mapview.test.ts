@@ -224,12 +224,17 @@ test("thumbnails off: circles at every zoom, a single photo too", () => {
 });
 
 test("a pin moves one photo, or a stack at one spot once zoomed in", () => {
-  assert.deepEqual(pinMoves({ count: 1, best: 7 }, 3), [7]);
-  assert.deepEqual(pinMoves({ count: 1, best: 7 }, 16), [7]);
-  assert.deepEqual(pinMoves({ count: 3, best: 7, rows: [7, 8, 9] }, 12), [7, 8, 9]);
-  assert.deepEqual(pinMoves({ count: 3, best: 7, rows: [7, 8, 9] }, 3), []);
-  // Spread over a tile: none.
-  assert.deepEqual(pinMoves({ count: 3, best: 7 }, 12), []);
+  for (const numbersOnly of [false, true]) {
+    assert.deepEqual(pinMoves({ count: 1, best: 7 }, 16, numbersOnly), [7]);
+    assert.deepEqual(pinMoves({ count: 3, best: 7, rows: [7, 8, 9] }, 12, numbersOnly), [7, 8, 9]);
+    assert.deepEqual(pinMoves({ count: 3, best: 7, rows: [7, 8, 9] }, 3, numbersOnly), []);
+    // Spread over a tile: none.
+    assert.deepEqual(pinMoves({ count: 3, best: 7 }, 12, numbersOnly), []);
+  }
+  // Far out a thumbnail of one photo moves, as it always did; a circle of one does not.
+  assert.deepEqual(pinMoves({ count: 1, best: 7 }, 3, false), [7]);
+  assert.deepEqual(pinMoves({ count: 1, best: 7 }, 3, true), []);
+  assert.deepEqual(pinMoves({ count: 1, best: 7 }, 5, true), [7]);
 });
 
 test("a circle grows with its count", () => {
