@@ -31,7 +31,7 @@
   import TextStylesWindow from "./TextStyles.svelte";
   import TextBar from "./TextBar.svelte";
   import { FIT_MIN_PT, FOLIO_IN, cqwOf, fitMaxCqw, folioAlign, frameLook, hidesItself, largestFitting, lookVars, ownOf, textOf } from "./lib/textStyle";
-  import { MIN_FRAME_MM, SOFT_PPI, frameShape, moved, pageMargins, resized, type Guide, type Handle } from "./lib/book";
+  import { MIN_FRAME_MM, MIN_TEXT_MM, SOFT_PPI, frameShape, moved, pageMargins, resized, type Guide, type Handle } from "./lib/book";
   import { centred, clamped, fitZoom, panned, placement, ppi, scaled } from "./lib/bookCrop";
   import {
     CAPTION_SOURCE, CHAPTER_START, FORMAT_PRESETS, INSERT_NAMES, appliesToStory, changeText, nearOf, PAGE_TEMPLATES, aspectOf, captionSource, captionText, chapterName, chapterPageOn, chooseKey,
@@ -59,6 +59,7 @@
     onqueued,
     onexport,
     onstory,
+    onstoryedit,
     onchanged,
     onslot,
   }: {
@@ -85,6 +86,9 @@
     /** The story (the version's sequence) was changed from the book (Apply to story): the
      *  tab reads it again. */
     onstory?: () => void;
+    /** A change to the story made from the book (a missing photo's note): the tab makes it
+     *  on the version it shows, as its own change (its Ctrl+Z undoes it). */
+    onstoryedit?: (ops: api.ProjectOp[], label: string) => Promise<boolean>;
     /** The book was changed (`undone`: by an undo or redo; `withStory`: with the story, by
      *  Apply to story): the tab counts its changes again and keeps the change for its own
      *  Ctrl+Z. */
@@ -183,7 +187,7 @@
     const of = textOf(spread.id, selFrame.id, selFrame.content, storyText(selFrame));
     if (!of) return null;
     const label =
-      of.type === "caption" ? `Caption${selFrame.number ? ` of photo ${selFrame.number}` : ""}` : of.type === "section" ? "Chapter title" : of.type === "slot" ? "Story text" : of.type === "insert" ? "Text page" : "Text";
+      of.type === "caption" ? `Caption${selFrame.number ? ` of photo ${selFrame.number}` : ""}` : of.type === "section" ? "Chapter title" : of.type === "slot" ? "Story text" : of.type === "insert" ? "Text page" : addedText(selFrame) ? "Added text" : "Text";
     return { of, frame: selFrame, look: selFrame.look, label };
   });
   /** The chapter whose title page is picked: its title's frame, or with no frame picked, the
@@ -574,7 +578,7 @@
     if (d.kind === "move" || d.kind === "resize") {
       const fx = (dx / d.r.width) * 2;
       const fy = dy / d.r.height;
-      const got = d.kind === "move" ? moved(f, d.start, fx, fy, d.others) : resized(f, d.start, d.handle!, fx, fy, d.others);
+      const got = d.kind === "move" ? moved(f, d.start, fx, fy, d.others) : resized(f, d.start, d.handle!, fx, fy, d.others, leastMm(spread.frames.find((x) => x.id === d.id)));
       paint(() => {
         live = { id: d.id, rect: got.rect };
         guides = got.guides;
@@ -707,7 +711,7 @@
     const f = frameAt(spread.frames, p.x, p.y, (x) => x.content.type !== "caption");
     if (!f) return;
     if (isPhoto(f)) startCrop(f);
-    else if (isText(f) || ownText(f)) editText(f);
+    else if (isText(f) || ownText(f) || noteable(f)) editText(f);
     else if (f.content.type === "section") say("A chapter's title is the sequence's: rename the chapter in the Story tab. Remove chapter page (or Delete) takes the page out of this book");
   }
 
@@ -1063,6 +1067,49 @@
     const own = book ? ownOf(book.texts, of) : null;
     setTextOwn({ of, style: own?.style ?? {}, hidden: !f.hidden });
   }
+  /** The least a frame is sized to, mm: a text (and a caption) less than a photo. */
+  const leastMm = (f: LaidFrame | undefined) => (f && f.look ? MIN_TEXT_MM : MIN_FRAME_MM);
+  /** A text added anywhere (Add text): moved, sized and taken away as the user likes. */
+  const addedText = (f: LaidFrame | null) => f?.content.type === "text" && !!f.content.added;
+  /** Add text: a text frame on the page shown, in the Added kind's box, typed in at once. */
+  async function addText() {
+    if (!spread || readOnly) return;
+    const frame = crypto.randomUUID() as FrameId;
+    const at = spread.id;
+    const ok = await act([{ action: "add_text", spread: at, side: side ? "right" : "left", frame }], "Add text", (before) => `Text added: type it, then drag it where it goes${pinNote(before)}`);
+    if (!ok) return;
+    const f = spreads.find((x) => x.id === at)?.frames.find((x) => x.id === frame);
+    if (f) await editText(f);
+  }
+  function removeText(f: LaidFrame) {
+    if (!spread || readOnly || !addedText(f)) return;
+    if (sel === f.id) sel = null;
+    void act([{ action: "remove_text", spread: spread.id, frame: f.id }], "Remove text", () => "Text taken away (Ctrl+Z puts it back)");
+  }
+  /** The missing photo a frame keeps room for, if it does. */
+  function placeholderOf(f: LaidFrame): (api.Slot & { kind: { type: "placeholder" } }) | null {
+    const s = f.content.type === "slot" ? slots.get(f.content.slot) : undefined;
+    return s?.kind.type === "placeholder" ? (s as api.Slot & { kind: { type: "placeholder" } }) : null;
+  }
+  /** The note on a missing photo, typed on its frame: the story's (every book shows it), in no export. */
+  /** Whether a missing photo's note is typed here: the book lays out the version the tab
+   *  shows (whose story the tab changes). */
+  const notesHere = () => !readOnly && !!onstoryedit && !!layout && layout.version === docVersion;
+  /** A missing photo picked to type its note, if it can be here. */
+  function noteable(f: LaidFrame): boolean {
+    if (!placeholderOf(f)) return false;
+    if (notesHere()) return true;
+    say("This book lays out another version of the story: note the missing photo in that version's Story tab");
+    return false;
+  }
+  function setPlaceholderNote(f: LaidFrame, label: string) {
+    const s = placeholderOf(f);
+    if (!s || !notesHere() || !onstoryedit || label === s.kind.label) return;
+    const op: api.ProjectOp = { op: "set_kind", id: s.id, kind: { type: "placeholder", kind: s.kind.kind, label } };
+    void onstoryedit([op], "Note on a missing photo").then((ok) => {
+      if (ok) say(label ? "Note kept on the missing photo: the story's, so every book shows it; exports leave the frame empty (Ctrl+Z undoes it)" : "Note taken off the missing photo");
+    });
+  }
   function setFolioPage(page: number, show: boolean) {
     if (readOnly) return;
     void act([{ action: "set_folio_page", page, show }], "Page number", () => `Page ${page}: number ${show ? "shown" : "hidden"} by hand`);
@@ -1099,12 +1146,21 @@
     menu = null;
     spreadEl?.focus({ preventScroll: true });
   }
-  function insertPage(page: PageInfo, place: Place, kind: "blank" | "text") {
+  async function insertPage(page: PageInfo, place: Place, kind: "blank" | "text") {
     const near = nearOf(page, place);
     if (!near || readOnly) return;
-    void act([{ action: "insert_page", near, place, kind }], kind === "text" ? "Insert a text page" : "Insert a blank page", () =>
-      `${INSERT_NAMES[kind]} ${place} this page, in this book only${kind === "text" ? ": double-click it to type" : ""}`,
+    const had = new Set(inserts.keys());
+    const ok = await act([{ action: "insert_page", near, place, kind }], kind === "text" ? "Insert a text page" : "Insert a blank page", () =>
+      `${INSERT_NAMES[kind]} ${place} this page, in this book only${kind === "text" ? ": type it (Enter keeps it)" : ""}`,
     );
+    if (!ok || kind !== "text") return;
+    // Typed in at once, where it is.
+    const at = spreads.findIndex((x) => x.frames.some((f) => f.content.type === "insert" && !had.has(f.content.insert)));
+    if (at < 0) return;
+    go(at);
+    await tick();
+    const f = spreads[at].frames.find((f) => f.content.type === "insert" && !had.has(f.content.insert));
+    if (f) await editText(f);
   }
   function breakAfter(page: PageInfo) {
     const near = nearOf(page, "after");
@@ -1192,8 +1248,8 @@
     const base = rectOf(f);
     let rect: BookRect;
     if (grow) {
-      const w = Math.max(MIN_FRAME_MM / format.width, base.w + dx / format.width);
-      const h = Math.max(MIN_FRAME_MM / format.height, base.h + dy / format.height);
+      const w = Math.max(leastMm(f) / format.width, base.w + dx / format.width);
+      const h = Math.max(leastMm(f) / format.height, base.h + dy / format.height);
       rect = { ...base, w: Math.min(w, 2.02 - base.x), h: Math.min(h, 1.02 - base.y) };
     } else rect = nudged(format, base, dx, dy);
     held = { id: f.id, rect };
@@ -1308,7 +1364,7 @@
     }
     if (f && e.key === "Enter") {
       if (isPhoto(f)) startCrop(f);
-      else if (isText(f) || ownText(f)) editText(f);
+      else if (isText(f) || ownText(f) || noteable(f)) editText(f);
       return true;
     }
     if (e.key === "Escape" && sel) {
@@ -1330,6 +1386,10 @@
     if (t?.closest?.(".pool")) return false;
     // Delete on a chapter's title page (its frame picked, or the page with the spread
     // focused) takes the page out of this book.
+    if ((e.key === "Delete" || e.key === "Backspace") && selFrame && addedText(selFrame) && !readOnly && !e.shiftKey) {
+      removeText(selFrame);
+      return true;
+    }
     if (e.key === "Delete" || e.key === "Backspace") {
       // A page of the book's own: its frame picked, or the page with the spread focused.
       const own = selFrame ? (selFrame.content.type === "insert" ? selFrame.content.insert : null) : (pageInfo(spread?.cover ? 1 : side)?.insert ?? null);
@@ -1428,12 +1488,12 @@
       return t ? { text: t, muted: false } : { text: "text page: double-click to type", muted: true };
     }
     if (f.content.type === "section") return { text: titles.get(f.content.section) ?? "", muted: false };
-    if (f.content.type === "text") return { text: f.content.text, muted: false };
+    if (f.content.type === "text") return f.content.text ? { text: f.content.text, muted: false } : { text: "text: double-click to type", muted: true };
     if (f.content.type === "empty") return { text: "empty frame", muted: true };
     if (f.content.type === "unknown") return { text: "?", muted: true };
     const s = slots.get(slotOf(f) ?? "");
     if (s?.kind.type === "text") return { text: s.kind.text, muted: false };
-    if (s?.kind.type === "placeholder") return { text: s.kind.label || "missing photo", muted: true };
+    if (s?.kind.type === "placeholder") return { text: s.kind.label || "missing photo: double-click to note what goes here", muted: true };
     return { text: f.key ? nameOf(f.key) : "photo missing", muted: true };
   }
   const HANDLES: Handle[] = ["nw", "ne", "sw", "se"];
@@ -1585,6 +1645,10 @@
           <button class="toggle" title="Centred on the subject Capture One's framing found" onclick={() => cropTo("subject")}>Centre from C1</button>
           <button class="toggle on" onclick={done}>Done ↵</button>
           <button class="toggle" onclick={cancelCrop}>Cancel (Esc)</button>
+        {:else if editing}
+          <span class="sep" aria-hidden="true"></span>
+          <b>Typing</b>
+          <span class="muted">Enter keeps it · Shift+Enter: a new line · Esc: as it was</span>
         {:else if capSel}
           {@const key = spread.frames.find((x) => x.content.type === "caption" && x.content.slot === capSel)?.key ?? null}
           {@const p = key ? photos.get(key) : undefined}
@@ -1594,6 +1658,7 @@
           <span class="chip" class:own={src === "own"} class:c1={src === "c1"}>{CAPTION_SOURCE[src]}</span>
           <button class="toggle" disabled={src !== "own" || readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => capSel && restoreCaption(capSel)}>Restore from C1</button>
           <button class="toggle" disabled={src !== "own" || readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => capSel && captionToSource(capSel)}>Save to C1</button>
+          <span class="muted">Enter keeps it · Shift+Enter: a new line</span>
         {:else if pageChapter}
           {@const page = pageChapter}
           <span class="sep" aria-hidden="true"></span>
@@ -1602,6 +1667,16 @@
             <button class="toggle" title="Take this chapter's title page out of this book (Delete); “chapter pages removed” in the book bar puts it back" onclick={() => removeChapterPage(page)}>Remove chapter page</button>
           {/if}
           <span class="muted">The title is the chapter's: rename it in the Story tab</span>
+        {:else if selFrame && addedText(selFrame)}
+          {@const f0 = selFrame}
+          <span class="sep" aria-hidden="true"></span>
+          <b>Text added to this page</b>
+          {#if !readOnly}<button class="toggle" title="Take this text away (Delete)" onclick={() => removeText(f0)}>Remove text</button>{/if}
+          <span class="muted">Double-click or Enter: type in it · drag it or a corner; it snaps to the margins, centres and other frames</span>
+        {:else if selFrame && placeholderOf(selFrame)}
+          <span class="sep" aria-hidden="true"></span>
+          <b>Missing photo</b>
+          <span class="muted">Double-click or Enter: note what goes here (shown in the book window only; exports leave it empty)</span>
         {:else if selFrame?.content.type === "insert"}
           {@const own = selFrame.content.insert}
           <span class="sep" aria-hidden="true"></span>
@@ -1749,8 +1824,8 @@
                 class:hidden={fr.hidden}
                 data-frame={fr.id}
                 title={fr.content.type === "section" ? `Chapter page of “${w.text}”: Remove chapter page in the bar above (or Delete) takes it out of this book` : undefined}
-                use:autofit={{ auto: !w.muted && fr.look?.size === "auto", min: cqwOf(FIT_MIN_PT, f), max: fitMaxCqw(r.h, f), key: `${w.text}|${r.w}|${r.h}|${fr.look?.font}|${fr.look?.leading}|${editing === fr.id}` }}
-                style="{boxStyle(r)};{fr.look && !w.muted ? frameLook(fr.look, f) : ''}"
+                use:autofit={{ auto: fr.look?.size === "auto", min: cqwOf(FIT_MIN_PT, f), max: fitMaxCqw(r.h, f), key: `${w.text}|${r.w}|${r.h}|${fr.look?.font}|${fr.look?.leading}|${editing === fr.id}` }}
+                style="{boxStyle(r)};{fr.look ? frameLook(fr.look, f) : ''}"
               >
                 {#if fr.look && !readOnly && editing !== fr.id}<button class="eye" aria-label={fr.hidden ? "Show this text" : "Hide this text"} title={fr.content.type === "section" ? "Take this chapter's title page out of this book" : storyText(fr) ? "Leave this text out of this book (the story keeps it)" : fr.hidden ? "Show it again" : "Hide it: it stays here, faint, and prints nowhere"} onpointerdown={(e) => e.stopPropagation()} onclick={() => eye(fr)}>{fr.hidden ? "◌" : "◉"}</button>{/if}
                 {#if editing === fr.id && fr.content.type === "insert"}
@@ -1772,7 +1847,18 @@
                     tabindex="0"
                     aria-label="Text"
                     spellcheck="false"
-                    use:editable={{ text: w.text, commit: (t) => spread && act([{ action: "set_text", spread: spread.id, frame: fr.id, text: t }], "Text", (before) => `Text kept${pinNote(before)}`), onblur: () => (editing = null) }}
+                    use:editable={{ text: fr.content.type === "text" ? fr.content.text : "", commit: (t) => spread && act([{ action: "set_text", spread: spread.id, frame: fr.id, text: t }], "Text", (before) => `Text kept${pinNote(before)}`), onblur: () => (editing = null) }}
+                  ></span>
+                {:else if editing === fr.id && placeholderOf(fr)}
+                  {@const ph = placeholderOf(fr)}
+                  <span
+                    class="text"
+                    contenteditable="plaintext-only"
+                    role="textbox"
+                    tabindex="0"
+                    aria-label="Note on the missing photo"
+                    spellcheck="false"
+                    use:editable={{ text: ph?.kind.label ?? "", commit: (t) => setPlaceholderNote(fr, t), onblur: () => (editing = null) }}
                   ></span>
                 {:else}
                   <span class="text">{w.text}</span>
@@ -1784,7 +1870,10 @@
             {/if}
           {/each}
           {#each guides as g}
-            {#if "x" in g}<div class="guide" style="left:{g.x * 50}%;top:-2%;bottom:-2%;width:1px"></div>
+            {#if "gap" in g}
+              {#if g.gap === "x"}<div class="guide gap" style="left:{g.from * 50}%;width:{(g.to - g.from) * 50}%;top:{g.at * 100}%;height:1px"></div>
+              {:else}<div class="guide gap" style="top:{g.from * 100}%;height:{(g.to - g.from) * 100}%;left:{g.at * 50}%;width:1px"></div>{/if}
+            {:else if "x" in g}<div class="guide" style="left:{g.x * 50}%;top:-2%;bottom:-2%;width:1px"></div>
             {:else}<div class="guide" style="top:{g.y * 100}%;left:-1%;right:-1%;height:1px"></div>{/if}
           {/each}
           {#each SIDES as s}
@@ -1863,6 +1952,9 @@
           <svg viewBox="0 0 60 38" width="60" height="38" aria-hidden="true"><rect width="60" height="38" fill="#8d97a6" /><path d="M30 0v38" stroke="#0004" /></svg>
           <span>Spread</span>
         </button>
+        {#if !many}
+          <button class="toggle addtext" disabled={spread.cover && side === 0} title="Add a text anywhere on {where}: it goes in the Added texts box of Text styles, then drag it where it goes" onclick={addText}>+ Text</button>
+        {/if}
         {#if targets.length}
           <button class="toggle" disabled={!own} title={own ? `${where} take${many ? "" : "s"} the book's Default layout again (${defaultLayout ? defaultLayoutName(defaultLayout) : ""})` : "Already the book's Default layout"} onclick={() => setLayout(null)}>Book default</button>
         {/if}
@@ -2090,6 +2182,7 @@
   .capf .words:empty::before { content: attr(data-ph); color: #9b948a; font-style: italic; }
   .capf .words.own::after { content: " ●"; color: #d9902a; font-size: 0.8em; }
   .guide { position: absolute; background: #ff4fa3; z-index: 10; pointer-events: none; }
+  .guide.gap { outline: 2px solid #ff4fa366; }
   .hidden { opacity: 0.35; background-image: repeating-linear-gradient(135deg, #0000 0 6px, #6b655c22 6px 8px) !important; }
   .eye { position: absolute; right: 2px; top: 2px; z-index: 8; opacity: 0; padding: 0 4px; font: 11px/1.4 "Segoe UI", sans-serif; background: #fffd; color: #2a2622; border: 1px solid #9e978c; border-radius: 3px; cursor: pointer; }
   .words-frame:hover > .eye, .capf:hover > .eye, .eye:focus-visible { opacity: 1; }

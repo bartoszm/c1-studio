@@ -1663,6 +1663,7 @@
               {onqueued}
               onexport={() => bookInfo && (exportingBook = { edition: bookInfo.id, name: bookInfo.meta.name })}
               onstory={storyChanged}
+              onstoryedit={(ops, label) => edit(ops, label)}
               {onchanged}
               onslot={framePicked}
             />
