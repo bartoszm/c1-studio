@@ -297,3 +297,24 @@ fn needed_pixels_follow_the_photos_size_on_the_page() {
     let size = estimate(&book(), Form::Folder);
     assert!(size > 100_000 && size < estimate(&book(), Form::OneFile));
 }
+
+#[test]
+fn weight_slant_spacing_and_capitals_are_written_and_nothing_when_unset() {
+    let mut d = book();
+    d.styles.title.weight = 700;
+    d.styles.title.upper = true;
+    let own = TextStyle { italic: true, tracking: 50.0, ..d.styles.caption.clone() };
+    d.pages[0].items.push(Item::Text {
+        text: "Harbour".into(),
+        role: TextRole::Caption,
+        at: rect(10.0, 190.0, 128.0, 0.0),
+        align: Align::Start,
+        valign: VAlign::Top,
+        style: Some(Box::new(own)),
+    });
+    let page = html(&written(&d, Form::Folder, &Sharing::default()));
+    assert!(page.contains("font-weight: 700; text-transform: uppercase; }"), "the titles' rule");
+    assert!(page.contains(";font-style:italic;letter-spacing:0.050em"), "the caption's own");
+    let plain = html(&written(&book(), Form::Folder, &Sharing::default()));
+    assert!(!plain.contains("font-weight") && !plain.contains("letter-spacing") && !plain.contains("text-transform"));
+}

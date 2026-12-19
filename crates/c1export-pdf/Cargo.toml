@@ -12,6 +12,9 @@ anyhow.workspace = true
 krilla = { version = "0.8.2", default-features = false, features = ["raster-images"] }
 # Breaks the lines and finds a font for each letter among the machine's.
 parley = "0.14"
+# Reads what kind of face a font is (its OS/2 table), for the font list.
+skrifa = "0.42"
+serde.workspace = true
 
 [dev-dependencies]
 c1projects.workspace = true

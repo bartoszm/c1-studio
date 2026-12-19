@@ -10,19 +10,25 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use c1export::{Align, ExportDoc, Item, MmRect, PT_PER_MM, TextRole, TextStyle, VAlign};
-use krilla::geom::Point;
+use krilla::geom::{Point, Transform};
 use krilla::num::NormalizedF32;
-use krilla::paint::Fill;
+use krilla::paint::{Fill, LineJoin, Stroke};
 use krilla::surface::Surface;
-use krilla::text::{Font, GlyphId, KrillaGlyph};
-use parley::style::{FontFamily, FontFamilyName, GenericFamily, LineHeight, OverflowWrap, StyleProperty};
+use krilla::text::{Font, GlyphId, KrillaGlyph, Tag};
+use parley::style::{
+    FontFamily, FontFamilyName, FontStyle, FontWeight, GenericFamily, LineHeight, OverflowWrap, StyleProperty,
+};
 use parley::{BreakReason, FontContext, Layout, LayoutContext};
+
+/// A font given to the file: its data, its index in a collection, and the instance of a
+/// variable font (each axis' tag and value, as bits).
+type FontKey = (u64, u32, Vec<([u8; 4], u32)>);
 
 /// What lays texts out: the machine's fonts, read once, and those already given to the file.
 pub struct Setter {
     fonts: FontContext,
     layouts: LayoutContext<()>,
-    used: HashMap<(u64, u32), Option<Font>>,
+    used: HashMap<FontKey, Option<Font>>,
 }
 
 /// A text laid out, in points.
@@ -70,6 +76,13 @@ impl Setter {
         builder.push_default(StyleProperty::FontSize(style.size_pt as f32));
         builder.push_default(StyleProperty::LineHeight(LineHeight::FontSizeRelative(style.leading as f32)));
         builder.push_default(StyleProperty::OverflowWrap(wrap));
+        builder.push_default(StyleProperty::FontWeight(FontWeight::new(f32::from(style.weight))));
+        if style.italic {
+            builder.push_default(StyleProperty::FontStyle(FontStyle::Italic));
+        }
+        if style.tracking != 0.0 {
+            builder.push_default(StyleProperty::LetterSpacing((style.tracking / 1000.0 * style.size_pt) as f32));
+        }
         let mut layout: Layout<()> = builder.build(text);
         layout.break_all_lines(Some(width.max(1.0)));
         let missing = layout
@@ -172,21 +185,82 @@ impl Setter {
                         x += advance;
                     }
                 }
+                let synthesis = run.synthesis();
+                // A variable font (one file for every weight) set at the weight asked for.
+                let axes: Vec<([u8; 4], f32)> =
+                    synthesis.variation_settings().map(|(t, v)| (t.to_bytes(), v)).collect();
                 let (data, id) = font.data.into_raw_parts();
-                let known =
-                    self.used.entry((id, font.index)).or_insert_with(|| Font::new(data.into(), font.index)).clone();
+                let key = (id, font.index, axes.iter().map(|(t, v)| (*t, v.to_bits())).collect());
+                let known = self
+                    .used
+                    .entry(key)
+                    .or_insert_with(|| {
+                        if axes.is_empty() {
+                            Font::new(data.into(), font.index)
+                        } else {
+                            let coords: Vec<(Tag, f32)> = axes.iter().map(|(t, v)| (Tag::new(t), *v)).collect();
+                            Font::new_variable(data.into(), font.index, &coords)
+                        }
+                    })
+                    .clone();
                 // A font krilla cannot read is left out, and its letters with it.
                 if let Some(known) = known {
+                    // A family with no bold or italic face of its own: drawn heavier (outlined in
+                    // its colour) or slanted, as the book window's browser does.
+                    if synthesis.embolden() {
+                        surface.set_stroke(Some(Stroke {
+                            paint: krilla::color::rgb::Color::new(r, g, b).into(),
+                            width: size / 30.0,
+                            line_join: LineJoin::Round,
+                            ..Stroke::default()
+                        }));
+                    }
+                    let slant = synthesis.skew().map(|deg| deg.to_radians().tan());
+                    if let Some(t) = slant {
+                        // Glyphs lean right about their baseline.
+                        surface.push_transform(&Transform::from_row(1.0, 0.0, -t, 1.0, t * y, 0.0));
+                    }
                     surface.draw_glyphs(Point::from_xy(start, y), &glyphs, known, text, size, false);
+                    if slant.is_some() {
+                        surface.pop();
+                    }
+                    if synthesis.embolden() {
+                        surface.set_stroke(None);
+                    }
                 }
             }
         }
     }
 }
 
-/// The font families this machine has, sorted, as a text style can name them: what the
-/// *Text styles* window offers. Vertical (`@`) and hidden (`.`) variants are left out.
-pub fn families() -> Vec<String> {
+/// What kind of face a font family is: what the font list groups it by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FontKind {
+    Serif,
+    Sans,
+    Script,
+    Display,
+    Mono,
+    /// Symbols and pictures, or a font that says nothing of its kind.
+    Other,
+}
+
+/// A font family of this machine, as the *Text styles* window and the text bar offer it.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct Family {
+    pub name: String,
+    pub kind: FontKind,
+    /// The weights it has faces for (a variable font: from its lightest to its heaviest in
+    /// hundreds), lightest first.
+    pub weights: Vec<u16>,
+    /// Whether it has an italic face of its own.
+    pub italic: bool,
+}
+
+/// The font families this machine has, sorted, as a text style can name them. Vertical
+/// (`@`) and hidden (`.`) variants are left out.
+pub fn families() -> Vec<Family> {
     let mut fonts = FontContext::new();
     let mut names: Vec<String> = fonts
         .collection
@@ -197,6 +271,56 @@ pub fn families() -> Vec<String> {
     names.sort_by_key(|n| n.to_lowercase());
     names.dedup();
     names
+        .into_iter()
+        .filter_map(|name| {
+            let family = fonts.collection.family_by_name(&name)?;
+            let faces = family.fonts();
+            let first = faces.first()?;
+            let kind = first.load(None).map_or(FontKind::Other, |blob| kind_of(&name, blob.as_ref(), first.index()));
+            let mut weights: Vec<u16> =
+                faces.iter().map(|f| ((f.weight().value() / 100.0).round().clamp(1.0, 9.0) as u16) * 100).collect();
+            weights.sort_unstable();
+            weights.dedup();
+            let italic = faces.iter().any(|f| f.style() != parley::fontique::FontStyle::Normal);
+            Some(Family { name, kind, weights, italic })
+        })
+        .collect()
+}
+
+/// The kind of the face in `data` (font `index` of a collection), from its OS/2 table: its
+/// PANOSE numbers, then its IBM family class; a name that says monospace when neither does.
+fn kind_of(name: &str, data: &[u8], index: u32) -> FontKind {
+    use skrifa::raw::{FileRef, TableProvider};
+    let os2 = FileRef::new(data)
+        .ok()
+        .and_then(|f| f.fonts().nth(index as usize))
+        .and_then(|f| f.ok())
+        .and_then(|f| f.os2().ok());
+    let (panose, class) = os2.map_or(([0u8; 10], 0), |t| {
+        let mut p = [0u8; 10];
+        let raw = t.panose_10();
+        p[..raw.len().min(10)].copy_from_slice(&raw[..raw.len().min(10)]);
+        (p, (t.s_family_class() >> 8) as u8)
+    });
+    kind_from(name, panose, class)
+}
+
+/// [`kind_of`] from the numbers read.
+fn kind_from(name: &str, panose: [u8; 10], class: u8) -> FontKind {
+    let lower = name.to_lowercase();
+    let mono_name = ["mono", "courier", "consol", "code"].iter().any(|w| lower.contains(w));
+    match (panose[0], class) {
+        (2, _) if panose[3] == 9 => FontKind::Mono,
+        _ if mono_name => FontKind::Mono,
+        (3, _) | (_, 10) => FontKind::Script,
+        (4, _) | (_, 9) => FontKind::Display,
+        (5, _) | (_, 12) => FontKind::Other,
+        (_, 8) => FontKind::Sans,
+        (_, 1..=7) => FontKind::Serif,
+        (2, _) if (11..=15).contains(&panose[1]) => FontKind::Sans,
+        (2, _) if (2..=10).contains(&panose[1]) => FontKind::Serif,
+        _ => FontKind::Other,
+    }
 }
 
 /// The smallest size a text set to fit its frame is set in, points: one that does not fit
@@ -222,7 +346,7 @@ pub fn fit(doc: &mut ExportDoc) {
                 continue;
             }
             let least = if *role == TextRole::Caption { CAPTION_FIT_MIN_PT } else { FIT_MIN_PT };
-            let size_pt = fit_size(&mut setter, text, &base, at, least);
+            let size_pt = fit_size(&mut setter, &base.cased(text), &base, at, least);
             *style = Some(Box::new(TextStyle { size_pt, fit: false, ..base }));
         }
     }
@@ -250,4 +374,51 @@ fn fit_size(setter: &mut Setter, text: &str, style: &TextStyle, at: &MmRect, lea
         }
     }
     (lo * 10.0).floor() / 10.0
+}
+
+#[cfg(test)]
+mod kinds {
+    use super::*;
+
+    #[test]
+    fn a_font_is_grouped_by_what_its_numbers_say() {
+        // Georgia: PANOSE serif, IBM class transitional.
+        assert_eq!(kind_from("Georgia", [2, 4, 5, 2, 5, 4, 5, 2, 3, 3], 2), FontKind::Serif);
+        // Segoe UI: sans by PANOSE and class.
+        assert_eq!(kind_from("Segoe UI", [2, 11, 5, 2, 4, 2, 4, 2, 2, 3], 8), FontKind::Sans);
+        // Consolas: PANOSE monospaced proportion.
+        assert_eq!(kind_from("Consolas", [2, 11, 6, 9, 2, 2, 4, 3, 2, 4], 8), FontKind::Mono);
+        // A script face and a decorative one.
+        assert_eq!(kind_from("Segoe Script", [3, 11, 5, 4, 2, 0, 0, 0, 0, 3], 10), FontKind::Script);
+        assert_eq!(kind_from("Showcard Gothic", [4, 2, 9, 4, 2, 1, 2, 2, 6, 4], 0), FontKind::Display);
+        // Nothing said: the name decides monospace, else Other.
+        assert_eq!(kind_from("Cascadia Mono", [0; 10], 0), FontKind::Mono);
+        assert_eq!(kind_from("Webdings", [5, 3, 1, 2, 1, 5, 9, 6, 7, 3], 0), FontKind::Other);
+        assert_eq!(kind_from("Unnamed", [0; 10], 0), FontKind::Other);
+    }
+
+    #[test]
+    fn this_machines_fonts_are_listed_with_their_kind_and_weights() {
+        let all = families();
+        assert!(!all.is_empty());
+        assert!(all.iter().all(|f| !f.weights.is_empty() && f.weights.iter().all(|w| (100..=900).contains(w))));
+        assert!(all.iter().any(|f| f.kind == FontKind::Serif), "some serif");
+        // Where this machine has them (Windows), well-known faces in their groups.
+        let kind = |n: &str| all.iter().find(|f| f.name == n).map(|f| f.kind);
+        for (name, want) in [
+            ("Georgia", FontKind::Serif),
+            ("Segoe UI", FontKind::Sans),
+            ("Consolas", FontKind::Mono),
+            ("Segoe Script", FontKind::Script),
+            ("DejaVu Serif", FontKind::Serif),
+            ("DejaVu Sans", FontKind::Sans),
+        ] {
+            if let Some(got) = kind(name) {
+                assert_eq!(got, want, "{name}");
+            }
+        }
+        if let Some(georgia) = all.iter().find(|f| f.name == "Georgia") {
+            assert!(georgia.weights.contains(&400) && georgia.weights.contains(&700) && georgia.italic);
+        }
+    }
 }

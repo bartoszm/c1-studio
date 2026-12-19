@@ -416,10 +416,30 @@ fn own_css(style: &TextStyle, page_w: f64) -> String {
     let size = style.size_pt / PT_PER_MM / page_w.max(1.0) * 100.0;
     let [r, g, b] = style.colour;
     format!(
-        "font-family:{}, serif;font-size:{size:.4}cqw;line-height:{:.3};color:rgb({r} {g} {b})",
+        "font-family:{}, serif;font-size:{size:.4}cqw;line-height:{:.3};color:rgb({r} {g} {b}){}",
         families_css(style).replace('"', "'"),
-        style.leading
+        style.leading,
+        face_css(style)
     )
+}
+
+/// A style's weight, slant, letter spacing and capitals as CSS declarations, each after a
+/// `;`; none for what is as the browser sets it anyway.
+fn face_css(style: &TextStyle) -> String {
+    let mut out = String::new();
+    if style.weight != 400 {
+        let _ = write!(out, ";font-weight:{}", style.weight);
+    }
+    if style.italic {
+        out.push_str(";font-style:italic");
+    }
+    if style.tracking != 0.0 {
+        let _ = write!(out, ";letter-spacing:{:.3}em", style.tracking / 1000.0);
+    }
+    if style.upper {
+        out.push_str(";text-transform:uppercase");
+    }
+    out
 }
 
 fn text_markup(
@@ -457,10 +477,11 @@ fn style_css(role: TextRole, style: &TextStyle, page_w: f64) -> String {
     let size = style.size_pt / PT_PER_MM / page_w.max(1.0) * 100.0;
     let [r, g, b] = style.colour;
     format!(
-        ".tx.{} {{ font-family: {}, serif; font-size: {size:.4}cqw; line-height: {:.3}; color: rgb({r} {g} {b}); }}\n",
+        ".tx.{} {{ font-family: {}, serif; font-size: {size:.4}cqw; line-height: {:.3}; color: rgb({r} {g} {b}){}; }}\n",
         role_class(role),
         families_css(style),
-        style.leading
+        style.leading,
+        face_css(style).replace(';', "; ").replace(':', ": ")
     )
 }
 
