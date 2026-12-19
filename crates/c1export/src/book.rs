@@ -175,11 +175,11 @@ fn place(
                 && r.y < q.y + q.h
                 && q.y < r.y + r.h
         });
-        if role == TextRole::Caption && on_photo {
+        // (A box set to none, `#…00`, is a choice too: no box.)
+        let set_back = frame.look.as_ref().is_some_and(|l| l.back.is_some());
+        if role == TextRole::Caption && on_photo && !set_back {
             let base = own.clone().unwrap_or_else(|| words.styles.of(role).clone());
-            if base.back.is_none() {
-                own = Some(TextStyle { back: Some(crate::ON_PHOTO), ..base });
-            }
+            own = Some(TextStyle { back: Some(crate::ON_PHOTO), ..base });
         }
         let style = own.as_ref().unwrap_or_else(|| words.styles.of(role));
         // A caption starts at its box's top and runs down as far as its words need (as the
@@ -640,6 +640,33 @@ mod tests {
         assert!(!on.is_empty() && on.iter().all(|b| *b == Some(crate::ON_PHOTO)), "{on:?}");
         let below = backs(PageDefault::Margin);
         assert!(!below.is_empty() && below.iter().all(Option::is_none), "{below:?}");
+        // One caption's box turned off (#…00): none in the export either.
+        let mut edition = book_of(PageDefault::Full);
+        let slot = doc.sequence.slots().next().unwrap().id;
+        let own = c1projects::text::TextStyle { back: Some("#ffffff00".into()), ..Default::default() };
+        let op = EditionOp::SetTextOwn {
+            own: Box::new(c1projects::text::TextOwn {
+                of: c1projects::text::TextOf::Caption { slot },
+                style: own,
+                hidden: false,
+            }),
+        };
+        c1projects::edition::apply(&mut edition, &[op]).unwrap();
+        let out = built(&edition, &doc, &photos, FirstPage::Left);
+        let styles = out.doc.styles.clone();
+        let backs: Vec<_> = out
+            .doc
+            .pages
+            .iter()
+            .flat_map(|p| p.items.clone())
+            .filter_map(|i| match i {
+                Item::Text { role: TextRole::Caption, style, .. } => {
+                    Some(styles.of_text(TextRole::Caption, &style).back)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(backs.iter().filter(|b| b.is_none()).count(), 1, "{backs:?}");
     }
 
     #[test]

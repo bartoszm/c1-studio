@@ -190,8 +190,26 @@
     if (!of) return null;
     const label =
       of.type === "caption" ? `Caption${selFrame.number ? ` of photo ${selFrame.number}` : ""}` : of.type === "section" ? "Chapter title" : of.type === "slot" ? "Story text" : of.type === "insert" ? "Text page" : addedText(selFrame) ? "Added text" : "Text";
-    return { of, frame: selFrame, look: selFrame.look, label };
+    // The box behind it with none of its own: its kind's, or for a caption on a photo, the
+    // light one every caption on a photo gets.
+    const kind = of.type === "caption" ? "caption" : of.type === "section" ? "title" : addedText(selFrame) ? "added" : "text";
+    const under = book?.looks[kind].back ?? (of.type === "caption" && overPhoto(rectOf(selFrame), spread) ? "#ffffffcc" : null);
+    return { of, frame: selFrame, look: selFrame.look, label, under };
   });
+  /** Why a text frame is not safe from the cut; "" for one that prints nothing (hidden, a
+   *  missing photo's place, an empty frame) or is safe. */
+  function cutOf(fr: LaidFrame, r: BookRect, f: BookFormat): string {
+    if (fr.hidden || !fr.look || fr.content.type === "empty" || fr.content.type === "slot") return "";
+    return nearCut(r, f);
+  }
+  /** Whether a box `r` lies over one of the photos of `s` (as c1export's `place` asks it). */
+  function overPhoto(r: BookRect, s: LaidSpread): boolean {
+    return s.frames.some((g) => {
+      if (g.content.type !== "slot") return false;
+      const q = rectOf(g);
+      return r.x < q.x + q.w && q.x < r.x + r.w && r.y < q.y + q.h && q.y < r.y + r.h;
+    });
+  }
   /** The chapter whose title page is picked: its title's frame, or with no frame picked, the
    *  page the template strip sets. */
   let pageChapter = $derived.by<SectionId | null>(() => {
@@ -462,7 +480,7 @@
   const rectOf = (f: LaidFrame) => (live?.id === f.id ? live.rect : held?.id === f.id ? held.rect : f.rect);
   /** Why the text picked is not safe from the cut. */
   let selCut = $derived(
-    !selFrame || !format || isPhoto(selFrame) || selFrame.content.type === "empty" ? "" : selFrame.content.type === "caption" ? (capCut[selFrame.id] ?? "") : nearCut(rectOf(selFrame), format),
+    !selFrame || !format ? "" : selFrame.content.type === "caption" ? (capCut[selFrame.id] ?? "") : cutOf(selFrame, rectOf(selFrame), format),
   );
 
   type Drag =
@@ -863,11 +881,11 @@
       const why = opts.caption ? captionOver(node, opts.caption) : runsOver(node) ? "The text does not fit this frame: shorten it, or make the frame bigger" : "";
       node.classList.toggle("over", !!why);
       let cut = "";
-      if (opts.caption && !why) {
+      if (opts.caption) {
         const page = (node.offsetParent as HTMLElement | null)?.clientHeight;
         const c = opts.caption;
-        // An empty caption prints nothing.
-        if (page && node.querySelector(".words")?.textContent?.trim()) cut = nearCut({ ...c.rect, h: Math.max(c.rect.h, captionPx(node) / page) }, c.format);
+        // An empty caption prints nothing; one running off the page is told so already.
+        if (page && !why && node.querySelector(".words")?.textContent?.trim()) cut = nearCut({ ...c.rect, h: Math.max(c.rect.h, captionPx(node) / page) }, c.format);
         if ((capCut[c.id] ?? "") !== cut) capCut[c.id] = cut;
       }
       node.classList.toggle("edge", !!cut);
@@ -1831,11 +1849,7 @@
               {@const slot = fr.content.slot}
               {@const p = fr.key ? photos.get(fr.key) : undefined}
               {@const own = !!layout && captionSource(layout.view.doc, slot, p, captionMode ?? undefined) === "own"}
-              {@const onPhoto = spread.frames.some((g) => {
-                if (g.content.type !== "slot") return false;
-                const q = rectOf(g);
-                return r.x < q.x + q.w && q.x < r.x + r.w && r.y < q.y + q.h && q.y < r.y + r.h;
-              })}
+              {@const onPhoto = overPhoto(r, spread)}
               {@const words = layout ? captionText(layout.view.doc, slot, p, captionMode ?? undefined) : ""}
               <div
                 class="capf"
@@ -1911,9 +1925,9 @@
                 class:empty={w.muted}
                 class:target={swapTo === fr.id}
                 class:hidden={fr.hidden}
-                class:edge={!fr.hidden && !!nearCut(r, f)}
+                class:edge={!!cutOf(fr, r, f)}
                 data-frame={fr.id}
-                title={nearCut(r, f) || (fr.content.type === "section" ? `Chapter page of “${w.text}”: Remove chapter page in the bar above (or Delete) takes it out of this book` : undefined)}
+                title={cutOf(fr, r, f) || (fr.content.type === "section" ? `Chapter page of “${w.text}”: Remove chapter page in the bar above (or Delete) takes it out of this book` : undefined)}
                 use:autofit={{ auto: fr.look?.size === "auto", min: cqwOf(FIT_MIN_PT, f), max: fitMaxCqw(r.h, f), key: `${w.text}|${r.w}|${r.h}|${fr.look?.font}|${fr.look?.leading}|${fr.look?.weight}|${fr.look?.italic}|${fr.look?.tracking}|${fr.look?.case}|${editing === fr.id}` }}
                 style="{boxStyle(r)};{fr.look ? frameLook(fr.look, f) : ''}"
               >
@@ -1997,6 +2011,7 @@
         of={selText.of}
         own={book ? ownOf(book.texts, selText.of) : null}
         look={selText.look}
+        under={selText.under}
         label={selText.label}
         hidden={selText.frame.hidden}
         {readOnly}

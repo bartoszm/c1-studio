@@ -20,6 +20,7 @@
     leading = true,
     compact = false,
     used = [],
+    under = null,
     onpatch,
   }: {
     style: TextStyle;
@@ -35,6 +36,8 @@
     compact?: boolean;
     /** Fonts already in this book: the font list shows them first. */
     used?: readonly string[];
+    /** The box behind the words with none of its own: the kind's, or a caption's on a photo. */
+    under?: string | null;
     /** `soon`: one of many (a colour being dragged), to be sent when they rest. */
     onpatch: (patch: Partial<TextStyle>, soon?: boolean) => void;
   } = $props();
@@ -48,7 +51,7 @@
   const tracking = $derived(style.tracking ?? look.tracking);
   /** The box behind the words as set (`#rrggbbaa`), if one shows. */
   const box = $derived.by(() => {
-    const b = (style.back ?? look.back ?? "").toLowerCase();
+    const b = (style.back ?? under ?? "").toLowerCase();
     return /^#[0-9a-f]{8}$/.test(b) && !b.endsWith("00") ? b : null;
   });
   /** The weights to offer: the family's, and the one set if it has no face for it. */
@@ -167,7 +170,7 @@
           aria-pressed={!!box}
           disabled={readOnly}
           title={box ? "No box behind the words" : "A box behind the words, so they read over a photo"}
-          onclick={() => onpatch({ back: box ? (style.back && !look.back ? undefined : "#ffffff00") : "#ffffffcc" })}>{box ? "On" : "Off"}</button>
+          onclick={() => onpatch({ back: box ? (under ? "#ffffff00" : undefined) : under ? undefined : "#ffffffcc" })}>{box ? "On" : "Off"}</button>
         {#if box}
           <input type="color" aria-label="Box colour" disabled={readOnly} value={box.slice(0, 7)} oninput={(e) => onpatch({ back: e.currentTarget.value + box.slice(7, 9) }, true)} />
           <input
