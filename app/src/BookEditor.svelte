@@ -31,7 +31,7 @@
   import TextStylesWindow from "./TextStyles.svelte";
   import TextBar from "./TextBar.svelte";
   import { CAPTION_FIT_MIN_PT, FIT_MIN_PT, FOLIO_IN, cqwOf, fitMaxCqw, folioAlign, fontsIn, frameLook, hidesItself, largestFitting, lookVars, ownOf, textOf } from "./lib/textStyle";
-  import { MIN_FRAME_MM, MIN_TEXT_MM, SOFT_PPI, frameShape, moved, pageMargins, resized, type Guide, type Handle } from "./lib/book";
+  import { MIN_FRAME_MM, MIN_TEXT_MM, SOFT_PPI, frameShape, moved, nearCut, pageMargins, resized, type Guide, type Handle } from "./lib/book";
   import { centred, clamped, fitZoom, panned, placement, ppi, scaled } from "./lib/bookCrop";
   import {
     CAPTION_SOURCE, CHAPTER_START, FORMAT_PRESETS, INSERT_NAMES, appliesToStory, changeText, nearOf, PAGE_TEMPLATES, aspectOf, captionSource, captionText, chapterName, chapterPageOn, chooseKey,
@@ -179,6 +179,8 @@
   /** The slot → chapter of the story. */
   let sectionOf = $derived(new Map((edoc?.sequence.sections ?? []).flatMap((s) => s.slots.map((x) => [x.id, s.id] as const))));
   let selFrame = $derived(spread?.frames.find((f) => f.id === sel) ?? null);
+  /** Why each caption, grown to hold its words, is not safe from the cut (measured on the page). */
+  let capCut = $state<Record<string, string>>({});
   /** Whether a frame holds a story's text. */
   const storyText = (f: LaidFrame) => f.content.type === "slot" && slots.get(f.content.slot)?.kind.type === "text";
   /** The text picked, if a text is: what the text bar styles. */
@@ -458,6 +460,10 @@
   let guides = $state.raw<Guide[]>([]);
   let swapTo = $state<FrameId | null>(null);
   const rectOf = (f: LaidFrame) => (live?.id === f.id ? live.rect : held?.id === f.id ? held.rect : f.rect);
+  /** Why the text picked is not safe from the cut. */
+  let selCut = $derived(
+    !selFrame || !format || isPhoto(selFrame) || selFrame.content.type === "empty" ? "" : selFrame.content.type === "caption" ? (capCut[selFrame.id] ?? "") : nearCut(rectOf(selFrame), format),
+  );
 
   type Drag =
     | { kind: "move" | "resize"; id: FrameId; handle?: Handle; start: BookRect; x0: number; y0: number; r: DOMRect; others: BookRect[]; on: boolean; caption: boolean }
@@ -829,7 +835,7 @@
     };
   }
   /** A caption's box (`rect`) and the photo frames of its spread: what it may not grow over. */
-  type CaptionAt = { rect: BookRect; photos: BookRect[] };
+  type CaptionAt = { rect: BookRect; photos: BookRect[]; id: string; format: BookFormat };
   /** Why a caption's box, grown down to hold its words, does not do: off the page, or over
    *  a photo it was clear of. */
   function captionOver(node: HTMLElement, c: CaptionAt): string {
@@ -856,7 +862,16 @@
       // cannot be.
       const why = opts.caption ? captionOver(node, opts.caption) : runsOver(node) ? "The text does not fit this frame: shorten it, or make the frame bigger" : "";
       node.classList.toggle("over", !!why);
-      node.title = why;
+      let cut = "";
+      if (opts.caption && !why) {
+        const page = (node.offsetParent as HTMLElement | null)?.clientHeight;
+        const c = opts.caption;
+        // An empty caption prints nothing.
+        if (page && node.querySelector(".words")?.textContent?.trim()) cut = nearCut({ ...c.rect, h: Math.max(c.rect.h, captionPx(node) / page) }, c.format);
+        if ((capCut[c.id] ?? "") !== cut) capCut[c.id] = cut;
+      }
+      node.classList.toggle("edge", !!cut);
+      node.title = why || cut;
     };
     const ro = new ResizeObserver(later);
     ro.observe(node);
@@ -1725,6 +1740,7 @@
           <span class="sep" aria-hidden="true"></span>
           <b>Caption box</b>
           <span class="muted">Drag ⠿ to move it, a corner to size it (Ctrl+arrows) · it grows down when its words need more room</span>
+          {#if selCut}<span class="cut" role="status">⚠ {selCut}</span>{/if}
         {:else if pageChapter}
           {@const page = pageChapter}
           <span class="sep" aria-hidden="true"></span>
@@ -1733,12 +1749,14 @@
             <button class="toggle" title="Take this chapter's title page out of this book (Delete); “chapter pages removed” in the book bar puts it back" onclick={() => removeChapterPage(page)}>Remove chapter page</button>
           {/if}
           <span class="muted">The title is the chapter's: rename it in the Story tab</span>
+          {#if selCut}<span class="cut" role="status">⚠ {selCut}</span>{/if}
         {:else if selFrame && addedText(selFrame)}
           {@const f0 = selFrame}
           <span class="sep" aria-hidden="true"></span>
           <b>Text added to this page</b>
           {#if !readOnly}<button class="toggle" title="Take this text away (Delete)" onclick={() => removeText(f0)}>Remove text</button>{/if}
           <span class="muted">Double-click or Enter: type in it · drag it or a corner; it snaps to the margins, centres and other frames</span>
+          {#if selCut}<span class="cut" role="status">⚠ {selCut}</span>{/if}
         {:else if selFrame && placeholderOf(selFrame)}
           <span class="sep" aria-hidden="true"></span>
           <b>Missing photo</b>
@@ -1749,6 +1767,7 @@
           <b>Text page of this book's own</b>
           {#if !readOnly}<button class="toggle" title="Delete this page (Delete)" onclick={() => deletePage(own)}>Delete page</button>{/if}
           <span class="muted">Double-click or Enter: type in it</span>
+          {#if selCut}<span class="cut" role="status">⚠ {selCut}</span>{/if}
         {:else if selFrame && isPhoto(selFrame)}
           {@const stack = stackOf(selFrame)}
           <span class="sep" aria-hidden="true"></span>
@@ -1825,7 +1844,7 @@
                 class:hidden={fr.hidden}
                 data-frame={fr.id}
                 data-h={r.h}
-                use:overflows={{ h: r.h, text: words, caption: { rect: r, photos: spread.frames.filter((g) => g.content.type === "slot").map(rectOf) } }}
+                use:overflows={{ h: r.h, text: words, caption: { rect: r, photos: spread.frames.filter((g) => g.content.type === "slot").map(rectOf), id: fr.id, format: f } }}
                 use:autofit={{ auto: fr.look?.size === "auto", min: cqwOf(CAPTION_FIT_MIN_PT, f), max: fitMaxCqw(r.h, f), key: `${words}|${r.w}|${r.h}|${fr.look?.font}|${fr.look?.leading}|${fr.look?.weight}|${fr.look?.italic}|${fr.look?.tracking}|${fr.look?.case}` }}
                 style="left:{pct(r.x / 2)};top:{pct(r.y)};width:{pct(r.w / 2)};min-height:{pct(r.h)};{fr.look ? frameLook(fr.look, f, false) : ''}"
               >
@@ -1892,8 +1911,9 @@
                 class:empty={w.muted}
                 class:target={swapTo === fr.id}
                 class:hidden={fr.hidden}
+                class:edge={!fr.hidden && !!nearCut(r, f)}
                 data-frame={fr.id}
-                title={fr.content.type === "section" ? `Chapter page of “${w.text}”: Remove chapter page in the bar above (or Delete) takes it out of this book` : undefined}
+                title={nearCut(r, f) || (fr.content.type === "section" ? `Chapter page of “${w.text}”: Remove chapter page in the bar above (or Delete) takes it out of this book` : undefined)}
                 use:autofit={{ auto: fr.look?.size === "auto", min: cqwOf(FIT_MIN_PT, f), max: fitMaxCqw(r.h, f), key: `${w.text}|${r.w}|${r.h}|${fr.look?.font}|${fr.look?.leading}|${fr.look?.weight}|${fr.look?.italic}|${fr.look?.tracking}|${fr.look?.case}|${editing === fr.id}` }}
                 style="{boxStyle(r)};{fr.look ? frameLook(fr.look, f) : ''}"
               >
@@ -2243,7 +2263,10 @@
   .ppi.bad { background: #ff7b7bee; }
   .count { position: absolute; right: 4px; bottom: 4px; z-index: 3; font: 600 11px/1 "Segoe UI", sans-serif; background: #000b; color: #fff; padding: 3px 6px; border-radius: 10px; font-style: normal; }
   .capf { position: absolute; z-index: 6; font-family: var(--caption-font, Georgia, serif); font-size: var(--caption-size, 1.2cqw); line-height: var(--caption-lh, 1.3); color: var(--caption-colour, #3a352f); text-align: var(--caption-align, start); font-weight: var(--caption-weight, 400); font-style: var(--caption-style, normal); letter-spacing: var(--caption-ls, normal); text-transform: var(--caption-tt, none); display: flex; gap: 0.6cqw; align-items: baseline; padding: 0.3cqw; border: 1px dashed #0000; border-radius: 2px; }
-  .capf.onphoto { background: #fffc; }
+  .capf.onphoto { background: var(--caption-back, #fffc); }
+  .capf:not(.onphoto) { background: var(--caption-back, none); }
+  .capf:global(.edge), .words-frame.edge { outline: 1.5px dashed #e8932a; outline-offset: -1px; }
+  .cut { color: #f0a040; }
   .capf:global(.over) { border-color: #ff7b7b; box-shadow: inset 0 -3px 0 #ff7b7b; }
   .capf:hover, .capf.sel { border-color: #6ea8ffaa; }
   .capf .num { position: static; flex: none; background: #2a2622; color: #fff; width: 1.9cqw; height: 1.9cqw; font-size: max(9px, 1cqw); }

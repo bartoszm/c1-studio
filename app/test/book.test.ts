@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { BookFormat } from "../src/lib/api";
 import { centred, clamped, fitZoom, isValid, panned, placement, ppi, scaled, visible } from "../src/lib/bookCrop";
-import { moved, nearest, pageMargins, resized, snapLines } from "../src/lib/book";
+import { moved, nearCut, nearest, pageMargins, resized, snapLines } from "../src/lib/book";
 
 type Vector = {
   aspect: number;
@@ -148,4 +148,14 @@ test("equal gaps: none between frames butted together, and only along the row it
   const d = { x: 1.5, y: 0.1, w: 0.1, h: 0.1 };
   const n = moved(format, { x: 1.31, y: 0.12, w: 0.08, h: 0.06 }, 0.0, 0.6, [c, d]);
   assert.ok(!n.guides.some((g) => "gap" in g && g.gap === "x"), "not the row it left");
+});
+
+test("a text nearer the cut than 5 mm is named, and one past the edge more so", () => {
+  const f = { width: 200, height: 250 };
+  // 20 mm in from every edge of the right page: safe.
+  assert.equal(nearCut({ x: 1.1, y: 0.08, w: 0.8, h: 0.5 }, f), "");
+  // 2 mm from the left page's outer edge.
+  assert.match(nearCut({ x: 0.01, y: 0.2, w: 0.5, h: 0.1 }, f), /2 mm from the page's edge/);
+  // Its bottom 2.5 mm past the trim.
+  assert.match(nearCut({ x: 1.1, y: 0.9, w: 0.5, h: 0.11 }, f), /past the page's edge/);
 });

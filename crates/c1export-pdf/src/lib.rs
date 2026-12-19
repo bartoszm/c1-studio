@@ -145,6 +145,9 @@ pub fn write(
                         let text = style.cased(text);
                         let set = setter.set(&text, style, at.w);
                         problems.extend(text_problems(&set, &text, *role, at, *valign, page));
+                        if let Some(back) = style.back {
+                            draw_back(&mut surface, &words_box(&set, *role, at), back);
+                        }
                         setter.draw(&mut surface, &set, &text, at, (*align, *valign), style.colour);
                     }
                 }
@@ -183,6 +186,23 @@ pub fn check(doc: &ExportDoc) -> Vec<Problem> {
     problems
 }
 
+/// Where a text's words are: its frame, and for a caption, which grows down, as far as they run.
+fn words_box(set: &Set, role: TextRole, at: &MmRect) -> MmRect {
+    let height = f64::from(set.height) / PT_PER_MM;
+    if role == TextRole::Caption { MmRect { h: at.h.max(height), ..*at } } else { *at }
+}
+
+/// Fills `at` with `rgba` (the last: how opaque), behind a text.
+fn draw_back(surface: &mut Surface<'_>, at: &MmRect, [r, g, b, a]: [u8; 4]) {
+    let Some(path) = rect_path(at) else { return };
+    surface.set_fill(Some(Fill {
+        paint: rgb::Color::new(r, g, b).into(),
+        opacity: krilla::num::NormalizedF32::new(f32::from(a) / 255.0).unwrap_or(krilla::num::NormalizedF32::ONE),
+        ..Fill::default()
+    }));
+    surface.draw_path(&path);
+}
+
 /// What is wrong with `text` as laid out for its frame `at` on `page`.
 fn text_problems(set: &Set, text: &str, role: TextRole, at: &MmRect, valign: VAlign, page: &Page) -> Vec<Problem> {
     let mut out = Vec::new();
@@ -211,6 +231,30 @@ fn text_problems(set: &Set, text: &str, role: TextRole, at: &MmRect, valign: VAl
             }
         }
         TextRole::Folio => {}
+    }
+    // Near the cut: in the bleed it is cut off, within the safe band the cut may touch it.
+    // (A caption that runs off the page is told above.)
+    let words = words_box(set, role, at);
+    let (right, bottom) = (page.trim.w - words.x - words.w, page.trim.h - words.y - words.h);
+    let least = words.x.min(words.y).min(right).min(bottom);
+    let off = role == TextRole::Caption && bottom < -FITS_MM;
+    if role != TextRole::Folio && !off {
+        let what = if role == TextRole::Caption { "caption" } else { "text" };
+        if least < -FITS_MM {
+            out.push(Problem::warning(
+                page.number,
+                format!("The {what} {quoted} reaches past the page's edge, where it is cut off"),
+            ));
+        } else if least < c1export::SAFE_MM - FITS_MM {
+            out.push(Problem::warning(
+                page.number,
+                format!(
+                    "The {what} {quoted} is {} mm from the page's edge: keep texts {} mm in, the cut may wander",
+                    least.max(0.0).round(),
+                    c1export::SAFE_MM
+                ),
+            ));
+        }
     }
     if set.missing > 0 {
         out.push(Problem::warning(

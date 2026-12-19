@@ -41,7 +41,8 @@ export function lookVars(looks: Looks, f: Pick<BookFormat, "width">): string {
   const one = (k: KindId, l: Look) =>
     `--${k}-font:${fontStack(l.font)};--${k}-size:${+cqwOf(l.pt, f).toFixed(4)}cqw;--${k}-colour:${l.colour};` +
     `--${k}-lh:${l.leading};--${k}-align:${ALIGN_CSS[l.align]};--${k}-v:${VALIGN_CSS[l.valign]};` +
-    `--${k}-weight:${l.weight};--${k}-style:${l.italic ? "italic" : "normal"};--${k}-ls:${l.tracking / 1000}em;--${k}-tt:${l.case === "upper" ? "uppercase" : "none"}`;
+    `--${k}-weight:${l.weight};--${k}-style:${l.italic ? "italic" : "normal"};--${k}-ls:${l.tracking / 1000}em;--${k}-tt:${l.case === "upper" ? "uppercase" : "none"}` +
+    (l.back ? `;--${k}-back:${l.back}` : "");
   return (Object.keys(looks) as KindId[]).map((k) => one(k, looks[k])).join(";");
 }
 
@@ -196,7 +197,7 @@ export const sizeField = (size: TextSize | undefined) => (size === "auto" ? "aut
 /** Every value of a style taken away: as the level above. */
 export const UNSET: { [K in keyof Required<TextStyle>]: undefined } = {
   font: undefined, size: undefined, colour: undefined, align: undefined, valign: undefined, leading: undefined,
-  weight: undefined, italic: undefined, tracking: undefined, case: undefined,
+  weight: undefined, italic: undefined, tracking: undefined, case: undefined, back: undefined,
 };
 
 /** The fonts a book sets anywhere: its kinds' and its texts' own. */
@@ -241,7 +242,7 @@ export class Echoes {
 export function frameLook(l: Look, f: Pick<BookFormat, "width">, vertical = true): string {
   const size = l.size === "auto" ? "" : `font-size:${+cqwOf(l.pt, f).toFixed(4)}cqw;`;
   const v = vertical ? `align-items:${VALIGN_CSS[l.valign]};` : "";
-  return `font-family:${fontStack(l.font)};${size}color:${l.colour};line-height:${l.leading};text-align:${ALIGN_CSS[l.align]};${v}${faceCss(l)}`;
+  return `font-family:${fontStack(l.font)};${size}color:${l.colour};line-height:${l.leading};text-align:${ALIGN_CSS[l.align]};${v}${faceCss(l)}${l.back ? `background:${l.back};` : ""}`;
 }
 
 /** A look's weight, slant, letter spacing and capitals as inline CSS. */

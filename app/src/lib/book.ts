@@ -155,6 +155,19 @@ export type Handle = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
  *  c1projects' book.rs). */
 export const BLEED_KEPT = 0.02;
 
+/** How far in from the trim a text should keep (mm): the cut may wander this much (as SAFE_MM in c1projects). */
+export const SAFE_MM = 5;
+
+/** Why a text's box `r` (spread fractions) is not safe from the cut: past its page's edge, or
+ *  nearer to it than SAFE_MM; "" when it is. As `text_problems` in c1export-pdf says it. */
+export function nearCut(r: BookRect, f: Pick<BookFormat, "width" | "height">): string {
+  const side = r.x + r.w / 2 < 1 ? 0 : 1;
+  const least = Math.min((r.x - side) * f.width, (side + 1 - r.x - r.w) * f.width, r.y * f.height, (1 - r.y - r.h) * f.height);
+  if (least < -0.5) return "It reaches past the page's edge, where it is cut off";
+  if (least < SAFE_MM - 0.5) return `It is ${Math.max(0, Math.round(least))} mm from the page's edge: keep texts ${SAFE_MM} mm in, the cut may wander`;
+  return "";
+}
+
 export function resized(f: BookFormat, rect: BookRect, handle: Handle, dx: number, dy: number, others: BookRect[], min = MIN_FRAME_MM) {
   const lines = snapLines(f, others);
   const guides: Guide[] = [];

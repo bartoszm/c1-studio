@@ -46,6 +46,11 @@
   const italic = $derived(style.italic ?? look.italic);
   const upper = $derived((style.case ?? look.case) === "upper");
   const tracking = $derived(style.tracking ?? look.tracking);
+  /** The box behind the words as set (`#rrggbbaa`), if one shows. */
+  const box = $derived.by(() => {
+    const b = (style.back ?? look.back ?? "").toLowerCase();
+    return /^#[0-9a-f]{8}$/.test(b) && !b.endsWith("00") ? b : null;
+  });
   /** The weights to offer: the family's, and the one set if it has no face for it. */
   const weights = $derived([...new Set([...(family?.weights ?? [400, 700]), weight])].sort((a, b) => a - b));
 
@@ -152,6 +157,38 @@
       {#if style.colour}<button class="toggle mini" disabled={readOnly} title="Its kind's colour" onclick={() => onpatch({ colour: undefined })}>×</button>{/if}
     </span>
   </label>
+  {#if !folio}
+    <div class="field">
+      <span>Box</span>
+      <span class="row">
+        <button
+          class="toggle"
+          class:on={!!box}
+          aria-pressed={!!box}
+          disabled={readOnly}
+          title={box ? "No box behind the words" : "A box behind the words, so they read over a photo"}
+          onclick={() => onpatch({ back: box ? (style.back && !look.back ? undefined : "#ffffff00") : "#ffffffcc" })}>{box ? "On" : "Off"}</button>
+        {#if box}
+          <input type="color" aria-label="Box colour" disabled={readOnly} value={box.slice(0, 7)} oninput={(e) => onpatch({ back: e.currentTarget.value + box.slice(7, 9) }, true)} />
+          <input
+            class="num pct"
+            type="number"
+            min="10"
+            max="100"
+            step="10"
+            aria-label="Box opacity, per cent"
+            title="How solid the box is, per cent"
+            disabled={readOnly}
+            value={Math.round((parseInt(box.slice(7, 9), 16) / 255) * 100)}
+            onchange={(e) => {
+              const v = Math.min(100, Math.max(10, Number(e.currentTarget.value) || 80));
+              onpatch({ back: box.slice(0, 7) + Math.round((v / 100) * 255).toString(16).padStart(2, "0") });
+            }}
+          /><span class="unit">%</span>
+        {/if}
+      </span>
+    </div>
+  {/if}
   <div class="field">
     <span>{folio ? "Where" : "Across"}</span>
     <span class="seg" role="group" aria-label="Alignment">
@@ -229,4 +266,6 @@
   .face { min-width: 26px; }
   .weight { max-width: 120px; }
   .mini { padding: 0 6px; }
+  .pct { width: 52px; }
+  .unit { color: var(--muted); font-size: 12px; }
 </style>

@@ -1820,6 +1820,8 @@ export type TextStyle = {
   /** Room added between letters, in thousandths of the size. */
   tracking?: number;
   case?: TextCase;
+  /** A box behind the words, `#rrggbbaa`. */
+  back?: string;
 };
 /** As typed, or in capitals. */
 export type TextCase = "as_typed" | "upper" | "unknown";
@@ -1836,6 +1838,7 @@ export type Folios = { show: boolean; not_on: FolioSkip[] };
 export type Look = {
   font: string | null; size: TextSize; pt: number; colour: string; align: TextAlign; valign: TextVAlign; leading: number;
   weight: number; italic: boolean; tracking: number; case: TextCase;
+  back: string | null;
 };
 /** Which text a look of its own is for: named by what it is, so it follows the text. */
 export type TextOf =

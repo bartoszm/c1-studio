@@ -339,3 +339,19 @@ fn weight_slant_spacing_and_capitals_are_written_and_nothing_when_unset() {
     let plain = html(&written(&book(), Form::Folder, &Sharing::default()));
     assert!(!plain.contains("font-weight") && !plain.contains("letter-spacing") && !plain.contains("text-transform"));
 }
+
+#[test]
+fn a_box_behind_a_text_is_its_background() {
+    let mut d = book();
+    let own = TextStyle { back: Some([255, 255, 255, 204]), ..d.styles.caption.clone() };
+    d.pages[0].items.push(Item::Text {
+        text: "On the photo".into(),
+        role: TextRole::Caption,
+        at: rect(10.0, 20.0, 60.0, 0.0),
+        align: Align::Start,
+        valign: VAlign::Top,
+        style: Some(Box::new(own)),
+    });
+    let page = html(&written(&d, Form::Folder, &Sharing::default()));
+    assert!(page.contains(";background:rgb(255 255 255 / 0.800)"), "the caption's box");
+}

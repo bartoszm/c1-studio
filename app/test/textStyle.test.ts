@@ -6,7 +6,7 @@ import {
 } from "../src/lib/textStyle";
 
 const EMPTY: TextStyles = { title: { style: {} }, text: { style: {} }, caption: { style: {} }, added: { style: {} }, folio: {} };
-const look = (over: Partial<Look> = {}): Look => ({ font: null, size: 10, pt: 10, colour: "#2a2622", align: "start", valign: "top", leading: 1.2, weight: 400, italic: false, tracking: 0, case: "as_typed", ...over });
+const look = (over: Partial<Look> = {}): Look => ({ font: null, size: 10, pt: 10, colour: "#2a2622", align: "start", valign: "top", leading: 1.2, weight: 400, italic: false, tracking: 0, case: "as_typed", back: null, ...over });
 
 test("a size in points is hundredths of the spread's width as the window draws it", () => {
   // 3.1 cqw of a 480 mm spread is 14.88 mm.
@@ -132,4 +132,10 @@ test("the font list: this book's first, faces for books, then by kind, as search
   assert.deepEqual(found.map((g) => [g.title, g.families.map((f) => f.name)]), [["Suggested for books", ["Georgia"]], ["Serif", ["Georgia"]]]);
   assert.deepEqual(fontGroups(all, "zzz", []), []);
   assert.ok(hasWeights(all[1]) && !hasWeights(all[0]) && !hasWeights(undefined));
+});
+
+test("a box behind the words is the frame's background, and none when unset", () => {
+  const f = { width: 240 };
+  assert.ok(frameLook(look({ back: "#ffffffcc" }), f).includes("background:#ffffffcc;"));
+  assert.ok(!frameLook(look(), f).includes("background"));
 });
