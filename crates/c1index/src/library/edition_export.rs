@@ -240,7 +240,9 @@ impl Library {
         let options = book::Options { folios: preset.folios, bleed: preset.bleeds() };
         let name = laid.view.meta.name.trim();
         let name = if name.is_empty() { "Book".to_owned() } else { name.to_owned() };
-        let built = book::build(&laid.book, &laid.view.doc, &doc, &photos, &name, options);
+        let mut built = book::build(&laid.book, &laid.view.doc, &doc, &photos, &name, options);
+        // Texts set to fit their frames get their sizes now, the same for a PDF and a zine.
+        c1export_pdf::text::fit(&mut built.doc);
         for w in &mut wanted {
             w.pages = built
                 .doc

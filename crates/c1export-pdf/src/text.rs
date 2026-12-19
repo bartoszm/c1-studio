@@ -9,7 +9,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use c1export::{Align, MmRect, PT_PER_MM, TextStyle, VAlign};
+use c1export::{Align, ExportDoc, Item, MmRect, PT_PER_MM, TextStyle, VAlign};
 use krilla::geom::Point;
 use krilla::num::NormalizedF32;
 use krilla::paint::Fill;
@@ -183,4 +183,51 @@ pub fn families() -> Vec<String> {
     names.sort_by_key(|n| n.to_lowercase());
     names.dedup();
     names
+}
+
+/// The smallest size a text set to fit its frame is set in, points: one that does not fit
+/// even so runs past its frame, as a fixed size would (and is said).
+pub const FIT_MIN_PT: f64 = 4.0;
+
+/// Gives each text of `doc` set to fit its frame the largest size at which it does, growing
+/// or shrinking from its style's size: from [`FIT_MIN_PT`] up to the frame's height, its
+/// lines no wider than the frame and all of them inside it. The size is written into the
+/// text's own style, so the PDF and the online zine set it the same.
+pub fn fit(doc: &mut ExportDoc) {
+    let mut setter = Setter::new();
+    let styles = doc.styles.clone();
+    for page in &mut doc.pages {
+        for item in &mut page.items {
+            let Item::Text { text, role, at, style, .. } = item else { continue };
+            let base = styles.of_text(*role, style).clone();
+            if !base.fit {
+                continue;
+            }
+            let size_pt = fit_size(&mut setter, text, &base, at);
+            *style = Some(Box::new(TextStyle { size_pt, fit: false, ..base }));
+        }
+    }
+}
+
+fn fit_size(setter: &mut Setter, text: &str, style: &TextStyle, at: &MmRect) -> f64 {
+    let mut fits = |pt: f64| {
+        let set = setter.set(text, &TextStyle { size_pt: pt, ..style.clone() }, at.w);
+        f64::from(set.height) / PT_PER_MM <= at.h + 0.01 && f64::from(set.layout.width()) / PT_PER_MM <= at.w + 0.01
+    };
+    let (mut lo, mut hi) = (FIT_MIN_PT, (at.h * PT_PER_MM).clamp(FIT_MIN_PT, 400.0));
+    if !fits(lo) {
+        return lo;
+    }
+    if fits(hi) {
+        return hi;
+    }
+    for _ in 0..16 {
+        let mid = (lo + hi) / 2.0;
+        if fits(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    (lo * 10.0).floor() / 10.0
 }

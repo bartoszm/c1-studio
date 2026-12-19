@@ -29,6 +29,7 @@ fn caption(text: &str) -> Item {
         at: MmRect { x: 10.0, y: 180.0, w: 128.0, h: 0.0 },
         align: Align::Start,
         valign: VAlign::Top,
+        style: None,
     }
 }
 

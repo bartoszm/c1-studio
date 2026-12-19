@@ -18,7 +18,7 @@
 //! what the sequence did to them since is reported. Each photo frame has a caption frame,
 //! linked to its slot, below the photo or in the bottom margin.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -49,7 +49,7 @@ impl Pairs {
 }
 
 pub use crate::text::CAPTION_H;
-use crate::text::{CaptionBox, FolioSkip, Folios, Looks, TextStyles};
+use crate::text::{CaptionBox, FolioSkip, Folios, Look, Looks, TextOf, TextStyles};
 /// The gap between two photos of a template, in mm.
 const GAP_MM: f64 = 5.0;
 /// The smallest a photo frame can be resized to, in mm: the window keeps to it.
@@ -169,11 +169,16 @@ fn text_frame(styles: &TextStyles, content: &Content, format: &Format, side: usi
     }
 }
 
-/// Whether the page `side` of `spread` shows its number, as `folios` say: never on the
-/// inside of the cover; with skips, not on a page a photo covers to its edges, a chapter's
-/// title page, or a page with nothing on it.
-pub fn folio_shown(folios: &Folios, spread: &Laid, side: usize) -> bool {
-    if spread.pages[side].is_none() || !folios.show {
+/// Whether the page `side` of `spread` shows its number: as set by hand for its number
+/// (`by_hand`), else as `folios` say. Never on the inside of the cover; with skips, not on
+/// a page a photo covers to its edges, a chapter's title page, or a page with nothing on
+/// it (an empty or hidden text is nothing).
+pub fn folio_shown(folios: &Folios, by_hand: &BTreeMap<u32, bool>, spread: &Laid, side: usize) -> bool {
+    let Some(number) = spread.pages[side] else { return false };
+    if let Some(show) = by_hand.get(&number) {
+        return *show;
+    }
+    if !folios.show {
         return false;
     }
     let s = side as f64;
@@ -195,8 +200,9 @@ pub fn folio_shown(folios: &Folios, spread: &Laid, side: usize) -> bool {
         return false;
     }
     let something = frames.iter().any(|f| {
-        !matches!(f.content, Content::Empty | Content::Text { .. })
-            || matches!(&f.content, Content::Text { text } if !text.trim().is_empty())
+        !f.hidden
+            && (!matches!(f.content, Content::Empty | Content::Text { .. })
+                || matches!(&f.content, Content::Text { text } if !text.trim().is_empty()))
     });
     !(skip(FolioSkip::Blank) && !something)
 }
@@ -264,6 +270,10 @@ pub struct LaidFrame {
     pub crop: Option<Crop>,
     /// The photo's number on its spread, in reading order, which its caption shows too.
     pub number: Option<u32>,
+    /// For a text, how it looks: its kind's look with its own over it.
+    pub look: Option<Look>,
+    /// A text the book hides: drawn faintly in the window, in no export.
+    pub hidden: bool,
 }
 
 /// The whole book laid out.
@@ -291,6 +301,10 @@ pub struct BookLayout {
     /// Which pages show their numbers: its own setting, or every page for a book from
     /// before it.
     pub folios: Folios,
+    /// Texts with a look of their own, or hidden.
+    pub texts: Vec<crate::text::TextOwn>,
+    /// Page numbers shown or hidden by hand, by page number.
+    pub folio_pages: BTreeMap<u32, bool>,
 }
 
 /// What a slot is to the layout.
@@ -650,6 +664,8 @@ impl Builder<'_> {
                     key: f.key.clone(),
                     crop: None,
                     number: f.number,
+                    look: None,
+                    hidden: false,
                 }
             })
             .collect();
@@ -746,7 +762,16 @@ impl Builder<'_> {
                     }
                     _ => None,
                 };
-                LaidFrame { id: f.id, rect: f.rect, content: f.content, key, crop, number: None }
+                LaidFrame {
+                    id: f.id,
+                    rect: f.rect,
+                    content: f.content,
+                    key,
+                    crop,
+                    number: None,
+                    look: None,
+                    hidden: false,
+                }
             })
             .collect();
         number(&mut frames);
@@ -855,6 +880,8 @@ fn lay_out(edition: &Edition, doc: &Doc, pairs: Pairs, pick: Option<Pick>) -> (B
             looks: Looks::of_format(&crate::edition::Format::default()),
             boxes: TextStyles::default().boxes(&crate::edition::Format::default()),
             folios: Folios::default(),
+            texts: Vec::new(),
+            folio_pages: BTreeMap::new(),
         };
         return (empty, pick);
     };
@@ -961,9 +988,24 @@ fn lay_out(edition: &Edition, doc: &Doc, pairs: Pairs, pick: Option<Pick>) -> (B
             FirstPage::Left => [Some(2 * n + 1), Some(2 * n + 2)],
         };
     }
+    let looks = Looks::of(&book.styles, &book.format);
+    let owns: HashMap<TextOf, &crate::text::TextOwn> = book.texts.iter().map(|t| (t.of, t)).collect();
     let folios = book.folios.clone().unwrap_or_default();
     for spread in &mut spreads {
-        spread.folios = [folio_shown(&folios, spread, 0), folio_shown(&folios, spread, 1)];
+        for f in &mut spread.frames {
+            let story_text = matches!(f.content, Content::Slot { slot } if doc.sequence.slot(slot).is_some_and(|s| class(s) == Class::Text));
+            let Some(of) = TextOf::of(spread.id, f.id, &f.content, story_text) else { continue };
+            let kind = match of {
+                TextOf::Caption { .. } => &looks.caption,
+                TextOf::Section { .. } => &looks.title,
+                _ => &looks.text,
+            };
+            let own = owns.get(&of);
+            f.look = Some(own.map_or_else(|| kind.clone(), |o| o.style.over(kind)));
+            f.hidden = own.is_some_and(|o| o.hidden && of.hides());
+        }
+        spread.folios =
+            [folio_shown(&folios, &book.folio_pages, spread, 0), folio_shown(&folios, &book.folio_pages, spread, 1)];
     }
     let laid = BookLayout {
         format: book.format,
@@ -974,9 +1016,11 @@ fn lay_out(edition: &Edition, doc: &Doc, pairs: Pairs, pick: Option<Pick>) -> (B
         captions: book.captions,
         default_layout: book.page_default(),
         styles: (*book.styles).clone(),
-        looks: Looks::of(&book.styles, &book.format),
+        looks,
         boxes: book.styles.boxes(&book.format),
         folios,
+        texts: book.texts.clone(),
+        folio_pages: book.folio_pages.clone(),
     };
     (laid, pick)
 }
@@ -1347,6 +1391,15 @@ pub enum Action {
     SetFolios {
         folios: Folios,
     },
+    /// One text's own look and whether it is hidden (the text bar, the eye).
+    SetTextOwn {
+        own: Box<crate::text::TextOwn>,
+    },
+    /// A page's number shown or hidden by hand; none: as the rules say.
+    SetFolioPage {
+        page: u32,
+        show: Option<bool>,
+    },
     /// A layout of their own for photo pages laid out by the book's layouts, given by the
     /// numbers their layouts are kept by ([`PageInfo::key`]): `template`, or none (or the
     /// book's default layout itself) for the book's default again. A layout of more photos
@@ -1391,6 +1444,7 @@ impl Action {
             Action::SetText { .. } => Some("text"),
             Action::SetPageText { .. } => Some("page text"),
             Action::SetTextStyles { .. } => Some("text styles"),
+            Action::SetTextOwn { .. } => Some("text look"),
             _ => None,
         }
     }
@@ -1763,6 +1817,8 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
         }
         Action::SetTextStyles { styles } => vec![EditionOp::SetTextStyles { styles: styles.clone() }],
         Action::SetFolios { folios } => vec![EditionOp::SetFolios { folios: folios.clone() }],
+        Action::SetTextOwn { own } => vec![EditionOp::SetTextOwn { own: own.clone() }],
+        Action::SetFolioPage { page, show } => vec![EditionOp::SetFolioPage { page: *page, show: *show }],
         Action::SetCaptions { mode } => {
             if *mode == CaptionMode::Unknown {
                 return Err(Error::Unknown);

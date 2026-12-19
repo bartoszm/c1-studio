@@ -354,9 +354,48 @@ fn justified_words_fill_their_lines_and_right_to_left_ones_are_set_as_they_are()
             at,
             align,
             valign: c1export::VAlign::Top,
+            style: None,
         });
     }
     // Both are set without a panic.
     let (pdf, _, _) = written(&doc, Imposition::Singles, false);
     assert!(!pdf.get_pages().is_empty());
+}
+
+#[test]
+fn a_text_set_to_fit_grows_or_shrinks_to_its_frame() {
+    let mut doc = zine(1, PageDefault::Margin);
+    let at = c1export::MmRect { x: 10.0, y: 20.0, w: 100.0, h: 40.0 };
+    let mut style = doc.styles.text.clone();
+    style.fit = true;
+    let long =
+        "The harbour wakes before the city does, and the red taxis wait in a long line by the ferry pier. ".repeat(6);
+    for text in ["Harbour", long.as_str()] {
+        doc.pages[0].items.push(Item::Text {
+            text: text.into(),
+            role: TextRole::Text,
+            at,
+            align: c1export::Align::Start,
+            valign: c1export::VAlign::Top,
+            style: Some(Box::new(style.clone())),
+        });
+    }
+    let start = style.size_pt;
+    text::fit(&mut doc);
+    let sizes: Vec<f64> = doc.pages[0]
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Text { style: Some(s), .. } => {
+                assert!(!s.fit, "no size left to find");
+                Some(s.size_pt)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sizes.len(), 2);
+    assert!(sizes[0] > start * 2.0, "a word grows: {} from {start}", sizes[0]);
+    assert!(sizes[1] < start, "a long text shrinks: {} from {start}", sizes[1]);
+    // And it fits: nothing runs past its frame.
+    assert!(check(&doc).iter().all(|p| !p.what.contains("runs")), "{:?}", check(&doc));
 }
