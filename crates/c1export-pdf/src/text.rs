@@ -351,7 +351,9 @@ pub fn zine_fonts(doc: &ExportDoc) -> (Vec<c1export::FontFile>, Vec<c1export::Pr
         let distance = |f: &parley::fontique::FontInfo| {
             let (lo, hi) = wght(f);
             let off = if weight < lo { lo - weight } else { weight.saturating_sub(hi) };
-            (u32::from(slanted(f) != italic) * 10_000) + u32::from(off)
+            // A condensed or wide face only when the family has no other (the zine names no width).
+            let narrow = (f.width().ratio() - 1.0).abs() > 0.01;
+            (u32::from(narrow) * 100_000) + (u32::from(slanted(f) != italic) * 10_000) + u32::from(off)
         };
         let Some(face) = faces.iter().min_by_key(|f| distance(f)) else { continue };
         let (span, slant) = (wght(face), slanted(face));

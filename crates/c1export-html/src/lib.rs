@@ -706,9 +706,11 @@ impl Zine {
                 std::fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
             }
         }
-        let img = dir.join("img");
-        if std::fs::read_dir(&img).is_ok_and(|mut d| d.next().is_none()) {
-            let _ = std::fs::remove_dir(&img);
+        for sub in ["img", "fonts"] {
+            let sub = dir.join(sub);
+            if std::fs::read_dir(&sub).is_ok_and(|mut d| d.next().is_none()) {
+                let _ = std::fs::remove_dir(&sub);
+            }
         }
         marker(new.iter().map(|n| (*n).to_owned()).collect())
     }
