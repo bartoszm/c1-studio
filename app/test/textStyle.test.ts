@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Look, Looks, TextStyles } from "../src/lib/api";
+import type { FontFamily, Look, Looks, TextStyles } from "../src/lib/api";
 import {
-  Echoes, boxMoved, boxResized, canon, cqwOf, frameLook, largestFitting, ownOf, textOf, folioAlign, fontStack, isOwn, lookVars, parseSize, PT_PER_MM, styleOf, withBox, withCaption, withSkip, withStyle,
+  Echoes, fontGroups, hasWeights, boxMoved, boxResized, canon, cqwOf, frameLook, largestFitting, ownOf, textOf, folioAlign, fontStack, isOwn, lookVars, parseSize, PT_PER_MM, styleOf, withBox, withCaption, withSkip, withStyle,
 } from "../src/lib/textStyle";
 
 const EMPTY: TextStyles = { title: { style: {} }, text: { style: {} }, caption: { style: {} }, added: { style: {} }, folio: {} };
-const look = (over: Partial<Look> = {}): Look => ({ font: null, size: 10, pt: 10, colour: "#2a2622", align: "start", valign: "top", leading: 1.2, ...over });
+const look = (over: Partial<Look> = {}): Look => ({ font: null, size: 10, pt: 10, colour: "#2a2622", align: "start", valign: "top", leading: 1.2, weight: 400, italic: false, tracking: 0, case: "as_typed", ...over });
 
 test("a size in points is hundredths of the spread's width as the window draws it", () => {
   // 3.1 cqw of a 480 mm spread is 14.88 mm.
@@ -106,8 +106,30 @@ test("an Auto text has no size of its own in the window: it is measured", () => 
   assert.ok(!frameLook(look(), { width: 240 }, false).includes("align-items"));
 });
 
+test("weight, slant, letter spacing and capitals are set on the frame and as the spread's variables", () => {
+  const bold = look({ weight: 700, italic: true, tracking: 50, case: "upper" });
+  assert.match(frameLook(bold, { width: 240 }), /font-weight:700;font-style:italic;letter-spacing:0.05em;text-transform:uppercase;/);
+  // One text set back to plain over a bold kind: plain written out, not left to the kind.
+  assert.match(frameLook(look(), { width: 240 }), /font-weight:400;font-style:normal;letter-spacing:0em;text-transform:none;/);
+  const looks = { title: bold, text: look(), caption: look(), added: look(), folio: look() };
+  assert.match(lookVars(looks, { width: 240 }), /--title-weight:700;--title-style:italic;--title-ls:0.05em;--title-tt:uppercase/);
+});
+
 test("the largest size that fits is found to a thousandth, growing or shrinking", () => {
   assert.ok(Math.abs(largestFitting(0.1, 10, (v) => v <= 3.3) - 3.3) < 0.002);
   assert.equal(largestFitting(1, 10, () => true), 10);
   assert.equal(largestFitting(1, 10, () => false), 1);
+});
+
+test("the font list: this book's first, faces for books, then by kind, as searched", () => {
+  const fam = (name: string, kind: FontFamily["kind"], weights = [400, 700]): FontFamily => ({ name, kind, weights, italic: true });
+  const all = [fam("Arial", "sans"), fam("Bahnschrift", "sans", [300, 400, 700]), fam("Consolas", "mono"), fam("Georgia", "serif"), fam("Segoe Script", "script"), fam("Webdings", "other")];
+  const groups = fontGroups(all, "", ["Consolas", "Consolas", "Gone Font"]);
+  assert.deepEqual(groups.map((g) => g.title), ["In this book", "Suggested for books", "Serif", "Sans serif", "Script", "Monospace", "Symbols and other"]);
+  assert.deepEqual(groups[0].families.map((f) => f.name), ["Consolas"], "once, and only fonts this machine has");
+  assert.deepEqual(groups[1].families.map((f) => f.name), ["Georgia", "Bahnschrift"]);
+  const found = fontGroups(all, "  gEo ", []);
+  assert.deepEqual(found.map((g) => [g.title, g.families.map((f) => f.name)]), [["Suggested for books", ["Georgia"]], ["Serif", ["Georgia"]]]);
+  assert.deepEqual(fontGroups(all, "zzz", []), []);
+  assert.ok(hasWeights(all[1]) && !hasWeights(all[0]) && !hasWeights(undefined));
 });

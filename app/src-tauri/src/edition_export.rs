@@ -52,8 +52,8 @@ pub(crate) struct ExportDone {
 
 /// The font families on this machine, read once a session: what a book's texts can be set in.
 #[tauri::command]
-pub(crate) async fn fonts() -> Result<Vec<String>, String> {
-    static FONTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+pub(crate) async fn fonts() -> Result<Vec<c1export_pdf::text::Family>, String> {
+    static FONTS: std::sync::OnceLock<Vec<c1export_pdf::text::Family>> = std::sync::OnceLock::new();
     if let Some(fonts) = FONTS.get() {
         return Ok(fonts.clone());
     }

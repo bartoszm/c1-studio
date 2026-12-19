@@ -1814,7 +1814,15 @@ export type TextStyle = {
   valign?: TextVAlign;
   /** The line's height, in sizes of the font. */
   leading?: number;
+  /** 100 (thin) to 900 (black); 400 regular, 700 bold. */
+  weight?: number;
+  italic?: boolean;
+  /** Room added between letters, in thousandths of the size. */
+  tracking?: number;
+  case?: TextCase;
 };
+/** As typed, or in capitals. */
+export type TextCase = "as_typed" | "upper" | "unknown";
 /** A kind of text: its look, and its default box in fractions of the page's margin box. */
 export type TextKind = { style: TextStyle; frame?: BookRect };
 /** Captions: their look, their frame's height and gap below the photo (fractions of the page's height). */
@@ -1825,7 +1833,10 @@ export type FolioSkip = "full_bleed" | "title_page" | "blank" | "unknown";
 /** Which pages show their numbers. */
 export type Folios = { show: boolean; not_on: FolioSkip[] };
 /** A text's look with every value set; `pt`: the size it is set in. `font` null: the book window's serif. */
-export type Look = { font: string | null; size: TextSize; pt: number; colour: string; align: TextAlign; valign: TextVAlign; leading: number };
+export type Look = {
+  font: string | null; size: TextSize; pt: number; colour: string; align: TextAlign; valign: TextVAlign; leading: number;
+  weight: number; italic: boolean; tracking: number; case: TextCase;
+};
 /** Which text a look of its own is for: named by what it is, so it follows the text. */
 export type TextOf =
   | { type: "caption"; slot: SlotId }
@@ -1839,7 +1850,11 @@ export type TextOwn = { of: TextOf; style: TextStyle; hidden?: boolean };
 export type TextBoxes = { title: BookRect; text: BookRect; added: BookRect; caption: { h: number; gap: number } };
 export type Looks = { title: Look; text: Look; caption: Look; added: Look; folio: Look };
 /** The font families on this machine. */
-export const fonts = () => invoke<string[]>("fonts");
+/** What kind of face a font family is. */
+export type FontKind = "serif" | "sans" | "script" | "display" | "mono" | "other";
+/** A font family of this machine: its kind, the weights it has faces for, whether it has an italic. */
+export type FontFamily = { name: string; kind: FontKind; weights: number[]; italic: boolean };
+export const fonts = () => invoke<FontFamily[]>("fonts");
 /** A book's Default layout: the layout of its photo pages that have none of their own.
  *  "rhythm": a book from before page layouts, laid out as it was (spread by spread, on the
  *  rhythm of templates); new books start on "margin"; "varied" gives Margin, Window,

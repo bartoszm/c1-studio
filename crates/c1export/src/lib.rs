@@ -197,6 +197,29 @@ pub struct TextStyle {
     /// export is written ([`ExportDoc`]s a writer gets have none left).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fit: bool,
+    /// 100 (thin) to 900 (black); 400 regular.
+    #[serde(default = "regular", skip_serializing_if = "is_regular")]
+    pub weight: u16,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub italic: bool,
+    /// Room added between letters, in thousandths of the size.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub tracking: f64,
+    /// In capitals, whatever the case typed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub upper: bool,
+}
+
+fn regular() -> u16 {
+    400
+}
+
+fn is_regular(w: &u16) -> bool {
+    *w == 400
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 impl TextStyle {
@@ -220,7 +243,16 @@ impl TextStyle {
                 c1projects::text::VAlign::Top | c1projects::text::VAlign::Unknown => VAlign::Top,
             },
             fit: look.size == c1projects::text::TextSize::Auto,
+            weight: look.weight,
+            italic: look.italic,
+            tracking: look.tracking,
+            upper: look.case == c1projects::text::Case::Upper,
         }
+    }
+
+    /// `text` as it is set: in capitals when the style says so.
+    pub fn cased<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
+        if self.upper { std::borrow::Cow::Owned(text.to_uppercase()) } else { std::borrow::Cow::Borrowed(text) }
     }
 }
 

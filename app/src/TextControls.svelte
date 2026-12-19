@@ -5,17 +5,10 @@
   as `look`, the look the text has now. Changes go out as patches: a value `undefined` is
   taken away.
 -->
-<script lang="ts" module>
-  /** The machine's fonts, read once a session. */
-  let cached: string[] | null = null;
-  let loading: Promise<string[]> | null = null;
-</script>
-
 <script lang="ts">
-  import { onMount } from "svelte";
-  import * as api from "./lib/api";
-  import type { Look, TextAlign, TextStyle, TextVAlign } from "./lib/api";
-  import { fontStack, parseSize, sizeField, sizeText } from "./lib/textStyle";
+  import FontPicker from "./FontPicker.svelte";
+  import type { FontFamily, Look, TextAlign, TextStyle, TextVAlign } from "./lib/api";
+  import { WEIGHT_NAMES, hasWeights, parseSize, sizeField, sizeText } from "./lib/textStyle";
 
   let {
     style,
@@ -26,6 +19,7 @@
     vertical = true,
     leading = true,
     compact = false,
+    used = [],
     onpatch,
   }: {
     style: TextStyle;
@@ -39,19 +33,21 @@
     leading?: boolean;
     /** In a bar: one row, short labels. */
     compact?: boolean;
+    /** Fonts already in this book: the font list shows them first. */
+    used?: readonly string[];
     /** `soon`: one of many (a colour being dragged), to be sent when they rest. */
     onpatch: (patch: Partial<TextStyle>, soon?: boolean) => void;
   } = $props();
 
-  let families = $state<string[]>(cached ?? []);
-  onMount(async () => {
-    if (cached) return;
-    try {
-      families = cached = await (loading ??= api.fonts());
-    } catch {
-      loading = null;
-    }
-  });
+  let families = $state<FontFamily[]>([]);
+  /** The family the text is set in now, as this machine has it. */
+  const family = $derived(families.find((f) => f.name === (style.font ?? look.font ?? "Georgia")));
+  const weight = $derived(style.weight ?? look.weight);
+  const italic = $derived(style.italic ?? look.italic);
+  const upper = $derived((style.case ?? look.case) === "upper");
+  const tracking = $derived(style.tracking ?? look.tracking);
+  /** The weights to offer: the family's, and the one set if it has no face for it. */
+  const weights = $derived([...new Set([...(family?.weights ?? [400, 700]), weight])].sort((a, b) => a - b));
 
   // The size field: what is typed until Enter or leaving it.
   let sizeTyped = $state<string | null>(null);
@@ -89,19 +85,30 @@
 </script>
 
 <div class="tc" class:compact>
-  <label>
+  <div class="field">
     <span>Font</span>
-    <select
-      disabled={readOnly}
-      value={style.font ?? ""}
-      style="font-family:{fontStack(style.font ?? look.font)}"
-      onchange={(e) => onpatch({ font: e.currentTarget.value || undefined })}
-    >
-      <option value="" style="font-family:{fontStack(null)}">{compact ? "As its kind" : "The book's serif (Georgia)"}</option>
-      {#if style.font && !families.includes(style.font)}<option value={style.font}>{style.font} (not on this computer)</option>{/if}
-      {#each families as name (name)}<option value={name} style="font-family:{fontStack(name)}">{name}</option>{/each}
-    </select>
-  </label>
+    <span class="row">
+      <FontPicker
+        value={style.font}
+        shown={style.font ?? look.font}
+        empty={compact ? "As its kind" : "The book's serif (Georgia)"}
+        {used}
+        {readOnly}
+        onpick={(font) => onpatch({ font })}
+        onfamilies={(f) => (families = f)}
+      />
+      <span class="seg" role="group" aria-label="Face">
+        <button class="toggle face" class:on={weight >= 600} aria-pressed={weight >= 600} disabled={readOnly} title="Bold" style="font-weight:700" onclick={() => onpatch({ weight: weight >= 600 ? 400 : 700 })}>B</button>
+        <button class="toggle face" class:on={italic} aria-pressed={italic} disabled={readOnly} title="Italic" style="font-style:italic;font-family:Georgia,serif" onclick={() => onpatch({ italic: !italic })}>I</button>
+        <button class="toggle face" class:on={upper} aria-pressed={upper} disabled={readOnly} title="In capitals, whatever the case typed" onclick={() => onpatch({ case: upper ? "as_typed" : "upper" })}>AA</button>
+      </span>
+      {#if hasWeights(family) || (weight !== 400 && weight !== 700)}
+        <select class="weight" aria-label="Weight" disabled={readOnly} value={weight} onchange={(e) => onpatch({ weight: Number(e.currentTarget.value) })}>
+          {#each weights as w (w)}<option value={w}>{WEIGHT_NAMES[w] ?? w}{family && !family.weights.includes(w) ? " (made heavier)" : ""}</option>{/each}
+        </select>
+      {/if}
+    </span>
+  </div>
   <label>
     <span>Size</span>
     <span class="row">
@@ -165,6 +172,23 @@
       </span>
     </div>
   {/if}
+  <label>
+    <span>{compact ? "Spacing" : "Letter spacing"}</span>
+    <input
+      class="num"
+      type="number"
+      min="-200"
+      max="1000"
+      step="10"
+      disabled={readOnly}
+      value={tracking}
+      title="Room between the letters, in thousandths of the size (negative: tighter)"
+      onchange={(e) => {
+        const v = Number(e.currentTarget.value);
+        if (Number.isFinite(v) && v >= -200 && v <= 1000) onpatch({ tracking: Math.round(v) });
+      }}
+    />
+  </label>
   {#if leading}
     <label>
       <span>{compact ? "Lines" : "Line spacing"}</span>
@@ -202,5 +226,7 @@
   .toggle { padding: 2px 9px; font-size: 12px; }
   .toggle.on { color: var(--text); border-color: var(--queued); }
   .toggle:disabled { opacity: 0.45; }
+  .face { min-width: 26px; }
+  .weight { max-width: 120px; }
   .mini { padding: 0 6px; }
 </style>

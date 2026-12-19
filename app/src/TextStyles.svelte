@@ -13,7 +13,7 @@
   import type { BookFormat, BookRect, CaptionMode, Folios, Looks, TextBoxes, TextStyles } from "./lib/api";
   import { pageMargins } from "./lib/book";
   import {
-    Echoes, FOLIO_SKIPS, KINDS, boxMoved, boxResized, fontStack, isOwn, skips, styleOf, withBox, withCaption, withSkip, withStyle, type KindId,
+    Echoes, FOLIO_SKIPS, KINDS, UNSET, boxMoved, boxResized, fontStack, isOwn, skips, styleOf, withBox, withCaption, withSkip, withStyle, type KindId,
   } from "./lib/textStyle";
 
   let {
@@ -28,6 +28,7 @@
     onfolios,
     oncaptions,
     onclose,
+    used = [],
   }: {
     styles: TextStyles;
     folios: Folios;
@@ -42,6 +43,8 @@
     onfolios: (f: Folios) => void;
     oncaptions: (mode: Exclude<CaptionMode, "unknown">) => void;
     onclose: () => void;
+    /** Fonts already in this book. */
+    used?: readonly string[];
   } = $props();
 
   // What the window shows: set from the book when it opens, then by you. What the book
@@ -155,7 +158,7 @@
 
   function resetKind() {
     controls?.forget();
-    let next = withStyle(draft, kind, { font: undefined, size: undefined, colour: undefined, align: undefined, valign: undefined, leading: undefined });
+    let next = withStyle(draft, kind, UNSET);
     if (boxKind) next = withBox(next, boxKind, null);
     if (kind === "caption") next = withCaption(next, { height: undefined, gap: undefined });
     send(next);
@@ -188,6 +191,7 @@
         style={own}
         {look}
         {readOnly}
+        {used}
         folio={kind === "folio"}
         noAuto={kind === "caption"}
         vertical={kind !== "folio" && kind !== "caption"}

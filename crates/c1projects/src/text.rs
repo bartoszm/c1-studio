@@ -99,6 +99,18 @@ impl<'de> Deserialize<'de> for TextSize {
     }
 }
 
+/// Whether a text is set as typed or in capitals.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Case {
+    #[default]
+    AsTyped,
+    Upper,
+    /// A way a newer build wrote: the edition opens read-only.
+    #[serde(other)]
+    Unknown,
+}
+
 /// What a book sets of a text's look; what it leaves unset is as the level above (for a
 /// kind of text, the book window's own look).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -119,6 +131,16 @@ pub struct TextStyle {
     /// The line's height, in sizes of the font.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub leading: Option<f64>,
+    /// How heavy: 100 (thin) to 900 (black), 400 regular, 700 bold.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weight: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub italic: Option<bool>,
+    /// Room added between letters, in thousandths of the font's size (negative: tighter).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tracking: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub case: Option<Case>,
 }
 
 impl TextStyle {
@@ -126,6 +148,7 @@ impl TextStyle {
         self.size != Some(TextSize::Unknown)
             && self.align != Some(Align::Unknown)
             && self.valign != Some(VAlign::Unknown)
+            && self.case != Some(Case::Unknown)
     }
 
     /// Whether every value it sets is one a book can be set in.
@@ -135,6 +158,8 @@ impl TextStyle {
             _ => true,
         };
         size && self.leading.is_none_or(good_leading)
+            && self.weight.is_none_or(good_weight)
+            && self.tracking.is_none_or(good_tracking)
             && self.colour.as_deref().is_none_or(|c| rgb(c).is_some())
             && self.font.as_deref().is_none_or(good_font)
     }
@@ -165,6 +190,10 @@ impl TextStyle {
             align: self.align.unwrap_or(base.align),
             valign: self.valign.unwrap_or(base.valign),
             leading: self.leading.filter(|l| good_leading(*l)).unwrap_or(base.leading),
+            weight: self.weight.filter(|w| good_weight(*w)).unwrap_or(base.weight),
+            italic: self.italic.unwrap_or(base.italic),
+            tracking: self.tracking.filter(|t| good_tracking(*t)).unwrap_or(base.tracking),
+            case: self.case.filter(|c| *c != Case::Unknown).unwrap_or(base.case),
         }
     }
 }
@@ -175,6 +204,16 @@ pub const MAX_PT: f64 = 400.0;
 
 fn good_pt(pt: f64) -> bool {
     pt.is_finite() && (MIN_PT..=MAX_PT).contains(&pt)
+}
+
+/// A weight a font can be set in.
+fn good_weight(w: u16) -> bool {
+    (100..=900).contains(&w)
+}
+
+/// Letter spacing, thousandths of the font's size: from a fifth tighter to a whole size wider.
+fn good_tracking(t: f64) -> bool {
+    t.is_finite() && (-200.0..=1000.0).contains(&t)
 }
 
 fn good_leading(l: f64) -> bool {
@@ -477,6 +516,11 @@ pub struct Look {
     pub align: Align,
     pub valign: VAlign,
     pub leading: f64,
+    pub weight: u16,
+    pub italic: bool,
+    /// Thousandths of the font's size.
+    pub tracking: f64,
+    pub case: Case,
 }
 
 /// The look of each kind of text in a book.
@@ -511,6 +555,10 @@ impl Looks {
             align,
             valign,
             leading,
+            weight: 400,
+            italic: false,
+            tracking: 0.0,
+            case: Case::AsTyped,
         };
         Self {
             title: look(3.1, "#2a2622", Align::Centre, VAlign::Middle, 1.15),
@@ -550,6 +598,33 @@ mod tests {
         let back = serde_json::to_string(&TextStyle { size: Some(TextSize::Auto), ..TextStyle::default() }).unwrap();
         assert_eq!(back, r#"{"size":"auto"}"#);
         assert_eq!(serde_json::to_string(&TextStyle::default()).unwrap(), "{}", "nothing set, nothing written");
+    }
+
+    #[test]
+    fn weight_italic_spacing_and_capitals_are_set_over_the_kind_and_kept() {
+        let read = |s: &str| serde_json::from_str::<TextStyle>(s).unwrap();
+        let s = read(r#"{"weight":700,"italic":true,"tracking":50,"case":"upper"}"#);
+        assert_eq!((s.weight, s.italic, s.tracking, s.case), (Some(700), Some(true), Some(50.0), Some(Case::Upper)));
+        assert_eq!(
+            serde_json::to_string(&s).unwrap(),
+            r#"{"weight":700,"italic":true,"tracking":50.0,"case":"upper"}"#
+        );
+        assert!(s.is_known() && s.is_valid());
+        let f = Format::default();
+        let base = Looks::of_format(&f);
+        assert_eq!(
+            (base.title.weight, base.title.italic, base.title.tracking, base.title.case),
+            (400, false, 0.0, Case::AsTyped)
+        );
+        let look = s.over(&base.title);
+        assert_eq!((look.weight, look.italic, look.tracking, look.case), (700, true, 50.0, Case::Upper));
+        // One text set back to upright over an italic kind.
+        assert!(!TextStyle { italic: Some(false), ..TextStyle::default() }.over(&look).italic);
+        // A case of a newer build, and values no book can have.
+        assert!(!read(r#"{"case":"small_caps"}"#).is_known());
+        let bad = TextStyle { weight: Some(1200), tracking: Some(f64::NAN), ..TextStyle::default() };
+        assert!(!bad.is_valid());
+        assert_eq!((bad.over(&base.title).weight, bad.over(&base.title).tracking), (400, 0.0));
     }
 
     #[test]

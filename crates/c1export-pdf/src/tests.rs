@@ -468,3 +468,36 @@ fn a_text_set_to_fit_keeps_its_words_whole() {
     let set = text::Setter::new().set(word, &s, at.w);
     assert_eq!(set.lines(), 1, "as large as the word fits its line whole, at {} pt", s.size_pt);
 }
+
+/// The names of the fonts a PDF embeds.
+fn font_names(pdf: &lopdf::Document) -> Vec<String> {
+    pdf.objects
+        .values()
+        .filter_map(|o| o.as_dict().ok())
+        .filter(|d| d.get(b"Type").and_then(|t| t.as_name()).is_ok_and(|n| n == b"FontDescriptor"))
+        .filter_map(|d| d.get(b"FontName").and_then(|n| n.as_name()).ok())
+        .map(|n| String::from_utf8_lossy(n).into_owned())
+        .collect()
+}
+
+#[test]
+fn a_bold_title_in_capitals_is_set_in_the_bold_face_and_polish_letters_all_have_glyphs() {
+    let mut doc = zine(3, PageDefault::Margin);
+    let (plain, _, _) = written(&doc, Imposition::Singles, false);
+    let regular = font_names(&plain);
+    assert!(!regular.iter().any(|n| n.contains("Bold")), "{regular:?}");
+    doc.styles.title.weight = 700;
+    doc.styles.title.upper = true;
+    let (pdf, problems, _) = written(&doc, Imposition::Singles, false);
+    let names = font_names(&pdf);
+    assert!(names.iter().any(|n| n.contains("Bold")), "a bold face is embedded: {names:?}");
+    // The caption "Zażółć gęślą jaźń": every letter has a glyph in some font of this machine.
+    assert!(!problems.iter().any(|p| p.what.contains("No font") && p.what.contains("Three boats")), "{problems:?}");
+    // In capitals: what is set is the title upper-cased.
+    let title = doc.pages.iter().flat_map(|p| &p.items).find_map(|i| match i {
+        Item::Text { text, role: TextRole::Title, .. } => Some(text.clone()),
+        _ => None,
+    });
+    let title = title.expect("a title page");
+    assert_eq!(doc.styles.title.cased(&title), "HARBOUR 港");
+}
