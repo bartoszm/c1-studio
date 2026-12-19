@@ -1833,7 +1833,15 @@ export type CaptionKind = { style: TextStyle; height?: number; gap?: number };
 export type TextStyles = { title: TextKind; text: TextKind; caption: CaptionKind; added: TextKind; folio: TextStyle };
 export type FolioSkip = "full_bleed" | "title_page" | "blank" | "unknown";
 /** Which pages show their numbers. */
-export type Folios = { show: boolean; not_on: FolioSkip[] };
+export type Folios = {
+  show: boolean;
+  not_on: FolioSkip[];
+  /** The number the book's first page carries; left out: 1. */
+  start?: number;
+  /** Left out: at the foot. */
+  at?: FolioAt;
+};
+export type FolioAt = "bottom" | "top" | "unknown";
 /** A text's look with every value set; `pt`: the size it is set in. `font` null: the book window's serif. */
 export type Look = {
   font: string | null; size: TextSize; pt: number; colour: string; align: TextAlign; valign: TextVAlign; leading: number;

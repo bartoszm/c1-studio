@@ -498,23 +498,57 @@ pub enum FolioSkip {
 pub struct Folios {
     pub show: bool,
     pub not_on: BTreeSet<FolioSkip>,
+    /// The number the book's first page carries (the others count on from it); none: 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start: Option<u32>,
+    /// At the foot of the page or its head; none: the foot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<FolioAt>,
 }
+
+/// Where the page numbers stand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FolioAt {
+    Bottom,
+    Top,
+    /// A place a newer build wrote: the edition opens read-only.
+    #[serde(other)]
+    Unknown,
+}
+
+/// The highest number a book's first page may carry.
+pub const FOLIO_START_MAX: u32 = 9999;
 
 impl Default for Folios {
     /// A number on every page: what a book from before the setting shows.
     fn default() -> Self {
-        Self { show: true, not_on: BTreeSet::new() }
+        Self { show: true, not_on: BTreeSet::new(), start: None, at: None }
     }
 }
 
 impl Folios {
     /// What a new book shows: no number on full-bleed photos, title pages or blank pages.
     pub fn new_book() -> Self {
-        Self { show: true, not_on: [FolioSkip::FullBleed, FolioSkip::TitlePage, FolioSkip::Blank].into() }
+        Self {
+            show: true,
+            not_on: [FolioSkip::FullBleed, FolioSkip::TitlePage, FolioSkip::Blank].into(),
+            ..Self::default()
+        }
     }
 
     pub fn is_known(&self) -> bool {
-        !self.not_on.contains(&FolioSkip::Unknown)
+        !self.not_on.contains(&FolioSkip::Unknown) && self.at != Some(FolioAt::Unknown)
+    }
+
+    /// The number printed on the book's page `page` (counted from 1).
+    pub fn number(&self, page: u32) -> u32 {
+        page.saturating_add(self.start.unwrap_or(1).clamp(1, FOLIO_START_MAX)).saturating_sub(1)
+    }
+
+    /// Whether the numbers stand at the head of the page.
+    pub fn at_top(&self) -> bool {
+        self.at == Some(FolioAt::Top)
     }
 }
 
@@ -616,6 +650,22 @@ mod tests {
         let back = serde_json::to_string(&TextStyle { size: Some(TextSize::Auto), ..TextStyle::default() }).unwrap();
         assert_eq!(back, r#"{"size":"auto"}"#);
         assert_eq!(serde_json::to_string(&TextStyle::default()).unwrap(), "{}", "nothing set, nothing written");
+    }
+
+    #[test]
+    fn page_numbers_count_on_from_their_start_and_a_book_without_one_is_written_as_before() {
+        let f = Folios::default();
+        assert_eq!(f.number(1), 1);
+        assert_eq!(f.number(7), 7);
+        let f = Folios { start: Some(21), at: Some(FolioAt::Top), ..Folios::default() };
+        assert_eq!(f.number(1), 21);
+        assert_eq!(f.number(4), 24);
+        assert!(f.at_top() && f.is_known());
+        // One written by hand out of range counts from 1.
+        assert_eq!(Folios { start: Some(0), ..Folios::default() }.number(3), 3);
+        assert_eq!(serde_json::to_string(&Folios::default()).unwrap(), r#"{"show":true,"not_on":[]}"#);
+        let newer: Folios = serde_json::from_str(r#"{"show":true,"not_on":[],"at":"margin"}"#).unwrap();
+        assert!(!newer.is_known(), "a place a newer build wrote");
     }
 
     #[test]

@@ -21,7 +21,7 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, anyhow, bail};
 use c1export::impose::{self, Imposition};
-use c1export::{Align, ExportDoc, Item, MmRect, PT_PER_MM, Page, Problem, TextRole, TextStyle, VAlign};
+use c1export::{Align, ExportDoc, FontFile, Item, MmRect, PT_PER_MM, Page, Problem, TextRole, TextStyle, VAlign};
 use image::RgbImage;
 use image::imageops::FilterType;
 use serde::{Deserialize, Serialize};
@@ -124,13 +124,15 @@ fn trimmed(page: &Page) -> MmRect {
 
 /// Writes `doc` as a zine.
 ///
-/// `photo` gives a photo's picture by its key, as a JPEG or a PNG (none: it cannot be had,
+/// `fonts`: font files it carries (beside the page, or in it as one file), for readers
+/// without those fonts. `photo` gives a photo's picture by its key, as a JPEG or a PNG (none: it cannot be had,
 /// and its frames stay empty, reported). `progress` is told how many pages of how many are
 /// done before each, and stops the writing by answering false: then nothing is returned.
 pub fn write(
     doc: &ExportDoc,
     sharing: &Sharing,
     form: Form,
+    fonts: &[FontFile],
     photo: &mut dyn FnMut(&str) -> anyhow::Result<Option<Vec<u8>>>,
     progress: &mut dyn FnMut(usize, usize) -> bool,
 ) -> anyhow::Result<Option<Zine>> {
@@ -186,17 +188,55 @@ pub fn write(
         }
         _ => None,
     };
-    let html =
-        page_html(doc, sharing, &pages, icon.as_deref(), link_src.as_ref().map(|(src, size)| (src.as_str(), *size)));
+    let (faces, mut font_files) = font_faces(fonts, form);
+    let html = page_html(
+        doc,
+        sharing,
+        &pages,
+        &faces,
+        icon.as_deref(),
+        link_src.as_ref().map(|(src, size)| (src.as_str(), *size)),
+    );
     let mut out = vec![("index.html".to_owned(), html.into_bytes())];
     if let (Some((jpeg, _)), Form::Folder) = (link, form) {
         out.push((link_name.to_owned(), jpeg));
     }
     out.append(&mut files);
+    out.append(&mut font_files);
     if !progress(doc.pages.len() + 1, doc.pages.len() + 1) {
         return Ok(None);
     }
     Ok(Some(Zine { files: out, problems: pictures.problems }))
+}
+
+/// The `@font-face` rules of the fonts a zine carries, and their files when beside the page.
+fn font_faces(fonts: &[FontFile], form: Form) -> (String, Vec<(String, Vec<u8>)>) {
+    let mut css = String::new();
+    let mut files = Vec::new();
+    for (i, f) in fonts.iter().enumerate() {
+        let open_type = f.data.starts_with(b"OTTO");
+        let (mime, ext) = if open_type { ("font/otf", "otf") } else { ("font/ttf", "ttf") };
+        let slug: String =
+            f.family.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+        let name = format!("fonts/{:02}-{slug}.{ext}", i + 1);
+        let src = match form {
+            Form::Folder => name.clone(),
+            Form::OneFile => data_uri(mime, &f.data),
+        };
+        let weight =
+            if f.weight.0 == f.weight.1 { f.weight.0.to_string() } else { format!("{} {}", f.weight.0, f.weight.1) };
+        let family = f.family.replace(['"', '\\', '<', '{', '}', ';'], "");
+        let _ = writeln!(
+            css,
+            "@font-face {{ font-family: \"{family}\"; src: url(\"{}\"); font-weight: {weight}; font-style: {}; font-display: swap; }}",
+            esc(&src),
+            if f.italic { "italic" } else { "normal" }
+        );
+        if form == Form::Folder {
+            files.push((name, f.data.clone()));
+        }
+    }
+    (css, files)
 }
 
 /// `name` at the web address `address`, or as it is beside the page when there is none.
@@ -517,6 +557,7 @@ fn page_html(
     doc: &ExportDoc,
     sharing: &Sharing,
     pages: &[String],
+    faces: &str,
     icon: Option<&str>,
     link: Option<(&str, (u32, u32))>,
 ) -> String {
@@ -553,6 +594,7 @@ fn page_html(
         let _ = writeln!(out, "<link rel=\"icon\" href=\"{}\">", esc(icon));
     }
     out.push_str("<style>\n");
+    out.push_str(faces);
     out.push_str(ZINE_CSS);
     let styles = &doc.styles;
     for role in [TextRole::Title, TextRole::Text, TextRole::Caption, TextRole::Added, TextRole::Folio] {

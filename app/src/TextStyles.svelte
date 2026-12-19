@@ -13,7 +13,7 @@
   import type { BookFormat, BookRect, CaptionMode, Folios, Looks, TextBoxes, TextStyles } from "./lib/api";
   import { pageMargins } from "./lib/book";
   import {
-    Echoes, FOLIO_SKIPS, KINDS, UNSET, boxMoved, boxResized, fontStack, isOwn, skips, styleOf, withBox, withCaption, withSkip, withStyle, type KindId,
+    Echoes, FOLIO_SKIPS, FOLIO_START_MAX, KINDS, UNSET, withFolioPlace, boxMoved, boxResized, fontStack, isOwn, skips, styleOf, withBox, withCaption, withSkip, withStyle, type KindId,
   } from "./lib/textStyle";
 
   let {
@@ -253,6 +253,31 @@
             {/each}
           </span>
         </div>
+        <div class="field">
+          <span>At the</span>
+          <span class="seg" role="group" aria-label="Where page numbers stand">
+            {#each [{ top: false, name: "Foot" }, { top: true, name: "Head" }] as o (o.name)}
+              {@const on = (pages.at === "top") === o.top}
+              <button class="toggle" class:on aria-pressed={on} disabled={readOnly || !pages.show} onclick={() => setFolios(withFolioPlace(pages, pages.start ?? 1, o.top))}>{o.name}</button>
+            {/each}
+          </span>
+        </div>
+        <label>
+          <span>First page is</span>
+          <input
+            class="num"
+            type="number"
+            min="1"
+            max={FOLIO_START_MAX}
+            disabled={readOnly || !pages.show}
+            value={pages.start ?? 1}
+            title="The number the book's first page carries; the others count on from it"
+            onchange={(e) => {
+              const v = Math.round(Number(e.currentTarget.value));
+              if (Number.isFinite(v) && v >= 1 && v <= FOLIO_START_MAX) setFolios(withFolioPlace(pages, v, pages.at === "top"));
+            }}
+          />
+        </label>
       {/if}
       {#if isOwn(draft, kind)}
         <button class="toggle reset" disabled={readOnly} title="Everything of this kind as the book window sets it" onclick={resetKind}>Back to the book window's look</button>

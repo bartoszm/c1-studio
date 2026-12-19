@@ -3,7 +3,8 @@
 // the window opens from Book settings; a caption size typed in sets the captions' size in
 // the book (the window's field is the same element all along: nothing in it is drawn
 // again), a font picked sets their font, the chapter title's default box dragged to the
-// top moves the title there, Page numbers ▸ Show off takes every number away; Ctrl+Z takes
+// top moves the title there, Page numbers ▸ Show off takes every number away (Head and First
+// page 11 then put them at the head, counted from 11); Ctrl+Z takes
 // the last change back. Real mouse and key input; the project made is taken away at the end.
 // Expected: every step ok and "ALL OK" at the end. Leaves a picture of the window in
 // $env:TEMP\c1-text-styles.png.
@@ -182,6 +183,38 @@ export default {
       });
       check("Ctrl+Z gives the page numbers back", !!book);
       check("and keeps the text styles", book && book.looks.caption.pt === 9);
+
+      // Page numbers at the head, counted from 11.
+      const numbered = book && book.spreads.find((s) => s.folios.some(Boolean));
+      if (numbered) await d.click(`.book .strip .mini[data-spread="${numbered.id}"]`);
+      await d.sleep(300);
+      await d.click(".book .tools button", "Book settings");
+      await d.waitFor(".settings button", "Text styles");
+      await d.click(".settings button", "Text styles");
+      await d.click(".ts .kind", "Page numbers");
+      await d.click(".ts .seg button", "Head");
+      book = await poll(async () => {
+        const b = await lay();
+        return b.folios.at === "top" && b;
+      });
+      check("Head puts page numbers at the head of the page", !!book, book?.folios);
+      const drawn = (await when(`!!document.querySelector(".book .spread .folio.top")`)) === true;
+      check("the book window draws them there", drawn, drawn || (await d.evaluate(`({ folios: document.querySelectorAll(".book .spread .folio").length, foot: document.querySelectorAll(".book .spread .foot").length, cur: document.querySelector(".book .strip .mini.cur, .book .strip .mini[aria-current]")?.dataset.spread, want: ${JSON.stringify(numbered?.id ?? null)} })`)));
+      await d.shot(`${process.env.TEMP}\\c1-folios.png`);
+      const first = await d.evaluate(BOX(".ts input.num[title^='The number the book']"));
+      await d.clickAt(first.x, first.y);
+      await d.key("a", { modifiers: 2 });
+      await d.type("11", 30);
+      await d.key("Tab");
+      book = await poll(async () => {
+        const b = await lay();
+        return b.folios.start === 11 && b;
+      });
+      check("First page is 11 counts the numbers on from 11", !!book, book?.folios);
+      const shown = await d.evaluate(`(() => { const s = [...document.querySelectorAll(".book .stage .spread .folio")].map((e) => e.textContent.trim()); return s; })()`);
+      check("the book window shows them so", shown.length > 0 && shown.every((t) => Number(t) >= 11), { shown, pages: numbered?.pages });
+      check("both kept together", book && book.folios.at === "top");
+      await d.click(".ts .buttons button", "Close");
     } finally {
       for (const id of made) await d.evaluate(`window.__TAURI_INTERNALS__.invoke("project_delete", { id: ${JSON.stringify(id)} }).catch(() => {})`).catch(() => {});
       await d.evaluate(keptProject === null ? `localStorage.removeItem("project")` : `localStorage.setItem("project", ${JSON.stringify(keptProject)})`).catch(() => {});

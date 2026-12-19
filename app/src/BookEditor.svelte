@@ -30,7 +30,7 @@
   import Menu from "./Menu.svelte";
   import TextStylesWindow from "./TextStyles.svelte";
   import TextBar from "./TextBar.svelte";
-  import { CAPTION_FIT_MIN_PT, FIT_MIN_PT, FOLIO_IN, cqwOf, fitMaxCqw, folioAlign, fontsIn, frameLook, hidesItself, largestFitting, lookVars, ownOf, textOf } from "./lib/textStyle";
+  import { CAPTION_FIT_MIN_PT, FIT_MIN_PT, FOLIO_IN, cqwOf, folioNumber, fitMaxCqw, folioAlign, fontsIn, frameLook, hidesItself, largestFitting, lookVars, ownOf, textOf } from "./lib/textStyle";
   import { MIN_FRAME_MM, MIN_TEXT_MM, SOFT_PPI, frameShape, moved, nearCut, pageMargins, resized, type Guide, type Handle } from "./lib/book";
   import { centred, clamped, fitZoom, panned, placement, ppi, scaled } from "./lib/bookCrop";
   import {
@@ -1987,7 +1987,7 @@
               {@const byHand = book?.folio_pages[String(n)] !== undefined}
               {@const at = folioAlign(book?.looks.folio.align ?? "start", s)}
               {#if shown || showHidden}
-                <i class="folio" class:off={!shown} style="left:{(s + FOLIO_IN) * 50}%;text-align:{at}">{n}{byHand ? " ✋" : ""}</i>
+                <i class="folio" class:off={!shown} class:top={book?.folios.at === "top"} style="left:{(s + FOLIO_IN) * 50}%;text-align:{at}">{folioNumber(book?.folios, n)}{byHand ? " ✋" : ""}</i>
               {/if}
               {#if !readOnly}
                 <button
@@ -1996,7 +1996,7 @@
                   aria-label="{shown ? 'Hide' : 'Show'} the number of page {n}"
                   title="{shown ? 'Hide' : 'Show'} this page's number, by hand{byHand ? ' (set by hand now)' : ''}"
                   onpointerdown={(e) => e.stopPropagation()}
-                  onclick={() => setFolioPage(n, !shown)}>{n}{shown ? " ◉" : " ◌"}</button>
+                  onclick={() => setFolioPage(n, !shown)}>{folioNumber(book?.folios, n)}{shown ? " ◉" : " ◌"}</button>
               {/if}
             {/if}
           {/each}
@@ -2299,6 +2299,7 @@
   .foot { position: absolute; top: calc(100% + 3px); width: 4%; min-width: 26px; height: 17px; padding: 0; opacity: 0.45; background: none; color: #d8d2c8; border: 1px solid #5a554e; border-radius: 3px; font: 10px/1 "Segoe UI", sans-serif; cursor: pointer; }
   .foot:hover, .foot:focus-visible { opacity: 1; }
   .folio.off { opacity: 0.35; }
+  .folio.top { bottom: auto; top: 2.6%; }
   .folio { position: absolute; bottom: 2.6%; width: 44.4%; font-family: var(--folio-font, Georgia, serif); font-size: var(--folio-size, 1.05cqw); line-height: var(--folio-lh, 1.2); color: var(--folio-colour, #6b655c); font-weight: var(--folio-weight, 400); font-style: var(--folio-style, normal); letter-spacing: var(--folio-ls, normal); text-transform: var(--folio-tt, none); pointer-events: none; }
 
   .templates { flex: none; border-top: 1px solid var(--line); border-bottom: 0; overflow-x: auto; overflow-y: hidden; flex-wrap: nowrap; }
