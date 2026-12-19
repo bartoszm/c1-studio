@@ -256,7 +256,7 @@
   // under it and its fields included; not while a dialog or menu of the window is open, or
   // a key App or a field has handled already.
   function roomKey(e: KeyboardEvent) {
-    if (blocked || e.defaultPrevented || asking || exporting || exportingBook || viewing || (comparing && compareViewing) || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.repeat) return;
+    if (blocked || e.defaultPrevented || asking || exporting || exportingBook || viewing || poolViewing || (comparing && compareViewing) || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.repeat) return;
     const k = e.key.toLowerCase();
     if ((k === "j" || e.code === "KeyJ") && !e.altKey) toggleStrip();
     else if ((k === "b" || e.code === "KeyB") && e.altKey && doc) togglePool();
@@ -291,6 +291,9 @@
   /** Slots cut (Ctrl+X), waiting for Ctrl+V. */
   let clip = $state.raw<SlotId[]>([]);
   let viewing = $state<SlotId | null>(null);
+  /** A photo of the pool is open in the viewer: the keys are the viewer's. */
+  let poolViewing = $state(false);
+  let poolPanel = $state<PoolPanel>();
   let boardW = $state(0);
   let boardH = $state(0);
   let storyboard = $state<Storyboard>();
@@ -1392,7 +1395,7 @@
   }
 
   /** Something covers the sequence or the book (a viewer, a dialog, the versions popover): no key edits. */
-  const stopped = () => !view || viewing || (comparing && compareViewing) || asking || exporting || exportingBook || versionsAt;
+  const stopped = () => !view || viewing || poolViewing || (comparing && compareViewing) || asking || exporting || exportingBook || versionsAt;
 
   function key(e: KeyboardEvent) {
     if (stopped()) return;
@@ -1803,6 +1806,10 @@
         </button>
       {:else}
       <PoolPanel
+        bind:this={poolPanel}
+        bind:viewing={poolViewing}
+        version={libVersion}
+        onsay={say}
         {doc}
         {photo}
         {nameOf}
@@ -1931,8 +1938,11 @@
 {:else if menu?.kind === "pool"}
   {@const m = menu}
   <Menu x={m.x} y={m.y} title={m.keys.length === 1 ? nameOf(m.keys[0]) : `${m.keys.length} photos`} onclose={() => (menu = null)}>
+    {#if m.keys.length === 1}
+      <button role="menuitem" onclick={closeAnd(() => poolPanel?.open(m.keys[0]))}>Open in the viewer<span class="key">Enter</span></button>
+    {/if}
     {#if !readOnly}
-      <button role="menuitem" onclick={closeAnd(() => insertFromPool(m.keys))}>Add after the focused slot<span class="key">Enter</span></button>
+      <button role="menuitem" onclick={closeAnd(() => insertFromPool(m.keys))}>Add after the focused slot<span class="key">Ctrl+Enter</span></button>
       <button role="menuitem" onclick={closeAnd(() => insertFromPool(m.keys, true))}>Add at the end of the sequence</button>
       {@const target = focus ? byId.get(focus) : undefined}
       {#if target && isMissing(target.slot)}
