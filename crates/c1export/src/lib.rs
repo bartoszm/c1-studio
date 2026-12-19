@@ -264,7 +264,8 @@ impl Styles {
             text: style(&looks.text),
             caption: style(&looks.caption),
             added: style(&looks.added),
-            folio: style(&looks.folio),
+            // A page number keeps its size: it has no frame of its own to fit.
+            folio: TextStyle { fit: false, ..style(&looks.folio) },
         }
     }
 
@@ -328,6 +329,16 @@ impl Problem {
 #[cfg(test)]
 mod compat_tests {
     use super::*;
+
+    #[test]
+    fn a_page_number_set_to_auto_keeps_a_size() {
+        let mut styles = c1projects::text::TextStyles::default();
+        styles.folio.size = Some(c1projects::text::TextSize::Auto);
+        styles.caption.style.size = Some(c1projects::text::TextSize::Auto);
+        let s = Styles::of_looks(&Looks::of(&styles, &Format::default()));
+        assert!(!s.folio.fit, "no frame of its own to fit");
+        assert!(s.caption.fit);
+    }
 
     #[test]
     fn styles_written_before_added_texts_still_read() {

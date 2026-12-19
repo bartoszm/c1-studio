@@ -57,12 +57,12 @@
     sizeTyped = null;
   }
   const sizeShown = $derived(sizeTyped ?? sizeField(style.size));
-  const sizeBad = $derived(sizeTyped !== null && parseSize(sizeTyped) === null);
+  const sizeBad = $derived(sizeTyped !== null && (parseSize(sizeTyped) === null || (folio && parseSize(sizeTyped) === "auto")));
   /** Keeps what was typed in the size field, if it is a size. */
   export function commitSize() {
     if (sizeTyped === null) return;
     const size = parseSize(sizeTyped);
-    if (size === null) return;
+    if (size === null || (folio && size === "auto")) return;
     sizeTyped = null;
     onpatch({ size });
   }
@@ -106,7 +106,7 @@
         placeholder={look.size === "auto" ? "auto" : sizeText(look.pt)}
         aria-invalid={sizeBad}
         aria-label="Size in points, or auto"
-        title="In points, 2 to 400, or “auto”: as large as fits its frame; empty: {compact ? 'as its kind' : 'the book window’s size, which follows the page’s width'}"
+        title="In points, 2 to 400{folio ? '' : ', or “auto”: as large as fits its frame'}; empty: {compact ? 'as its kind' : 'the book window’s size, which follows the page’s width'}"
         oninput={(e) => (sizeTyped = e.currentTarget.value)}
         onblur={commitSize}
         onkeydown={(e) => {

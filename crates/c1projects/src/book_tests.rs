@@ -1404,6 +1404,8 @@ fn one_text_gets_a_look_of_its_own_and_can_be_hidden() {
     assert_ne!(a.target(), b.target());
     // Hidden.
     act(&mut edition, &doc, RIGHT, Action::SetTextOwn { own: Box::new(TextOwn { hidden: true, ..own.clone() }) });
+    let back: Edition = serde_json::from_str(&serde_json::to_string(&edition).unwrap()).unwrap();
+    assert_eq!(back, edition, "kept and read back");
     assert!(caption(&layout(&edition, &doc, RIGHT)).hidden);
     // Nothing of its own: the entry goes.
     act(
@@ -1429,6 +1431,9 @@ fn a_page_number_shown_or_hidden_by_hand_wins_over_the_rules() {
     let page = l.spreads[at].pages[side].unwrap();
     act(&mut edition, &doc, RIGHT, Action::SetFolioPage { page, show: Some(false) });
     assert!(!layout(&edition, &doc, RIGHT).spreads[at].folios[side]);
+    // Kept and read back as a book is (inside its tagged layout: page numbers as text).
+    let back: Edition = serde_json::from_str(&serde_json::to_string(&edition).unwrap()).unwrap();
+    assert_eq!(back, edition);
     act(
         &mut edition,
         &doc,

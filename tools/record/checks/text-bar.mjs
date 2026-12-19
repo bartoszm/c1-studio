@@ -101,9 +101,13 @@ export default {
         return capOf(b)?.look?.size === "auto" && b;
       });
       check("Auto sets it to fit its frame", !!book);
-      const fitted = await when(`(() => { const e = document.querySelector('.book .spread .capf[data-frame="${capId}"]'); if (!e || !e.style.fontSize) return null; const w = e.querySelector(".words"); return { size: e.style.fontSize, fits: w.scrollHeight <= e.clientHeight + 1 }; })()`);
+      const fitted = await when(`(() => { const e = document.querySelector('.book .spread .capf[data-frame="${capId}"]'); const w = e?.querySelector(".words"); if (!w || !w.style.fontSize) return null; return { size: w.style.fontSize, fits: w.scrollHeight <= e.clientHeight + 1 }; })()`);
       check("the window measures it so it fits", fitted && fitted.fits, fitted);
       check("and does not mark it as running over", (await when(`!document.querySelector('.book .spread .capf.over[data-frame="${capId}"]')`)) === true);
+      // The frame's style rewritten (a new colour): the fitted size stays.
+      await d.evaluate(`(() => { const c = document.querySelector('.textbar input[type=color]'); c.value = "#aa2200"; c.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      const kept = await poll(async () => (await lay()).texts[0]?.style.colour === "#aa2200" && (await d.evaluate(`document.querySelector('.book .spread .capf[data-frame="${capId}"] .words')?.style.fontSize`)), 4000);
+      check("a new colour keeps the size it fits at", kept === fitted?.size, { kept, fitted: fitted?.size });
       await d.shot(`${process.env.TEMP}\\c1-text-bar.png`);
 
       await d.click(".textbar button", "Hide");
@@ -119,8 +123,7 @@ export default {
       const shownBefore = book.spreads[at].folios.filter(Boolean).length;
       const foot = await d.evaluate(BOX(`.book .spread .foot[aria-label^="Hide"]`));
       if (foot) {
-        await d.evaluate(`document.querySelector('.book .spread .foot[aria-label^="Hide"]').style.opacity = 1`);
-        await d.clickAt(foot.x, foot.y);
+                await d.clickAt(foot.x, foot.y);
         book = await poll(async () => {
           const b = await lay();
           return Object.keys(b.folio_pages).length === 1 && b;

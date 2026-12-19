@@ -419,7 +419,7 @@ pub struct Book {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub texts: Vec<TextOwn>,
     /// Pages whose number is shown or hidden by hand, over the rules of `folios`.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "page_numbers")]
     pub folio_pages: BTreeMap<u32, bool>,
 }
 
@@ -430,16 +430,14 @@ mod page_numbers {
 
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    use super::PageLayout;
-
-    pub fn serialize<S: Serializer>(pages: &BTreeMap<u32, PageLayout>, s: S) -> Result<S::Ok, S::Error> {
-        let by_text: BTreeMap<String, &PageLayout> = pages.iter().map(|(k, v)| (k.to_string(), v)).collect();
+    pub fn serialize<V: Serialize, S: Serializer>(pages: &BTreeMap<u32, V>, s: S) -> Result<S::Ok, S::Error> {
+        let by_text: BTreeMap<String, &V> = pages.iter().map(|(k, v)| (k.to_string(), v)).collect();
         by_text.serialize(s)
     }
 
     /// A key that is not a page number is passed over.
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<u32, PageLayout>, D::Error> {
-        let by_text = BTreeMap::<String, PageLayout>::deserialize(d)?;
+    pub fn deserialize<'de, V: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<u32, V>, D::Error> {
+        let by_text = BTreeMap::<String, V>::deserialize(d)?;
         Ok(by_text.into_iter().filter_map(|(k, v)| Some((k.parse().ok()?, v))).collect())
     }
 }

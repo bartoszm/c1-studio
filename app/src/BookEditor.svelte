@@ -741,37 +741,55 @@
   /** A text set to fit its frame (Auto): the largest size at which its words fit, growing
    *  or shrinking, measured on the element again as it is resized, typed in or changed
    *  (as `fit` in c1export-pdf measures it for an export). */
+  //
+  // The size goes on the words (`.text`, `.words`), not on the frame: the frame's style is
+  // the window's to rewrite whenever it moves or changes. A frame resized with the whole
+  // spread (the window, the zoom) keeps its size in cqw, so is not measured again.
   function autofit(node: HTMLElement, o: { auto: boolean; min: number; max: number; key: string }) {
     let opts = o;
     let queued = 0;
+    let shape = "";
+    const words = () => node.querySelector<HTMLElement>(".text, .words");
+    const shapeNow = () => {
+      const across = node.closest<HTMLElement>(".spread")?.clientWidth || 1;
+      return `${(node.clientWidth / across).toFixed(3)}:${(node.clientHeight / across).toFixed(3)}`;
+    };
     const later = () => {
       cancelAnimationFrame(queued);
       queued = requestAnimationFrame(fit);
     };
     const fit = () => {
+      const inner = words();
+      if (!inner) return;
       if (!opts.auto) {
-        node.style.removeProperty("font-size");
+        inner.style.removeProperty("font-size");
         return;
       }
+      shape = shapeNow();
       const best = largestFitting(opts.min, opts.max, (v) => {
-        node.style.fontSize = `${v}cqw`;
+        inner.style.fontSize = `${v}cqw`;
         return !runsOver(node);
       });
-      node.style.fontSize = `${best}cqw`;
+      inner.style.fontSize = `${best}cqw`;
       // Its overflow mark (`overflows`) measures again, at the size found.
       node.dispatchEvent(new Event("fitted"));
     };
-    const ro = new ResizeObserver(later);
+    const ro = new ResizeObserver(() => {
+      if (opts.auto && shapeNow() !== shape) later();
+    });
     ro.observe(node);
+    node.addEventListener("input", later);
     later();
     return {
       update(n: typeof o) {
-        if (n.auto === opts.auto && n.key === opts.key && n.min === opts.min && n.max === opts.max) return;
         opts = n;
+        // The words may be new (typing begun or ended), or have lost their size: measured again
+        // when anything about them changed, and given their size back otherwise.
         later();
       },
       destroy() {
         ro.disconnect();
+        node.removeEventListener("input", later);
         cancelAnimationFrame(queued);
       },
     };
@@ -1785,7 +1803,7 @@
                   aria-label="{shown ? 'Hide' : 'Show'} the number of page {n}"
                   title="{shown ? 'Hide' : 'Show'} this page's number, by hand{byHand ? ' (set by hand now)' : ''}"
                   onpointerdown={(e) => e.stopPropagation()}
-                  onclick={() => setFolioPage(n, !shown)}>{shown ? "◉" : "◌"}</button>
+                  onclick={() => setFolioPage(n, !shown)}>{n}{shown ? " ◉" : " ◌"}</button>
               {/if}
             {/if}
           {/each}
@@ -2073,10 +2091,10 @@
   .capf .words.own::after { content: " ●"; color: #d9902a; font-size: 0.8em; }
   .guide { position: absolute; background: #ff4fa3; z-index: 10; pointer-events: none; }
   .hidden { opacity: 0.35; background-image: repeating-linear-gradient(135deg, #0000 0 6px, #6b655c22 6px 8px) !important; }
-  .eye { position: absolute; right: 2px; top: 2px; z-index: 8; display: none; padding: 0 4px; font: 11px/1.4 "Segoe UI", sans-serif; background: #fffd; color: #2a2622; border: 1px solid #9e978c; border-radius: 3px; cursor: pointer; }
-  .words-frame:hover > .eye, .capf:hover > .eye, .eye:focus-visible { display: block; }
+  .eye { position: absolute; right: 2px; top: 2px; z-index: 8; opacity: 0; padding: 0 4px; font: 11px/1.4 "Segoe UI", sans-serif; background: #fffd; color: #2a2622; border: 1px solid #9e978c; border-radius: 3px; cursor: pointer; }
+  .words-frame:hover > .eye, .capf:hover > .eye, .eye:focus-visible { opacity: 1; }
   .capf .eye { top: -2px; right: -2px; }
-  .foot { position: absolute; bottom: 1.4%; width: 4%; height: 3.4%; z-index: 4; padding: 0; opacity: 0; background: #fffd; color: #2a2622; border: 1px solid #9e978c; border-radius: 3px; font: 10px "Segoe UI", sans-serif; cursor: pointer; }
+  .foot { position: absolute; top: calc(100% + 3px); width: 4%; min-width: 26px; height: 17px; padding: 0; opacity: 0.45; background: none; color: #d8d2c8; border: 1px solid #5a554e; border-radius: 3px; font: 10px/1 "Segoe UI", sans-serif; cursor: pointer; }
   .foot:hover, .foot:focus-visible { opacity: 1; }
   .folio.off { opacity: 0.35; }
   .folio { position: absolute; bottom: 2.6%; width: 44.4%; font-family: var(--folio-font, Georgia, serif); font-size: var(--folio-size, 1.05cqw); line-height: var(--folio-lh, 1.2); color: var(--folio-colour, #6b655c); font-style: normal; pointer-events: none; }

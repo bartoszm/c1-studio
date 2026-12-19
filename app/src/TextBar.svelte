@@ -38,12 +38,18 @@
   let shownOf = untrack(() => canon(of));
   let echoes = new Echoes();
   let controls = $state<TextControls>();
+  /** Hidden as last sent, until the book has it (the props lag a round trip behind). */
+  let hiddenSent: boolean | null = null;
+  const hiddenNow = () => hiddenSent ?? own?.hidden ?? false;
   $effect(() => {
     const key = canon(of);
     const now = (own ? $state.snapshot(own.style) : {}) as TextStyle;
+    const nowHidden = own?.hidden ?? false;
     untrack(() => {
+      if (hiddenSent === nowHidden) hiddenSent = null;
       if (key !== shownOf) {
         flush();
+        hiddenSent = null;
         shownOf = key;
         echoes = new Echoes();
         style = structuredClone(now);
@@ -58,7 +64,7 @@
   let later = 0;
   let laterOf: TextOf | null = null;
   function out(next: TextStyle, to: TextOf = of) {
-    onown({ of: $state.snapshot(to) as TextOf, style: echoes.sent(next), hidden: own?.hidden ?? false });
+    onown({ of: $state.snapshot(to) as TextOf, style: echoes.sent(next), hidden: hiddenNow() });
   }
   function flush() {
     if (!later) return;
@@ -81,8 +87,10 @@
 
   const hasOwn = $derived(Object.keys(style).length > 0);
   function hide() {
-    if (hidesItself(of)) onown({ of: $state.snapshot(of) as TextOf, style: $state.snapshot(style) as TextStyle, hidden: !hidden });
-    else onhide();
+    if (!hidesItself(of)) return onhide();
+    flush();
+    hiddenSent = !hidden;
+    out($state.snapshot(style) as TextStyle);
   }
 </script>
 
