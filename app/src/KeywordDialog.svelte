@@ -2,6 +2,7 @@
   import { backdrop } from "./lib/backdrop";
   import * as api from "./lib/api";
   import { source } from "./lib/source.svelte";
+  import { logShown } from "./lib/errors.svelte";
 
   // Rename, join (replace) or group keywords across the catalog. The change is queued
   // like any edit: it shows at once and is written to Capture One on demand.
@@ -27,6 +28,7 @@
   let target = $state("");
   let users = $state<number | null>(null);
   let error = $state<string | null>(null);
+  logShown("Keywords", () => error);
   let busy = $state(false);
 
   $effect(() => {

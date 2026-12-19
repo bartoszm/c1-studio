@@ -6,6 +6,7 @@
   import { groupBadge, groupCount, moreLabel } from "./lib/analysis";
   import SortControl from "./SortControl.svelte";
   import { keepChoice, keepFlag, readChoice, readFlag } from "./lib/stored";
+  import { logShown } from "./lib/errors.svelte";
 
   // Duplicates and series in one place: the groups of alike photos under the current filter,
   // in the order asked for, and the lines that decide what counts as one (applied on request;
@@ -104,6 +105,7 @@
   let preview = $state<api.ClassPreview | null>(null);
   let busy = $state(false);
   let error = $state("");
+  logShown("Alike photos", () => error);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let asked = 0;
   let changed = $derived(!!saved && !!draft && !sameSettings(saved, draft));

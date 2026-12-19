@@ -22,6 +22,7 @@
   import { GOALS, HOME_LAYOUTS, SCREEN_LAYOUTS, ZINE_FORMS, sharingFrom, sharingKept, sharingOf, choiceFrom, fileText, finalCounts, finalsOf, finalsText, foldingSteps, lineText, onPages, planText, presetOf, printText, problemLines, runText, sizeText, sourceFrom } from "./lib/exportEdition";
   import type { Choice, PhotoSource } from "./lib/exportEdition";
   import { keepJson, readJson } from "./lib/stored";
+  import { logShown } from "./lib/errors.svelte";
 
   let { edition, name, onclose }: {
     edition: EditionId;
@@ -81,6 +82,7 @@
   let stopping = $state(false);
   let done = $state.raw<ExportDone | null>(null);
   let failed = $state<string | null>(null);
+  logShown("Export a book", () => failed);
 
   /** What a plan is for: the preset and where the photos come from. */
   const asked = () => JSON.stringify([preset, finals]);

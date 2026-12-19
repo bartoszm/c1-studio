@@ -5,6 +5,7 @@
   import { placeText } from "./lib/tree";
   import { neighbourGap } from "./lib/around";
   import { settings as prefs } from "./lib/settings.svelte";
+  import { logShown } from "./lib/errors.svelte";
 
   // Photos placed from the photos taken just before and after them. Positions: photos with
   // none, or only their place's (≈), go on the line between two with GPS (or by the nearest,
@@ -25,6 +26,7 @@
   let placeGap = $state(String(last.placeGap));
   let plan = $state<api.NeighbourPlan | null>(null);
   let error = $state<string | null>(null);
+  logShown("Places from neighbours", () => error);
   let busy = $state(false);
   let asked = 0;
 

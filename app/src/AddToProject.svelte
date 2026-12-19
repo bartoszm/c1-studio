@@ -9,6 +9,7 @@
   import { backdrop } from "./lib/backdrop";
   import { keepChoice, readChoice } from "./lib/stored";
   import { reachedCount, versionNames } from "./lib/projects";
+  import { logShown } from "./lib/errors.svelte";
 
   let { rows, what, onclose, onnote }: {
     /** The photos, or how to find them (an album's, read when added). */
@@ -30,6 +31,7 @@
   let some = $state<VersionId[]>([]);
   let busy = $state(false);
   let failed = $state<string | null>(null);
+  logShown("Add to project", () => failed);
 
   let project = $derived(projects.find((p) => p.id === chosen));
   let others = $derived(project?.versions.filter((v) => v.id !== version) ?? []);

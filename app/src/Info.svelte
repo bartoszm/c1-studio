@@ -13,6 +13,7 @@
   import { parseKeywords, pasteAt, withKeywords } from "./lib/keywordEntry";
   import { collapse, mergedField, scrollFix } from "./lib/batch";
   import { NEUTRAL, colourLines, colourRule, focusLine, lightLine, monoLine, nameOf, pct, shapeLine } from "./lib/explain";
+  import { logShown } from "./lib/errors.svelte";
 
 
   // Everything the library holds about one photo. Keywords, albums, the folder and the
@@ -103,6 +104,7 @@
 
   let photo = $state<api.Photo | null>(null);
   let failed = $state<string | null>(null);
+  logShown("Info", () => failed);
   // Not state: the newest read of the photo asked for.
   let photoAsked = 0;
 
@@ -146,6 +148,7 @@
   let historyOpen = $state(false);
   let history = $state<api.LogEvent[] | null>(null);
   let historyError = $state<string | null>(null);
+  logShown("Info", () => historyError);
   /** Names the log knows for albums no longer listed (deleted, or since written). */
   let historyAlbums = $state<Record<string, string>>({});
   /** When History was off: what changes then replaced was not kept. */
