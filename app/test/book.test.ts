@@ -127,6 +127,16 @@ test("a text frame is resized down to 5 mm", () => {
   close(resized(format, rect, "e", -1, 0, [], 5).rect.w, 5 / 240, "5 mm");
 });
 
+test("a corner dragged past the page stops at the bleed's edge and the frame stays where it was", () => {
+  const caption = { x: 0.06, y: 0.93, w: 0.5, h: 0.04 };
+  const r = resized(format, caption, "se", 0.1, 0.5, [], 5).rect;
+  close(r.y, 0.93, "its top stays");
+  close(r.y + r.h, 1.02, "its bottom at the bleed's edge");
+  const l = resized(format, caption, "nw", -1, -2, [], 5).rect;
+  close(l.x, -0.02, "its left at the bleed's edge");
+  close(l.y, -0.02, "its top at the bleed's edge");
+});
+
 test("equal gaps: none between frames butted together, and only along the row it is dragged to", () => {
   const a = { x: 1.1, y: 0.3, w: 0.2, h: 0.2 };
   const b = { x: 1.3, y: 0.3, w: 0.2, h: 0.2 }; // butted to a

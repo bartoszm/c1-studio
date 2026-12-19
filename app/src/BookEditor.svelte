@@ -30,7 +30,7 @@
   import Menu from "./Menu.svelte";
   import TextStylesWindow from "./TextStyles.svelte";
   import TextBar from "./TextBar.svelte";
-  import { FIT_MIN_PT, FOLIO_IN, cqwOf, fitMaxCqw, folioAlign, frameLook, hidesItself, largestFitting, lookVars, ownOf, textOf } from "./lib/textStyle";
+  import { CAPTION_FIT_MIN_PT, FIT_MIN_PT, FOLIO_IN, cqwOf, fitMaxCqw, folioAlign, frameLook, hidesItself, largestFitting, lookVars, ownOf, textOf } from "./lib/textStyle";
   import { MIN_FRAME_MM, MIN_TEXT_MM, SOFT_PPI, frameShape, moved, pageMargins, resized, type Guide, type Handle } from "./lib/book";
   import { centred, clamped, fitZoom, panned, placement, ppi, scaled } from "./lib/bookCrop";
   import {
@@ -517,7 +517,7 @@
     }
     const handle = t.closest<HTMLElement>("[data-handle]");
     if (handle && selFrame && !readOnly) {
-      drag = { kind: "resize", id: selFrame.id, handle: handle.dataset.handle as Handle, start: rectOf(selFrame), x0: e.clientX, y0: e.clientY, r, others: othersOf(selFrame), on: false, caption: false };
+      drag = { kind: "resize", id: selFrame.id, handle: handle.dataset.handle as Handle, start: shownRect(selFrame), x0: e.clientX, y0: e.clientY, r, others: othersOf(selFrame), on: false, caption: false };
       capture(e);
       return;
     }
@@ -538,6 +538,24 @@
       return;
     }
     startMove(e, f, r, false);
+  }
+  /** How tall a caption's words make its box (px): the words and the box's padding, not the
+   *  grip and number beside them, which are the window's own and a fixed size on screen. */
+  function captionPx(el: HTMLElement): number {
+    const words = el.querySelector<HTMLElement>(".words");
+    if (!words) return el.offsetHeight;
+    const cs = getComputedStyle(el);
+    const px = (v: string) => parseFloat(v) || 0;
+    return words.offsetHeight + px(cs.paddingTop) + px(cs.paddingBottom) + px(cs.borderTopWidth) + px(cs.borderBottomWidth);
+  }
+  /** A frame as it is drawn: a caption's box as tall as its words have grown it, so a
+   *  corner dragged starts from where it shows. */
+  function shownRect(f: LaidFrame): BookRect {
+    const r = rectOf(f);
+    if (f.content.type !== "caption") return r;
+    const el = spreadEl?.querySelector<HTMLElement>(`.capf[data-frame="${f.id}"]`);
+    const page = (el?.offsetParent as HTMLElement | null)?.clientHeight;
+    return el && page ? { ...r, h: Math.max(r.h, captionPx(el) / page) } : r;
   }
   /** Where a frame's edges snap: the other frames, captions apart (a caption snaps to all). */
   const othersOf = (f: LaidFrame, caption = false) =>
@@ -739,8 +757,16 @@
     const words = node.querySelector<HTMLElement>(".text, .words");
     if (!words) return node.scrollHeight > node.clientHeight + 1;
     const css = getComputedStyle(node);
-    const inside = node.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom);
+    const inside = boxHeight(node) - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom);
     return words.scrollHeight > inside + 1 || words.scrollWidth > words.clientWidth + 1;
+  }
+  /** A frame's height inside its border: for a caption, its box as set (`data-h`, a fraction
+   *  of the page's height), which its words may grow it past. */
+  function boxHeight(node: HTMLElement): number {
+    const h = Number(node.dataset.h);
+    const page = (node.offsetParent as HTMLElement | null)?.clientHeight;
+    if (!h || !page) return node.clientHeight;
+    return h * page - (node.offsetHeight - node.clientHeight);
   }
   /** A text set to fit its frame (Auto): the largest size at which its words fit, growing
    *  or shrinking, measured on the element again as it is resized, typed in or changed
@@ -770,10 +796,14 @@
         return;
       }
       shape = shapeNow();
+      // Measured with words kept whole (a word too long for its line does not fit), then
+      // set as every text is, a word too long broken (as `fit` in c1export-pdf).
+      inner.style.overflowWrap = "normal";
       const best = largestFitting(opts.min, opts.max, (v) => {
         inner.style.fontSize = `${v}cqw`;
         return !runsOver(node);
       });
+      inner.style.removeProperty("overflow-wrap");
       inner.style.fontSize = `${best}cqw`;
       // Its overflow mark (`overflows`) measures again, at the size found.
       node.dispatchEvent(new Event("fitted"));
@@ -798,17 +828,35 @@
       },
     };
   }
-  function overflows(node: HTMLElement, _o: { h: number; text: string }) {
+  /** A caption's box (`rect`) and the photo frames of its spread: what it may not grow over. */
+  type CaptionAt = { rect: BookRect; photos: BookRect[] };
+  /** Why a caption's box, grown down to hold its words, does not do: off the page, or over
+   *  a photo it was clear of. */
+  function captionOver(node: HTMLElement, c: CaptionAt): string {
+    const page = (node.offsetParent as HTMLElement | null)?.clientHeight;
+    if (!page) return "";
+    const grown = captionPx(node) / page;
+    if (grown <= c.rect.h + 0.002) return "";
+    if (c.rect.y + grown > 1.001) return "The caption runs off the page: make its box wider, or its words fewer";
+    const r = c.rect;
+    const meets = (q: BookRect, h: number) => r.x < q.x + q.w && q.x < r.x + r.w && r.y < q.y + q.h && q.y < r.y + h;
+    if (c.photos.some((q) => meets(q, grown) && !meets(q, r.h))) return "The caption has grown over a photo: make its box wider, or its words fewer";
+    return "";
+  }
+  function overflows(node: HTMLElement, o: { h: number; text: string; caption?: CaptionAt }) {
     // One measure a frame, however many captions change at once.
+    let opts = o;
     let queued = 0;
     const later = () => {
       cancelAnimationFrame(queued);
       queued = requestAnimationFrame(check);
     };
     const check = () => {
-      const over = runsOver(node);
-      node.classList.toggle("over", over);
-      node.title = over ? "The text does not fit this frame: shorten it, or make the frame bigger" : "";
+      // A caption is never cut: its box grows with its words, and is marked only where that
+      // cannot be.
+      const why = opts.caption ? captionOver(node, opts.caption) : runsOver(node) ? "The text does not fit this frame: shorten it, or make the frame bigger" : "";
+      node.classList.toggle("over", !!why);
+      node.title = why;
     };
     const ro = new ResizeObserver(later);
     ro.observe(node);
@@ -816,7 +864,10 @@
     node.addEventListener("fitted", check);
     check();
     return {
-      update: later,
+      update(n: typeof o) {
+        opts = n;
+        later();
+      },
       destroy() {
         ro.disconnect();
         cancelAnimationFrame(queued);
@@ -1120,6 +1171,13 @@
       to === "from_c1" ? "Captions: from Capture One, unless typed here" : to === "typed" ? "Captions: only those typed in this book" : "Captions: none (no room kept for them)",
     );
   }
+  /** No captions in this book: from the text bar, the caption picked let go. */
+  function hideAllCaptions() {
+    if (readOnly || captionMode === "none") return;
+    sel = null;
+    capSel = null;
+    void act([{ action: "set_captions", mode: "none" }], "Hide all captions", () => "No captions in this book: Text styles ▸ Captions (or Book settings) brings them back");
+  }
   /** Slots left out of this book brought back, where the book has them. */
   export function bringBack(ids: SlotId[]) {
     if (readOnly || !ids.length) return;
@@ -1245,7 +1303,8 @@
   function nudge(f: LaidFrame, dx: number, dy: number, grow: boolean) {
     if (!format || !spread || readOnly) return;
     if (held && held.id !== f.id) flushNudge();
-    const base = rectOf(f);
+    // Grown from the box as drawn (a caption's, as tall as its words made it), as a corner is.
+    const base = grow && held?.id !== f.id ? shownRect(f) : rectOf(f);
     let rect: BookRect;
     if (grow) {
       const w = Math.max(leastMm(f) / format.width, base.w + dx / format.width);
@@ -1589,12 +1648,14 @@
       <TextStylesWindow
         styles={book.styles}
         folios={book.folios}
+        captions={book.captions}
         looks={book.looks}
         boxes={book.boxes}
         {format}
         {readOnly}
         onstyles={setTextStyles}
         onfolios={setFolios}
+        oncaptions={setCaptionMode}
         onclose={() => (textStylesOpen = false)}
       />
     {/if}
@@ -1659,6 +1720,10 @@
           <button class="toggle" disabled={src !== "own" || readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => capSel && restoreCaption(capSel)}>Restore from C1</button>
           <button class="toggle" disabled={src !== "own" || readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => capSel && captionToSource(capSel)}>Save to C1</button>
           <span class="muted">Enter keeps it · Shift+Enter: a new line</span>
+        {:else if selFrame?.content.type === "caption"}
+          <span class="sep" aria-hidden="true"></span>
+          <b>Caption box</b>
+          <span class="muted">Drag ⠿ to move it, a corner to size it (Ctrl+arrows) · it grows down when its words need more room</span>
         {:else if pageChapter}
           {@const page = pageChapter}
           <span class="sep" aria-hidden="true"></span>
@@ -1758,9 +1823,10 @@
                 class:onphoto={onPhoto}
                 class:hidden={fr.hidden}
                 data-frame={fr.id}
-                use:overflows={{ h: r.h, text: words }}
-                use:autofit={{ auto: fr.look?.size === "auto", min: cqwOf(FIT_MIN_PT, f), max: fitMaxCqw(r.h, f), key: `${words}|${r.w}|${r.h}|${fr.look?.font}|${fr.look?.leading}` }}
-                style="left:{pct(r.x / 2)};top:{pct(r.y)};width:{pct(r.w / 2)};height:{pct(r.h)};{fr.look ? frameLook(fr.look, f, false) : ''}"
+                data-h={r.h}
+                use:overflows={{ h: r.h, text: words, caption: { rect: r, photos: spread.frames.filter((g) => g.content.type === "slot").map(rectOf) } }}
+                use:autofit={{ auto: fr.look?.size === "auto", min: cqwOf(CAPTION_FIT_MIN_PT, f), max: fitMaxCqw(r.h, f), key: `${words}|${r.w}|${r.h}|${fr.look?.font}|${fr.look?.leading}` }}
+                style="left:{pct(r.x / 2)};top:{pct(r.y)};width:{pct(r.w / 2)};min-height:{pct(r.h)};{fr.look ? frameLook(fr.look, f, false) : ''}"
               >
                 {#if !readOnly}<button class="eye" aria-label={fr.hidden ? "Show this caption" : "Hide this caption"} title={fr.hidden ? "Show it again" : "Hide it: it prints nowhere"} onpointerdown={(e) => e.stopPropagation()} onclick={() => eye(fr)}>{fr.hidden ? "◌" : "◉"}</button>{/if}
                 <button class="grip" data-grip={fr.id} aria-label="Move the caption of photo {fr.number ?? ''} (or select it and use the arrows)" title="Drag to move the caption" disabled={readOnly} onclick={() => (sel = fr.id)}>⠿</button>
@@ -1787,6 +1853,9 @@
                     }, 0),
                   }}
                 ></span>
+                {#if sel === fr.id && !readOnly}
+                  {#each HANDLES as h}<div class="handle" data-handle={h} style={cornerAt(h)}></div>{/each}
+                {/if}
               </div>
             {:else if isPhoto(fr)}
               {@const p = photos.get(fr.key!)}
@@ -1912,6 +1981,7 @@
         {readOnly}
         onown={setTextOwn}
         onhide={() => selText && hideOther(selText.of)}
+        onhideall={captionMode && captionMode !== "unknown" ? hideAllCaptions : undefined}
       />
     {:else if spread && format && !readOnly}
       {@const across = spread.template[0] === "spread"}
@@ -2162,7 +2232,7 @@
   .words-frame { background: none; display: flex; align-items: var(--text-v, center); text-align: var(--text-align, center); font-family: var(--text-font, Georgia, serif); font-size: var(--text-size, 3.1cqw); line-height: var(--text-lh, 1.15); color: var(--text-colour, #2a2622); cursor: move; }
   .words-frame.title { align-items: var(--title-v, center); text-align: var(--title-align, center); font-family: var(--title-font, Georgia, serif); font-size: var(--title-size, 3.1cqw); line-height: var(--title-lh, 1.15); color: var(--title-colour, #2a2622); }
   .words-frame.empty { border: 1px dashed #9e978c; color: #7d766c; font: 1.2cqw "Segoe UI", sans-serif; }
-  .words-frame .text { flex: 1; min-width: 0; white-space: pre-wrap; overflow: hidden; max-height: 100%; outline: none; }
+  .words-frame .text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; max-height: 100%; outline: none; }
   .words-frame .text[contenteditable] { cursor: text; background: #4fa3e02a; box-shadow: 0 0 0 1px var(--queued); min-width: 2em; }
   .handle { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; background: #fff; border: 2px solid var(--queued); border-radius: 2px; z-index: 9; cursor: nwse-resize; }
   .handle[data-handle="ne"], .handle[data-handle="sw"], .handle[data-corner="ne"], .handle[data-corner="sw"] { cursor: nesw-resize; }
@@ -2170,14 +2240,13 @@
   .ppi { position: absolute; right: 4px; top: 4px; z-index: 3; font: 600 11px/1 "Segoe UI", sans-serif; background: #ffc46bee; color: #221; padding: 3px 5px; border-radius: 3px; font-style: normal; }
   .ppi.bad { background: #ff7b7bee; }
   .count { position: absolute; right: 4px; bottom: 4px; z-index: 3; font: 600 11px/1 "Segoe UI", sans-serif; background: #000b; color: #fff; padding: 3px 6px; border-radius: 10px; font-style: normal; }
-  .capf { position: absolute; z-index: 6; font-family: var(--caption-font, Georgia, serif); font-size: var(--caption-size, 1.2cqw); line-height: var(--caption-lh, 1.3); color: var(--caption-colour, #3a352f); text-align: var(--caption-align, start); display: flex; gap: 0.6cqw; align-items: baseline; padding: 0.3cqw; border: 1px dashed #0000; border-radius: 2px; overflow: hidden; }
+  .capf { position: absolute; z-index: 6; font-family: var(--caption-font, Georgia, serif); font-size: var(--caption-size, 1.2cqw); line-height: var(--caption-lh, 1.3); color: var(--caption-colour, #3a352f); text-align: var(--caption-align, start); display: flex; gap: 0.6cqw; align-items: baseline; padding: 0.3cqw; border: 1px dashed #0000; border-radius: 2px; }
   .capf.onphoto { background: #fffc; }
-  .capf:focus-within { overflow: visible; }
   .capf:global(.over) { border-color: #ff7b7b; box-shadow: inset 0 -3px 0 #ff7b7b; }
   .capf:hover, .capf.sel { border-color: #6ea8ffaa; }
   .capf .num { position: static; flex: none; background: #2a2622; color: #fff; width: 1.9cqw; height: 1.9cqw; font-size: max(9px, 1cqw); }
   .grip { cursor: grab; color: #8a8378; font: 14px/1 "Segoe UI", sans-serif; touch-action: none; padding: 0 2px; }
-  .capf .words { flex: 1; min-width: 1em; outline: none; cursor: text; border-radius: 2px; padding: 0 1px; white-space: pre-wrap; }
+  .capf .words { flex: 1; min-width: 1em; outline: none; cursor: text; border-radius: 2px; padding: 0 1px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .capf .words:focus { background: #4fa3e02a; box-shadow: 0 0 0 1px var(--queued); }
   .capf .words:empty::before { content: attr(data-ph); color: #9b948a; font-style: italic; }
   .capf .words.own::after { content: " ●"; color: #d9902a; font-size: 0.8em; }

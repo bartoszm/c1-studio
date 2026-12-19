@@ -22,6 +22,7 @@
     look,
     readOnly,
     folio = false,
+    noAuto = false,
     vertical = true,
     leading = true,
     compact = false,
@@ -32,6 +33,8 @@
     readOnly: boolean;
     /** Page numbers: alignment is outer edge, middle, inner edge. */
     folio?: boolean;
+    /** No Auto: the size is one for all texts of the kind (captions; page numbers too). */
+    noAuto?: boolean;
     vertical?: boolean;
     leading?: boolean;
     /** In a bar: one row, short labels. */
@@ -52,17 +55,21 @@
 
   // The size field: what is typed until Enter or leaving it.
   let sizeTyped = $state<string | null>(null);
+  const autoOk = $derived(!folio && !noAuto);
   /** Forgets what was typed and not kept (another text or kind is shown). */
   export function forget() {
     sizeTyped = null;
   }
-  const sizeShown = $derived(sizeTyped ?? sizeField(style.size));
-  const sizeBad = $derived(sizeTyped !== null && (parseSize(sizeTyped) === null || (folio && parseSize(sizeTyped) === "auto")));
+  // A kind with one size for all (captions, page numbers) shows an Auto stored before as
+  // what it is set in: its kind's size (the book sets it so).
+  const ownSize = $derived(!autoOk && style.size === "auto" ? undefined : style.size);
+  const sizeShown = $derived(sizeTyped ?? sizeField(ownSize));
+  const sizeBad = $derived(sizeTyped !== null && (parseSize(sizeTyped) === null || (!autoOk && parseSize(sizeTyped) === "auto")));
   /** Keeps what was typed in the size field, if it is a size. */
   export function commitSize() {
     if (sizeTyped === null) return;
     const size = parseSize(sizeTyped);
-    if (size === null || (folio && size === "auto")) return;
+    if (size === null || (!autoOk && size === "auto")) return;
     sizeTyped = null;
     onpatch({ size });
   }
@@ -105,8 +112,8 @@
         value={sizeShown}
         placeholder={look.size === "auto" ? "auto" : sizeText(look.pt)}
         aria-invalid={sizeBad}
-        aria-label="Size in points, or auto"
-        title="In points, 2 to 400{folio ? '' : ', or “auto”: as large as fits its frame'}; empty: {compact ? 'as its kind' : 'the book window’s size, which follows the page’s width'}"
+        aria-label={autoOk ? "Size in points, or auto" : "Size in points"}
+        title="In points, 2 to 400{autoOk ? ', or “auto”: as large as fits its frame' : noAuto ? ': one size for all of them; a box too small for its words grows' : ''}; empty: {compact ? 'as its kind' : 'the book window’s size, which follows the page’s width'}"
         oninput={(e) => (sizeTyped = e.currentTarget.value)}
         onblur={commitSize}
         onkeydown={(e) => {
@@ -116,7 +123,7 @@
           }
         }}
       />
-      {#if !folio}
+      {#if autoOk}
         <button
           class="toggle"
           class:on={auto}
