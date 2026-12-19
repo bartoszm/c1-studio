@@ -739,10 +739,13 @@ pub enum Content {
     Slot { slot: SlotId },
     /// A section's title, as the sequence has it.
     Section { section: SectionId },
-    /// Words of the edition's own.
+    /// Words of the edition's own: a template's text frame, or one added anywhere (*Add
+    /// text*, set in the Added kind of Text styles).
     Text {
         #[serde(default)]
         text: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        added: bool,
     },
     /// The caption of the slot's photo: the edition's own, or the catalog's.
     Caption { slot: SlotId },
@@ -1186,7 +1189,7 @@ fn apply_one(edition: &mut Edition, op: &EditionOp) -> Result<(), Error> {
             let at = pinned(book, *spread)?;
             let frame = book.spreads[at].frame_mut(*frame)?;
             match &mut frame.content {
-                Content::Text { text: words } => {
+                Content::Text { text: words, .. } => {
                     words.clone_from(text);
                     Ok(())
                 }

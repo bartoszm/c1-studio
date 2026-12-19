@@ -202,7 +202,7 @@ pub fn folio_shown(folios: &Folios, by_hand: &BTreeMap<u32, bool>, spread: &Laid
     let something = frames.iter().any(|f| {
         !f.hidden
             && (!matches!(f.content, Content::Empty | Content::Text { .. })
-                || matches!(&f.content, Content::Text { text } if !text.trim().is_empty()))
+                || matches!(&f.content, Content::Text { text, .. } if !text.trim().is_empty()))
     });
     !(skip(FolioSkip::Blank) && !something)
 }
@@ -390,7 +390,7 @@ impl Page {
             .iter()
             .map(|(kind, _)| match kind {
                 Kind::Photo => queue.next().map_or(Content::Empty, |slot| Content::Slot { slot }),
-                Kind::Text => Content::Text { text: String::new() },
+                Kind::Text => Content::Text { text: String::new(), added: false },
             })
             .collect();
         Page { template, contents, slots: photos, ..Page::default() }
@@ -998,6 +998,7 @@ fn lay_out(edition: &Edition, doc: &Doc, pairs: Pairs, pick: Option<Pick>) -> (B
             let kind = match of {
                 TextOf::Caption { .. } => &looks.caption,
                 TextOf::Section { .. } => &looks.title,
+                TextOf::Frame { .. } if matches!(f.content, Content::Text { added: true, .. }) => &looks.added,
                 _ => &looks.text,
             };
             let own = owns.get(&of);
@@ -1226,7 +1227,9 @@ fn lay_run(b: &mut Builder<'_>, run: Vec<SlotId>, facing: bool) {
             b.across(mark(Page::photos(Template::Spread, one, b.format)));
         } else if n == 0 {
             let page = match (&own, template) {
-                (Some(l), Template::Text) => Page::text(Content::Text { text: l.text.clone() }, Vec::new()),
+                (Some(l), Template::Text) => {
+                    Page::text(Content::Text { text: l.text.clone(), added: false }, Vec::new())
+                }
                 _ => Page { template, ..Page::blank() },
             };
             b.page(mark(page));
@@ -1283,6 +1286,20 @@ pub enum Action {
         spread: SpreadId,
         frame: FrameId,
         text: String,
+    },
+    /// A text frame added on the page `side` of a spread (*Add text*), at `rect` or the
+    /// Added kind's box; `frame` is its id, given by the window so it can pick it.
+    AddText {
+        spread: SpreadId,
+        side: Side,
+        frame: FrameId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rect: Option<Rect>,
+    },
+    /// A text frame added with *Add text* taken away.
+    RemoveText {
+        spread: SpreadId,
+        frame: FrameId,
     },
     /// A slot's photo cropped in its frame (none: centred on its subject again).
     SetCrop {
@@ -1442,6 +1459,7 @@ impl Action {
             Action::SetCrop { .. } => Some("crop"),
             Action::SetCaption { .. } => Some("caption"),
             Action::SetText { .. } => Some("text"),
+            Action::AddText { .. } | Action::RemoveText { .. } => None,
             Action::SetPageText { .. } => Some("page text"),
             Action::SetTextStyles { .. } => Some("text styles"),
             Action::SetTextOwn { .. } => Some("text look"),
@@ -1484,9 +1502,11 @@ impl Action {
             | Action::SetPageText { .. }
             | Action::Choose { .. }
             | Action::Reviewed { .. } => false,
-            Action::MoveFrame { .. } | Action::SwapFrames { .. } | Action::SetText { .. } => {
-                ops.iter().any(|op| matches!(op, EditionOp::PinSpread { .. }))
-            }
+            Action::MoveFrame { .. }
+            | Action::SwapFrames { .. }
+            | Action::SetText { .. }
+            | Action::AddText { .. }
+            | Action::RemoveText { .. } => ops.iter().any(|op| matches!(op, EditionOp::PinSpread { .. })),
             _ => true,
         }
     }
@@ -1657,6 +1677,14 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
             let spreads = laid();
             let at = find(&spreads, *spread)?;
             let mut rebuilt = rebuild(&spreads, at, *side, *template, book, doc)?;
+            // Texts added anywhere stay where they were.
+            rebuilt.frames.extend(
+                spreads[at]
+                    .frames
+                    .iter()
+                    .filter(|f| matches!(f.content, Content::Text { added: true, .. }))
+                    .map(|f| Frame { id: f.id, rect: f.rect, content: f.content.clone() }),
+            );
             if spreads[at].pinned {
                 // The chapter it opened stays opened, its title page taken off or not.
                 rebuilt.opens =
@@ -1728,6 +1756,28 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
             let mut ops = pin(s, book);
             ops.push(EditionOp::SetText { spread: *spread, frame: *frame, text: text.clone() });
             ops
+        }
+        Action::AddText { spread, side, frame, rect } => {
+            let spreads = laid();
+            let s = &spreads[find(&spreads, *spread)?];
+            if frame.0.is_nil() || s.frames.iter().any(|f| f.id == *frame) {
+                return Err(Error::Invalid("a new frame needs an id of its own"));
+            }
+            let side = if s.template[0] == Template::Spread { 0 } else { *side as usize };
+            let rect = match rect {
+                Some(r) => within(r, &book.format)?,
+                None => book.styles.added_box(&book.format, side),
+            };
+            let new = Frame { id: *frame, rect, content: Content::Text { text: String::new(), added: true } };
+            with_spread(s, book, |sp| sp.frames.push(new))
+        }
+        Action::RemoveText { spread, frame } => {
+            let spreads = laid();
+            let s = &spreads[find(&spreads, *spread)?];
+            if !s.frames.iter().any(|f| f.id == *frame && matches!(f.content, Content::Text { added: true, .. })) {
+                return Err(Error::Invalid("only a text added to the page is taken away"));
+            }
+            with_spread(s, book, |sp| sp.frames.retain(|f| f.id != *frame))
         }
         Action::SetCrop { slot, crop } => {
             let key = doc
@@ -1931,6 +1981,21 @@ fn take_insert(book: &Book, id: InsertId, breaks: Option<bool>) -> Result<Vec<Ed
 
 /// The ops that pin a spread laid out from the sequence, with what it shows; none for one
 /// pinned already.
+/// The ops that change a spread's frames by `change`: on the spread as pinned now, or as
+/// it is pinned by them.
+fn with_spread(laid: &Laid, book: &Book, change: impl FnOnce(&mut Spread)) -> Vec<EditionOp> {
+    let mut ops = pin(laid, book);
+    match ops.first_mut() {
+        Some(EditionOp::PinSpread { spread }) => change(spread),
+        _ => {
+            let Some(mut spread) = book.spread(laid.id).cloned() else { return ops };
+            change(&mut spread);
+            ops.push(EditionOp::SetSpread { spread });
+        }
+    }
+    ops
+}
+
 fn pin(laid: &Laid, book: &Book) -> Vec<EditionOp> {
     if laid.pinned {
         return Vec::new();
@@ -2028,8 +2093,13 @@ fn rebuild(
         Content::Slot { slot } => doc.sequence.slot(*slot).is_none_or(|s| class(s) == Class::Photo),
         _ => false,
     };
-    let mut frames: Vec<&LaidFrame> =
-        s.frames.iter().filter(|f| !matches!(f.content, Content::Caption { .. })).collect();
+    // Captions go with their photos; texts added anywhere stay where they are (not flowed
+    // into the new layout's text frames).
+    let mut frames: Vec<&LaidFrame> = s
+        .frames
+        .iter()
+        .filter(|f| !matches!(f.content, Content::Caption { .. } | Content::Text { added: true, .. }))
+        .collect();
     frames.sort_by(|a, b| reading(&a.rect, &b.rect));
     let mut photos: VecDeque<Content> =
         frames.iter().filter(|f| is_photo(&f.content)).map(|f| f.content.clone()).collect();
@@ -2069,7 +2139,7 @@ fn rebuild(
                     .pop_front()
                     .or_else(|| next.pop_front().map(|slot| Content::Slot { slot }))
                     .unwrap_or(Content::Empty),
-                Kind::Text => texts.pop_front().unwrap_or(Content::Text { text: String::new() }),
+                Kind::Text => texts.pop_front().unwrap_or(Content::Text { text: String::new(), added: false }),
             };
             let rect = if kind == Kind::Text { text_frame(&book.styles, &content, format, side) } else { rect };
             out.push(Frame { id: FrameId::new(), rect, content });
