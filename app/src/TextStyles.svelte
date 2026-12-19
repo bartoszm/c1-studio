@@ -313,14 +313,13 @@
 </div>
 
 <style>
-  .ts { position: absolute; right: 10px; top: 40px; z-index: 41; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; width: min(620px, calc(100% - 20px)); box-shadow: 0 20px 40px #000a; font-size: 12px; outline: none; }
-  .cols { display: grid; grid-template-columns: 170px 1fr; gap: 14px; margin: 10px 0; }
-  .kinds { display: flex; flex-direction: column; gap: 3px; }
-  .kind { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border: 1px solid transparent; border-radius: 5px; background: none; color: var(--text); text-align: left; cursor: pointer; }
+  .ts { position: absolute; right: 10px; top: 40px; z-index: 41; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; width: min(430px, calc(100% - 20px)); max-height: calc(100% - 50px); overflow-y: auto; box-shadow: 0 20px 40px #000a; font-size: 12px; outline: none; }
+  .cols { display: flex; flex-direction: column; gap: 10px; margin: 10px 0; }
+  .kinds { display: flex; flex-wrap: wrap; gap: 3px; }
+  .kind { display: flex; align-items: center; gap: 6px; padding: 3px 7px 3px 3px; border: 1px solid transparent; border-radius: 5px; background: none; color: var(--text); text-align: left; cursor: pointer; }
   .kind:hover { background: var(--bg); }
   .kind.on { border-color: var(--queued); background: var(--bg); }
-  .sample { width: 30px; height: 26px; display: grid; place-items: center; background: #efebe4; border-radius: 3px; font-size: 16px; flex: none; }
-  .name { flex: 1; }
+  .sample { width: 26px; height: 22px; display: grid; place-items: center; background: #efebe4; border-radius: 3px; font-size: 14px; flex: none; }
   .own { color: #d9902a; font-size: 9px; }
   .controls { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   .controls label, .field { display: grid; grid-template-columns: 96px 1fr; gap: 8px; align-items: center; color: var(--muted); }
