@@ -22,7 +22,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $media = Join-Path $here '..\..\docs\media\features'
-$order = 'search', 'filters', 'browse', 'sort', 'match', 'edit', 'hidden', 'trash', 'keywords', 'albums', 'analysis', 'alike', 'map', 'places', 'refine', 'trips', 'history', 'changes', 'projects', 'versions', 'compare-versions', 'book', 'book-story', 'layouts', 'export-album', 'walls', 'exhibition', 'export-book', 'zine', 'pick-changes', 'grades', 'ai', 'folders', 'demo'
+$order = 'search', 'filters', 'browse', 'sort', 'match', 'edit', 'hidden', 'trash', 'keywords', 'albums', 'analysis', 'alike', 'map', 'places', 'refine', 'trips', 'history', 'changes', 'projects', 'versions', 'compare-versions', 'book', 'book-story', 'layouts', 'book-text', 'export-album', 'walls', 'exhibition', 'export-book', 'zine', 'pick-changes', 'grades', 'ai', 'folders', 'demo'
 $names = if ($Only) { $Only } else { $order }
 $films = 'exhibition'
 $env:C1_RECORD_WORK = $Work

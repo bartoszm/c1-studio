@@ -4,8 +4,8 @@ What C1 Studio does, one feature at a time, each with a short recording of the a
 real catalog of 100,000 photos. The [user guide](GUIDE.md) has the details.
 
 New in 0.14.0: [walls for an exhibition](#walls-for-an-exhibition),
-[a book on paper or as a PDF](#a-book-on-paper-or-as-a-pdf), [a book as an online zine](#a-book-as-an-online-zine),
-[bring back part of a past state](#bring-back-part-of-a-past-state) and [album grades](#albums-and-smart-albums).
+[text in a book](#text-in-a-book), [a book on paper or as a PDF](#a-book-on-paper-or-as-a-pdf),
+[a book as an online zine](#a-book-as-an-online-zine), [bring back part of a past state](#bring-back-part-of-a-past-state) and [album grades](#albums-and-smart-albums).
 New in 0.13.0: [projects: photos in order](#projects-photos-in-order),
 [versions and their history](#versions-and-their-history),
 [compare versions](#compare-versions), [a version as a Capture One album](#a-version-as-a-capture-one-album)
@@ -52,6 +52,7 @@ and [variants](#variants). New in 0.7.0: [the selection through filters, Back an
 - [Compare versions](#compare-versions)
 - [A version as a Capture One album](#a-version-as-a-capture-one-album)
 - [A version as a book](#a-version-as-a-book)
+- [Text in a book](#text-in-a-book)
 - [Walls for an exhibition](#walls-for-an-exhibition)
 - [A book on paper or as a PDF](#a-book-on-paper-or-as-a-pdf)
 - [A book as an online zine](#a-book-as-an-online-zine)
@@ -444,6 +445,23 @@ in the next photos. *Book settings* has a default layout for the other pages, an
 Ctrl+click and Shift+click pick pages across spreads to give them one layout in one step.
 
 ![Page layouts: 2 tall pulling in a photo, a full-bleed page, Varied as the default, and one layout for pages picked across spreads](media/features/layouts.gif)
+
+[In the guide: Projects](GUIDE.md#projects)
+
+## Text in a book
+
+*New in 0.14.0.* *Book settings › Text styles…* sets the look of chapter titles, text
+pages, added texts, captions and page numbers: font, size, colour, bold, italic, letter
+spacing, capitals, alignment, line spacing and a box behind the words. The font list can
+be searched, the book's own fonts first, then faces made for books, then serif, sans
+serif, script, display and monospace. A text picked on a spread gets the text bar, to give
+it a look of its own, a size that fits its box (*Auto*), or hide it. **+ Text** puts a text
+anywhere, snapping to centres and equal gaps. A caption's box is sized by its corners and
+grows to fit its words. Page numbers follow rules, start from any number and stand at the
+foot or the head. A text too near the trim is outlined in orange. The PDF and the online
+zine set it all as the book window shows it, and the zine carries its fonts.
+
+![Text in a book: Text styles for chapter titles, a font found by search, a caption's box sized by its corner, a text added and snapped to the centre, page numbers at the head from 11](media/features/book-text.gif)
 
 [In the guide: Projects](GUIDE.md#projects)
 

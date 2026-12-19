@@ -8,7 +8,8 @@ Capture One when you choose.
 drawn to scale, with frames from your own library, the measurements and a print list; a
 book [printed at home as a booklet or written as a PDF](docs/FEATURES.md#a-book-on-paper-or-as-a-pdf),
 from previews or your final files, or [put online as a zine](docs/FEATURES.md#a-book-as-an-online-zine)
-to page through in a browser and on a phone; [part of a past state brought back](docs/FEATURES.md#bring-back-part-of-a-past-state)
+to page through in a browser and on a phone, with [text styles, captions and page numbers](docs/FEATURES.md#text-in-a-book)
+set as on paper; [part of a past state brought back](docs/FEATURES.md#bring-back-part-of-a-past-state)
 from a version's History; and [album grades](docs/FEATURES.md#albums-and-smart-albums), a
 rating within one album.
 

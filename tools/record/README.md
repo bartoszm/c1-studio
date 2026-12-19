@@ -88,7 +88,7 @@ calls (`project.mjs`: the 42 five-star photos of a "tokyo" search in three chapt
 delete it at the end. `export-album` queues an album and takes it back with the Write
 window's *Undo all*: start it with nothing queued.
 
-The 0.14 clips (`walls`, `exhibition`, `export-book`, `zine`, `pick-changes`) use another
+The 0.14 clips (`walls`, `exhibition`, `book-text`, `export-book`, `zine`, `pick-changes`) use another
 project, *Hong Kong taxis* (`taxis()` in `project.mjs`: the four- and five-star photos of a
 "hong kong taxi" search in the pool, 24 of them in three chapters, by file name), made and
 deleted the same way. `grades` grades photos in the album *exhibitions / taxi / first
