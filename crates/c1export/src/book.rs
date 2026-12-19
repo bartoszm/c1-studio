@@ -508,6 +508,8 @@ mod tests {
             (182.0, 257.0, 0.855),
             (300.0, 210.0, 0.308),
             (100.0, 300.0, 1.2),
+            // A strip far wider than high: still a size a caption can be set in.
+            (600.0, 150.0, 0.1),
         ] {
             let styles = Styles::of_book(w, h);
             let pt = cqw / 100.0 * 2.0 * w * crate::PT_PER_MM;

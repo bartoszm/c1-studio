@@ -201,10 +201,10 @@ pub const DEFAULT_FAMILIES: [&str; 10] = [
 /// The size of a caption in the book window, in hundredths of the spread's width: 1.2 at
 /// most, less on pages so low that two lines would not fit the caption's frame
 /// (`CAPTION_H` of the page's height). As `captionFont` in `BookEditor.svelte`, rounded the
-/// same way.
+/// same way; never below 0.1, which only a page over three times as wide as high reaches.
 pub fn caption_cqw(page_width_mm: f64, page_height_mm: f64) -> f64 {
     let fit = (c1projects::book::CAPTION_H * 50.0 * page_height_mm / page_width_mm - 0.6) / 2.6;
-    ((fit * 1000.0).round() / 1000.0).min(1.2)
+    ((fit * 1000.0).round() / 1000.0).clamp(0.1, 1.2)
 }
 
 impl Styles {
