@@ -16,6 +16,8 @@
 //! library no longer has. What depends on the size pages have on their sheets (a photo that
 //! prints soft, words too small to read) is said by [`checks`].
 
+use c1projects::edition::Format;
+use c1projects::text::{Look, Looks};
 use serde::{Deserialize, Serialize};
 
 pub mod book;
@@ -138,6 +140,8 @@ pub enum TextRole {
     /// Words on a page of their own.
     Text,
     Caption,
+    /// Words added on a page by hand.
+    Added,
     /// A page's number.
     Folio,
 }
@@ -149,6 +153,8 @@ pub enum Align {
     Start,
     Centre,
     End,
+    /// To both edges, the last line of a paragraph at the start.
+    Justify,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,6 +178,12 @@ pub struct TextStyle {
     pub leading: f64,
     /// Red, green, blue.
     pub colour: [u8; 3],
+    /// Across its frame: for page numbers `Start` is the outer edge, `End` the inner.
+    #[serde(default)]
+    pub align: Align,
+    /// Up and down its frame.
+    #[serde(default)]
+    pub valign: VAlign,
 }
 
 /// The styles of an export, one for each [`TextRole`].
@@ -180,6 +192,10 @@ pub struct Styles {
     pub title: TextStyle,
     pub text: TextStyle,
     pub caption: TextStyle,
+    /// Texts added on a page by hand. An export written before them reads with the book
+    /// window's.
+    #[serde(default = "Styles::default_added")]
+    pub added: TextStyle,
     pub folio: TextStyle,
 }
 
@@ -198,34 +214,48 @@ pub const DEFAULT_FAMILIES: [&str; 10] = [
     "Noto Sans CJK JP",
 ];
 
-/// The size of a caption in the book window, in hundredths of the spread's width: 1.2 at
-/// most, less on pages so low that two lines would not fit the caption's frame
-/// (`CAPTION_H` of the page's height). As `captionFont` in `BookEditor.svelte`, rounded the
-/// same way; never below 0.1, which only a page over three times as wide as high reaches.
-pub fn caption_cqw(page_width_mm: f64, page_height_mm: f64) -> f64 {
-    let fit = (c1projects::book::CAPTION_H * 50.0 * page_height_mm / page_width_mm - 0.6) / 2.6;
-    ((fit * 1000.0).round() / 1000.0).clamp(0.1, 1.2)
-}
+pub use c1projects::text::caption_cqw;
 
 impl Styles {
-    /// The styles the book window shows a page `page_width_mm` by `page_height_mm` in: its
-    /// sizes follow the page's width (`.words-frame`, `.capf` and `.folio` in
-    /// `BookEditor.svelte`, whose `cqw` is a hundredth of the spread's width), captions made
-    /// small enough for two lines to fit their frame ([`caption_cqw`]).
-    pub fn of_book(page_width_mm: f64, page_height_mm: f64) -> Self {
-        let families: Vec<String> = DEFAULT_FAMILIES.iter().map(|f| (*f).to_owned()).collect();
-        let style = |cqw: f64, leading: f64, colour: [u8; 3]| TextStyle {
-            families: families.clone(),
-            size_pt: cqw / 100.0 * 2.0 * page_width_mm * PT_PER_MM,
-            leading,
-            colour,
+    /// The styles of a book of the looks `looks`: each kind's font (then the book window's
+    /// serif and fonts with Japanese), size, colour, alignment and line height.
+    pub fn of_looks(looks: &Looks) -> Self {
+        let style = |look: &Look| TextStyle {
+            families: look.font.iter().cloned().chain(DEFAULT_FAMILIES.iter().map(|f| (*f).to_owned())).collect(),
+            size_pt: look.pt,
+            leading: look.leading,
+            colour: c1projects::text::rgb(&look.colour).unwrap_or([0x2a, 0x26, 0x22]),
+            align: match look.align {
+                c1projects::text::Align::Centre => Align::Centre,
+                c1projects::text::Align::End => Align::End,
+                c1projects::text::Align::Justify => Align::Justify,
+                c1projects::text::Align::Start | c1projects::text::Align::Unknown => Align::Start,
+            },
+            valign: match look.valign {
+                c1projects::text::VAlign::Middle => VAlign::Middle,
+                c1projects::text::VAlign::Bottom => VAlign::Bottom,
+                c1projects::text::VAlign::Top | c1projects::text::VAlign::Unknown => VAlign::Top,
+            },
         };
         Self {
-            title: style(3.1, 1.15, [0x2a, 0x26, 0x22]),
-            text: style(3.1, 1.15, [0x2a, 0x26, 0x22]),
-            caption: style(caption_cqw(page_width_mm, page_height_mm), 1.3, [0x3a, 0x35, 0x2f]),
-            folio: style(1.05, 1.2, [0x6b, 0x65, 0x5c]),
+            title: style(&looks.title),
+            text: style(&looks.text),
+            caption: style(&looks.caption),
+            added: style(&looks.added),
+            folio: style(&looks.folio),
         }
+    }
+
+    fn default_added() -> TextStyle {
+        Self::of_book(240.0, 300.0).added
+    }
+
+    /// The styles the book window shows a page `page_width_mm` by `page_height_mm` in when
+    /// the book sets none: sizes that follow the page's width (hundredths of the spread's),
+    /// captions small enough for two lines to fit their frame ([`caption_cqw`]).
+    pub fn of_book(page_width_mm: f64, page_height_mm: f64) -> Self {
+        let format = Format { width: page_width_mm, height: page_height_mm, ..Format::default() };
+        Self::of_looks(&Looks::of_format(&format))
     }
 
     pub fn of(&self, role: TextRole) -> &TextStyle {
@@ -233,6 +263,7 @@ impl Styles {
             TextRole::Title => &self.title,
             TextRole::Text => &self.text,
             TextRole::Caption => &self.caption,
+            TextRole::Added => &self.added,
             TextRole::Folio => &self.folio,
         }
     }
@@ -264,5 +295,18 @@ impl Problem {
 
     pub fn note(page: Option<u32>, what: impl Into<String>) -> Self {
         Self { level: Level::Note, page, what: what.into() }
+    }
+}
+
+#[cfg(test)]
+mod compat_tests {
+    use super::*;
+
+    #[test]
+    fn styles_written_before_added_texts_still_read() {
+        let mut json = serde_json::to_value(Styles::of_book(148.0, 210.0)).unwrap();
+        json.as_object_mut().unwrap().remove("added");
+        let back: Styles = serde_json::from_value(json).unwrap();
+        assert_eq!(back.added, Styles::of_book(240.0, 300.0).added);
     }
 }

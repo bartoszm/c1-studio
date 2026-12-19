@@ -1221,6 +1221,7 @@ pub fn run() {
             projects::project_edition_rename,
             projects::project_edition_delete,
             projects::project_edition_layout,
+            edition_export::fonts,
             edition_export::project_edition_export_plan,
             edition_export::project_edition_export_pick,
             edition_export::project_edition_export_folder,

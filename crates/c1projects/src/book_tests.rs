@@ -1101,14 +1101,15 @@ fn one_photo_per_spread_puts_each_photo_on_a_right_page_of_its_own() {
 /// The rects of the captions and photo frames of every template on every page `side` of
 /// `format`, as the layout puts them.
 fn caption_boxes(format: &Format, template: Template, side: usize) -> (Vec<Rect>, Vec<Rect>) {
-    let photos: Vec<Rect> = template_frames(template, side, format, true)
+    let photos: Vec<Rect> = template_frames(template, side, format, Some(CaptionBox::default()))
         .into_iter()
         .filter(|(k, _)| *k == Kind::Photo)
         .map(|(_, r)| r)
         .collect();
     let mut sorted = photos.clone();
     sorted.sort_by(reading);
-    let captions = sorted.iter().enumerate().map(|(i, r)| caption_rect(r, i as u32 + 1, format)).collect();
+    let captions =
+        sorted.iter().enumerate().map(|(i, r)| caption_rect(r, i as u32 + 1, format, CaptionBox::default())).collect();
     (photos, captions)
 }
 
@@ -1178,10 +1179,16 @@ fn captions_fit_between_the_photos_of_every_template_at_every_page_size() {
 fn a_single_photo_keeps_room_for_its_caption_only_when_the_margin_has_none() {
     let usual = Format::default();
     for template in [Template::Margin, Template::Window] {
-        let (with, without) = (template_frames(template, 0, &usual, true), template_frames(template, 0, &usual, false));
+        let (with, without) = (
+            template_frames(template, 0, &usual, Some(CaptionBox::default())),
+            template_frames(template, 0, &usual, None),
+        );
         assert_eq!(with, without, "{template:?} keeps its size with the usual margins");
         let tight = Format { margins: Margins { outer: 8.0, inner: 8.0, top: 8.0, bottom: 2.0 }, ..Format::default() };
-        let (with, without) = (template_frames(template, 0, &tight, true), template_frames(template, 0, &tight, false));
+        let (with, without) = (
+            template_frames(template, 0, &tight, Some(CaptionBox::default())),
+            template_frames(template, 0, &tight, None),
+        );
         assert!(
             with[0].1.y + with[0].1.h < without[0].1.y + without[0].1.h,
             "{template:?} is lifted off a tiny margin"
@@ -1220,8 +1227,8 @@ fn a_spread_pinned_or_rebuilt_with_captions_off_keeps_its_caption_frames_for_lat
 fn photos_keep_their_size_when_no_captions_are_shown() {
     let format = Format::default();
     for template in [Template::TwoWide, Template::Four] {
-        let with = template_frames(template, 0, &format, true);
-        let without = template_frames(template, 0, &format, false);
+        let with = template_frames(template, 0, &format, Some(CaptionBox::default()));
+        let without = template_frames(template, 0, &format, None);
         assert!(with[0].1.h < without[0].1.h, "{template:?} gives room to the captions");
     }
 }
@@ -1252,4 +1259,107 @@ fn the_captions_setting_decides_which_captions_a_book_shows() {
     assert!(plan(&edition, &doc, RIGHT, &[Action::SetCaptions { mode: CaptionMode::Unknown }]).is_err());
     let newer: Edition = serde_json::from_str(r#"{"layout":{"type":"book","captions":"loud"}}"#).unwrap();
     assert!(history::Document::unreadable(&newer).is_some());
+}
+
+#[test]
+fn text_styles_move_titles_text_pages_and_captions_and_old_books_stay_as_they_were() {
+    use crate::text::{CaptionKind, TextKind, TextSize, TextStyle, TextStyles};
+    let doc = story(&[("Harbour", 4)]);
+    let mut edition = legacy_book();
+    let before = layout(&edition, &doc, RIGHT);
+    assert_eq!(before.styles, TextStyles::default());
+    let title = |l: &BookLayout| {
+        l.spreads
+            .iter()
+            .flat_map(|s| s.frames.iter())
+            .find(|f| matches!(f.content, Content::Section { .. }))
+            .unwrap()
+            .rect
+    };
+    let caption = |l: &BookLayout| {
+        l.spreads
+            .iter()
+            .flat_map(|s| s.frames.iter())
+            .find(|f| matches!(f.content, Content::Caption { .. }))
+            .unwrap()
+            .rect
+    };
+    let side = title(&before).side();
+    assert_eq!(title(&before), crate::text::text_band(&before.format, side), "where it always was");
+    let styles = TextStyles {
+        title: TextKind {
+            style: TextStyle { size: Some(TextSize::Pt(30.0)), ..TextStyle::default() },
+            frame: Some(Rect { x: 0.0, y: 0.0, w: 1.0, h: 0.2 }),
+        },
+        caption: CaptionKind { height: Some(0.06), gap: Some(0.01), ..CaptionKind::default() },
+        ..TextStyles::default()
+    };
+    let ops = act(&mut edition, &doc, RIGHT, Action::SetTextStyles { styles: Box::new(styles.clone()) });
+    assert_eq!(ops, vec![EditionOp::SetTextStyles { styles: Box::new(styles.clone()) }]);
+    let after = layout(&edition, &doc, RIGHT);
+    let m = after.format.page_margins(side);
+    assert!((title(&after).y - m.top).abs() < 1e-9, "the title sits in its box, at the top of the margins");
+    assert!((caption(&after).h - 0.06).abs() < 1e-9);
+    assert_eq!(after.looks.title.size, TextSize::Pt(30.0));
+    // Typing in a size, step by step, is one change.
+    assert_eq!(Action::SetTextStyles { styles: Box::new(styles.clone()) }.coalesce(), Some("text styles"));
+    let mut bad = styles.clone();
+    bad.text.style.colour = Some("blue".into());
+    assert!(plan(&edition, &doc, RIGHT, &[Action::SetTextStyles { styles: Box::new(bad) }]).is_err());
+    let newer: Edition =
+        serde_json::from_str(r#"{"layout":{"type":"book","styles":{"title":{"style":{"align":"distributed"}}}}}"#)
+            .unwrap();
+    assert!(history::Document::unreadable(&newer).is_some());
+}
+
+#[test]
+fn page_numbers_follow_the_books_rules() {
+    use crate::text::{FolioSkip, Folios};
+    let doc = story(&[("Harbour", 3)]);
+    // A book from before the setting numbers every page, the inside of the cover apart.
+    let mut edition = legacy_book();
+    if let crate::edition::Layout::Book(b) = &mut edition.layout {
+        b.folios = None;
+    }
+    let shown = |e: &Edition| {
+        layout(e, &doc, RIGHT)
+            .spreads
+            .iter()
+            .flat_map(|s| (0..2).filter(|&i| s.pages[i].is_some()).map(move |i| s.folios[i]))
+            .collect::<Vec<_>>()
+    };
+    assert!(shown(&edition).iter().all(|s| *s));
+    let l = layout(&edition, &doc, RIGHT);
+    assert!(!l.spreads[0].folios[0] && l.spreads[0].pages[0].is_none(), "no number on the inside of the cover");
+    // Not on chapter title pages.
+    let folios = Folios { show: true, not_on: [FolioSkip::TitlePage].into() };
+    act(&mut edition, &doc, RIGHT, Action::SetFolios { folios: folios.clone() });
+    let l = layout(&edition, &doc, RIGHT);
+    assert_eq!(l.folios, folios);
+    for s in &l.spreads {
+        for i in 0..2 {
+            let titled = s.sides[i].chapter.is_some();
+            if s.pages[i].is_some() {
+                assert_eq!(s.folios[i], !titled, "page {:?}", s.pages[i]);
+            }
+        }
+    }
+    // Full-bleed photos.
+    act(&mut edition, &doc, RIGHT, Action::SetDefaultLayout { layout: crate::edition::PageDefault::Full });
+    act(
+        &mut edition,
+        &doc,
+        RIGHT,
+        Action::SetFolios { folios: Folios { show: true, not_on: [FolioSkip::FullBleed].into() } },
+    );
+    let l = layout(&edition, &doc, RIGHT);
+    let photo_pages =
+        l.spreads.iter().flat_map(|s| (0..2).filter(|&i| !s.sides[i].slots.is_empty()).map(move |i| s.folios[i]));
+    assert!(photo_pages.into_iter().all(|f| !f));
+    // None at all.
+    act(&mut edition, &doc, RIGHT, Action::SetFolios { folios: Folios { show: false, ..Folios::default() } });
+    assert!(shown(&edition).iter().all(|s| !*s));
+    // A new book leaves out full-bleed, title and blank pages.
+    let new = Edition::book(crate::VersionId::new());
+    assert_eq!(new.as_book().unwrap().folios, Some(Folios::new_book()));
 }

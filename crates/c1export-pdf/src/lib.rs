@@ -194,7 +194,7 @@ fn text_problems(set: &Set, text: &str, role: TextRole, at: &MmRect, valign: VAl
                 out.push(Problem::warning(page.number, format!("The caption {quoted} runs off the page")));
             }
         }
-        TextRole::Title | TextRole::Text => {
+        TextRole::Title | TextRole::Text | TextRole::Added => {
             if height > at.h + FITS_MM {
                 let over = if valign == VAlign::Middle { "above and below" } else { "past" };
                 out.push(Problem::warning(

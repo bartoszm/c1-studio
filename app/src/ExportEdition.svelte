@@ -290,7 +290,6 @@
               <input type="checkbox" bind:checked={choice.bleed} /><span>With bleed{plan ? ` (${plan.format.bleed} mm)` : ""}<small>One page at a time; the file says where to cut</small></span>
             </label>
           {/if}
-          <label class="option"><input type="checkbox" bind:checked={choice.folios} /><span>Page numbers</span></label>
           <div class="photos" role="radiogroup" aria-label="Photos">
             <b>Photos</b>
             <label class="option"><input type="radio" name="photos" checked={!source.final} onchange={() => fromFolder(false)} /><span>From the library's previews<small>2560 px: enough for a screen, and A5 at home</small></span></label>

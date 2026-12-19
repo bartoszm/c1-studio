@@ -21,7 +21,6 @@ export type Choice = {
   clearEdge: boolean;
   /** For a print shop: pages with their bleed. */
   bleed: boolean;
-  folios: boolean;
   /** Whether the steps for folding are shown. */
   steps: boolean;
 };
@@ -54,7 +53,6 @@ export const DEFAULT_CHOICE: Choice = {
   form: "folder",
   clearEdge: true,
   bleed: true,
-  folios: true,
   steps: true,
 };
 
@@ -71,7 +69,6 @@ export function choiceFrom(kept: unknown): Choice {
     form: one(ZINE_FORMS, k.form, d.form),
     clearEdge: flag(k.clearEdge, d.clearEdge),
     bleed: flag(k.bleed, d.bleed),
-    folios: flag(k.folios, d.folios),
     steps: flag(k.steps, d.steps),
   };
 }
@@ -87,7 +84,8 @@ export function presetOf(c: Choice): ExportPreset {
     paper: "a4",
     clear_edge: c.goal !== "home" || c.clearEdge,
     bleed: c.goal === "shop" && c.bleed,
-    folios: c.folios,
+    // The book says which pages show their numbers (Text styles).
+    folios: true,
   };
 }
 
