@@ -139,6 +139,13 @@ impl TextStyle {
             && self.font.as_deref().is_none_or(good_font)
     }
 
+    /// This style with no Auto size: what a kind whose texts share one size (captions, page
+    /// numbers) takes. One of its texts may still be set to fit its own frame.
+    pub fn fixed(&self) -> TextStyle {
+        let size = self.size.filter(|s| !matches!(s, TextSize::Auto));
+        TextStyle { size, ..self.clone() }
+    }
+
     /// This style's values over `base`'s. A value no book can be set in (one written by
     /// hand, say: only changes made here are checked) is left out, as if unset.
     pub fn over(&self, base: &Look) -> Look {
@@ -520,9 +527,9 @@ impl Looks {
         Self {
             title: styles.title.style.over(&base.title),
             text: styles.text.style.over(&base.text),
-            caption: styles.caption.style.over(&base.caption),
+            caption: styles.caption.style.fixed().over(&base.caption),
             added: styles.added.style.over(&base.added),
-            folio: styles.folio.over(&base.folio),
+            folio: styles.folio.fixed().over(&base.folio),
         }
     }
 }

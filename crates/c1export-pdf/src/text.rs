@@ -9,13 +9,13 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use c1export::{Align, ExportDoc, Item, MmRect, PT_PER_MM, TextStyle, VAlign};
+use c1export::{Align, ExportDoc, Item, MmRect, PT_PER_MM, TextRole, TextStyle, VAlign};
 use krilla::geom::Point;
 use krilla::num::NormalizedF32;
 use krilla::paint::Fill;
 use krilla::surface::Surface;
 use krilla::text::{Font, GlyphId, KrillaGlyph};
-use parley::style::{FontFamily, FontFamilyName, GenericFamily, LineHeight, StyleProperty};
+use parley::style::{FontFamily, FontFamilyName, GenericFamily, LineHeight, OverflowWrap, StyleProperty};
 use parley::{BreakReason, FontContext, Layout, LayoutContext};
 
 /// What lays texts out: the machine's fonts, read once, and those already given to the file.
@@ -41,13 +41,26 @@ impl Default for Setter {
     }
 }
 
+impl Set {
+    /// How many lines it is set on.
+    pub fn lines(&self) -> usize {
+        self.layout.lines().count()
+    }
+}
+
 impl Setter {
     pub fn new() -> Self {
         Self { fonts: FontContext::new(), layouts: LayoutContext::new(), used: HashMap::new() }
     }
 
-    /// `text` in `style`, its lines no wider than `width_mm`.
+    /// `text` in `style`, its lines no wider than `width_mm`; a word too long for a line
+    /// broken where it reaches the end (as the book window breaks it).
     pub fn set(&mut self, text: &str, style: &TextStyle, width_mm: f64) -> Set {
+        self.set_wrapped(text, style, width_mm, OverflowWrap::Anywhere)
+    }
+
+    /// `text` set as [`Setter::set`] sets it, a word too long for a line broken or not as `wrap` says.
+    fn set_wrapped(&mut self, text: &str, style: &TextStyle, width_mm: f64, wrap: OverflowWrap) -> Set {
         let width = (width_mm * PT_PER_MM) as f32;
         let mut families: Vec<FontFamilyName<'static>> =
             style.families.iter().map(|f| FontFamilyName::Named(Cow::Owned(f.clone()))).collect();
@@ -56,6 +69,7 @@ impl Setter {
         builder.push_default(StyleProperty::FontFamily(FontFamily::List(Cow::Owned(families))));
         builder.push_default(StyleProperty::FontSize(style.size_pt as f32));
         builder.push_default(StyleProperty::LineHeight(LineHeight::FontSizeRelative(style.leading as f32)));
+        builder.push_default(StyleProperty::OverflowWrap(wrap));
         let mut layout: Layout<()> = builder.build(text);
         layout.break_all_lines(Some(width.max(1.0)));
         let missing = layout
@@ -188,9 +202,13 @@ pub fn families() -> Vec<String> {
 /// The smallest size a text set to fit its frame is set in, points: one that does not fit
 /// even so runs past its frame, as a fixed size would (and is said).
 pub const FIT_MIN_PT: f64 = 4.0;
+/// The smallest size a caption set to fit its frame is set in, points: a caption that does
+/// not fit even so runs down past its frame, as every caption may.
+pub const CAPTION_FIT_MIN_PT: f64 = 6.0;
 
 /// Gives each text of `doc` set to fit its frame the largest size at which it does, growing
-/// or shrinking from its style's size: from [`FIT_MIN_PT`] up to the frame's height, its
+/// or shrinking from its style's size: from [`FIT_MIN_PT`] ([`CAPTION_FIT_MIN_PT`] for a
+/// caption) up to the frame's height, its
 /// lines no wider than the frame and all of them inside it. The size is written into the
 /// text's own style, so the PDF and the online zine set it the same.
 pub fn fit(doc: &mut ExportDoc) {
@@ -203,18 +221,20 @@ pub fn fit(doc: &mut ExportDoc) {
             if !base.fit {
                 continue;
             }
-            let size_pt = fit_size(&mut setter, text, &base, at);
+            let least = if *role == TextRole::Caption { CAPTION_FIT_MIN_PT } else { FIT_MIN_PT };
+            let size_pt = fit_size(&mut setter, text, &base, at, least);
             *style = Some(Box::new(TextStyle { size_pt, fit: false, ..base }));
         }
     }
 }
 
-fn fit_size(setter: &mut Setter, text: &str, style: &TextStyle, at: &MmRect) -> f64 {
+/// The largest size from `least` up at which `text` fits `at`, its words kept whole.
+fn fit_size(setter: &mut Setter, text: &str, style: &TextStyle, at: &MmRect, least: f64) -> f64 {
     let mut fits = |pt: f64| {
-        let set = setter.set(text, &TextStyle { size_pt: pt, ..style.clone() }, at.w);
+        let set = setter.set_wrapped(text, &TextStyle { size_pt: pt, ..style.clone() }, at.w, OverflowWrap::Normal);
         f64::from(set.height) / PT_PER_MM <= at.h + 0.01 && f64::from(set.layout.width()) / PT_PER_MM <= at.w + 0.01
     };
-    let (mut lo, mut hi) = (FIT_MIN_PT, (at.h * PT_PER_MM).clamp(FIT_MIN_PT, 400.0));
+    let (mut lo, mut hi) = (least, (at.h * PT_PER_MM).clamp(least, 400.0));
     if !fits(lo) {
         return lo;
     }

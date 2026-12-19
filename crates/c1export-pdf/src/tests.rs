@@ -399,3 +399,72 @@ fn a_text_set_to_fit_grows_or_shrinks_to_its_frame() {
     // And it fits: nothing runs past its frame.
     assert!(check(&doc).iter().all(|p| !p.what.contains("runs")), "{:?}", check(&doc));
 }
+
+#[test]
+fn a_caption_set_to_fit_stops_at_six_points_and_runs_down_and_long_words_break() {
+    let mut doc = zine(1, PageDefault::Margin);
+    // A caption's box: one line high.
+    let at = c1export::MmRect { x: 10.0, y: 20.0, w: 60.0, h: 4.0 };
+    let mut style = doc.styles.caption.clone();
+    style.fit = true;
+    let long = "Red taxis wait by the ferry pier for the first boat of the morning. ".repeat(4);
+    doc.pages[0].items.push(Item::Text {
+        text: long.clone(),
+        role: TextRole::Caption,
+        at,
+        align: c1export::Align::Start,
+        valign: c1export::VAlign::Top,
+        style: Some(Box::new(style.clone())),
+    });
+    text::fit(&mut doc);
+    let s = doc.pages[0]
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Text { text, style: Some(s), .. } if *text == long => Some(s.clone()),
+            _ => None,
+        })
+        .expect("the caption");
+    let s = &*s;
+    assert_eq!(s.size_pt, text::CAPTION_FIT_MIN_PT, "never under six points");
+    // It runs down past its box, as every caption may, and that is no problem on the page.
+    let mut setter = text::Setter::new();
+    let set = setter.set(&long, s, at.w);
+    assert!(f64::from(set.height) / c1export::PT_PER_MM > at.h);
+    let problems = check(&doc);
+    assert!(!problems.iter().any(|p| p.what.contains("Red taxis")), "{problems:?}");
+    // A word too long for its line is broken, not left to run off the side.
+    let word = "Tsimshatsuitaxirankferrypierstarferry".repeat(3);
+    let set = setter.set(&word, &doc.styles.caption, 20.0);
+    assert!(set.lines() > 1, "broken over {} lines", set.lines());
+}
+
+#[test]
+fn a_text_set_to_fit_keeps_its_words_whole() {
+    let mut doc = zine(1, PageDefault::Margin);
+    // A square box, far higher than one line: broken words would let the size grow to it.
+    let at = c1export::MmRect { x: 10.0, y: 20.0, w: 20.0, h: 20.0 };
+    let mut style = doc.styles.caption.clone();
+    style.fit = true;
+    let word = "Tsimshatsui";
+    doc.pages[0].items.push(Item::Text {
+        text: word.into(),
+        role: TextRole::Caption,
+        at,
+        align: c1export::Align::Start,
+        valign: c1export::VAlign::Top,
+        style: Some(Box::new(style)),
+    });
+    text::fit(&mut doc);
+    let s = doc.pages[0]
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Text { text, style: Some(s), .. } if text == word => Some(s.clone()),
+            _ => None,
+        })
+        .expect("the caption");
+    assert!(s.size_pt > text::CAPTION_FIT_MIN_PT, "it grows: {}", s.size_pt);
+    let set = text::Setter::new().set(word, &s, at.w);
+    assert_eq!(set.lines(), 1, "as large as the word fits its line whole, at {} pt", s.size_pt);
+}

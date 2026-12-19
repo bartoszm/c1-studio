@@ -151,6 +151,10 @@ export type Handle = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 
 /** `rect` resized by dragging `handle` by (dx, dy): each edge moved snaps to a line or the
  *  grid, and the frame stays `min` mm at least (`MIN_FRAME_MM`; a text, `MIN_TEXT_MM`). */
+/** How far past the page's edges a frame can reach, in fractions of a page (as `within` in
+ *  c1projects' book.rs). */
+export const BLEED_KEPT = 0.02;
+
 export function resized(f: BookFormat, rect: BookRect, handle: Handle, dx: number, dy: number, others: BookRect[], min = MIN_FRAME_MM) {
   const lines = snapLines(f, others);
   const guides: Guide[] = [];
@@ -171,6 +175,9 @@ export function resized(f: BookFormat, rect: BookRect, handle: Handle, dx: numbe
   if (handle.includes("e")) r = Math.max(sx(r + dx), l + minW);
   if (handle.includes("n")) t = Math.min(sy(t + dy), b - minH);
   if (handle.includes("s")) b = Math.max(sy(b + dy), t + minH);
+  // A corner stops at the bleed's edge, as far as the book keeps a frame (else it would keep
+  // the size and move the frame back in).
+  [l, t, r, b] = [Math.max(l, -BLEED_KEPT), Math.max(t, -BLEED_KEPT), Math.min(r, 2 + BLEED_KEPT), Math.min(b, 1 + BLEED_KEPT)];
   return { rect: { x: l, y: t, w: r - l, h: b - t }, guides };
 }
 
