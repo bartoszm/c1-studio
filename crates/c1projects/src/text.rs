@@ -565,6 +565,7 @@ mod tests {
         assert_eq!(s.caption_box(), CaptionBox::default());
         assert_eq!(s.title_box(&f, 0), text_band(&f, 0));
         // The largest captions still leave four photos room.
+        let mut s = TextStyles::default();
         s.caption.height = Some(CAPTION_H_RANGE.1);
         s.caption.gap = Some(CAPTION_GAP_RANGE.1);
         assert!(s.is_valid());
