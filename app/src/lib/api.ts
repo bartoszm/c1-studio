@@ -1825,6 +1825,16 @@ export type FolioSkip = "full_bleed" | "title_page" | "blank" | "unknown";
 export type Folios = { show: boolean; not_on: FolioSkip[] };
 /** A text's look with every value set; `pt`: the size it is set in. `font` null: the book window's serif. */
 export type Look = { font: string | null; size: TextSize; pt: number; colour: string; align: TextAlign; valign: TextVAlign; leading: number };
+/** Which text a look of its own is for: named by what it is, so it follows the text. */
+export type TextOf =
+  | { type: "caption"; slot: SlotId }
+  | { type: "section"; section: SectionId }
+  | { type: "slot"; slot: SlotId }
+  | { type: "insert"; insert: InsertId }
+  | { type: "frame"; spread: SpreadId; frame: FrameId }
+  | { type: "unknown" };
+/** One text's own look over its kind's, and whether the book hides it. */
+export type TextOwn = { of: TextOf; style: TextStyle; hidden?: boolean };
 export type TextBoxes = { title: BookRect; text: BookRect; added: BookRect; caption: { h: number; gap: number } };
 export type Looks = { title: Look; text: Look; caption: Look; added: Look; folio: Look };
 /** The font families on this machine. */
@@ -2040,6 +2050,10 @@ export type LaidFrame = {
   key: string | null;
   crop: BookCrop | null;
   number: number | null;
+  /** For a text: how it looks (its kind's look with its own over it). */
+  look: Look | null;
+  /** A text the book hides: faint in the window, in no export. */
+  hidden: boolean;
 };
 /** A spread as laid out. `pinned`: kept as the user changed it; `cover`: the first spread
  *  of a book starting on the right (its left page is the inside cover); `pages`: page
@@ -2102,6 +2116,10 @@ export type EditionLayout = {
     /** Where each kind of text goes, every box set (fractions of the margin box). */
     boxes: TextBoxes;
     folios: Folios;
+    /** Texts with a look of their own, or hidden. */
+    texts: TextOwn[];
+    /** Page numbers shown or hidden by hand, by page number (as text: JSON's keys). */
+    folio_pages: Record<string, boolean>;
   };
   /** The walls hung; null for a book. */
   walls: WallsLayout | null;
@@ -2144,6 +2162,10 @@ export type BookAction =
   /** All of the book's Text styles; a run of them is one change. */
   | { action: "set_text_styles"; styles: TextStyles }
   | { action: "set_folios"; folios: Folios }
+  /** One text's own look and hidden mark; one that changes nothing goes. A run of them on one text is one change. */
+  | { action: "set_text_own"; own: TextOwn }
+  /** A page's number shown or hidden by hand; null: as the rules say. */
+  | { action: "set_folio_page"; page: number; show: boolean | null }
   /** Pages' own layouts (by `PageInfo.key`), several at once in one change, each page
    *  following the photo it started with; null: the book's default again. */
   | { action: "set_layout"; pages: number[]; template: BookTemplate | null }

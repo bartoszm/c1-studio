@@ -16,7 +16,9 @@ use c1projects::crop::Crop;
 use c1projects::edition::{CaptionMode, Content, Edition, Format, InsertKind, Rect};
 use c1projects::{Doc, PlaceholderKind, SlotId, SlotKind};
 
-use crate::{Align, Binding, ExportDoc, Item, MmRect, Page, Problem, SCHEMA, Side, SizeMm, Styles, TextRole, VAlign};
+use crate::{
+    Align, Binding, ExportDoc, Item, MmRect, Page, Problem, SCHEMA, Side, SizeMm, Styles, TextRole, TextStyle, VAlign,
+};
 
 /// A photo as the library has it: what a book needs to place it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -159,15 +161,19 @@ fn place(
     page: &mut Page,
     problems: &mut Vec<Problem>,
 ) {
+    // A text the book hides, or one with no words, prints nothing.
     let set = |text: String, role: TextRole| {
         let text = text.trim_end().to_owned();
-        let style = words.styles.of(role);
-        (frame.rect.side() == side && !text.is_empty()).then(|| Item::Text {
+        let own = frame.look.as_ref().map(TextStyle::of_look).filter(|s| s != words.styles.of(role));
+        let style = own.as_ref().unwrap_or_else(|| words.styles.of(role));
+        let (align, valign) = (style.align, style.valign);
+        (frame.rect.side() == side && !text.is_empty() && !frame.hidden).then(|| Item::Text {
             text,
             role,
             at: on_page(&frame.rect, side, format),
-            align: style.align,
-            valign: style.valign,
+            align,
+            valign,
+            style: own.map(Box::new),
         })
     };
     let item = match &frame.content {
@@ -297,6 +303,7 @@ fn folio(number: u32, side: usize, format: &Format, styles: &Styles) -> Item {
             Align::Start | Align::Justify => outer,
         },
         valign: VAlign::Bottom,
+        style: None,
     }
 }
 
@@ -522,6 +529,42 @@ mod tests {
         }));
         c1projects::edition::apply(&mut edition, &[EditionOp::SetFolios { folios: off }]).unwrap();
         assert_eq!(numbered(&built(&edition, &doc, &photos, FirstPage::Left)), 0);
+    }
+
+    #[test]
+    fn a_text_of_its_own_look_prints_so_and_a_hidden_one_not_at_all() {
+        use c1projects::text::{TextOf, TextOwn, TextSize, TextStyle as Own};
+        let (doc, mut photos) = story(2, "Harbour");
+        photos.get_mut("k0").unwrap().caption = Some("Boats".into());
+        photos.get_mut("k1").unwrap().caption = Some("Taxis".into());
+        let mut edition = book_of(PageDefault::Margin);
+        let slots: Vec<_> = doc.sequence.slots().map(|s| s.id).collect();
+        let own = |slot, size: f64, hidden| {
+            let style = Own { size: Some(TextSize::Pt(size)), colour: Some("#aa0000".into()), ..Own::default() };
+            EditionOp::SetTextOwn { own: Box::new(TextOwn { of: TextOf::Caption { slot }, style, hidden }) }
+        };
+        c1projects::edition::apply(&mut edition, &[own(slots[0], 11.0, false), own(slots[1], 9.0, true)]).unwrap();
+        let out = built(&edition, &doc, &photos, FirstPage::Left);
+        let captions: Vec<_> = out
+            .doc
+            .pages
+            .iter()
+            .flat_map(|p| &p.items)
+            .filter_map(|i| match i {
+                Item::Text { text, role: TextRole::Caption, style, .. } => Some((text.as_str(), style.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(captions.len(), 1, "the hidden one is left out");
+        let style = captions[0].1.as_ref().expect("a style of its own");
+        assert_eq!((captions[0].0, style.size_pt, style.colour), ("Boats", 11.0, [0xaa, 0, 0]));
+        assert!(
+            out.doc.pages.iter().flat_map(|p| &p.items).all(|i| match i {
+                Item::Text { role: TextRole::Title, style, .. } => style.is_none(),
+                _ => true,
+            }),
+            "the others keep their role's"
+        );
     }
 
     #[test]

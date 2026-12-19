@@ -1,7 +1,9 @@
 // How a book's texts look in the book window, and the pure parts of its Text styles window.
 // The looks come resolved from Rust (`BookLayout.looks`): this only turns them into CSS.
 
-import type { BookFormat, BookRect, Folios, FolioSkip, Look, Looks, TextAlign, TextKind, TextSize, TextStyle, TextStyles, TextVAlign } from "./api";
+import type {
+  BookFormat, BookRect, FolioSkip, Folios, FrameContent, FrameId, Look, Looks, SpreadId, TextAlign, TextKind, TextOf, TextOwn, TextSize, TextStyle, TextStyles, TextVAlign,
+} from "./api";
 
 export const PT_PER_MM = 72 / 25.4;
 /** How far in from the page's sides a page number's line runs, in fractions of the page's
@@ -56,8 +58,7 @@ export function styleOf(s: TextStyles, k: KindId): TextStyle {
 
 /** Text styles with `patch` over a kind's style: a value `undefined` goes back to the book window's. */
 export function withStyle(s: TextStyles, k: KindId, patch: Partial<TextStyle>): TextStyles {
-  const style: TextStyle = { ...styleOf(s, k), ...patch };
-  for (const key of Object.keys(style) as (keyof TextStyle)[]) if (style[key] === undefined) delete style[key];
+  const style = patched(styleOf(s, k), patch);
   if (k === "folio") return { ...s, folio: style };
   return { ...s, [k]: { ...s[k], style } };
 }
@@ -88,10 +89,12 @@ export function isOwn(s: TextStyles, k: KindId): boolean {
 /** A size as the size field shows it: points with one decimal at most. */
 export const sizeText = (pt: number) => String(Math.round(pt * 10) / 10);
 
-/** What the size field holds as a size: points from 2 to 400; empty: the book window's; anything else: null. */
+/** What the size field holds as a size: points from 2 to 400, or "auto" (as large as fits
+ *  its frame); empty: the book window's; anything else: null. */
 export function parseSize(text: string): TextSize | undefined | null {
   const t = text.trim().toLowerCase().replace(/\s*pt$/, "").replace(",", ".");
   if (!t) return undefined;
+  if (t === "auto" || t === "a") return "auto";
   const pt = Number(t);
   return Number.isFinite(pt) && pt >= 2 && pt <= 400 ? Math.round(pt * 10) / 10 : null;
 }
@@ -156,4 +159,91 @@ export function canon(v: unknown): string {
     return `{${Object.keys(o).filter((k) => o[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canon(o[k])}`).join(",")}}`;
   }
   return JSON.stringify(v);
+}
+
+/** The text a frame holds, if it holds words (a story's slot only when it is a text). */
+export function textOf(spread: SpreadId, frame: FrameId, content: FrameContent, storyText: boolean): TextOf | null {
+  switch (content.type) {
+    case "caption":
+      return { type: "caption", slot: content.slot };
+    case "section":
+      return { type: "section", section: content.section };
+    case "slot":
+      return storyText ? { type: "slot", slot: content.slot } : null;
+    case "insert":
+      return { type: "insert", insert: content.insert };
+    case "text":
+      return { type: "frame", spread, frame };
+    default:
+      return null;
+  }
+}
+
+/** Whether a text is hidden by its own mark (a chapter's title goes with its page, a story's text is left out). */
+export const hidesItself = (of: TextOf) => of.type === "caption" || of.type === "insert" || of.type === "frame";
+
+/** A text's own entry in the book, if it has one. */
+export function ownOf(texts: readonly TextOwn[], of: TextOf): TextOwn | null {
+  const key = canon(of);
+  return texts.find((t) => canon(t.of) === key) ?? null;
+}
+
+/** A size as the size field shows it: "auto", points, or nothing. */
+export const sizeField = (size: TextSize | undefined) => (size === "auto" ? "auto" : typeof size === "number" ? sizeText(size) : "");
+
+/** A style with `patch` over it; a value `undefined` is taken away. */
+export function patched(style: TextStyle, patch: Partial<TextStyle>): TextStyle {
+  const out: TextStyle = { ...style, ...patch };
+  for (const key of Object.keys(out) as (keyof TextStyle)[]) if (out[key] === undefined) delete out[key];
+  return out;
+}
+
+/** What a window sent to the book and what comes back: a value that comes back as it was
+ *  sent (or as one sent before it, still on its way) is the window's own echo and is not
+ *  shown again; any other is a change from elsewhere (Ctrl+Z, say). */
+export class Echoes {
+  private inflight = new Set<string>();
+  private last = "";
+  /** `v` as sent: a plain copy. */
+  sent<T>(v: T): T {
+    const json = canon(v);
+    this.inflight.add(json);
+    this.last = json;
+    return JSON.parse(json) as T;
+  }
+  /** Whether `v`, come from the book, is a change from elsewhere. */
+  outside(v: unknown): boolean {
+    const now = canon(v);
+    if (now === this.last) {
+      this.inflight.clear();
+      return false;
+    }
+    return !this.inflight.has(now);
+  }
+}
+
+/** A text frame's own look as inline CSS: font, size (none for Auto: it is measured),
+ *  colour, line height, alignment; with `vertical`, its place up and down the frame too. */
+export function frameLook(l: Look, f: Pick<BookFormat, "width">, vertical = true): string {
+  const size = l.size === "auto" ? "" : `font-size:${+cqwOf(l.pt, f).toFixed(4)}cqw;`;
+  const v = vertical ? `align-items:${VALIGN_CSS[l.valign]};` : "";
+  return `font-family:${fontStack(l.font)};${size}color:${l.colour};line-height:${l.leading};text-align:${ALIGN_CSS[l.align]};${v}`;
+}
+
+/** The smallest size an Auto text is set in, points (as FIT_MIN_PT in c1export-pdf). */
+export const FIT_MIN_PT = 4;
+
+/** The largest size an Auto text in a frame `h` (fraction of the page's height) high can be, in cqw. */
+export const fitMaxCqw = (h: number, f: Pick<BookFormat, "width" | "height">) => cqwOf(Math.min(400, h * f.height * PT_PER_MM), f);
+
+/** The largest of `lo`..`hi` for which `fits` holds, to a thousandth; `lo` when none does. */
+export function largestFitting(lo: number, hi: number, fits: (v: number) => boolean): number {
+  if (!fits(lo)) return lo;
+  if (fits(hi)) return hi;
+  for (let i = 0; i < 16 && hi - lo > 0.001; i++) {
+    const mid = (lo + hi) / 2;
+    if (fits(mid)) lo = mid;
+    else hi = mid;
+  }
+  return Math.floor(lo * 1000) / 1000;
 }

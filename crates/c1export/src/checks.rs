@@ -54,8 +54,8 @@ pub fn printed(
                         out.push(Problem::note(page.number, what));
                     }
                 }
-                Item::Text { role, .. } => {
-                    let size = doc.styles.of(*role).size_pt * scale;
+                Item::Text { role, style, .. } => {
+                    let size = doc.styles.of_text(*role, style).size_pt * scale;
                     smallest.entry(*role).and_modify(|s| *s = s.min(size)).or_insert(size);
                 }
             }
@@ -93,7 +93,8 @@ mod tests {
         let page = |i: usize| {
             let at = MmRect { x: 10.0, y: 250.0, w: 100.0, h: 20.0 };
             let (align, valign) = (Align::Start, VAlign::Top);
-            let mut items = vec![Item::Text { text: "Words".into(), role: TextRole::Caption, at, align, valign }];
+            let mut items =
+                vec![Item::Text { text: "Words".into(), role: TextRole::Caption, at, align, valign, style: None }];
             if i < 2 {
                 let photo = MmRect { x: -240.0 * i as f64, y: 0.0, w: 480.0, h: 320.0 };
                 items.push(Item::Image { key: "k".into(), clip: photo, photo });

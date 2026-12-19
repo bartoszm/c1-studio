@@ -7,19 +7,13 @@
   while it is open, so a field never jumps under the cursor. Each change goes to the book
   at once (a colour being picked, a little later); a run of them is one step to undo.
 -->
-<script lang="ts" module>
-  /** The machine's fonts, read once a session. */
-  let cached: string[] | null = null;
-</script>
-
 <script lang="ts">
-  import { onDestroy, onMount, untrack } from "svelte";
-  import * as api from "./lib/api";
-  import type { BookFormat, BookRect, Folios, Looks, TextAlign, TextBoxes, TextStyles, TextVAlign } from "./lib/api";
+  import { onDestroy, untrack } from "svelte";
+  import TextControls from "./TextControls.svelte";
+  import type { BookFormat, BookRect, Folios, Looks, TextBoxes, TextStyles } from "./lib/api";
   import { pageMargins } from "./lib/book";
   import {
-    FOLIO_SKIPS, KINDS, boxMoved, canon, boxResized, fontStack, isOwn, parseSize, sizeText, skips, styleOf, withBox, withCaption, withSkip, withStyle,
-    type KindId,
+    Echoes, FOLIO_SKIPS, KINDS, boxMoved, boxResized, fontStack, isOwn, skips, styleOf, withBox, withCaption, withSkip, withStyle, type KindId,
   } from "./lib/textStyle";
 
   let {
@@ -50,42 +44,27 @@
   // you type); a change from elsewhere (Ctrl+Z, say) is.
   let draft = $state<TextStyles>(structuredClone(untrack(() => $state.snapshot(styles))));
   let pages = $state<Folios>(structuredClone(untrack(() => $state.snapshot(folios))));
-  /** What was sent and may not be back yet, as JSON; the last of them. */
-  let inflight = { styles: new Set<string>(), folios: new Set<string>() };
-  let lastSent = { styles: "", folios: "" };
+  const echoes = { styles: new Echoes(), folios: new Echoes() };
   $effect(() => {
-    const now = canon(styles);
+    const now = $state.snapshot(styles) as TextStyles;
     untrack(() => {
-      if (now === lastSent.styles) inflight.styles.clear();
-      else if (!inflight.styles.has(now) && !later) {
-        draft = JSON.parse(now);
-        sizeTyped = null;
+      if (echoes.styles.outside(now) && !later) {
+        draft = structuredClone(now);
+        controls?.forget();
       }
     });
   });
   $effect(() => {
-    const now = canon(folios);
+    const now = $state.snapshot(folios) as Folios;
     untrack(() => {
-      if (now === lastSent.folios) inflight.folios.clear();
-      else if (!inflight.folios.has(now)) pages = JSON.parse(now);
+      if (echoes.folios.outside(now)) pages = structuredClone(now);
     });
   });
   function out(next: TextStyles) {
-    const json = canon(next);
-    inflight.styles.add(json);
-    lastSent.styles = json;
-    onstyles(JSON.parse(json));
+    onstyles(echoes.styles.sent(next));
   }
   let kind = $state<KindId>("title");
-
-  let families = $state<string[]>(cached ?? []);
-  onMount(async () => {
-    try {
-      families = cached ??= await api.fonts();
-    } catch {
-      families = [];
-    }
-  });
+  let controls = $state<TextControls>();
 
   const own = $derived(styleOf(draft, kind));
   const look = $derived(looks[kind]);
@@ -113,33 +92,11 @@
     }
   });
 
-  // The size field: what is typed until Enter or leaving it.
-  let sizeTyped = $state<string | null>(null);
-  const sizeShown = $derived(sizeTyped ?? (typeof own.size === "number" ? sizeText(own.size) : ""));
-  const sizeBad = $derived(sizeTyped !== null && parseSize(sizeTyped) === null);
-  function commitSize() {
-    if (sizeTyped === null) return;
-    const size = parseSize(sizeTyped);
-    if (size !== null) send(withStyle(draft, kind, { size }));
-    sizeTyped = size === null ? sizeTyped : null;
-  }
   function pick(k: KindId) {
-    commitSize();
-    sizeTyped = null;
+    controls?.commitSize();
+    controls?.forget();
     kind = k;
   }
-
-  const ALIGNS: { id: TextAlign; name: string; folio?: string }[] = [
-    { id: "start", name: "Left", folio: "Outer edge" },
-    { id: "centre", name: "Centre", folio: "Middle" },
-    { id: "end", name: "Right", folio: "Inner edge" },
-    { id: "justify", name: "Justified" },
-  ];
-  const VALIGNS: { id: TextVAlign; name: string }[] = [
-    { id: "top", name: "Top" },
-    { id: "middle", name: "Middle" },
-    { id: "bottom", name: "Bottom" },
-  ];
 
   // The default box, on a small page.
   const boxKind = $derived(kind === "title" || kind === "text" || kind === "added" ? kind : null);
@@ -176,20 +133,17 @@
     const t = text.trim().replace(",", ".");
     if (!t) return send(withCaption(draft, { [which]: undefined }));
     const v = Number(t) / format.height;
-    const [lo, hi] = which === "height" ? [0.005, 0.3] : [0, 0.2];
+    const [lo, hi] = which === "height" ? [0.005, 0.12] : [0, 0.06];
     if (Number.isFinite(v) && v >= lo && v <= hi) send(withCaption(draft, { [which]: Math.round(v * 1e5) / 1e5 }));
   }
 
   function setFolios(next: Folios) {
     pages = next;
-    const json = canon(next);
-    inflight.folios.add(json);
-    lastSent.folios = json;
-    onfolios(JSON.parse(json));
+    onfolios(echoes.folios.sent(next));
   }
 
   function resetKind() {
-    sizeTyped = null;
+    controls?.forget();
     let next = withStyle(draft, kind, { font: undefined, size: undefined, colour: undefined, align: undefined, valign: undefined, leading: undefined });
     if (boxKind) next = withBox(next, boxKind, null);
     if (kind === "caption") next = withCaption(next, { height: undefined, gap: undefined });
@@ -218,81 +172,16 @@
       {/each}
     </div>
     <div class="controls" role="tabpanel" aria-label={KINDS.find((k) => k.id === kind)?.name}>
-      <label>
-        <span>Font</span>
-        <select
-          disabled={readOnly}
-          value={own.font ?? ""}
-          style="font-family:{fontStack(own.font)}"
-          onchange={(e) => send(withStyle(draft, kind, { font: e.currentTarget.value || undefined }))}
-        >
-          <option value="" style="font-family:{fontStack(null)}">The book's serif (Georgia)</option>
-          {#if own.font && !families.includes(own.font)}<option value={own.font}>{own.font} (not on this computer)</option>{/if}
-          {#each families as name (name)}<option value={name} style="font-family:{fontStack(name)}">{name}</option>{/each}
-        </select>
-      </label>
-      <label>
-        <span>Size</span>
-        <span class="row">
-          <input
-            class="num"
-            class:bad={sizeBad}
-            disabled={readOnly}
-            value={sizeShown}
-            placeholder={sizeText(look.pt)}
-            aria-invalid={sizeBad}
-            title="In points, 2 to 400; empty: the book window's size, which follows the page's width"
-            oninput={(e) => (sizeTyped = e.currentTarget.value)}
-            onblur={commitSize}
-            onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitSize(); } }}
-          /> pt
-        </span>
-      </label>
-      <label>
-        <span>Colour</span>
-        <span class="row">
-          <input type="color" disabled={readOnly} value={own.colour ?? look.colour} oninput={(e) => sendSoon(withStyle(draft, kind, { colour: e.currentTarget.value }))} />
-          {#if own.colour}<button class="toggle mini" disabled={readOnly} title="The book window's colour" onclick={() => send(withStyle(draft, kind, { colour: undefined }))}>×</button>{/if}
-        </span>
-      </label>
-      <div class="field">
-        <span>{kind === "folio" ? "Where" : "Across"}</span>
-        <span class="seg" role="group" aria-label="Alignment">
-          {#each ALIGNS.filter((a) => kind !== "folio" || a.folio) as a (a.id)}
-            {@const on = (own.align ?? look.align) === a.id}
-            <button class="toggle" class:on aria-pressed={on} disabled={readOnly} onclick={() => send(withStyle(draft, kind, { align: a.id }))}>{kind === "folio" ? a.folio : a.name}</button>
-          {/each}
-        </span>
-      </div>
-      {#if kind !== "folio" && kind !== "caption"}
-        <div class="field">
-          <span>Up and down</span>
-          <span class="seg" role="group" aria-label="Vertical alignment">
-            {#each VALIGNS as v (v.id)}
-              {@const on = (own.valign ?? look.valign) === v.id}
-              <button class="toggle" class:on aria-pressed={on} disabled={readOnly} onclick={() => send(withStyle(draft, kind, { valign: v.id }))}>{v.name}</button>
-            {/each}
-          </span>
-        </div>
-      {/if}
-      {#if kind !== "folio"}
-        <label>
-          <span>Line spacing</span>
-          <input
-            class="num"
-            type="number"
-            min="0.5"
-            max="4"
-            step="0.05"
-            disabled={readOnly}
-            value={own.leading ?? look.leading}
-            onchange={(e) => {
-              const v = Number(e.currentTarget.value);
-              if (Number.isFinite(v) && v >= 0.5 && v <= 4) send(withStyle(draft, kind, { leading: Math.round(v * 100) / 100 }));
-            }}
-          />
-        </label>
-      {/if}
+      <TextControls
+        bind:this={controls}
+        style={own}
+        {look}
+        {readOnly}
+        folio={kind === "folio"}
+        vertical={kind !== "folio" && kind !== "caption"}
+        leading={kind !== "folio"}
+        onpatch={(patch, soon) => (soon ? sendSoon : send)(withStyle(draft, kind, patch))}
+      />
       {#if boxKind && shownBox}
         <div class="field top">
           <span>Default box</span>
@@ -364,15 +253,9 @@
   .controls label.check { display: flex; gap: 6px; color: var(--text); }
   .checks { display: flex; flex-direction: column; gap: 4px; }
   .row { display: flex; gap: 6px; align-items: center; }
-  select { max-width: 100%; padding: 3px 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; color: var(--text); font-size: 13px; }
   .num { width: 70px; padding: 3px 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; color: var(--text); }
-  .num.bad { border-color: var(--error); }
-  input[type="color"] { width: 40px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: none; }
-  .seg { display: inline-flex; flex-wrap: wrap; gap: 2px; }
   .toggle { padding: 2px 9px; font-size: 12px; }
-  .toggle.on { color: var(--text); border-color: var(--queued); }
   .toggle:disabled { opacity: 0.45; }
-  .mini { padding: 0 6px; }
   .reset { align-self: flex-start; }
   .boxcol { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
   .page { position: relative; background: #efebe4; border-radius: 2px; touch-action: none; }
