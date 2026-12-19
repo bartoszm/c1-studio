@@ -91,6 +91,7 @@ pub fn build(
     };
     let styles = built.doc.styles.clone();
     let words = Words { edition, doc, photos, captions: layout.captions, styles: &styles };
+    let edition_folios = &layout.folios;
     for spread in &layout.spreads {
         for side in 0..2 {
             // The inside of the cover is no page of the book.
@@ -106,7 +107,13 @@ pub fn build(
                 place(frame, spread, side, format, &words, &mut page, &mut built.problems);
             }
             if options.folios && spread.folios[side] {
-                page.items.push(folio(number, side, format, &built.doc.styles));
+                page.items.push(folio(
+                    edition_folios.number(number),
+                    side,
+                    format,
+                    &built.doc.styles,
+                    edition_folios.at_top(),
+                ));
             }
             built.doc.pages.push(page);
         }
@@ -305,9 +312,9 @@ fn on_page(r: &Rect, side: usize, format: &Format) -> MmRect {
     }
 }
 
-/// The number of the page `side`, at its bottom: at its outer corner, its inner one or its
-/// middle, as the page numbers' style says.
-fn folio(number: u32, side: usize, format: &Format, styles: &Styles) -> Item {
+/// The number of the page `side`, at its bottom (`top`: its head): at its outer corner, its
+/// inner one or its middle, as the page numbers' style says.
+fn folio(number: u32, side: usize, format: &Format, styles: &Styles, top: bool) -> Item {
     let (w, h) = (format.width, format.height);
     let line = styles.folio.size_pt * styles.folio.leading / crate::PT_PER_MM;
     let width = w * (1.0 - 2.0 * FOLIO_IN);
@@ -315,13 +322,18 @@ fn folio(number: u32, side: usize, format: &Format, styles: &Styles) -> Item {
     Item::Text {
         text: number.to_string(),
         role: TextRole::Folio,
-        at: MmRect { x: w * FOLIO_IN, y: h * (1.0 - FOLIO_UP) - line, w: width, h: line },
+        at: MmRect {
+            x: w * FOLIO_IN,
+            y: if top { h * FOLIO_UP } else { h * (1.0 - FOLIO_UP) - line },
+            w: width,
+            h: line,
+        },
         align: match styles.folio.align {
             Align::Centre => Align::Centre,
             Align::End => inner,
             Align::Start | Align::Justify => outer,
         },
-        valign: VAlign::Bottom,
+        valign: if top { VAlign::Top } else { VAlign::Bottom },
         style: None,
     }
 }
@@ -505,6 +517,27 @@ mod tests {
             });
             assert_eq!(folio, Some(if page.side == Side::Left { Align::Start } else { Align::End }));
         }
+    }
+
+    #[test]
+    fn page_numbers_count_on_from_the_start_set_and_stand_at_the_head_when_asked() {
+        use c1projects::text::{FolioAt, Folios};
+        let (doc, photos) = story(2, "Harbour");
+        let mut edition = book_of(PageDefault::Margin);
+        let folios = Folios { start: Some(11), at: Some(FolioAt::Top), ..Folios::default() };
+        c1projects::edition::apply(&mut edition, &[EditionOp::SetFolios { folios }]).unwrap();
+        let out = built(&edition, &doc, &photos, FirstPage::Left);
+        for page in &out.doc.pages {
+            let Some((text, at, valign)) = page.items.iter().find_map(|i| match i {
+                Item::Text { role: TextRole::Folio, text, at, valign, .. } => Some((text.clone(), *at, *valign)),
+                _ => None,
+            }) else {
+                continue;
+            };
+            assert_eq!(text, (page.number.unwrap() + 10).to_string());
+            assert!(at.y < page.trim.h / 4.0 && valign == VAlign::Top, "{at:?}");
+        }
+        assert!(out.doc.pages.iter().any(|p| !texts(p, TextRole::Folio).is_empty()));
     }
 
     #[test]

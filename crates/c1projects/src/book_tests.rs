@@ -1361,7 +1361,7 @@ fn page_numbers_follow_the_books_rules() {
     let l = layout(&edition, &doc, RIGHT);
     assert!(!l.spreads[0].folios[0] && l.spreads[0].pages[0].is_none(), "no number on the inside of the cover");
     // Not on chapter title pages.
-    let folios = Folios { show: true, not_on: [FolioSkip::TitlePage].into() };
+    let folios = Folios { show: true, not_on: [FolioSkip::TitlePage].into(), ..Folios::default() };
     act(&mut edition, &doc, RIGHT, Action::SetFolios { folios: folios.clone() });
     let l = layout(&edition, &doc, RIGHT);
     assert_eq!(l.folios, folios);
@@ -1379,7 +1379,7 @@ fn page_numbers_follow_the_books_rules() {
         &mut edition,
         &doc,
         RIGHT,
-        Action::SetFolios { folios: Folios { show: true, not_on: [FolioSkip::FullBleed].into() } },
+        Action::SetFolios { folios: Folios { show: true, not_on: [FolioSkip::FullBleed].into(), ..Folios::default() } },
     );
     let l = layout(&edition, &doc, RIGHT);
     let photo_pages =

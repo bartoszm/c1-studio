@@ -105,6 +105,19 @@ export function parseSize(text: string): TextSize | undefined | null {
 /** Whether a page-number rule is on. */
 export const skips = (f: Folios, k: FolioSkip) => f.not_on.includes(k);
 
+/** The highest number a book's first page may carry (as FOLIO_START_MAX in c1projects). */
+export const FOLIO_START_MAX = 9999;
+
+/** The number printed on the book's page `page` (as `Folios::number` in c1projects). */
+export const folioNumber = (f: Folios | undefined, page: number) => page + Math.min(FOLIO_START_MAX, Math.max(1, f?.start ?? 1)) - 1;
+
+/** `f` with its first page carrying `start`, and at the head of the page or not; the
+ *  defaults (1, the foot) are left out, as the book writes them. */
+export function withFolioPlace(f: Folios, start: number, top: boolean): Folios {
+  const { start: _s, at: _a, ...rest } = f;
+  return { ...rest, ...(start !== 1 ? { start } : {}), ...(top ? { at: "top" as const } : {}) };
+}
+
 /** Page numbers with a rule turned on or off; the rules in the book's order (as it sends them back). */
 export function withSkip(f: Folios, k: FolioSkip, on: boolean): Folios {
   const not_on = f.not_on.filter((x) => x !== k);

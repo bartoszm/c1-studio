@@ -215,6 +215,17 @@ pub struct TextStyle {
 
 pub use c1projects::book::SAFE_MM;
 
+/// A font file an online zine carries, for readers whose computer lacks the font: one face
+/// of `family`, for the weights `weight` (one, or a variable face's span) and slant.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FontFile {
+    pub family: String,
+    pub weight: (u16, u16),
+    pub italic: bool,
+    /// The font file as it is (TrueType or OpenType).
+    pub data: Vec<u8>,
+}
+
 /// The box behind a caption set on a photo, when its style sets none: white, a fifth see-through
 /// (as the book window draws it).
 pub const ON_PHOTO: [u8; 4] = [255, 255, 255, 204];

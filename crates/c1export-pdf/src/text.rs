@@ -294,6 +294,123 @@ pub fn families() -> Vec<Family> {
         .collect()
 }
 
+/// Fonts every reader's computer or phone has: a zine need not carry them.
+const EVERYWHERE: [&str; 8] =
+    ["Georgia", "Times New Roman", "Arial", "Verdana", "Trebuchet MS", "Courier New", "Helvetica", "Times"];
+
+/// The largest font file a zine carries (bytes): a font for Chinese or Japanese is many
+/// times this, and readers of those mostly have one.
+const ZINE_FONT_MAX: usize = 4_000_000;
+
+/// The font files the online zine of `doc` carries: a face for each font, weight and slant
+/// its texts are set in, when this machine has it and its maker lets it be carried (the
+/// OS/2 table's fsType); what cannot be carried is said.
+pub fn zine_fonts(doc: &ExportDoc) -> (Vec<c1export::FontFile>, Vec<c1export::Problem>) {
+    let mut wanted: Vec<(String, u16, bool)> = Vec::new();
+    let styles = &doc.styles;
+    let mut want = |s: &TextStyle| {
+        if let Some(family) = s.families.first() {
+            let key = (family.clone(), s.weight, s.italic);
+            if !wanted.contains(&key) {
+                wanted.push(key);
+            }
+        }
+    };
+    for role in [TextRole::Title, TextRole::Text, TextRole::Caption, TextRole::Added, TextRole::Folio] {
+        want(styles.of(role));
+    }
+    for item in doc.pages.iter().flat_map(|p| &p.items) {
+        if let Item::Text { style: Some(own), .. } = item {
+            want(own);
+        }
+    }
+    let mut fonts = FontContext::new();
+    let mut out: Vec<c1export::FontFile> = Vec::new();
+    let mut problems = Vec::new();
+    let mut said: Vec<String> = Vec::new();
+    let mut say = |name: &str, why: String, problems: &mut Vec<c1export::Problem>| {
+        if !said.iter().any(|n| n == name) {
+            said.push(name.to_owned());
+            problems.push(c1export::Problem::warning(None, why));
+        }
+    };
+    for (name, weight, italic) in wanted {
+        if EVERYWHERE.iter().any(|e| e.eq_ignore_ascii_case(&name)) {
+            continue;
+        }
+        let Some(family) = fonts.collection.family_by_name(&name) else { continue };
+        let wght = |f: &parley::fontique::FontInfo| -> (u16, u16) {
+            let w = |v: f32| v.round().clamp(1.0, 1000.0) as u16;
+            match f.axes().iter().find(|a| a.tag.to_be_bytes() == *b"wght") {
+                Some(a) => (w(a.min), w(a.max)),
+                None => (w(f.weight().value()), w(f.weight().value())),
+            }
+        };
+        let slanted = |f: &parley::fontique::FontInfo| f.style() != parley::fontique::FontStyle::Normal;
+        let faces = family.fonts();
+        let distance = |f: &parley::fontique::FontInfo| {
+            let (lo, hi) = wght(f);
+            let off = if weight < lo { lo - weight } else { weight.saturating_sub(hi) };
+            // A condensed or wide face only when the family has no other (the zine names no width).
+            let narrow = (f.width().ratio() - 1.0).abs() > 0.01;
+            (u32::from(narrow) * 100_000) + (u32::from(slanted(f) != italic) * 10_000) + u32::from(off)
+        };
+        let Some(face) = faces.iter().min_by_key(|f| distance(f)) else { continue };
+        let (span, slant) = (wght(face), slanted(face));
+        if out.iter().any(|f| f.family == name && f.weight == span && f.italic == slant) {
+            continue;
+        }
+        let Some(blob) = face.load(None) else { continue };
+        let data: &[u8] = blob.as_ref();
+        if face.index() != 0 || data.starts_with(b"ttcf") {
+            say(
+                &name,
+                format!(
+                    "The zine cannot carry the font “{name}” (it comes in a collection of fonts): readers without it see another"
+                ),
+                &mut problems,
+            );
+            continue;
+        }
+        if !embeddable(data) {
+            say(
+                &name,
+                format!(
+                    "The zine cannot carry the font “{name}”: its maker does not allow it. Readers without it see another"
+                ),
+                &mut problems,
+            );
+            continue;
+        }
+        if data.len() > ZINE_FONT_MAX {
+            let mb = data.len() as f64 / 1e6;
+            say(
+                &name,
+                format!(
+                    "The font “{name}” is too large to carry with the zine ({mb:.0} MB): readers without it see another"
+                ),
+                &mut problems,
+            );
+            continue;
+        }
+        out.push(c1export::FontFile { family: name, weight: span, italic: slant, data: data.to_vec() });
+    }
+    (out, problems)
+}
+
+/// Whether a font's maker lets it be carried along with a document: its OS/2 fsType is not
+/// "restricted" and not "bitmaps only". A font without an OS/2 table says nothing: yes.
+pub fn embeddable(data: &[u8]) -> bool {
+    use skrifa::raw::{FileRef, TableProvider};
+    let fs = FileRef::new(data)
+        .ok()
+        .and_then(|f| f.fonts().next())
+        .and_then(|f| f.ok())
+        .and_then(|f| f.os2().ok())
+        .map(|t| t.fs_type());
+    fs.is_none_or(|fs| fs & 0x000F != 0x0002 && fs & 0x0200 == 0)
+}
+
 /// The kind of the face in `data` (font `index` of a collection), from its OS/2 table: its
 /// PANOSE numbers, then its IBM family class; a name that says monospace when neither does.
 fn kind_of(name: &str, data: &[u8], index: u32) -> FontKind {
@@ -434,6 +551,35 @@ mod kinds {
                 "{:?}",
                 bahnschrift.weights
             );
+        }
+    }
+
+    #[test]
+    fn a_zine_carries_the_faces_its_texts_use_but_not_fonts_every_reader_has() {
+        let mut doc = c1export::ExportDoc {
+            schema: c1export::SCHEMA,
+            title: String::new(),
+            binding: c1export::Binding::Left,
+            styles: c1export::Styles::of_book(148.0, 210.0),
+            pages: Vec::new(),
+        };
+        // Georgia (the book's serif) everywhere: nothing to carry.
+        let (files, problems) = zine_fonts(&doc);
+        assert!(files.is_empty() && problems.is_empty(), "{problems:?}");
+        // Where this machine has it, a bold title in Segoe UI carries a face that covers bold.
+        if families().iter().any(|f| f.name == "Segoe UI") {
+            doc.styles.title.families = vec!["Segoe UI".into()];
+            doc.styles.title.weight = 700;
+            let (files, problems) = zine_fonts(&doc);
+            assert!(problems.is_empty(), "{problems:?}");
+            assert_eq!(files.len(), 1);
+            let f = &files[0];
+            assert!(
+                f.family == "Segoe UI" && f.weight.0 <= 700 && 700 <= f.weight.1 && !f.italic,
+                "{:?}",
+                (&f.family, f.weight)
+            );
+            assert!(embeddable(&f.data));
         }
     }
 }

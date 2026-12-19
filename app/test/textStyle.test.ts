@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { FontFamily, Look, Looks, TextStyles } from "../src/lib/api";
 import {
-  Echoes, fontGroups, hasWeights, boxMoved, boxResized, canon, cqwOf, frameLook, largestFitting, ownOf, textOf, folioAlign, fontStack, isOwn, lookVars, parseSize, PT_PER_MM, styleOf, withBox, withCaption, withSkip, withStyle,
+  Echoes, folioNumber, withFolioPlace, fontGroups, hasWeights, boxMoved, boxResized, canon, cqwOf, frameLook, largestFitting, ownOf, textOf, folioAlign, fontStack, isOwn, lookVars, parseSize, PT_PER_MM, styleOf, withBox, withCaption, withSkip, withStyle,
 } from "../src/lib/textStyle";
 
 const EMPTY: TextStyles = { title: { style: {} }, text: { style: {} }, caption: { style: {} }, added: { style: {} }, folio: {} };
@@ -138,4 +138,13 @@ test("a box behind the words is the frame's background, and none when unset", ()
   const f = { width: 240 };
   assert.ok(frameLook(look({ back: "#ffffffcc" }), f).includes("background:#ffffffcc;"));
   assert.ok(!frameLook(look(), f).includes("background"));
+});
+
+test("page numbers count on from the start set, and the defaults are left out as the book writes them", () => {
+  const f = { show: true, not_on: [] };
+  assert.equal(folioNumber(f, 5), 5);
+  assert.equal(folioNumber({ ...f, start: 11 }, 1), 11);
+  assert.equal(folioNumber({ ...f, start: 11 }, 3), 13);
+  assert.deepEqual(withFolioPlace(f, 11, true), { show: true, not_on: [], start: 11, at: "top" });
+  assert.deepEqual(withFolioPlace({ ...f, start: 11, at: "top" }, 1, false), { show: true, not_on: [] });
 });
