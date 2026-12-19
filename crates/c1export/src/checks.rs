@@ -105,7 +105,7 @@ mod tests {
             schema: SCHEMA,
             title: String::new(),
             binding: Binding::Left,
-            styles: Styles::of_book(240.0),
+            styles: Styles::of_book(240.0, 300.0),
             pages: (0..n).map(page).collect(),
         }
     }
@@ -128,8 +128,9 @@ mod tests {
         turned.pages[0].side = Side::Right;
         turned.pages[1].side = Side::Left;
         assert_eq!(found(&turned, Imposition::Spreads, 2560).len(), 2);
-        // On A5 pages it is sharp.
-        assert!(found(&doc, Imposition::Booklet, 2560).is_empty());
+        // On A5 pages it is sharp (its captions, shrunk to A5, are another matter).
+        let a5 = found(&doc, Imposition::Booklet, 2560);
+        assert!(a5.iter().all(|p| !p.what.contains("ppi")), "{a5:?}");
         assert!(found(&doc, Imposition::Spreads, 6000).is_empty());
     }
 

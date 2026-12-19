@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 use c1projects::book::{BookLayout, Laid, LaidFrame};
 use c1projects::crop::Crop;
-use c1projects::edition::{Content, Edition, Format, InsertKind, Rect};
+use c1projects::edition::{CaptionMode, Content, Edition, Format, InsertKind, Rect};
 use c1projects::{Doc, PlaceholderKind, SlotId, SlotKind};
 
 use crate::{Align, Binding, ExportDoc, Item, MmRect, Page, Problem, SCHEMA, Side, SizeMm, Styles, TextRole, VAlign};
@@ -81,12 +81,12 @@ pub fn build(
             schema: SCHEMA,
             title: title.to_owned(),
             binding: Binding::Left,
-            styles: Styles::of_book(format.width),
+            styles: Styles::of_book(format.width, format.height),
             pages: Vec::new(),
         },
         problems: Vec::new(),
     };
-    let words = Words { edition, doc, photos };
+    let words = Words { edition, doc, photos, captions: layout.captions };
     for spread in &layout.spreads {
         for side in 0..2 {
             // The inside of the cover is no page of the book.
@@ -115,6 +115,8 @@ struct Words<'a> {
     edition: &'a Edition,
     doc: &'a Doc,
     photos: &'a HashMap<String, PhotoInfo>,
+    /// Which captions the book shows (*Captions*).
+    captions: CaptionMode,
 }
 
 impl Words<'_> {
@@ -131,10 +133,12 @@ impl Words<'_> {
         if title.is_empty() { format!("Part {}", at + 1) } else { title.to_owned() }
     }
 
-    /// A slot's caption: the edition's own, else the source's.
+    /// A slot's caption: the edition's own, else the source's, unless the book shows only
+    /// the captions typed in it (`captionText` in the book window).
     fn caption(&self, slot: SlotId, key: Option<&str>) -> String {
         match self.edition.captions.get(&slot) {
             Some(own) => own.clone(),
+            None if self.captions == CaptionMode::Typed => String::new(),
             None => key.and_then(|k| self.photos.get(k)).and_then(|p| p.caption.clone()).unwrap_or_default(),
         }
     }
@@ -471,8 +475,53 @@ mod tests {
     fn an_untitled_chapter_is_named_by_its_place() {
         let (doc, photos) = story(1, " ");
         let edition = book_of(PageDefault::Margin);
-        let words = Words { edition: &edition, doc: &doc, photos: &photos };
+        let words = Words { edition: &edition, doc: &doc, photos: &photos, captions: CaptionMode::FromC1 };
         assert_eq!(words.title(doc.sequence.sections[0].id), "Part 1");
+    }
+
+    #[test]
+    fn a_book_of_typed_captions_prints_only_those_typed_in_it() {
+        let (doc, mut photos) = story(2, "Harbour");
+        photos.get_mut("k0").unwrap().caption = Some("From Capture One".into());
+        photos.get_mut("k1").unwrap().caption = Some("Also from Capture One".into());
+        let mut edition = book_of(PageDefault::Margin);
+        let second = doc.sequence.slots().nth(1).unwrap().id;
+        edition.captions.insert(second, "Typed here".into());
+        let captions = |edition: &Edition| {
+            let out = built(edition, &doc, &photos, FirstPage::Left);
+            out.doc.pages.iter().flat_map(|p| texts(p, TextRole::Caption)).map(str::to_owned).collect::<Vec<_>>()
+        };
+        assert_eq!(captions(&edition), ["From Capture One", "Typed here"]);
+        c1projects::edition::apply(&mut edition, &[EditionOp::SetCaptionMode { mode: CaptionMode::Typed }]).unwrap();
+        assert_eq!(captions(&edition), ["Typed here"], "as the book window shows it");
+        c1projects::edition::apply(&mut edition, &[EditionOp::SetCaptionMode { mode: CaptionMode::None }]).unwrap();
+        assert!(captions(&edition).is_empty());
+    }
+
+    #[test]
+    fn captions_are_as_large_as_the_book_window_shows_them() {
+        // `captionFont` in BookEditor.svelte, worked out for each format: 1.2 cqw at most,
+        // smaller on low pages; a cqw is a hundredth of the spread (two pages) wide.
+        for (w, h, cqw) in [
+            (240.0, 300.0, 0.731),
+            (148.0, 210.0, 0.861),
+            (182.0, 257.0, 0.855),
+            (300.0, 210.0, 0.308),
+            (100.0, 300.0, 1.2),
+        ] {
+            let styles = Styles::of_book(w, h);
+            let pt = cqw / 100.0 * 2.0 * w * crate::PT_PER_MM;
+            assert!(
+                (styles.caption.size_pt - pt).abs() < 1e-9,
+                "{w}x{h}: {} pt, the window {pt} pt",
+                styles.caption.size_pt
+            );
+        }
+        let (doc, photos) = story(1, "");
+        let edition = book_of(PageDefault::Margin);
+        let out = built(&edition, &doc, &photos, FirstPage::Left);
+        let f = Format::default();
+        assert_eq!(out.doc.styles, Styles::of_book(f.width, f.height), "a book's export takes its page's height too");
     }
 
     #[test]

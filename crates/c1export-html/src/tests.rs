@@ -9,7 +9,13 @@ fn page(number: u32, side: Side, items: Vec<Item>) -> Page {
 }
 
 fn doc(pages: Vec<Page>) -> ExportDoc {
-    ExportDoc { schema: SCHEMA, title: "Halloween".into(), binding: Binding::Left, styles: Styles::of_book(W), pages }
+    ExportDoc {
+        schema: SCHEMA,
+        title: "Halloween".into(),
+        binding: Binding::Left,
+        styles: Styles::of_book(W, H),
+        pages,
+    }
 }
 
 fn image(key: &str, clip: MmRect, photo: MmRect) -> Item {
