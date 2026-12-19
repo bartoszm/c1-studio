@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { POOL_DEFAULT, STRIP_DEFAULT, clampPool, clampStrip, dragged, poolCols, storedPool, storedStrip } from "../src/lib/splitter";
+import { POOL_DEFAULT, STRIP_DEFAULT, clampPool, clampStrip, dragged, storedPool, storedStrip } from "../src/lib/splitter";
 
 test("the strip stays between its least and what leaves the map room", () => {
   assert.equal(clampStrip(10, 900), 80);
@@ -40,13 +40,4 @@ test("a stored pool width is used only when it is one", () => {
   assert.equal(storedPool("50"), POOL_DEFAULT);
   assert.equal(storedPool("junk"), POOL_DEFAULT);
   assert.equal(storedPool(null), POOL_DEFAULT);
-});
-
-test("the pool shows one to five tiles per row", () => {
-  assert.equal(poolCols("2"), 2);
-  assert.equal(poolCols("0"), 1);
-  assert.equal(poolCols("9"), 5);
-  assert.equal(poolCols(""), 3);
-  assert.equal(poolCols("junk"), 3);
-  assert.equal(poolCols(null), 3);
 });

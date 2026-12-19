@@ -12,9 +12,9 @@
   import type { PoolScope, ProjectDoc, ProjectPhoto } from "./lib/api";
   import { dropHint, dropMarker, ghost } from "./lib/drag";
   import { pickAt, inOrder } from "./lib/selection";
-  import { stateText } from "./lib/projects";
+  import { POOL_COLS_DEFAULT, POOL_COLS_MAX, poolCols, poolStep, stateText } from "./lib/projects";
   import { zoomKey, type Dragged } from "./lib/storyboard";
-  import { POOL_COLS_DEFAULT, POOL_COLS_MAX, POOL_DEFAULT, POOL_MIN, clampPool, poolCols, storedPool } from "./lib/splitter";
+  import { POOL_DEFAULT, POOL_MIN, clampPool, storedPool } from "./lib/splitter";
   import { keepChoice, readKept } from "./lib/stored";
   import { sharpTiles } from "./lib/tiles.svelte";
   import Viewer from "./Viewer.svelte";
@@ -120,14 +120,16 @@
     });
   });
 
-  // How wide the pool is: dragged by its left edge, within what the tab has room for.
+  // How wide the pool is: dragged by its left edge, within what it and the board beside it
+  // (the sequence, a book, walls) share. Not the whole row: the history's timeline is in it too.
   let wanted = $state(storedPool(readKept("project-pool-width")));
   let paneW = $state(0);
   $effect(() => {
-    const pane = aside.parentElement;
-    if (!pane) return;
-    const seen = new ResizeObserver(() => (paneW = pane.clientWidth));
-    seen.observe(pane);
+    const board = aside.previousElementSibling;
+    if (!board) return;
+    const seen = new ResizeObserver(() => (paneW = board.clientWidth + aside.offsetWidth));
+    seen.observe(board);
+    seen.observe(aside);
     return () => seen.disconnect();
   });
   /** A kept width wider than the tab has room for now comes back when the window grows. */
@@ -139,6 +141,8 @@
   let splitting = $state(false);
   function splitStart(e: PointerEvent) {
     if (e.button !== 0) return;
+    // Or a quick pull starts a drag of the pool's picked photo instead, which ends this one.
+    e.preventDefault();
     const handle = e.currentTarget as HTMLElement;
     handle.setPointerCapture(e.pointerId);
     const [startX, start] = [e.clientX, width];
@@ -169,7 +173,7 @@
   // How many photos a row shows: fewer, bigger.
   let cols = $state(poolCols(readKept("project-pool-cols")));
   function setCols(n: number) {
-    cols = Math.max(1, Math.min(POOL_COLS_MAX, Math.round(n)));
+    cols = poolCols(String(n));
     keepChoice("project-pool-cols", String(cols));
   }
   // Ctrl+wheel over the pool: bigger (fewer per row) or smaller. Not a passive listener: the
@@ -252,8 +256,7 @@
     } else if (e.key === "Enter") {
       if (focusKey) open(focusKey);
     } else if (by !== undefined && !e.altKey && keys.length) {
-      // Up or down past the first or last row stays where it is.
-      const to = i < 0 ? 0 : i + by < 0 || i + by >= keys.length ? (Math.abs(by) === 1 ? Math.max(0, Math.min(keys.length - 1, i + by)) : i) : i + by;
+      const to = poolStep(i, by, cols, keys.length);
       pick(to, e);
       const el = tileOf(keys[to]);
       el?.focus({ preventScroll: true });

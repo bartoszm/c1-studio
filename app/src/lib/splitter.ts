@@ -22,8 +22,7 @@ export function storedStrip(text: string | null): number {
   return text !== null && Number.isFinite(n) && n >= STRIP_MIN ? Math.round(n) : STRIP_DEFAULT;
 }
 
-// The pool docked beside a project's sequence: its width, which the user drags, and how many
-// tiles it shows per row.
+// The pool docked beside a project's sequence: its width, which the user drags.
 
 export const POOL_DEFAULT = 268;
 export const POOL_MIN = 200;
@@ -42,15 +41,4 @@ export function clampPool(px: number, pane: number): number {
 export function storedPool(text: string | null): number {
   const n = Number(text);
   return text !== null && Number.isFinite(n) && n >= POOL_MIN ? Math.min(POOL_CAP, Math.round(n)) : POOL_DEFAULT;
-}
-
-export const POOL_COLS_DEFAULT = 3;
-/** More than this per row and the photos are too small to tell apart. */
-export const POOL_COLS_MAX = 5;
-
-/** A count of tiles per row (typed in, or stored) within 1..`POOL_COLS_MAX`; the default for
- *  anything that is not a number. */
-export function poolCols(text: string | null): number {
-  const n = text === null || text.trim() === "" ? NaN : Number(text);
-  return Number.isFinite(n) ? Math.max(1, Math.min(POOL_COLS_MAX, Math.round(n))) : POOL_COLS_DEFAULT;
 }

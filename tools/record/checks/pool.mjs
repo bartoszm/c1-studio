@@ -82,8 +82,27 @@ export default {
     const pane = await d.evaluate(`document.querySelector(".pool").parentElement.clientWidth`);
     const tileAfter = (await d.evaluate(BOX(".pool [data-key]"))).w;
     check("dragging the edge left by 300 px widens the pool by as much (the sequence keeps 360 px), and it is kept", Math.abs(wide - Math.min(568, pane - 360)) <= 2 && (await d.evaluate(`localStorage.getItem("project-pool-width")`)) === String(wide) && tileAfter > tileBefore + 100, { wide, pane, tileBefore, tileAfter });
-    await d.sleep(900);
-    check("tiles this big show the preview", (await d.evaluate(`document.querySelectorAll(".pool img.sharp").length`)) > 0 === tileAfter * (await d.evaluate(`devicePixelRatio`)) > 560, { sharp: await d.evaluate(`document.querySelectorAll(".pool img.sharp").length`), tileAfter });
+    check("tiles this small keep the thumbnail", (await d.evaluate(`document.querySelectorAll(".pool img.sharp").length`)) === 0, tileAfter);
+
+    // One per row in a pool as wide as it gets, the sidebar and the details out of the way:
+    // tiles over 560 device px, which take the preview.
+    await d.press("button", /^Sidebar$/);
+    await d.press("button", /^Details$/);
+    await d.key("+", { modifiers: 2 });
+    const far = await d.evaluate(BOX(".pool .edge"));
+    await d.drag(far.x, 300, far.x - 700, 300);
+    await d.sleep(1200);
+    const big = (await d.evaluate(BOX(".pool [data-key]"))).w * (await d.evaluate(`devicePixelRatio`));
+    const sharp = await d.evaluate(`document.querySelectorAll(".pool img.sharp").length`);
+    check("one per row in a wide pool: tiles over 560 device px, with the preview over the thumbnail", big > 560 && sharp > 0, { big, sharp, width: await d.evaluate(WIDTH) });
+    await d.evaluate(`document.querySelector(".pool .edge").focus()`);
+    await d.key("Home");
+    await d.sleep(300);
+    check("Home on the edge: 268 px again, and no previews", (await d.evaluate(WIDTH)) === 268 && (await d.evaluate(`document.querySelectorAll(".pool img.sharp").length`)) === 0, await d.evaluate(WIDTH));
+    await d.press("button", /^Sidebar$/);
+    await d.press("button", /^Details$/);
+    await d.evaluate(`(() => { const i = document.querySelector(".pool .per input"); i.value = "2"; i.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+    await d.sleep(300);
 
     // The viewer: Enter, the arrows, Esc back to the tile reached.
     const t5 = await d.evaluate(BOX(".pool [data-key]", 5));
@@ -106,6 +125,13 @@ export default {
     await d.clickAt(t7.x, t7.y, { clickCount: 2 });
     await d.sleep(400);
     check("a double click opens the viewer, and adds nothing", (await d.evaluate(VIEWER)) && (await d.evaluate(TILES)) === tilesBefore, { tiles: await d.evaluate(TILES) });
+    await d.key("Escape");
+    await d.sleep(300);
+
+    await d.rightClick(".pool .item.focus");
+    await d.click(".menu[role=menu] button", "Open in the viewer");
+    await d.sleep(400);
+    check("the menu's Open in the viewer opens it", await d.evaluate(VIEWER), null);
     await d.key("Escape");
     await d.sleep(300);
 
