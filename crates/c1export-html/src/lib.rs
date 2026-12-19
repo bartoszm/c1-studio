@@ -165,8 +165,9 @@ pub fn write(
                         files.push((name, jpeg));
                     }
                 }
-                Item::Text { text, role, at, align, valign } => {
-                    let _ = write!(markup, "{}", text_markup(text, *role, at, *align, *valign, page));
+                Item::Text { text, role, at, align, valign, style } => {
+                    let own = style.as_deref().map(|s| own_css(s, page.trim.w));
+                    let _ = write!(markup, "{}", text_markup(text, *role, at, (*align, *valign), own.as_deref(), page));
                 }
             }
         }
@@ -410,7 +411,25 @@ fn role_class(role: TextRole) -> &'static str {
     }
 }
 
-fn text_markup(text: &str, role: TextRole, at: &MmRect, align: Align, valign: VAlign, page: &Page) -> String {
+/// A text's own style, as CSS declarations set on it.
+fn own_css(style: &TextStyle, page_w: f64) -> String {
+    let size = style.size_pt / PT_PER_MM / page_w.max(1.0) * 100.0;
+    let [r, g, b] = style.colour;
+    format!(
+        "font-family:{}, serif;font-size:{size:.4}cqw;line-height:{:.3};color:rgb({r} {g} {b})",
+        families_css(style).replace('"', "'"),
+        style.leading
+    )
+}
+
+fn text_markup(
+    text: &str,
+    role: TextRole,
+    at: &MmRect,
+    (align, valign): (Align, VAlign),
+    own: Option<&str>,
+    page: &Page,
+) -> String {
     let align = match align {
         Align::Start => "start",
         Align::Centre => "center",
@@ -425,9 +444,10 @@ fn text_markup(text: &str, role: TextRole, at: &MmRect, align: Align, valign: VA
     // A caption has no frame to fit: it runs down from where it starts.
     let height = role != TextRole::Caption;
     format!(
-        "<div class=\"tx {}\" style=\"{};text-align:{align};justify-content:{valign}\"><span>{}</span></div>",
+        "<div class=\"tx {}\" style=\"{};text-align:{align};justify-content:{valign}{}\"><span>{}</span></div>",
         role_class(role),
         place(at, page, height),
+        own.map(|o| format!(";{}", esc(o))).unwrap_or_default(),
         esc(text)
     )
 }

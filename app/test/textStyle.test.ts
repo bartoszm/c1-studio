@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Look, Looks, TextStyles } from "../src/lib/api";
 import {
-  boxMoved, boxResized, canon, cqwOf, folioAlign, fontStack, isOwn, lookVars, parseSize, PT_PER_MM, styleOf, withBox, withCaption, withSkip, withStyle,
+  Echoes, boxMoved, boxResized, canon, cqwOf, frameLook, largestFitting, ownOf, textOf, folioAlign, fontStack, isOwn, lookVars, parseSize, PT_PER_MM, styleOf, withBox, withCaption, withSkip, withStyle,
 } from "../src/lib/textStyle";
 
 const EMPTY: TextStyles = { title: { style: {} }, text: { style: {} }, caption: { style: {} }, added: { style: {} }, folio: {} };
@@ -76,4 +76,38 @@ test("the same styles read the same whichever order their keys were set in", () 
   assert.equal(canon({ b: 1, a: { d: [1, { y: 2, x: 1 }], c: "s" } }), canon({ a: { c: "s", d: [1, { x: 1, y: 2 }] }, b: 1 }));
   assert.equal(canon({ a: undefined, b: 2 }), canon({ b: 2 }));
   assert.notEqual(canon({ a: 1 }), canon({ a: 2 }));
+});
+
+test("a value that comes back as it was sent is the window's own; any other is from elsewhere", () => {
+  const e = new Echoes();
+  e.sent({ a: 1 });
+  e.sent({ a: 2 });
+  assert.equal(e.outside({ a: 1 }), false, "still on its way");
+  assert.equal(e.outside({ a: 2 }), false, "back");
+  assert.equal(e.outside({ a: 1 }), true, "Ctrl+Z after it settled");
+  assert.equal(e.outside({ a: 3 }), true);
+});
+
+test("a frame's text is named by what it is, and found among the book's own", () => {
+  assert.deepEqual(textOf("s", "f", { type: "caption", slot: "x" }, false), { type: "caption", slot: "x" });
+  assert.deepEqual(textOf("s", "f", { type: "text", text: "" }, false), { type: "frame", spread: "s", frame: "f" });
+  assert.equal(textOf("s", "f", { type: "slot", slot: "x" }, false), null, "a photo");
+  assert.deepEqual(textOf("s", "f", { type: "slot", slot: "x" }, true), { type: "slot", slot: "x" });
+  const own = { of: { slot: "x", type: "caption" as const }, style: { size: 9 } };
+  assert.equal(ownOf([own], { type: "caption", slot: "x" }), own);
+  assert.equal(ownOf([own], { type: "caption", slot: "y" }), null);
+});
+
+test("an Auto text has no size of its own in the window: it is measured", () => {
+  const css = frameLook(look({ size: "auto", align: "justify", valign: "bottom" }), { width: 240 });
+  assert.ok(!css.includes("font-size"));
+  assert.match(css, /text-align:justify;align-items:flex-end/);
+  assert.match(frameLook(look(), { width: 240 }, false), /font-size:/);
+  assert.ok(!frameLook(look(), { width: 240 }, false).includes("align-items"));
+});
+
+test("the largest size that fits is found to a thousandth, growing or shrinking", () => {
+  assert.ok(Math.abs(largestFitting(0.1, 10, (v) => v <= 3.3) - 3.3) < 0.002);
+  assert.equal(largestFitting(1, 10, () => true), 10);
+  assert.equal(largestFitting(1, 10, () => false), 1);
 });

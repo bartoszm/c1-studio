@@ -140,8 +140,8 @@ pub fn write(
                         surface.pop();
                         surface.pop();
                     }
-                    Item::Text { text, role, at, align, valign } => {
-                        let style = doc.styles.of(*role);
+                    Item::Text { text, role, at, align, valign, style } => {
+                        let style = doc.styles.of_text(*role, style);
                         let set = setter.set(text, style, at.w);
                         problems.extend(text_problems(&set, text, *role, at, *valign, page));
                         setter.draw(&mut surface, &set, text, at, (*align, *valign), style.colour);
@@ -171,8 +171,8 @@ pub fn check(doc: &ExportDoc) -> Vec<Problem> {
     let mut problems = Vec::new();
     for page in &doc.pages {
         for item in &page.items {
-            if let Item::Text { text, role, at, valign, .. } = item {
-                let set = setter.set(text, doc.styles.of(*role), at.w);
+            if let Item::Text { text, role, at, valign, style, .. } = item {
+                let set = setter.set(text, doc.styles.of_text(*role, style), at.w);
                 problems.extend(text_problems(&set, text, *role, at, *valign, page));
             }
         }

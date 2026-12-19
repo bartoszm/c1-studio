@@ -128,7 +128,16 @@ pub enum Item {
     Image { key: String, clip: MmRect, photo: MmRect },
     /// Words, set in the style of their `role` and wrapped to the width of `at`. They are
     /// not cut where they run past it: a writer says so instead ([`Problem`]).
-    Text { text: String, role: TextRole, at: MmRect, align: Align, valign: VAlign },
+    /// `style`: its own, where it is not its role's.
+    Text {
+        text: String,
+        role: TextRole,
+        at: MmRect,
+        align: Align,
+        valign: VAlign,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        style: Option<Box<TextStyle>>,
+    },
 }
 
 /// What a text is, which names its style.
@@ -184,6 +193,35 @@ pub struct TextStyle {
     /// Up and down its frame.
     #[serde(default)]
     pub valign: VAlign,
+    /// As large as fits its frame: `size_pt` is a start, and the size is found before the
+    /// export is written ([`ExportDoc`]s a writer gets have none left).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fit: bool,
+}
+
+impl TextStyle {
+    /// How a text of the look `look` is set: its font (then the book window's serif and
+    /// fonts with Japanese), size, colour, alignment and line height.
+    pub fn of_look(look: &Look) -> Self {
+        TextStyle {
+            families: look.font.iter().cloned().chain(DEFAULT_FAMILIES.iter().map(|f| (*f).to_owned())).collect(),
+            size_pt: look.pt,
+            leading: look.leading,
+            colour: c1projects::text::rgb(&look.colour).unwrap_or([0x2a, 0x26, 0x22]),
+            align: match look.align {
+                c1projects::text::Align::Centre => Align::Centre,
+                c1projects::text::Align::End => Align::End,
+                c1projects::text::Align::Justify => Align::Justify,
+                c1projects::text::Align::Start | c1projects::text::Align::Unknown => Align::Start,
+            },
+            valign: match look.valign {
+                c1projects::text::VAlign::Middle => VAlign::Middle,
+                c1projects::text::VAlign::Bottom => VAlign::Bottom,
+                c1projects::text::VAlign::Top | c1projects::text::VAlign::Unknown => VAlign::Top,
+            },
+            fit: look.size == c1projects::text::TextSize::Auto,
+        }
+    }
 }
 
 /// The styles of an export, one for each [`TextRole`].
@@ -220,29 +258,14 @@ impl Styles {
     /// The styles of a book of the looks `looks`: each kind's font (then the book window's
     /// serif and fonts with Japanese), size, colour, alignment and line height.
     pub fn of_looks(looks: &Looks) -> Self {
-        let style = |look: &Look| TextStyle {
-            families: look.font.iter().cloned().chain(DEFAULT_FAMILIES.iter().map(|f| (*f).to_owned())).collect(),
-            size_pt: look.pt,
-            leading: look.leading,
-            colour: c1projects::text::rgb(&look.colour).unwrap_or([0x2a, 0x26, 0x22]),
-            align: match look.align {
-                c1projects::text::Align::Centre => Align::Centre,
-                c1projects::text::Align::End => Align::End,
-                c1projects::text::Align::Justify => Align::Justify,
-                c1projects::text::Align::Start | c1projects::text::Align::Unknown => Align::Start,
-            },
-            valign: match look.valign {
-                c1projects::text::VAlign::Middle => VAlign::Middle,
-                c1projects::text::VAlign::Bottom => VAlign::Bottom,
-                c1projects::text::VAlign::Top | c1projects::text::VAlign::Unknown => VAlign::Top,
-            },
-        };
+        let style = TextStyle::of_look;
         Self {
             title: style(&looks.title),
             text: style(&looks.text),
             caption: style(&looks.caption),
             added: style(&looks.added),
-            folio: style(&looks.folio),
+            // A page number keeps its size: it has no frame of its own to fit.
+            folio: TextStyle { fit: false, ..style(&looks.folio) },
         }
     }
 
@@ -256,6 +279,11 @@ impl Styles {
     pub fn of_book(page_width_mm: f64, page_height_mm: f64) -> Self {
         let format = Format { width: page_width_mm, height: page_height_mm, ..Format::default() };
         Self::of_looks(&Looks::of_format(&format))
+    }
+
+    /// The style a text of `role` is set in: its own, else its role's.
+    pub fn of_text<'a>(&'a self, role: TextRole, own: &'a Option<Box<TextStyle>>) -> &'a TextStyle {
+        own.as_deref().unwrap_or_else(|| self.of(role))
     }
 
     pub fn of(&self, role: TextRole) -> &TextStyle {
@@ -301,6 +329,16 @@ impl Problem {
 #[cfg(test)]
 mod compat_tests {
     use super::*;
+
+    #[test]
+    fn a_page_number_set_to_auto_keeps_a_size() {
+        let mut styles = c1projects::text::TextStyles::default();
+        styles.folio.size = Some(c1projects::text::TextSize::Auto);
+        styles.caption.style.size = Some(c1projects::text::TextSize::Auto);
+        let s = Styles::of_looks(&Looks::of(&styles, &Format::default()));
+        assert!(!s.folio.fit, "no frame of its own to fit");
+        assert!(s.caption.fit);
+    }
 
     #[test]
     fn styles_written_before_added_texts_still_read() {

@@ -1363,3 +1363,87 @@ fn page_numbers_follow_the_books_rules() {
     let new = Edition::book(crate::VersionId::new());
     assert_eq!(new.as_book().unwrap().folios, Some(Folios::new_book()));
 }
+
+#[test]
+fn one_text_gets_a_look_of_its_own_and_can_be_hidden() {
+    use crate::text::{TextOf, TextOwn, TextSize, TextStyle};
+    let doc = story(&[("Harbour", 3)]);
+    let mut edition = legacy_book();
+    let caption = |l: &BookLayout| {
+        l.spreads
+            .iter()
+            .flat_map(|s| s.frames.iter())
+            .find(|f| matches!(f.content, Content::Caption { .. }))
+            .unwrap()
+            .clone()
+    };
+    let before = layout(&edition, &doc, RIGHT);
+    let first = caption(&before);
+    assert_eq!(first.look.as_ref(), Some(&before.looks.caption), "its kind's look");
+    assert!(!first.hidden);
+    let Content::Caption { slot } = first.content else { unreachable!() };
+    let of = TextOf::Caption { slot };
+    let own =
+        TextOwn { of, style: TextStyle { size: Some(TextSize::Pt(14.0)), ..TextStyle::default() }, hidden: false };
+    act(&mut edition, &doc, RIGHT, Action::SetTextOwn { own: Box::new(own.clone()) });
+    let after = layout(&edition, &doc, RIGHT);
+    let look = caption(&after).look.unwrap();
+    assert_eq!((look.pt, look.colour.as_str()), (14.0, before.looks.caption.colour.as_str()));
+    let others = after
+        .spreads
+        .iter()
+        .flat_map(|s| s.frames.iter())
+        .filter(|f| matches!(f.content, Content::Caption { slot: s } if s != slot));
+    assert!(others.into_iter().all(|f| f.look.as_ref() == Some(&after.looks.caption)), "only that one");
+    // A run of changes to one text is one step; to another, a step of its own.
+    assert_eq!(Action::SetTextOwn { own: Box::new(own.clone()) }.coalesce(), Some("text look"));
+    let a = EditionOp::SetTextOwn { own: Box::new(own.clone()) };
+    let b = EditionOp::SetTextOwn {
+        own: Box::new(TextOwn { of: TextOf::Insert { insert: crate::edition::InsertId::new() }, ..own.clone() }),
+    };
+    assert_ne!(a.target(), b.target());
+    // Hidden.
+    act(&mut edition, &doc, RIGHT, Action::SetTextOwn { own: Box::new(TextOwn { hidden: true, ..own.clone() }) });
+    let back: Edition = serde_json::from_str(&serde_json::to_string(&edition).unwrap()).unwrap();
+    assert_eq!(back, edition, "kept and read back");
+    assert!(caption(&layout(&edition, &doc, RIGHT)).hidden);
+    // Nothing of its own: the entry goes.
+    act(
+        &mut edition,
+        &doc,
+        RIGHT,
+        Action::SetTextOwn { own: Box::new(TextOwn { of, style: TextStyle::default(), hidden: false }) },
+    );
+    assert!(edition.as_book().unwrap().texts.is_empty());
+    let newer: Edition =
+        serde_json::from_str(r#"{"layout":{"type":"book","texts":[{"of":{"type":"margin_note"},"style":{}}]}}"#)
+            .unwrap();
+    assert!(history::Document::unreadable(&newer).is_some());
+}
+
+#[test]
+fn a_page_number_shown_or_hidden_by_hand_wins_over_the_rules() {
+    let doc = story(&[("Harbour", 3)]);
+    let mut edition = legacy_book();
+    let l = layout(&edition, &doc, RIGHT);
+    let (at, side) =
+        l.spreads.iter().enumerate().find_map(|(i, s)| (0..2).find(|&k| s.folios[k]).map(|k| (i, k))).unwrap();
+    let page = l.spreads[at].pages[side].unwrap();
+    act(&mut edition, &doc, RIGHT, Action::SetFolioPage { page, show: Some(false) });
+    assert!(!layout(&edition, &doc, RIGHT).spreads[at].folios[side]);
+    // Kept and read back as a book is (inside its tagged layout: page numbers as text).
+    let back: Edition = serde_json::from_str(&serde_json::to_string(&edition).unwrap()).unwrap();
+    assert_eq!(back, edition);
+    act(
+        &mut edition,
+        &doc,
+        RIGHT,
+        Action::SetFolios { folios: crate::text::Folios { show: false, ..Default::default() } },
+    );
+    act(&mut edition, &doc, RIGHT, Action::SetFolioPage { page, show: Some(true) });
+    let l = layout(&edition, &doc, RIGHT);
+    assert!(l.spreads[at].folios[side], "shown by hand, though the book shows none");
+    assert_eq!(l.spreads.iter().flat_map(|s| s.folios).filter(|f| *f).count(), 1);
+    act(&mut edition, &doc, RIGHT, Action::SetFolioPage { page, show: None });
+    assert!(!layout(&edition, &doc, RIGHT).spreads[at].folios[side]);
+}

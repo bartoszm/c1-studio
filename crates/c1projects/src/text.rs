@@ -11,7 +11,8 @@ use std::fmt;
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::edition::{Format, Rect};
+use crate::edition::{Content, Format, FrameId, InsertId, Rect, SpreadId};
+use crate::{SectionId, SlotId};
 
 /// Points in a millimetre.
 pub const PT_PER_MM: f64 = 72.0 / 25.4;
@@ -355,6 +356,64 @@ pub fn of_margins(r: &Rect, format: &Format, side: usize) -> Rect {
     let m = format.page_margins(side);
     let (bw, bh) = (1.0 - m.left - m.right, 1.0 - m.top - m.bottom);
     Rect { x: (r.x - side as f64 - m.left) / bw, y: (r.y - m.top) / bh, w: r.w / bw, h: r.h / bh }
+}
+
+/// Which text of a book a style of its own is for: named by what the text is, so it follows
+/// the text when pages move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TextOf {
+    /// A photo's caption.
+    Caption { slot: SlotId },
+    /// A chapter's title.
+    Section { section: SectionId },
+    /// A text of the story.
+    Slot { slot: SlotId },
+    /// A text page of the book's own.
+    Insert { insert: InsertId },
+    /// Words of the book's own in a frame of a pinned spread.
+    Frame { spread: SpreadId, frame: FrameId },
+    /// A kind a newer build wrote: the edition opens read-only.
+    #[serde(other)]
+    Unknown,
+}
+
+impl TextOf {
+    /// The text a frame of the spread `spread` holds, if it holds words.
+    pub fn of(spread: SpreadId, frame: FrameId, content: &Content, story_text: bool) -> Option<TextOf> {
+        match content {
+            Content::Caption { slot } => Some(TextOf::Caption { slot: *slot }),
+            Content::Section { section } => Some(TextOf::Section { section: *section }),
+            Content::Slot { slot } if story_text => Some(TextOf::Slot { slot: *slot }),
+            Content::Insert { insert } => Some(TextOf::Insert { insert: *insert }),
+            Content::Text { .. } => Some(TextOf::Frame { spread, frame }),
+            _ => None,
+        }
+    }
+
+    /// Whether it can be hidden in this book by its own mark (a chapter's title is taken
+    /// out with its page, and a story's text left out, as before).
+    pub fn hides(&self) -> bool {
+        matches!(self, TextOf::Caption { .. } | TextOf::Insert { .. } | TextOf::Frame { .. })
+    }
+}
+
+/// One text's own look in a book, over its kind's, and whether the book hides it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TextOwn {
+    pub of: TextOf,
+    #[serde(default)]
+    pub style: TextStyle,
+    /// Hidden: drawn faintly in the book window (when it shows hidden texts), in no export.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+}
+
+impl TextOwn {
+    /// Whether it changes nothing (and so is not kept).
+    pub fn is_empty(&self) -> bool {
+        self.style == TextStyle::default() && !self.hidden
+    }
 }
 
 /// Pages a book shows no number on, though it shows them.
