@@ -316,10 +316,10 @@ export default {
     await d.click("header button[aria-label=Sidebar]");
     await d.sleep(300);
     check("Ctrl+B hides the sidebar (kept), its button shows it again", sideHidden && (await shownEl(".app > aside")), { sideHidden, shown: await shownEl(".app > aside") });
-    await d.click(".projects .room button", "Photo strip");
+    await d.click(".projects .room button", "Browse library");
     await d.sleep(300);
     const stripHidden = !(await shownEl(".pane > main"));
-    await d.click(".projects .room button", "Photo strip");
+    await d.click(".projects .room button", "Browse library");
     await d.sleep(300);
     check("Photo strip hides the grid under the sequence and shows it again", stripHidden && (await shownEl(".pane > main")), { stripHidden });
     await d.click(".projects .pool .fold");
@@ -648,7 +648,7 @@ export default {
     check("the left-out chip restores it", (await d.evaluate(`document.querySelectorAll(".projects .story-strip .tile.out").length`)) === 0 && !(await d.evaluate(`!!document.querySelector(".book .top .chip.out")`)));
 
     // Pairs is a book setting: one photo per spread.
-    await d.click(".book .top button", "Book settings");
+    await d.click(".book .top button", "Book setup");
     await d.waitFor(".book .settings .seg button", "One photo per spread");
     await d.click(".book .settings .seg button", "One photo per spread");
     await d.sleep(800);

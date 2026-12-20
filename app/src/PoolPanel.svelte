@@ -20,9 +20,10 @@
   import Viewer from "./Viewer.svelte";
 
   let {
-    doc, photo, nameOf, used, others, readOnly, scope, version, dragged, hint, ondrag, ondrop, onmenu, oninsert, onalternate, onremove, onscope, onfold, onsay,
+    multipleVersions, doc, photo, nameOf, used, others, readOnly, scope, version, dragged, hint, ondrag, ondrop, onmenu, oninsert, onalternate, onremove, onscope, onfold, onsay,
     viewing = $bindable(false),
   }: {
+    multipleVersions: boolean;
     doc: ProjectDoc;
     photo: (key: string) => ProjectPhoto | undefined;
     nameOf: (key: string) => string;
@@ -297,11 +298,11 @@
     ondblclick={() => setWidth(POOL_DEFAULT)}
   ></div>
   <div class="head">
-    <b>Pool</b>
+    <b>Project photos</b>
     <span class="muted">{doc.pool.length}</span>
     <button class="fold" aria-label="Fold the pool" title="Fold the pool to a narrow rail, for room (Ctrl+Alt+B)" onclick={onfold}>»</button>
     <label class="unused" title="Only the photos this version's sequence does not use">
-      <input type="checkbox" bind:checked={unusedOnly} /> unused only ({unusedCount})
+      <input type="checkbox" bind:checked={unusedOnly} /> Unused in Story ({unusedCount})
     </label>
     <!-- As the grid's tile size in the header: − and + around a size slider (bigger to the
          right), then the count per row in a box of its own. At an end − or + is only dimmed
@@ -331,13 +332,15 @@
         per row
       </label>
     </span>
-    <label class="scope" title="Where photos added to this pool go too: the project's default, which Add to project… can change each time">
-      New photos go to
-      <select value={scope} disabled={readOnly} onchange={(e) => onscope(e.currentTarget.value as PoolScope)}>
-        <option value="all">every version</option>
-        <option value="this">this version</option>
-      </select>
-    </label>
+    {#if multipleVersions}
+      <label class="scope" title="Where photos added to this pool go too: the project's default, which Add to project… can change each time">
+        New photos go to
+        <select value={scope} disabled={readOnly} onchange={(e) => onscope(e.currentTarget.value as PoolScope)}>
+          <option value="all">every version</option>
+          <option value="this">this version</option>
+        </select>
+      </label>
+    {/if}
   </div>
   <div class="items" style:--cols={cols} bind:this={itemsEl} role="listbox" aria-multiselectable="true" aria-label="Pool photos">
     {#each shown as entry, i (entry.photo.key)}
@@ -386,7 +389,7 @@
       </p>
     {/each}
   </div>
-  <p class="hint">Drop a tile here to take it out of the sequence; its photo stays in the pool. Enter opens a photo in the viewer, Ctrl+Enter adds it to the sequence.</p>
+  <p class="hint">Enter to preview · Ctrl+Enter to add to Story</p>
 </aside>
 
 {#if looking}
@@ -420,7 +423,7 @@
   .fold { order: -1; padding: 0 6px; border-radius: 3px; color: var(--muted); }
   .fold:hover { background: var(--hover); color: var(--text); }
   .muted { color: var(--muted); }
-  .per { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+  .per { display: inline-flex; flex-wrap: wrap; max-width: 100%; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
   .per label { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; white-space: nowrap; }
   .per input[type="range"] { width: 56px; accent-color: var(--accent); }
   .per input[type="number"] { width: 34px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; }
@@ -428,6 +431,7 @@
   .per button:hover:not([aria-disabled="true"]) { background: var(--hover); color: var(--text); }
   .per button[aria-disabled="true"] { opacity: 0.4; cursor: default; }
   .unused, .scope { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .scope { flex-wrap: wrap; }
   .scope select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; }
   .items { flex: 1; overflow: auto; padding: 8px; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 6px; align-content: start; }
   .item { position: relative; aspect-ratio: 1; display: flex; align-items: center; justify-content: center; padding: 3px; background: var(--panel); border: 2px solid transparent; border-radius: 4px; cursor: grab; outline: none; }

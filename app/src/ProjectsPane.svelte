@@ -43,7 +43,9 @@
   import { editionInserts, stripStep, type StripDrop } from "./lib/strip";
   import { EMPTY, moved, record, replay, type Kind, type Trail } from "./lib/trail";
 
-  let { dragRows, version: libVersion, changed, blocked, onerror, onhide, onqueued, onwrite }: {
+  let { librarySelection, onbrowse, dragRows, version: libVersion, changed, blocked, onerror, onhide, onqueued, onwrite }: {
+    librarySelection: number[];
+    onbrowse: () => void;
     /** Grid photos being dragged, by row. */
     dragRows: number[] | null;
     /** Bumped after edits in the library: the photos' states are read again. */
@@ -55,7 +57,7 @@
     onerror: (text: string) => void;
     /** What of the window around the tab to hide, for room: the sidebar, the photo strip;
      *  `rail`: the strip hidden on its own, with a bar left to bring it back. */
-    onhide: (hide: { side: boolean; strip: boolean; rail: boolean; info: boolean }) => void;
+    onhide: (hide: { strip: boolean; rail: boolean }) => void;
     /** Edits were queued for the source (an export): the window reads the queue again. */
     onqueued: () => Promise<void> | void;
     /** Opens the Write window. */
@@ -90,6 +92,9 @@
   /** "this book" or "these walls", for the tab's words about the edition open. */
   let here1 = $derived(isWalls ? "these walls" : "this book");
   let strip = $state<StoryStrip>();
+  // Each edition keeps its own drag target for this session. Alt always requests a local move.
+  const localOrders = new SvelteSet<EditionId>();
+  let localOrder = $derived(!!bookInfo && localOrders.has(bookInfo.id));
   /** The book open, as laid out last: the strip draws its order and changes. */
   let layout = $state.raw<EditionLayout | null>(null);
   let bookUndo = $state(false);
@@ -108,7 +113,7 @@
     trail = EMPTY;
     if (project) keepChoice(`project-tab:${project.id}`, next);
     const b = next === "story" ? null : editions.find((e) => e.id === next);
-    say(b ? `${b.kind === "walls" ? "Walls" : "Book"} “${b.meta.name}”: a drag in the strip changes the story, Alt+drag ${b.kind === "walls" ? "these walls" : "this book"} only` : "The story: the version's sequence, which every book and exhibition follows");
+    say(b ? `Editing “${b.meta.name}” · Alt+drag always reorders here only` : "Shared Story · Linked layouts follow this order");
   }
   /** Counts the reads of the books: an older one answering late is dropped. */
   let listing = 0;
@@ -193,8 +198,12 @@
   const zoom = tileZoom("project-tiles", { fallback: 120, max: () => maxSize, fit: () => fit });
   /** Room for the sequence: the photo strip below and the pool folded away (kept), or
    *  everything but the sequence hidden at once (focus, `F`; for the moment only). */
-  let stripOff = $state(readFlag("project-strip-off"));
+  let storyStripOff = $state(readFlag("project-strip-off"));
+  let browseEdition = $state(readFlag("project-edition-browse"));
+  let editionPool = $state(readFlag("project-edition-pool"));
+  const stripOff = $derived(story ? storyStripOff : !browseEdition);
   let poolOff = $state(readFlag("project-pool-off"));
+  const hidePool = $derived(story ? poolOff : !editionPool);
   let focused = $state(false);
   /** The History panel at the left (kept, under the key the versions panel before it had);
    *  the versions popover; two versions compared in place of the sequence (`compareWith`: B
@@ -244,12 +253,13 @@
       edits: (ranges) => api.projectSessionRevisions(v, ranges),
     };
   });
-  $effect(() => onhide({ side: focused, strip: focused || stripOff, rail: stripOff && !focused, info: focused }));
+  $effect(() => onhide({ strip: focused || stripOff, rail: story && stripOff && !focused }));
   /** Shows or hides the photo strip (kept); the window's splitter and the bar left in its
    *  place call this too. Showing it ends focus. */
   export function showStrip(on: boolean) {
     if (on && focused) focused = false;
-    keepFlag("project-strip-off", (stripOff = !on));
+    if (story) keepFlag("project-strip-off", (storyStripOff = !on));
+    else keepFlag("project-edition-browse", (browseEdition = on));
   }
   const toggleStrip = () => showStrip(stripOff || focused);
   // Ctrl+J (the strip) and Ctrl+Alt+B (the pool) act from anywhere in the tab, the grid
@@ -264,7 +274,9 @@
     e.preventDefault();
   }
   function togglePool() {
-    keepFlag("project-pool-off", (poolOff = !poolOff));
+    if (focused) focused = false;
+    if (story) keepFlag("project-pool-off", (poolOff = !poolOff));
+    else keepFlag("project-edition-pool", (editionPool = !editionPool));
     void keepKeys();
   }
   /** The keys stay the tab's when what had the focus (the pool, its rail) is gone. */
@@ -279,9 +291,9 @@
   function toggleFocus() {
     focused = !focused;
     say(
-      !focused ? "The sidebar, the photo strip and the pool are back"
+      !focused ? "Returned to your workspace"
       : comparing ? "Focus: only the comparison (F brings the rest back)"
-      : !story ? "Focus: only the book and its strip (F or Esc brings the rest back)"
+      : !story ? `Focus on ${here1} · F or Esc to return`
       : "Focus: only the sequence (F or Esc brings the rest back)",
     );
     void keepKeys();
@@ -301,7 +313,7 @@
   let drag: Dragged | null = null;
   /** An edit is on its way: a key held down or a drop meanwhile does nothing, rather than
    *  act on the version as it was before the edit. */
-  let busy = false;
+  let busy = $state(false);
 
   type SlotMenu = { kind: "slot"; x: number; y: number; id: SlotId; page: "main" | "chapters" | "insert" };
   type PoolMenu = { kind: "pool"; x: number; y: number; keys: string[] };
@@ -530,9 +542,20 @@
     if (!view || readOnly || busy || !rows.length) return;
     busy = true;
     try {
+      const before = to && story ? new Set(ids) : null;
       const done = await api.projectAddRows(view.version, rows, to);
       if (!(await shown(done.view))) return;
       did("story");
+      if (before && story && !to?.onto) {
+        const added = ids.filter((id) => !before.has(id));
+        if (added.length) {
+          picked.clear();
+          for (const id of added) picked.add(id);
+          focus = added[0];
+          anchor = ids.indexOf(focus);
+          reveal(focus);
+        }
+      }
       const also = reachedCount(done.versions);
       say(`Added ${plural(rows.length, "photo")}${to ? "" : " to the pool"}${also ? `, and to the pools of ${plural(also, "other version")}` : ""}`);
     } catch (e) {
@@ -876,7 +899,7 @@
     if (!doc || !place || !moving.length || movesNothing(doc, moving, place)) return Promise.resolve(false);
     const before = doc;
     return edit([{ op: "move_slots", ids: moving, section: place.section, after: place.after }], `${label} ${plural(moving.length, "slot")}`, (v) =>
-      say(movedText(before, v.doc, moving)),
+      say(`${movedText(before, v.doc, moving)} · Shared Story`),
     );
   }
   function step(dir: -1 | 1) {
@@ -1057,14 +1080,14 @@
     if (!p || !isMissing(p.slot) || !keys.length) return;
     const kind = { type: "photo" as const, stack: keys, chosen: keys[0] };
     edit([{ op: "set_kind", id, kind }], "Fill a missing photo", () =>
-      say(`${pos(p.n)} filled with ${nameOf(keys[0])}${keys.length > 1 ? ` and ${plural(keys.length - 1, "alternate")}` : ""}: in the story, so every book shows it`),
+      say(`${pos(p.n)} filled with ${nameOf(keys[0])}${keys.length > 1 ? ` and ${plural(keys.length - 1, "alternate")}` : ""}: in Shared Story and following layouts`),
     );
   }
   /** "Fill from pool…": the slot focused and the pool open; Shift+Enter there (or its menu)
    *  fills it. */
   function fillFromPool(id: SlotId) {
     focus = id;
-    if (poolOff) togglePool();
+    if (hidePool || focused) togglePool();
     say("Pick a photo in the pool, then Shift+Enter (or its menu: Fill) fills the missing photo; or drop one on it");
   }
   function insertFromPool(keys: string[], end = false) {
@@ -1238,7 +1261,7 @@
   }
   /** A drop on the pool: Alt held in a book's tab leaves the tiles out of this book only. */
   function poolDropped(what: Dragged, alt: boolean) {
-    if (!story && alt && what.type === "slots") {
+    if (!story && (alt || localOrder) && what.type === "slots") {
       fromStrip = true;
       heldAlt();
       return book?.leaveOut(what.ids);
@@ -1247,8 +1270,8 @@
   }
   const poolHint = (what: Dragged, alt: boolean) =>
     what.type !== "slots" ? null
-    : alt ? { text: `Leave out — ${here1} only; the story stays`, local: true }
-    : { text: "Take out of the story — every book; the photos stay in the pool", local: false };
+    : alt || localOrder ? { text: `Leave out — ${here1} only; the story stays`, local: true }
+    : { text: "Remove from Shared Story and following layouts · Keep in project photos", local: false };
   /** The story was changed from the book (Apply to story): read again, one step with the
    *  book's change that comes with it. */
   async function storyChanged() {
@@ -1260,13 +1283,14 @@
     }
   }
   /** A frame of the spreads picked: its tile in the strip too. */
-  function framePicked(id: SlotId) {
+  function framePicked(id: SlotId, showOrder = false) {
     fromStrip = false;
     picked.clear();
     picked.add(id);
     focus = id;
     anchor = stripAt.get(id) ?? null;
-    strip?.reveal(id, false);
+    if (showOrder) strip?.showTile(id);
+    else strip?.reveal(id, false);
   }
   function stripKey(e: KeyboardEvent): boolean {
     fromStrip = true;
@@ -1571,6 +1595,7 @@
     {size}
     max={maxSize}
     {fit}
+    undoScope={story ? "Story" : trail.done.at(-1)?.includes("story") ? "Shared Story" : here1}
     canUndo={story ? !!view?.can_undo && !readOnly : trail.done.length > 0 || bookUndo}
     canRedo={story ? !!view?.can_redo && !preview : trail.undone.length > 0 || bookRedo}
     readOnly={view?.read_only ?? null}
@@ -1675,6 +1700,14 @@
           {#if layout && layout.version === view.version}
             <StoryStrip
               bind:this={strip}
+              walls={isWalls}
+              {localOrder}
+              onlocal={(local) => {
+                if (!bookInfo) return;
+                if (local) localOrders.add(bookInfo.id);
+                else localOrders.delete(bookInfo.id);
+                say(local ? `Reorder and leave out in ${here1} only` : "Reorder and remove from Shared Story");
+              }}
               doc={view.doc}
               {layout}
               {photo}
@@ -1766,6 +1799,18 @@
           oncancel={() => (promoting = false)}
         />
       {/if}
+      {#if !flat.length && !readOnly && doc.sequence.sections.length}
+        {@const first = doc.sequence.sections[0]}
+        <div class="start-story">
+          <b>Arrange photos in Story. Books and exhibitions start from this order.</b>
+          {#if librarySelection.length}
+            <button class="primary" disabled={busy} onclick={() => addRows(librarySelection, { section: first.id, after: null })}>Add {plural(librarySelection.length, "selected photo")} to {first.title || "Part 1"}</button>
+            <button class="toggle" disabled={busy} onclick={() => addRows(librarySelection, null)}>Keep as candidates</button>
+          {:else}
+            <button class="primary" onclick={async () => { showStrip(true); await tick(); onbrowse(); }}>Choose photos</button>
+          {/if}
+        </div>
+      {/if}
       <div class="seq" bind:this={seqEl} bind:clientWidth={boardW} bind:clientHeight={boardH}>
         <Storyboard
           bind:this={storyboard}
@@ -1801,12 +1846,13 @@
       {/if}
       {#if focused || comparing}
         <!-- Focus: the sequence alone. -->
-      {:else if poolOff}
+      {:else if hidePool && story}
         <button class="rail" aria-label="Show the pool ({doc.pool.length} photos)" title="Show the pool (Ctrl+Alt+B)" onclick={togglePool}>
           <span aria-hidden="true">«</span><b>Pool</b><span class="muted">{doc.pool.length}</span>
         </button>
-      {:else}
+      {:else if !hidePool}
       <PoolPanel
+        multipleVersions={project.versions.length > 1}
         bind:this={poolPanel}
         bind:viewing={poolViewing}
         version={libVersion}
@@ -1836,8 +1882,6 @@
     {#if !story}
     <span><kbd>←</kbd><kbd>→</kbd> {isWalls ? "walls" : "spreads"}</span>
     <span>double-click {isWalls ? "adjust" : "crop"}</span>
-    <span>strip: drag the story, <kbd>Alt</kbd>+drag {here1}</span>
-    <span><kbd>Ctrl</kbd>+<kbd>←</kbd><kbd>→</kbd> story, +<kbd>Shift</kbd> {here1}</span>
     <span><kbd>Del</kbd> leave out</span>
     <span><kbd>F</kbd> focus</span>
     {:else}
@@ -1850,8 +1894,11 @@
     {/if}
     <span class="said" role="status" aria-live="polite">{said}</span>
     <span class="room">
-      <button class="toggle" class:on={!stripOff && !focused} aria-pressed={!stripOff && !focused} title="Show or hide the photo strip below (Ctrl+J)" onclick={toggleStrip}>Photo strip</button>
-      <button class="toggle" class:on={focused} aria-pressed={focused} title="Only the story or the book: no sidebar, photo strip or pool (F; Esc brings them back)" onclick={toggleFocus}>Focus</button>
+      <button class="toggle" class:on={!stripOff && !focused} aria-pressed={!stripOff && !focused} title="Show or hide the photo strip below (Ctrl+J)" onclick={toggleStrip}>Browse library</button>
+      {#if !story}
+        <button class="toggle" class:on={!hidePool && !focused} aria-pressed={!hidePool && !focused} title="Show project photos (Ctrl+Alt+B)" onclick={togglePool}>Project photos</button>
+      {/if}
+      <button class="toggle" class:on={focused} aria-pressed={focused} title="Hide surrounding panels (F or Esc to return)" onclick={toggleFocus}>Focus</button>
     </span>
   </footer>
 </section>
@@ -2001,8 +2048,13 @@
         <div class="menu-note">{isWalls ? "These walls" : "This book"} cannot be changed here.</div>
       {:else}
         <div class="menu-sep" role="separator"></div>
+        {#each ([-1, 1] as const) as dir}
+          {@const direction = dir < 0 ? "earlier" : "later"}
+          <button role="menuitem" disabled={!stripStep(stripIds, many, dir)} onclick={closeAnd(() => stripStepMove(dir, true))}>Move {direction} in {here1} only<span class="key">Ctrl+Shift+{dir < 0 ? "←" : "→"}</span></button>
+          <button role="menuitem" disabled={!doc || !stepPlace(doc, many, dir)} onclick={closeAnd(() => stripStepMove(dir, false))}>Move {direction} in Shared Story<span class="key">Ctrl+{dir < 0 ? "←" : "→"}</span></button>
+        {/each}
         {#if ins.length}
-          <button role="menuitem" title="Out of {here1} only: the story and the other books keep {ins.length === 1 ? 'it' : 'them'}" onclick={closeAnd(() => book?.leaveOut(ins))}>Leave out of {here1}{ins.length > 1 ? ` (${ins.length})` : ""}<span class="scope own">{here1}</span></button>
+          <button role="menuitem" title="Out of {here1} only: the story and other layouts keep {ins.length === 1 ? 'it' : 'them'}" onclick={closeAnd(() => book?.leaveOut(ins))}>Leave out of {here1}{ins.length > 1 ? ` (${ins.length})` : ""}<span class="scope own">{here1}</span></button>
         {/if}
         {#if outs.length}
           <button role="menuitem" onclick={closeAnd(() => book?.bringBack(outs))}>Restore in {here1}{outs.length > 1 ? ` (${outs.length})` : ""}<span class="scope own">{here1}</span></button>
@@ -2029,7 +2081,7 @@
         {#if k.type === "photo" && k.stack.length > 1}
           <button role="menuitem" onclick={closeAnd(() => cycle(1))}>Next alternate<span class="key">]</span><span class="scope">story</span></button>
         {/if}
-        <button role="menuitem" class="danger" title="Out of the story, so out of every book; the photos stay in the pool" onclick={closeAnd(() => takeOut(many))}>Remove from story<span class="scope">story</span></button>
+        <button role="menuitem" class="danger" title="Remove from Shared Story and following layouts. Keep in project photos." onclick={closeAnd(() => takeOut(many))}>Remove from story<span class="scope">story</span></button>
       {/if}
     </Menu>
   {/if}
@@ -2084,7 +2136,9 @@
   <ExportAlbum version={exporting.version} name={exporting.name} onclose={() => (exporting = null)} {onqueued} {onwrite} />
 {/if}
 {#if exportingBook}
-  <ExportEdition edition={exportingBook.edition} name={exportingBook.name} onclose={() => (exportingBook = null)} />
+  <ExportEdition
+    onpage={exportingBook.edition === bookInfo?.id && bookEd ? (page) => { exportingBook = null; bookEd?.showPage(page); } : undefined}
+    edition={exportingBook.edition} name={exportingBook.name} onclose={() => (exportingBook = null)} />
 {/if}
 
 {#if asking}
@@ -2138,6 +2192,12 @@
   /* A book tab short of room (the photo strip open, a small window) scrolls: its spreads
      and the story strip never overlap. */
   .main.book-tab { overflow-y: auto; }
+  .start-story { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px; background: var(--panel); font-size: 13px; }
+  .start-story b { flex-basis: 100%; }
+  .start-story button { padding: 6px 12px; border-radius: 4px; }
+  .start-story .primary { background: var(--queued); color: #101820; font-weight: 600; }
+  .start-story .primary:hover { filter: brightness(1.12); }
+  .start-story button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
   .seq { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
   .past { margin: 0; padding: 5px 12px; display: flex; flex-direction: column; gap: 5px; background: #1d2533; border-bottom: 1px solid var(--queued); font-size: 12px; }
   .past .toggle { padding: 1px 8px; font-size: 11px; }

@@ -132,6 +132,11 @@ export default {
       let book = await lay();
       check("the strip shows the book's spreads", book.book.spreads.length > 5, { spreads: book.book.spreads.length });
 
+      await d.click(".book .tools button", /^Preview$/);
+      check("preview leaves the navigator available without editing marks", await when(`!!document.querySelector(".book.previewing .stage[inert]") && !document.querySelector(".book .stage .ppi, .book .foot, .book .templates") && !!document.querySelector(".book .strip .mini")`));
+      await d.key("Escape");
+      check("Esc returns to the editor", await when(`!document.querySelector(".book.previewing") && !!document.querySelector(".book .templates")`));
+
       // Stepping through the spreads: → on the stage, and a click on the strip.
       const stage = await d.evaluate(BOX(".book .stage .spread"));
       await d.clickAt(stage.x, stage.bottom - 4);
@@ -423,7 +428,8 @@ export default {
       check("a caption dragged by its grip moves, and pins its spread", capMoved, { from: cap.rect, to: capMoved?.rect });
 
       // The format: 30×30 by its preset; pinned spreads are to review, one is marked reviewed.
-      await d.click(".book .top button", "Format…");
+      await d.click(".book .top button", "Book setup");
+      await d.click(".book .settings button", "Format…");
       await d.waitFor(".book .format", null);
       await d.click(".book .format .presets button", "30×30");
       await d.click(".book .format button", "Apply");
@@ -492,7 +498,7 @@ export default {
       check("Delete on it takes it out too", await poll(async () => !(await titled())), { said: await said() });
       await d.key("z", { modifiers: 2 });
       check("Ctrl+Z puts it back", await poll(titled));
-      await d.click(".book .top button", "Book settings");
+      await d.click(".book .top button", "Book setup");
       await d.waitFor(".book .settings .seg button", "Continue");
       await d.click(".book .settings .seg button", "Continue");
       check("Chapter start: Continue leaves no title page", await poll(async () => (await lay()).book.spreads.every((x) => !x.frames.some((f) => f.content.type === "section"))));

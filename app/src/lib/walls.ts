@@ -5,6 +5,13 @@
 
 import type { Align, ArrangeKind, FrameSize, FrameType, FrameTypeId, Hang, LaidPrint, LaidWall, MmRect, NewWall, ShowFrame, SlotId, WallsAction, WallsLayout } from "./api";
 
+/** Compare stable wall and slot IDs after an automatic reflow. Newly placed prints
+ *  are not moves, and inserting a wall may change positions without moving prints. */
+export function reassignedPrints(before: readonly LaidWall[], after: readonly LaidWall[]): number[] {
+  const prior = new Map(before.flatMap((w) => w.prints.map((p) => [p.slot, w.id] as const)));
+  return after.flatMap((w) => w.prints.filter((p) => prior.has(p.slot) && prior.get(p.slot) !== w.id).map((p) => p.number));
+}
+
 /** The grid a print's offset snaps to where no line is near, mm. */
 export const GRID_MM = 10;
 /** How near a line pulls a print, in screen pixels (turned into mm at the wall's scale). */

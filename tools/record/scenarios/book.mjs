@@ -82,7 +82,8 @@ export default {
         await d.sleep(1200);
 
         await d.caption("Format… sets the page size, bleed and margins; spreads changed by hand are marked to look at again");
-        await d.click(".book .top button", "Format…");
+        await d.click(".book .top button", "Book setup");
+        await d.click(".book .settings button", "Format…");
         await d.waitFor(".book .format .presets button", "30×30");
         await d.sleep(700);
         await d.click(".book .format .presets button", "30×30");

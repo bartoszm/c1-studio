@@ -301,7 +301,8 @@
   /** The sidebar hidden (Ctrl+B), for more room, kept; and what the Projects tab hides of the
    *  window for its focus mode or its own room (the sidebar, the photo strip). */
   let sideOff = $state(readFlag("side-off"));
-  let projectsHide = $state.raw({ side: false, strip: false, rail: false, info: false });
+  let projectsHide = $state.raw({ strip: false, rail: false });
+  const projectCanvas = $derived(tab === "projects" && projectsHide.strip);
   let projectsPane = $state<ProjectsPane>();
   const toggleSide = () => keepFlag("side-off", (sideOff = !sideOff));
   // However the menu closes (an item, Show on map, an error), its finder goes with it.
@@ -664,9 +665,21 @@
   const expanded = new SvelteSet<string>(remembered("expanded"));
   const folded = new SvelteSet<string>(remembered("folded"));
   let showInfo = $state(!remembered("folded").includes("info"));
-  /** The Details column: gone with the panel while the Projects tab's focus mode hides it. */
-  let infoOn = $derived(showInfo && !(tab === "projects" && projectsHide.info));
   let showTimeline = $state(!remembered("folded").includes("timeline"));
+  // Browsing candidates shouldn't change the user's Photos layout. Both tools start
+  // closed in Projects and can be requested while the library grid is open.
+  let projectDetails = $state(false);
+  let projectTimeline = $state(false);
+  const infoOn = $derived(tab === "projects" ? projectDetails && !projectCanvas : showInfo);
+  const timelineOn = $derived(tab === "projects" ? projectTimeline && !projectCanvas : showTimeline);
+  function toggleDetails() {
+    if (tab === "projects") projectDetails = !projectDetails;
+    else showInfo = !showInfo;
+  }
+  function toggleTimeline() {
+    if (tab === "projects") projectTimeline = !projectTimeline;
+    else showTimeline = !showTimeline;
+  }
   // Tile size and shape, remembered too.
   function rememberedTiles(): { tiles: Tiles; shape: Shape } {
     const t = readJson<(Tiles & { shape?: Shape }) | null>("tiles", null);
@@ -1282,7 +1295,7 @@
       selectionAgain = true;
       return;
     }
-    if (picked.size < 2 || !showInfo) {
+    if (picked.size < 2 || !infoOn) {
       selection = null;
       return;
     }
@@ -1305,7 +1318,7 @@
   $effect(() => {
     void [...picked];
     void version;
-    void showInfo;
+    void infoOn;
     untrack(readSelection);
   });
   /** Whether `selection` is about the photos picked now. */
@@ -2421,8 +2434,10 @@
 
   /** Ctrl+K: the details panel's keyword box, opening the panel when it is closed. */
   async function focusKeywordInput() {
-    if (!showInfo) {
-      showInfo = true;
+    if (!infoOn) {
+      if (projectCanvas) projectsPane?.showStrip(true);
+      if (tab === "projects") projectDetails = true;
+      else showInfo = true;
       await tick();
     }
     // The panel draws the field once it has read the photo: wait up to a second for it.
@@ -2473,7 +2488,7 @@
       return;
     }
     if (e.key.toLowerCase() === "b" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !typingIn(e)) {
-      toggleSide();
+      if (!projectCanvas) toggleSide();
       e.preventDefault();
       return;
     }
@@ -2489,7 +2504,7 @@
       }
       return;
     }
-    if (projectsKey(tab, e.target)) return;
+    if (projectsKey(tab, e.target) || projectCanvas) return;
     /** A comparison or the choosing of a group's best covers the grid. */
     const covered = !!comparing || !!culling;
     // Choosing the best of a group: the edits and Delete reach the photo active there.
@@ -2569,7 +2584,7 @@
       const color = COLOR_KEYS[e.key];
       tagRows(targets(), color);
     }
-    else if (e.key === "i") showInfo = !showInfo;
+    else if (e.key === "i") toggleDetails();
     else if (key === "t" && !e.repeat && !viewing && !covered) aroundFocused(e.shiftKey);
     else if (e.key === "h" && !e.repeat) toggleHidden();
     else if ((e.key === "Delete" || e.key === "Backspace") && shownAlbum && !viewing && !inBin) {
@@ -2754,7 +2769,7 @@
     }
     const album = shownAlbum?.id;
     const rows = targets();
-    if (!album || !rows.length || !showInfo) {
+    if (!album || !rows.length || !infoOn) {
       infoGrade = null;
       return;
     }
@@ -2774,7 +2789,7 @@
     void aiTargets;
     void shownAlbum;
     void version;
-    void showInfo;
+    void infoOn;
     untrack(readGrade);
   });
   /** How the grid is ordered, as every query asks: with the album shown, its grades come
@@ -3020,8 +3035,8 @@
 
 <svelte:window onkeydown={onkey} ondragend={() => (dragging = null)} />
 
-<div class="app" class:with-info={infoOn} class:side-off={sideOff || (tab === "projects" && projectsHide.side)} class:busy={!!busy} aria-busy={!!busy}>
-  <header>
+<div class="app" class:with-info={infoOn} class:side-off={sideOff || projectCanvas} class:busy={!!busy} aria-busy={!!busy}>
+  <header class:canvas={projectCanvas}>
     <SourceMenu bind:open={choosingSource} onbackups={() => (showBackups = true)} onchanged={() => refresh(true)} />
     <span class="trail">
       <button aria-label="Back" title="Back to the filter before, with its photos picked (Alt+←)" disabled={!canBack} onclick={() => travel(true)}>‹</button>
@@ -3150,9 +3165,9 @@
         title={showHidden ? "Hidden photos are shown, marked on their tiles: click to leave them out again" : "Show the photos hidden with Hide (h); they are left out of every view and count until then"}
         onclick={toggleShowHidden}
       >Hidden</button>
-      <button class="toggle" class:on={showTimeline} title="Photos over time, with trips: drag across it to pick days" onclick={() => (showTimeline = !showTimeline)}>Timeline</button>
+      <button class="toggle" class:on={timelineOn} title="Photos over time, with trips: drag across it to pick days" onclick={toggleTimeline}>Timeline</button>
       <button class="toggle" class:on={!sideOff} aria-pressed={!sideOff} aria-label="Sidebar" title="Show or hide the sidebar (Ctrl+B)" onclick={toggleSide}>Sidebar</button>
-      <button class="toggle" class:on={showInfo} title="Details (i)" onclick={() => (showInfo = !showInfo)}>Details</button>
+      <button class="toggle" class:on={infoOn} title="Details (i)" onclick={toggleDetails}>Details</button>
       <button class="toggle settings" title="Settings: the sidebar's sections, online map services, the History tab, AI" aria-label="Settings" onclick={() => (showSettings = true)}>
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3">
           <circle cx="8" cy="8" r="2.2" />
@@ -3400,7 +3415,7 @@
     {/if}
   </aside>
 
-  {#if active || inBin}
+  {#if !projectCanvas && (active || inBin)}
     <div class="filters" role="group" aria-label="Filters">
       {#if inBin && status}
         <span class="bin-bar">
@@ -3440,7 +3455,7 @@
   {/if}
 
   <div class="pane" class:strip={stripped} class:strip-off={tab === "projects" && projectsHide.strip} class:splitting bind:this={paneEl} bind:clientHeight={paneH} style:--strip="{stripShown}px">
-  {#if showTimeline && tab !== "analysis" && tab !== "history" && tab !== "ai" && status}
+  {#if timelineOn && tab !== "analysis" && tab !== "history" && tab !== "ai" && status}
     <Timeline
       filter={eff}
       {version}
@@ -3538,7 +3553,7 @@
     />
   {/if}
   {#if tab === "projects" && loaded}
-    <ProjectsPane bind:this={projectsPane} dragRows={dragging && "rows" in dragging ? dragging.rows : null} {version} changed={projectsChanged} blocked={dialogOpen || menuOpen} onerror={(text) => showError(text)} onhide={(h) => (projectsHide = h)} onqueued={async () => { await refreshCollections(); await edited(); }} onwrite={() => (writing = true)} />
+    <ProjectsPane bind:this={projectsPane} librarySelection={[...picked]} onbrowse={() => grid?.focusLibrary()} dragRows={dragging && "rows" in dragging ? dragging.rows : null} {version} changed={projectsChanged} blocked={dialogOpen || menuOpen} onerror={(text) => showError(text)} onhide={(h) => (projectsHide = h)} onqueued={async () => { await refreshCollections(); await edited(); }} onwrite={() => (writing = true)} />
   {/if}
   {#if stripped}
     <!-- A window splitter: a separator that can be focused and moved with the arrow keys. -->

@@ -1251,19 +1251,20 @@ goes its own way), *Rename…* it, point it at another version (*Lays out ▸*: 
 to that version, and the app goes with it) or *Delete…* it (asked first). The books of the
 project's other versions are under *N in other versions ▾* at the right: one picked opens
 its version and its tab. The ← → keys move between the tabs, as in any tab list, and the
-tab open is kept per project. How pages pair on spreads is each book's (*Book settings*),
+tab open is kept per project. How pages pair on spreads is each book's (*Book setup*),
 so the Story tab is the sequence as tiles alone.
 
-**Room to work.** Ctrl+B (or *Sidebar* in the top bar) hides the sidebar, in every tab.
-Here Ctrl+J (or *Photo strip* at the bottom, or the ⌄ on the bar above the grid) hides
-the grid under the sequence; a thin bar stays in its place: click it to bring the grid
-back as tall as it was, or drag it up to open it to a height. Ctrl+Alt+B (or ») folds the
-pool to a narrow rail; click the rail to bring the pool back. The bar between the
-sequence and the grid sets the grid's height. *Focus* (`f`) hides the sidebar, the grid and the pool at
-once; `f` again or Esc brings them back.
+**Room to work.** Books and exhibitions open with room for the page or wall. *Browse
+library* (Ctrl+J) brings back the grid and library tools. *Project photos* (Ctrl+Alt+B)
+opens the pool of candidates. These choices are remembered separately from Story. In
+Story, drag the bar above the grid to change its height or click the thin bar to reopen
+it. *Focus* (F) hides surrounding panels temporarily. F again or Esc returns to your
+previous layout. Your library selection is still there when you return to Photos.
 
-**Adding photos.** Under the tab is the grid, with the filters as usual. Drag photos from
-it into the sequence (between two tiles, or onto a chapter's end) or onto the pool. Or
+**Adding photos.** In an empty Story, choose photos in the grid, then click *Add selected
+photos* to put them in the first chapter. *Keep as candidates* adds them to the pool
+without placing them. Ctrl+Z undoes the addition. Drag photos from
+the grid into the sequence (between two tiles, or onto a chapter's end) or onto the pool. Or
 right-click photos in any tab and choose *Add to project…*: pick the project and version,
 whether they also go at the end of its sequence, and which other versions' pools get them
 too. An album's right-click menu has *Add its photos to a project…*.
@@ -1298,8 +1299,8 @@ strip under the tile and choose one; × takes one out of the slot (it stays in t
 *Unstack* gives each a slot of its own. `[` and `]` switch the focused slot's photo
 without opening the strip. `s` stacks the picked photo slots onto the first of them.
 
-**The pool** is docked at the right. Each photo says how this version uses it (*in
-sequence*, *alternate*) and which other versions use it (*in Version 2*); *unused only*
+**The pool** is labelled *Project photos*. With several versions, *New photos go to* sets which pools receive additions. Each photo says how this version uses it (*in
+sequence*, *alternate*) and which other versions use it (*in Version 2*); *Unused in Story*
 leaves out the photos the sequence uses. Its photos can be made bigger: drag the pool's
 left edge to widen it (the arrow keys move the edge too, Home or a double-click resets
 it), and make its photos bigger or smaller, 1 to 5 a row, as the grid's tiles are sized in
@@ -1443,7 +1444,7 @@ moved in the story moves in the book at once. The strip of small spreads under t
 shows every spread (a pin on the ones you changed, a mark on the ones to look at again); a
 click, ← →, Page Up, Page Down, Home and End go from one to another.
 
-*Book settings ▾* in the book bar holds what is this book's alone: *First page* (right, as
+*Book setup ▾* in the book bar holds what is this book's alone: *First page* (right, as
 a book opens, the inside cover facing it, or left), *Chapter start* (below) and *Pairs*:
 *Facing pages* (photos on both pages, as the template rhythm lays them) or *One photo per
 spread* (each photo on a right page of its own, the left one blank). A book made before
@@ -1466,13 +1467,15 @@ and text pages (□, T) and breaks (⤓) as small dashed markers between the til
 shows the page), and a *Missing photo* dashed. Click a tile and the spreads show its page;
 click a photo on a spread and its tile is picked.
 
-- A **drag** in the strip changes the **story**, so every book follows; with **Alt** held
-  it changes **this book only** (the story stays). The words beside the pointer say which,
-  blue for the story, amber for this book. A drop on a chapter's title goes to its start.
+- Expand **Story order** if folded. Choose **Reorder by dragging** before moving tiles.
+  **Shared Story** updates the version and its following layouts. **This book only** or
+  **This exhibition only** keeps the move local. Each layout remembers this choice while
+  the project pane is open. Alt+drag always moves locally. The hint follows the pointer.
+  New photos join the shared Story. Dropping on a chapter title goes to its start.
 - Ctrl+← Ctrl+→ move the picked tiles in the story; Ctrl+Shift+← Ctrl+Shift+→ in this
   book only.
-- A tile dropped on the pool leaves the story (its photo stays in the pool); with Alt it is
-  left out of this book only. Delete leaves the picked tiles out of this book (when they
+- A tile dropped on Project photos leaves the story in shared mode. In local mode or
+  with Alt it is left out of this layout only. Delete leaves the picked tiles out of this book (when they
   all are already, it brings them back).
 - A pool photo dropped between tiles joins the story there; dropped on a *Missing photo* it
   fills it (in the story, so every book shows it).
@@ -1487,7 +1490,11 @@ undoes the last change made from the tab, the story's or the book's (a strip dro
 both is one step); with none left, it goes back through the book's own history. Changes
 made in the Story tab are undone there.
 
-**Chapter start.** *Chapter start* in *Book settings* says how this book opens its
+**Preview.** Click *Preview* to review the spread without editing marks. Use the arrows
+to turn pages and Esc to return. Select a frame to crop, fit or fill it. If the photo has
+alternates you can cycle through them. *More typography* reveals detailed text controls.
+
+**Chapter start.** *Chapter start* in *Book setup* says how this book opens its
 chapters: *Continue* (no title pages: the chapter runs on from the one before), *Title
 page* (the title on a page where the chapter comes) or *Title spread* (a new spread, the
 title on its left page and the chapter's first photo full facing it; the page before is
@@ -1518,10 +1525,10 @@ all.
 
 **Page layouts.** The *layout bar* under the spread gives the page shown (*left*,
 *right*, or a click on it) a layout of its own: *Full (bleed)*, *Margin*, *Window*, *2
-tall*, *2 wide*, *4 grid*, *Text*, *Blank* or *Spread*. The bar says *Layout · p.N*, and
+tall*, *2 wide*, *4 grid*, *Text-only page*, *Blank* or *Spread*. The bar says *Layout · p.N*, and
 *own* when the page has one. A layout with more frames pulls the next photos onto the
 page; it stops at a chapter's start, a break or a page of the book's own, and the frames
-left over stay empty. *Text* and *Blank* on a photo page push its photo on to the next
+left over stay empty. *Text-only page* and *Blank* on a photo page push its photo on to the next
 page. *Spread* lays the photo across a spread that starts on a left page (a blank page
 before it when needed). The status line says how many photos were pulled in or moved on,
 and how many pages the book gained or lost. *Book default* gives the page the book's
@@ -1575,11 +1582,11 @@ box, which pins the spread. The box grows down when its words need more room, so
 caption is never cut off; it is marked only when it runs off the page or over a photo.
 All captions share the size set for them in *Text styles*; one caption set to *Auto*
 fits its box, but never under 6 pt (its box grows instead). A caption on a photo gets a
-light box behind its words. *Book settings › Captions*, the Captions kind in *Text
+light box behind its words. *Book setup › Captions*, the Captions kind in *Text
 styles*, and *Hide all captions* in the text bar choose between Capture One's captions,
 only those typed in this book, and none.
 
-**Texts.** *Book settings › Text styles…* sets the look of each kind of text: *Chapter
+**Texts.** *Book setup › Text styles…* sets the look of each kind of text: *Chapter
 titles*, *Text pages*, *Added texts*, *Captions* and *Page numbers*. For each: the font,
 the size in points (empty: the book window's size, which follows the page), colour,
 **B** bold, *I* italic, a weight menu for families with more than regular and bold,
@@ -1596,7 +1603,7 @@ Clicking a text on a spread (a caption, a title, a text page, a text frame) puts
 its kind's look: it is then marked *own*, and *As its kind* goes back. A size can be
 *Auto*: as large as fits the text's box, growing as well as shrinking. *Hide*, or the eye
 at a text's corner, leaves the text out of this book and its exports; *Hidden texts*
-shows hidden ones faint and hatched. **+ Text** in the layout bar puts a text on the page
+shows hidden ones faint and hatched. **Add text box** in the layout bar puts a text on the page
 shown, in the *Added texts* box and look, and starts typing in it; Delete (or *Remove
 text*) takes it away, and it stays when its page takes another layout. A frame being
 moved snaps to the pages' centres, to other frames' centres and to equal gaps between
@@ -1614,7 +1621,7 @@ at the *Foot* or the *Head*, and says what number the *First page is*; the other
 from it. The small foot under a page's number shows or hides that page's number by hand,
 which wins over the rules and is marked ✋.
 
-*Format…* sets the page size (presets 20×25, 24×30, 30×30, 30×21 and A4, or any size in
+*Book setup › Format…* sets the page size (presets 20×25, 24×30, 30×30, 30×21 and A4, or any size in
 mm), the bleed and the margins; *Bleed and margins* shows or hides their guides. Frames
 are kept relative to the page, so a new format keeps the layout; pinned spreads are then
 marked to look at again, and *Mark reviewed* takes the mark off. Every change in the
@@ -1626,7 +1633,7 @@ caption sent with *Save to C1*.
 hung on the walls of a room, drawn to scale (its tab says *Walls:*). It starts with two walls
 of 5 × 3 m (*Settings › Walls › New walls* sets their size, layout and gap). The story flows across them as across a book's pages: each wall takes what its
 arrangement fits inside its clear room (30 cm at the sides, 20 cm under the ceiling, 60 cm
-above the floor), and the next wall goes on; a new chapter starts a wall (*Hang ▾ › Chapters*,
+above the floor), and the next wall goes on; a new chapter starts a wall (*Room settings ▾ › Chapters*,
 or *Run on*), and so do a pause in the story and a *Break after* of the walls' own. Prints
 that fit on no wall are counted in the bar (*N without a wall ▾*, which says why): add a
 wall, make one wider, or let a pinned wall go.
@@ -1634,16 +1641,17 @@ wall, make one wider, or let a pinned wall go.
 - **The room and the wall.** A strip of the whole room sits on top, every wall at one scale;
   a click picks the wall drawn big below. *View ▾ › One wall* shows the walls one at a time,
   with tabs (*Room* goes back); ← → (nothing picked), Page Up/Down, Home and End go between
-  walls either way. *+ Wall* adds a wall after the one picked, as *Settings › Walls › New
-  walls* has it.
+  walls either way. *+ Wall at end* appends a wall. *Insert after* places one immediately
+  after the selected wall. Automatic placement can move prints onto it. Check the summary
+  or use Ctrl+Z to restore the previous arrangement. Wall names stay the same as positions change.
 - **The wall's settings.** The bar over the wall says its name, size and layout, and warns
-  when it is pinned or its prints do not fit. A click on its name or ⚙ opens its settings
+  when it is pinned or its prints do not fit. A click on its name or *Wall settings* opens its settings
   over the wall: name, size (cm), layout, how a row lines up, gap, *Move back* / *Move on* in
   the room, *Remove wall* (its prints flow onto the walls after it). Each is set as you change
   it; Esc, ✕ or a press on the wall closes them.
 - **Arrangement.** Each wall hangs its prints in one of five layouts (the layout's button in
   the bar over the wall, *One row ▾*, or its settings). See *Wall layouts* below.
-- **Frames.** Every print hangs in the show's frame (picked in *Hang ▾*; *50×70, mat 5*
+- **Frames.** Every print hangs in the show's frame (picked in *Room settings ▾*; *50×70, mat 5*
   unless set) or in another of the show's frames, and a show may mix them (with a mat and
   without, of any size). *Frame ▾* in the bar under the wall gives the print picked another:
   one of the show's (★ the show's own, ✓ the one it has, the one you used last first), one of
@@ -1652,7 +1660,7 @@ wall, make one wider, or let a pinned wall go.
   changes its own size, mat, face or fit without a new frame (see *Frames* below).
   Ctrl+click adds a print to those picked
   (Shift+click the prints between, Ctrl+A every print of the wall): the bar then frames them
-  all at once, and Delete leaves them all out. See *Frames* below. *Print list ▾* lists
+  all at once, and Delete leaves them all out. See *Frames* below. *Print list…* lists
   every print with its frame, glass and opening (and whether the photo is fitted or
   cropped), and the frames to order; *Copy* puts it on the clipboard for a spreadsheet.
 - **More for a print.** A right-click on a print (or Shift+F10, with one picked) opens its
@@ -1769,8 +1777,8 @@ large it comes out; a link shows its picture once the folder is on a site.
 Every layout hangs the wall's prints in story order. *gap* is the space between prints (and
 between rows); *Tops*, *Centres* or *Bottoms* line up the prints of a row. The whole block is
 centred across the wall and on the *centre line* (145 cm from the floor unless set in
-*Hang ▾*), and moves up or down only as far as it must to stay inside the clear room (the
-dashed line: clear of the sides, the ceiling and the floor as *Hang ▾* sets). A wall that
+*Room settings ▾*), and moves up or down only as far as it must to stay inside the clear room (the
+dashed line: clear of the sides, the ceiling and the floor as *Room settings ▾* sets). A wall that
 follows the story takes as many prints as its layout fits there, and the next wall goes on; a
 pinned wall keeps its prints whatever the layout (*Reset wall* lets the story fill it again).
 
@@ -1795,7 +1803,7 @@ Grid                          Even gaps
 The centre line is labelled where it runs (*centre line · 145 cm above the floor*).
 *View ▾ › Dimensions* draws the measurements on the wall: its width and height
 (outside it), the centre line's height above the floor, and the room kept clear under the
-ceiling, above the floor and at the sides (in blue, as *Hang ▾* sets them). With a print
+ceiling, above the floor and at the sides (in blue, as *Room settings ▾* sets them). With a print
 picked it adds what an installer measures (in pink): the frame's width and height, its top
 above the floor, its bottom above the floor (or the gap to the print under it), and the gaps
 to the next prints left and right (or to the wall's edge). They follow a print as it is
@@ -1809,7 +1817,7 @@ settings folder, and starts with the usual frame sizes). A show keeps a **copy**
 library frame it uses, so changing or removing one in the library moves no show; *Update
 from library* (by a show frame that came from one) takes the library's as it is now, and
 *To library* keeps one of the show's for other shows. A frame in use cannot leave the show
-until its prints are given another (Remove asks which); the show's frame changes in *Hang ▾*.
+until its prints are given another (Remove asks which); the show's frame changes in *Room settings ▾*.
 
 A frame is:
 
@@ -1922,9 +1930,9 @@ the prints then hang in it. New frames in *Frames ▾* are named the same way un
 | Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z (spreads) | Undo; redo the last change made in the book's tab (the story's or the book's, the strip's included); with none, in the book's history |
 | Click, Ctrl+click, Shift+click (strip) | Pick a tile, and the spreads show its page; add or remove one; add a range |
 | ←, →, Home, End (strip) | Move the focus between tiles, in the book's order; with Shift, pick a range |
-| Ctrl+← Ctrl+→ (strip) | Move the picked slots one place back or on in the story: every book follows |
-| Ctrl+Shift+← Ctrl+Shift+→ (strip) | Move the picked slots one place back or on in this book only; the story stays |
-| drag, Alt+drag (strip) | Move tiles in the story (every book); with Alt, in this book only. On the pool: out of the story; with Alt, left out of this book |
+| Ctrl+← Ctrl+→ (strip) | Move the picked slots one place in Shared Story and following layouts |
+| Ctrl+Shift+← Ctrl+Shift+→ (strip) | Move the picked slots one place in this book or exhibition only |
+| drag, Alt+drag (strip) | Use the selected drag scope to reorder tiles or remove them by dropping on Project photos. Alt always targets this layout only |
 | Delete, Backspace (strip) | Leave the picked slots out of this book (all left out already: bring them back) |
 | `[` `]` (strip) | Show the focused slot's previous, next alternate, in the story |
 | Enter, double-click (strip) | Open the focused slot's photo in the viewer |

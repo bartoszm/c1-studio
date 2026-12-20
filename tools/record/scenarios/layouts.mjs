@@ -43,7 +43,7 @@ export default {
         await d.sleep(2000);
 
         await d.caption("Book settings › Default layout lays out every other page: Margin, Full bleed, Window or Varied");
-        await d.click(".book .top button", "Book settings");
+        await d.click(".book .top button", "Book setup");
         await d.waitFor(".book .settings .seg button", "Varied");
         await d.sleep(900);
         await d.click(".book .settings .seg button", "Varied");

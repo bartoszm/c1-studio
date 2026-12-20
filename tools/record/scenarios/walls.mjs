@@ -83,11 +83,11 @@ export async function flow(d, { long = false } = {}) {
       let hung = await lay();
 
       if (long) {
-        await d.caption("Hang ▾: the centre line above the floor, the room kept clear, the show's frame");
-        await d.click(".walls-ed .top button", "Hang");
-        await d.waitFor('.walls-ed .panel[aria-label="Hang"]', null);
+        await d.caption("Room settings ▾: the centre line above the floor, the room kept clear, the show's frame");
+        await d.click(".walls-ed .top button", "Room settings");
+        await d.waitFor('.walls-ed .panel[aria-label="Room settings"]', null);
         await d.sleep(3200);
-        await d.click('.walls-ed .panel[aria-label="Hang"] button', "Cancel");
+        await d.click('.walls-ed .panel[aria-label="Room settings"] button', "Cancel");
         await d.sleep(600);
       }
 

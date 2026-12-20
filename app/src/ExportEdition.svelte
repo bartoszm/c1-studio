@@ -24,11 +24,12 @@
   import { keepJson, readJson } from "./lib/stored";
   import { logShown } from "./lib/errors.svelte";
 
-  let { edition, name, onclose }: {
+  let { edition, name, onclose, onpage }: {
     edition: EditionId;
     /** The book's name: the file is offered under it. */
     name: string;
     onclose: () => void;
+    onpage?: (page: number) => void;
   } = $props();
 
   const KEPT = "export-edition";
@@ -195,17 +196,26 @@
   </div>
 {/snippet}
 
+{#snippet issue(l: import("./lib/exportEdition").ProblemLine)}
+  <li>
+    {lineText(l)}
+    {#if onpage && !busy && !done && current && l.pages.length}
+      <button class="toggle" onclick={() => onpage?.(l.pages[0])}>Review page {l.pages[0]}</button>
+    {/if}
+  </li>
+{/snippet}
+
 {#snippet problems()}
   {#if warnings.length}
     <div class="warn">
       <b>{warnings.length === 1 ? "One thing is" : `${warnings.length} things are`} wrong:</b>
-      <ul>{#each warnings as l (l.what)}<li>{lineText(l)}</li>{/each}</ul>
+      <ul>{#each warnings as l (l.what)}{@render issue(l)}{/each}</ul>
     </div>
   {/if}
   {#if notes.length}
     <details>
       <summary>{notes.length === 1 ? "One note" : `${notes.length} notes`}</summary>
-      <ul>{#each notes as l (l.what)}<li>{lineText(l)}</li>{/each}</ul>
+      <ul>{#each notes as l (l.what)}{@render issue(l)}{/each}</ul>
     </details>
   {/if}
 {/snippet}
@@ -326,6 +336,12 @@
           </div>
           {#if plan}
             <p class="plan"><b>{planText(plan)}</b></p>
+            {#if current && !paper && choice.goal === "screen" && choice.screen === "spreads"}
+              <p class="muted">Each PDF page shows a spread with facing pages together.</p>
+            {/if}
+            {#if current && lines.length}
+              <p class="muted">Source for these checks: {found ? "selected final files" : "library previews"}.</p>
+            {/if}
             {#if paper}
               <p>{printText(paper)} <span class="muted">{runText(paper)}</span></p>
             {/if}

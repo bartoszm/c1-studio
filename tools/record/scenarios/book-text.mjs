@@ -42,7 +42,7 @@ export default {
       await d.record(async () => {
         await d.caption("Book settings › Text styles sets the look of each kind of text");
         await show(titled.id);
-        await d.click(".book .tools button", "Book settings");
+        await d.click(".book .tools button", "Book setup");
         await d.waitFor(".settings button", "Text styles");
         await d.sleep(500);
         await d.click(".settings button", "Text styles");

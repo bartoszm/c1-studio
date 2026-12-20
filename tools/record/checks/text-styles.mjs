@@ -71,7 +71,7 @@ export default {
       check("a new book numbers no chapter title page", titled.length > 0 && titled.every((f) => !f), titled);
       check("its other pages are numbered", book.spreads.some((s) => s.folios.some(Boolean)));
 
-      await d.click(".book .tools button", "Book settings");
+      await d.click(".book .tools button", "Book setup");
       await d.waitFor(".settings button", "Text styles");
       await d.click(".settings button", "Text styles");
       await d.waitFor('[role="dialog"][aria-label="Text styles"]', null);
@@ -188,7 +188,7 @@ export default {
       const numbered = book && book.spreads.find((s) => s.folios.some(Boolean));
       if (numbered) await d.click(`.book .strip .mini[data-spread="${numbered.id}"]`);
       await d.sleep(300);
-      await d.click(".book .tools button", "Book settings");
+      await d.click(".book .tools button", "Book setup");
       await d.waitFor(".settings button", "Text styles");
       await d.click(".settings button", "Text styles");
       await d.click(".ts .kind", "Page numbers");

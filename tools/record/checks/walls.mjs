@@ -145,10 +145,11 @@ export default {
       check("the room's strip shows both walls", (await d.evaluate(`document.querySelectorAll(".walls-ed .room .rwall").length`)) === 2);
 
       // A wall added after the first, then the first hung in two rows.
-      await d.click(".walls-ed .room .radd", "+ Wall");
+      const secondId = hung.walls[1].id;
+      await d.click(".walls-ed .insert-wall", "Insert after");
       await idle();
       hung = (await lay()).walls;
-      check("+ Wall adds a wall after the one picked, and the story flows onto it", hung.walls.length === 3 && (await d.evaluate(`document.querySelectorAll(".walls-ed .room .rwall").length`)) === 3, { counts: hung.walls.map((w) => w.prints.length) });
+      check("+ Wall adds a wall after the one picked, and the story flows onto it", hung.walls.length === 3 && hung.walls[2].id === secondId && (await d.evaluate(`document.querySelectorAll(".walls-ed .room .rwall").length`)) === 3, { counts: hung.walls.map((w) => w.prints.length) });
       await d.clickAt(...(await d.evaluate(`(() => { const r = document.querySelectorAll(".walls-ed .room .rwall")[0].getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`)));
       const before = (await lay()).walls.walls[0].prints.length;
       await layoutTo("Rows");
@@ -210,12 +211,12 @@ export default {
       const story = (await inv("project_doc", { version: setup.version })).doc.sequence.sections[0].slots.map((s) => s.id);
       check("Apply to story makes the order the story's", story[0] === b.slot && story[1] === a.slot, story.slice(0, 2));
 
-      // Hang ▾ keeps the wall's requirements and picks the show's frame; frames are set apart.
-      await d.click(".walls-ed .top button", "Hang");
+      // Room settings ▾ keeps the wall's requirements and picks the show's frame; frames are set apart.
+      await d.click(".walls-ed .top button", "Room settings");
       await d.waitFor(".walls-ed .panel", "Centre line");
-      const hangText = await d.evaluate(`document.querySelector('.walls-ed .panel[aria-label="Hang"]')?.innerText ?? ""`);
-      check("Hang ▾ has no mat or frame face, and picks the show's frame", !/Mat at least|Frame face/.test(hangText) && /The show's frame/.test(hangText), hangText.slice(0, 200));
-      await d.click('.walls-ed .panel[aria-label="Hang"] button', "Cancel");
+      const hangText = await d.evaluate(`document.querySelector('.walls-ed .panel[aria-label="Room settings"]')?.innerText ?? ""`);
+      check("Room settings ▾ has no mat or frame face, and picks the show's frame", !/Mat at least|Frame face/.test(hangText) && /The show's frame/.test(hangText), hangText.slice(0, 200));
+      await d.click('.walls-ed .panel[aria-label="Room settings"] button', "Cancel");
 
       // A library frame by its long edge, added in Frames ▾.
       const typeIn = (label, v) => d.evaluate(`(() => { const el = document.querySelector('.walls-ed .panel.frames input[aria-label="${label}"]'); el.value = ${JSON.stringify(v)}; el.dispatchEvent(new Event("input", { bubbles: true })); })()`);
@@ -299,7 +300,8 @@ export default {
       await d.waitFor(".walls-ed .panel.list", null);
       const list = await d.evaluate(`document.querySelector(".walls-ed .panel.list")?.innerText ?? ""`);
       check("the print list names the frames and says the crop", /Check square/.test(list) && /Check long edge 40/.test(list) && /cropped \d+%/.test(list), list.slice(0, 300));
-      await d.click(".walls-ed .panel.list button", "Close");
+      await d.key("Escape");
+      check("Escape closes Print list and restores its opener", await when(`!document.querySelector(".walls-ed .panel.list") && document.activeElement?.textContent.includes("Print list")`, 1500));
       await view("Fit marks");
 
       // Several prints picked (Ctrl+click): the print bar frames them all at once.
@@ -565,9 +567,12 @@ export default {
       await d.waitFor(".walls-ed .name", "Check like");
       await idle();
       const second = (await inv("project_editions", { id: setup.id })).find((e) => e.meta.name === "Check like");
-      await d.click(".walls-ed .room .radd", "+ Wall");
+      const priorWalls = (await inv("project_edition_layout", { edition: second.id })).walls.walls;
+      await d.click(".walls-ed .room .radd", "+ Wall at end");
       await idle();
-      const like = (await inv("project_edition_layout", { edition: second.id })).walls.walls.map((w) => [w.width_mm, w.height_mm, w.arrange.kind.type, w.arrange.gap_mm].join());
+      const appended = (await inv("project_edition_layout", { edition: second.id })).walls.walls;
+      check("appending preserves both earlier wall positions", priorWalls.every((w, i) => appended[i]?.id === w.id));
+      const like = appended.map((w) => [w.width_mm, w.height_mm, w.arrange.kind.type, w.arrange.gap_mm].join());
       check("Settings' new walls: a new exhibition's two and the one added are like them", like.length === 3 && like.every((w) => w === "4000,2800,even,120"), like);
       check("the walls there were stay as they are", kept === JSON.stringify((await lay()).walls.walls.map((w) => [w.width_mm, w.height_mm, w.arrange])));
       await newWalls("500", "300", "row", "8");

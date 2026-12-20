@@ -75,7 +75,7 @@ export default {
       await d.waitFor(sel, null);
       const css = (q, prop) => d.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(q)}); return e ? getComputedStyle(e)[${JSON.stringify(prop)}] : null; })()`);
 
-      await d.click(".book .tools button", "Book settings");
+      await d.click(".book .tools button", "Book setup");
       await d.waitFor(".settings button", "Text styles");
       await d.click(".settings button", "Text styles");
       await d.click(".ts .kind", "Captions");
