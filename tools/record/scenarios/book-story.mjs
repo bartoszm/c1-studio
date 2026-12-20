@@ -51,14 +51,17 @@ export default {
         await d.sleep(2000);
 
         await d.caption("A page's menu adds the book's own pages, breaks, and pages left out of this book");
-        let f = await photoOn("right");
-        await d.rightClick(f);
-        await menuItem("Insert text page after");
-        await d.sleep(1500);
-        f = await photoOn("left");
+        // Leave out first: Insert text page shows the new page and starts typing in it.
+        let f = await photoOn("left");
         await d.rightClick(f);
         await menuItem("Leave out of this book");
         await d.sleep(1800);
+        f = await photoOn("right");
+        await d.rightClick(f);
+        await menuItem("Insert text page after");
+        await d.sleep(1500);
+        await d.key("Escape");
+        await d.sleep(500);
 
         await d.caption("“changes vs story” lists them: Apply to story makes one the story's, Follow story drops it");
         await d.click(".book .top .chip.removed");
