@@ -145,6 +145,7 @@
   let oneWall = $state(readFlag("walls-one-wall"));
   let roomButton = $state<HTMLButtonElement>();
   let framesButton = $state<HTMLButtonElement>();
+  let helpButton = $state<HTMLButtonElement>();
   let hangOpen = $state(false);
   let listButton = $state<HTMLButtonElement>();
   let listDialog = $state<HTMLDialogElement>();
@@ -169,6 +170,7 @@
   /** The wall's settings, over the wall. */
   let helpOpen = $state(false);
   let wallOpen = $state(false);
+  let wallOpener: HTMLButtonElement | null = null;
   /** The user's library of frames (read once a tab opens). */
   let library = $state<FrameLibrary | null>(null);
   type MenuOf = "changes" | "out" | "unplaced" | "view" | "layout" | "frame" | "print";
@@ -461,6 +463,11 @@
     oneWall = on;
     keepFlag("walls-one-wall", on);
   }
+  function closeHelp() {
+    helpOpen = false;
+    if (helpButton?.isConnected) helpButton.focus({ preventScroll: true });
+    else toWall();
+  }
 
   // The wall drawn big: as large as the stage allows, to scale.
   let stageW = $state(0);
@@ -469,9 +476,21 @@
   const DIMS_PX = 30;
   /** Room the Adjust card takes at the stage's right, px. */
   const ADJUST_PX = 336;
+  /** Multiplier over the wall's fitted size in the stage. */
+  let wallZoom = $state(1);
+  function zoomWall(next: number) {
+    wallZoom = Math.max(1, Math.min(3, Math.round(next * 100) / 100));
+  }
+  const zoomWallStep = (by: -1 | 1) => zoomWall(wallZoom + by * 0.25);
   let scale = $derived(
-    wall ? Math.max(0.02, Math.min((stageW - 48 - (dimsOn ? 2 * DIMS_PX : 0) - (adjustOpen && chosen.length ? ADJUST_PX : 0)) / wall.width_mm, (stageH - 40 - (dimsOn ? 2 * DIMS_PX : 0)) / wall.height_mm)) : 0.1,
+    wall ? Math.max(0.02, Math.min((stageW - 48 - (dimsOn ? 2 * DIMS_PX : 0) - (adjustOpen && chosen.length ? ADJUST_PX : 0)) / wall.width_mm, (stageH - 40 - (dimsOn ? 2 * DIMS_PX : 0)) / wall.height_mm)) * wallZoom : 0.1,
   );
+  function zoomWheel(e: WheelEvent) {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    zoomWallStep(e.deltaY < 0 ? 1 : -1);
+  }
   const px = (mm: number) => mm * scale;
   let wallEl = $state<HTMLElement>();
   // The room's strip: every wall at one scale, as high as it allows.
@@ -705,7 +724,7 @@
     // The innermost editor or menu handles Escape before the surrounding workspace.
     if (e.key === "Escape" && !menu) {
       if (framesOpen && framesPanel?.cancelEdit()) return true;
-      if (helpOpen) { helpOpen = false; toWall(); }
+      if (helpOpen) closeHelp();
       else if (wallOpen) closeWall();
       else if (adjusting) { adjustOpen = false; toWall(); }
       else if (framesOpen) { framesOpen = false; framesButton?.focus(); }
@@ -780,8 +799,15 @@
   }
   /** Closes the wall's settings, once what was being typed is taken (a field left sets it). */
   function closeWall() {
-    if (document.activeElement?.closest(".wall-pop")) toWall();
+    if (document.activeElement?.closest(".wall-pop")) (wallOpener?.isConnected ? wallOpener : wallEl)?.focus({ preventScroll: true });
     wallOpen = false;
+  }
+  function toggleWall(e: MouseEvent) {
+    if (wallOpen) wallOpen = false;
+    else {
+      wallOpener = e.currentTarget as HTMLButtonElement;
+      wallOpen = true;
+    }
   }
   const enter = (e: KeyboardEvent) => {
     if (e.key === "Escape") return;
@@ -1122,10 +1148,10 @@
       {@const room = clearRoom(w, hang)}
       <div class="ebar" aria-label="Wall">
         <span class="muted">{cur + 1} of {walls.length}</span>
-        <button class="wlink" aria-expanded={wallOpen} aria-haspopup="dialog" title="Wall settings: its name, size, layout, gap, and its place in the room" onclick={() => (wallOpen = !wallOpen)}>{w.name}</button>
+        <button class="wlink" aria-expanded={wallOpen} aria-haspopup="dialog" title="Wall settings: its name, size, layout, gap, and its place in the room" onclick={toggleWall}>{w.name}</button>
         <span class="muted">· {cm(w.width_mm)} × {cm(w.height_mm)} cm ·</span>
         <button class="toggle" aria-haspopup="menu" disabled={readOnly} title={arrangeHint(k) || "How the wall arranges its prints"} onclick={(e) => openAt(e, "layout")}>{kindText(k)} ▾</button>
-        <button class="toggle" class:on={wallOpen} aria-expanded={wallOpen} aria-haspopup="dialog" aria-label="Wall settings" title="Wall settings: its name, size, layout, gap, and its place in the room" onclick={() => (wallOpen = !wallOpen)}>Wall settings</button>
+        <button class="toggle" class:on={wallOpen} aria-expanded={wallOpen} aria-haspopup="dialog" aria-label="Wall settings" title="Wall settings: its name, size, layout, gap, and its place in the room" onclick={toggleWall}>Wall settings</button>
         {#if !readOnly && cur < walls.length - 1}
           <button class="toggle insert-wall" title="Insert after {w.name}. Prints on automatic walls may move." onclick={() => addWall(cur + 1)}>Insert after {w.name}</button>
         {/if}
@@ -1139,7 +1165,7 @@
         {/if}
       </div>
 
-      <div class="stage" class:adjusting role="region" aria-label="The wall" onpointerdown={(e) => { if (wallOpen && !(e.target as Element).closest(".wall-pop")) closeWall(); }} bind:clientWidth={stageW} bind:clientHeight={stageH} ondragover={dragOver} ondragleave={dragLeave} ondrop={dropped}>
+      <div class="stage" class:adjusting class:zoomed={wallZoom > 1} role="region" aria-label="The wall" onwheel={zoomWheel} onpointerdown={(e) => { if (wallOpen && !(e.target as Element).closest(".wall-pop")) closeWall(); }} bind:clientWidth={stageW} bind:clientHeight={stageH} ondragover={dragOver} ondragleave={dragLeave} ondrop={dropped}>
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (the wall takes the keys: arrows, Delete) -->
         <div
           class="wall"
@@ -1243,12 +1269,12 @@
           <span class="more muted">{selPrint ? `Left ${cm(selPrint.frame.x)} cm · Top ${cm(selPrint.frame.y)} cm` : "Right-click for more actions"}</span>
         {:else}
           <span class="more muted">{w.prints.length ? "Select a print to adjust it" : "Drag project photos here to add them to Story"}</span>
-          <button class="toggle" aria-expanded={helpOpen} onclick={() => (helpOpen = !helpOpen)}>How to arrange</button>
+          <button class="toggle" bind:this={helpButton} aria-expanded={helpOpen} onclick={() => (helpOpen ? closeHelp() : (helpOpen = true))}>How to arrange</button>
         {/if}
       </div>
     {/if}
     {#if helpOpen}
-      <p class="note">Drag or use arrows to position a print. This pins the wall. Reset wall restores automatic placement. Alt+drag swaps prints. Ctrl+click selects several. Right-click for more actions. Adding a wall can redistribute prints on automatic walls. <button onclick={() => (helpOpen = false)}>Close</button></p>
+      <p class="note">Drag or use arrows to position a print. This pins the wall. Reset wall restores automatic placement. Alt+drag swaps prints. Ctrl+click selects several. Right-click for more actions. Adding a wall can redistribute prints on automatic walls. <button onclick={closeHelp}>Close</button></p>
     {/if}
   {:else if layout}
     <p class="note">These walls cannot be shown: {layout.view.read_only ?? "they were laid out by a newer C1 Studio"}.</p>
@@ -1322,6 +1348,10 @@
   <Menu x={menu.x} y={menu.y} onclose={closeMenu}>
     <button role="menuitemradio" aria-checked={!oneWall} title="The room's walls in a strip on top, the wall picked big below" onclick={item(() => setOneWall(false))}>Room<span class="key">{oneWall ? "" : "✓"}</span></button>
     <button role="menuitemradio" aria-checked={oneWall} title="One wall at a time, with tabs (← → or Page Up/Down go between walls)" onclick={item(() => setOneWall(true))}>One wall<span class="key">{oneWall ? "✓" : ""}</span></button>
+    <div class="menu-sep" role="separator"></div>
+    <button role="menuitem" disabled={wallZoom >= 3} title="Ctrl+wheel over the wall also zooms" onclick={item(() => zoomWallStep(1))}>Zoom in<span class="key">+</span></button>
+    <button role="menuitem" disabled={wallZoom <= 1} title="Return the wall to the available space" onclick={item(() => zoomWall(1))}>Fit wall<span class="key">{Math.round(wallZoom * 100)}%</span></button>
+    <button role="menuitem" disabled={wallZoom <= 1} title="Ctrl+wheel over the wall also zooms" onclick={item(() => zoomWallStep(-1))}>Zoom out<span class="key">−</span></button>
     <div class="menu-sep" role="separator"></div>
     <button role="menuitemcheckbox" aria-checked={dimsOn} title="Measurements on the wall: its size, the centre line above the floor, the room kept clear, and the picked print's distances" onclick={item(() => setDims(!dimsOn))}>Dimensions<span class="key">{dimsOn ? "✓" : ""}</span></button>
     <button role="menuitemcheckbox" aria-checked={fitMarks} title="Mark prints whose frame is of another shape than the photo: ↔ fitted (the mat wider on a side), ✂ cropped to fill" onclick={item(() => setFitMarks(!fitMarks))}>Fit marks<span class="key">{fitMarks ? "✓" : ""}</span></button>
@@ -1407,6 +1437,8 @@
 
   .stage.adjusting { padding-right: 336px; box-sizing: border-box; }
   .stage { flex: 1 1 auto; min-height: 220px; display: grid; place-items: center; overflow: hidden; background: #141414; position: relative; }
+  .stage.zoomed { display: block; overflow: auto; }
+  .stage.zoomed > .wall { margin: 20px auto; }
   .wall { position: relative; background: #ece8e1; box-shadow: 0 10px 30px #000a; user-select: none; touch-action: none; outline: none; }
   .wall:focus-visible { box-shadow: 0 0 0 2px var(--queued), 0 10px 30px #000a; }
   .clear { position: absolute; border: 1px dashed #9a948a88; pointer-events: none; }

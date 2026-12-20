@@ -215,6 +215,7 @@ export default {
       check("the book window shows them so", shown.length > 0 && shown.every((t) => Number(t) >= 11), { shown, pages: numbered?.pages });
       check("both kept together", book && book.folios.at === "top");
       await d.click(".ts .buttons button", "Close");
+      check("closing Text styles restores focus to Book setup", await when(`document.activeElement?.textContent?.includes('Book setup')`));
     } finally {
       for (const id of made) await d.evaluate(`window.__TAURI_INTERNALS__.invoke("project_delete", { id: ${JSON.stringify(id)} }).catch(() => {})`).catch(() => {});
       await d.evaluate(keptProject === null ? `localStorage.removeItem("project")` : `localStorage.setItem("project", ${JSON.stringify(keptProject)})`).catch(() => {});

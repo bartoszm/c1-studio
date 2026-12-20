@@ -1593,6 +1593,11 @@
     settingsOpen = formatOpen = false;
     setupButton?.focus({ preventScroll: true });
   }
+  function closeTextStyles() {
+    textStylesOpen = false;
+    settingsOpen = true;
+    setupButton?.focus({ preventScroll: true });
+  }
   let fmtProblem = $derived(fmt ? formatProblem(fmt) : null);
   function applyFormat() {
     if (!fmt || fmtProblem || !format) return;
@@ -1662,7 +1667,7 @@
       <span class="tools">
         <button class="toggle" bind:this={previewButton} class:on={previewing} aria-pressed={previewing} title="See the spread without editing marks (Esc to return)" onclick={togglePreview}>{previewing ? "Exit preview" : "Preview"}</button>
         {#if !previewing}
-        <button class="toggle" bind:this={setupButton} class:on={settingsOpen || formatOpen} aria-expanded={settingsOpen || formatOpen} aria-haspopup="dialog" title="First page, Chapter start, Pairs, Captions, Default layout and Text styles: this book's own" onclick={() => { settingsOpen = !(settingsOpen || formatOpen); formatOpen = textStylesOpen = false; }}>Book setup ▾</button>
+        <button class="toggle" bind:this={setupButton} class:on={settingsOpen || formatOpen || textStylesOpen} aria-expanded={settingsOpen || formatOpen || textStylesOpen} aria-haspopup="dialog" title="First page, Chapter start, Pairs, Captions, Default layout and Text styles: this book's own" onclick={() => { settingsOpen = !(settingsOpen || formatOpen); formatOpen = textStylesOpen = false; }}>Book setup ▾</button>
         <button class="toggle" class:on={showHidden} aria-pressed={showHidden} title="Show the texts and page numbers hidden in this book, faintly" onclick={() => (showHidden = !showHidden)}>Hidden texts</button>
         <button class="toggle" class:on={guidesOn} aria-pressed={guidesOn} title="Show the bleed (red) and the margins (blue)" onclick={() => keepFlag("book-guides-off", !(guidesOn = !guidesOn))}>Bleed and margins</button>
         {/if}
@@ -1743,7 +1748,7 @@
         onfolios={setFolios}
         oncaptions={setCaptionMode}
         used={fontsIn(book.styles, book.texts)}
-        onclose={() => (textStylesOpen = false)}
+        onclose={closeTextStyles}
       />
     {/if}
     {#if formatOpen && fmt}

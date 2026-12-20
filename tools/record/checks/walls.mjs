@@ -217,6 +217,7 @@ export default {
       const hangText = await d.evaluate(`document.querySelector('.walls-ed .panel[aria-label="Room settings"]')?.innerText ?? ""`);
       check("Room settings ▾ has no mat or frame face, and picks the show's frame", !/Mat at least|Frame face/.test(hangText) && /The show's frame/.test(hangText), hangText.slice(0, 200));
       await d.click('.walls-ed .panel[aria-label="Room settings"] button', "Cancel");
+      check("Cancel closes Room settings and restores focus to its opener", await when(`!document.querySelector('.walls-ed .panel[aria-label="Room settings"]') && document.activeElement?.textContent?.includes('Room settings')`));
 
       // A library frame by its long edge, added in Frames ▾.
       const typeIn = (label, v) => d.evaluate(`(() => { const el = document.querySelector('.walls-ed .panel.frames input[aria-label="${label}"]'); el.value = ${JSON.stringify(v)}; el.dispatchEvent(new Event("input", { bubbles: true })); })()`);
@@ -294,6 +295,10 @@ export default {
       await d.click(".walls-ed .panel.frames button", "Close");
       await flipOuter();
       await view("Fit marks");
+      await view("Zoom in");
+      check("Zoom in enlarges the wall and makes its stage scrollable", await d.evaluate(`(() => { const s = document.querySelector('.walls-ed .stage'), w = document.querySelector('.walls-ed .stage .wall')?.getBoundingClientRect(); return !!s?.classList.contains('zoomed') && (w?.width > s.clientWidth || w?.height > s.clientHeight); })()`));
+      await view("Fit wall");
+      check("Fit wall returns to the available space", await d.evaluate(`!document.querySelector('.walls-ed .stage.zoomed')`));
       await d.waitFor(`.walls-ed .wall [data-slot="${f2.slot}"] .fitmark`, "cropped");
       check("Fit marks: the cropped print says so", true);
       await d.click(".walls-ed .top button", "Print list");
@@ -526,7 +531,7 @@ export default {
       const refused = await d.evaluate(`document.querySelector(${JSON.stringify(`${POP} input[aria-label="Wall width, cm"]`)}).value`);
       check("a width no wall can have is put back, and said", refused === "600" && (await saidLike(/50 to 5000 cm/)), { refused, said: await said() });
       await d.key("Escape");
-      check("Esc closes the wall's settings", await when(`!document.querySelector(${JSON.stringify(POP)})`, 1500));
+      check("Esc closes the wall's settings and restores focus to its opener", await when(`!document.querySelector(${JSON.stringify(POP)}) && document.activeElement?.classList.contains('wlink')`, 1500));
 
       // A break after the first print: the next starts a new wall (the wall let go first:
       // the trade pinned it, and a pinned wall keeps its prints).
