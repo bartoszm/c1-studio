@@ -35,7 +35,7 @@ test("a plain drag moves in the story, an Alt drag in this book only", () => {
   assert.equal(plain?.do, "story-move");
   assert.ok(plain && plain.do === "story-move");
   assert.deepEqual(plain.place, { section: "s0", after: "c" });
-  assert.match(plain.hint, /every book follows/);
+  assert.match(plain.hint, /Shared Story and following layouts/);
   assert.equal(plain.local, false);
   const alt = stripDrop(d, order, { type: "slots", ids: ["a"] }, { at: "tile", id: "c", side: "after" }, true, name);
   assert.ok(alt && alt.do === "local-move");
@@ -63,6 +63,18 @@ test("a chapter's label is its start, its end the end; a local move needs a slot
   assert.ok(empty && empty.do === "story-move");
   assert.deepEqual(empty.place, { section: "s2", after: null });
   assert.equal(stripDrop(d, order, { type: "slots", ids: ["a"] }, { at: "end", section: "s2" }, true, name), null);
+});
+
+test("exhibition moves describe the correct scope and do not refer to a book", () => {
+  const slots = { type: "slots" as const, ids: ["a"] };
+  const target = { at: "tile" as const, id: "c", side: "after" as const };
+  const local = stripDrop(d, order, slots, target, true, name, true);
+  assert.equal(local?.do, "local-move");
+  assert.match(local!.hint, /this exhibition only/);
+  const shared = stripDrop(d, order, slots, target, false, name, true);
+  assert.equal(shared?.do, "story-move");
+  assert.match(shared!.hint, /Shared Story/);
+  assert.doesNotMatch(shared!.hint, /book/);
 });
 
 test("on the pool: out of the story, or (Alt) left out of this book", () => {

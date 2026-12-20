@@ -42,6 +42,7 @@
     onpatch: (patch: Partial<TextStyle>, soon?: boolean) => void;
   } = $props();
 
+  let advanced = $state(false);
   let families = $state<FontFamily[]>([]);
   /** The family the text is set in now, as this machine has it. */
   const family = $derived(families.find((f) => f.name === (style.font ?? look.font ?? "Georgia")));
@@ -160,6 +161,10 @@
       {#if style.colour}<button class="toggle mini" disabled={readOnly} title="Its kind's colour" onclick={() => onpatch({ colour: undefined })}>×</button>{/if}
     </span>
   </label>
+  {#if compact}
+    <button class="toggle" aria-expanded={advanced} onclick={() => (advanced = !advanced)}>{advanced ? "Fewer options" : "More typography…"}</button>
+  {/if}
+  {#if !compact || advanced}
   {#if !folio}
     <div class="field">
       <span>Box</span>
@@ -247,6 +252,7 @@
         }}
       />
     </label>
+  {/if}
   {/if}
 </div>
 

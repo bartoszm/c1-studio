@@ -9,7 +9,7 @@
   import { statusLabel } from "./lib/projects";
 
   let {
-    projects, project, version, story, size, max, fit, canUndo, canRedo, readOnly, historyOn, versionsOpen, comparing,
+    projects, project, version, story, size, max, fit, undoScope, canUndo, canRedo, readOnly, historyOn, versionsOpen, comparing,
     onopen, oncreate, onrename, ondelete, onversions, onhistory, oncompare, onsize, onundo, onredo,
   }: {
     projects: Project[];
@@ -22,6 +22,7 @@
     max: number;
     /** The tile size at which the whole sequence is on screen. */
     fit: number;
+    undoScope: string;
     canUndo: boolean;
     canRedo: boolean;
     /** Why the open version cannot be changed here, if it cannot. */
@@ -73,7 +74,7 @@
       title="All versions as cards: open, compare, copy, rename, set the status"
       onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onversions({ x: r.left, y: r.bottom + 4 }); }}
     >
-      <span class="what">Version</span> <b>{current.meta.name}</b> <span class="st {current.meta.status}">{statusLabel(current.meta.status)}</span>{#if readOnly}<span class="ro"> read-only</span>{/if} ▾
+      {#if !/^version\b/i.test(current.meta.name)}<span class="what">Version</span>{/if} <b>{current.meta.name}</b> <span class="st {current.meta.status}">{statusLabel(current.meta.status)}</span>{#if readOnly}<span class="ro"> read-only</span>{/if} ▾
     </button>
     <button class="toggle" class:on={historyOn} aria-pressed={historyOn} title="This version's history: its sessions of work, checkpoints, and any state to look back at or restore" onclick={onhistory}>History</button>
     <button
@@ -87,7 +88,7 @@
     <!-- Comparing, the strips have a size of their own, set in the comparison's head. -->
     {#if !comparing && story}<TileSize {size} {min} {max} {fit} what="the whole sequence" {onsize} />{/if}
     <span class="undo">
-      <button class="toggle" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!canUndo} onclick={onundo}>↶</button>
+      <button class="toggle" aria-label="Undo" title="Undo in {undoScope} (Ctrl+Z)" disabled={!canUndo} onclick={onundo}>↶</button>
       <button class="toggle" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={!canRedo} onclick={onredo}>↷</button>
     </span>
   {/if}

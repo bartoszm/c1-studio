@@ -3,10 +3,11 @@
   // order, one row of small tiles chapter by chapter, with what the book does of its own
   // marked on them: ↔ a slot it puts elsewhere, a slot it leaves out struck through, its own
   // pages and breaks as small markers between the tiles (a click shows the page), a missing
-  // photo dashed (a pool photo dropped on it fills it). A drag changes the story, so every
-  // book follows; with Alt held it changes this book only. The words beside the pointer say
+  // photo dashed (a pool photo dropped on it fills it). The selector targets the shared Story or just this layout.
+  // Alt always requests a local move. The words beside the pointer say
   // which. While dragging only classes move (no state, no call): one change on the drop.
-  import type { SvelteSet } from "svelte/reactivity";
+  import { tick } from "svelte";
+  import { MediaQuery, type SvelteSet } from "svelte/reactivity";
   import type { EditionLayout, InsertId, ProjectDoc, ProjectPhoto, SlotId } from "./lib/api";
   import { dropHint, dropMarker, ghost } from "./lib/drag";
   import { inCentre, nearestGap, type Box } from "./lib/reorder";
@@ -16,9 +17,12 @@
   import SlotThumb from "./SlotThumb.svelte";
 
   let {
-    doc, layout, photo, nameOf, picked, focus, readOnly, dragged, ondrag, onpick, ondrop, onmenu, oninsert, oninsertmenu, onopen,
+    walls, localOrder, onlocal, doc, layout, photo, nameOf, picked, focus, readOnly, dragged, ondrag, onpick, ondrop, onmenu, oninsert, oninsertmenu, onopen,
   }: {
     /** The story: the version's sequence. */
+    walls: boolean;
+    localOrder: boolean;
+    onlocal: (local: boolean) => void;
     doc: ProjectDoc;
     /** The book laid out: its order of the story's slots and its changes. */
     layout: EditionLayout;
@@ -43,6 +47,10 @@
   let row = $state<HTMLElement>();
   let flat = $derived(flatten(doc));
   let byId = $derived(new Map(flat.map((p) => [p.slot.id, p])));
+  let edition = $derived(walls ? "this exhibition" : "this book");
+  const compact = new MediaQuery("(max-height: 800px)");
+  let foldChoice = $state<boolean>();
+  let folded = $derived(foldChoice ?? compact.current);
   let groups = $derived(stripGroups(doc, layout.order));
   let marks = $derived(marksOf(layout.view.doc, layout.changes));
   let photos = $derived(flat.filter((p) => p.slot.kind.type === "photo").length);
@@ -53,6 +61,13 @@
   };
 
   const tileOf = (e: Event) => (e.target as Element | null)?.closest?.<HTMLElement>("[data-slot]") ?? null;
+
+  /** A request to find an unplaced print also opens a folded navigator. */
+  export async function showTile(id: SlotId) {
+    foldChoice = false;
+    await tick();
+    reveal(id);
+  }
 
   /** Brings the tile of `id` into view and gives it the keyboard focus. */
   export function reveal(id: SlotId, focusIt = true) {
@@ -175,8 +190,9 @@
       pending = null;
       return;
     }
-    const key = `${JSON.stringify(to)}|${e.altKey}`;
-    if (pending?.key !== key) pending = { key, drop: stripDrop(doc, layout.order, what, to, e.altKey, label) };
+    const local = e.altKey || localOrder;
+    const key = `${JSON.stringify(to)}|${local}`;
+    if (pending?.key !== key) pending = { key, drop: stripDrop(doc, layout.order, what, to, local, label, walls) };
     const drop = pending.drop;
     if (!drop || !at) {
       mark.set(null);
@@ -208,15 +224,22 @@
   const chapterTitle = (title: string, s: number) => title.trim() || `Part ${s + 1}`;
 </script>
 
-<section class="story-strip" aria-label="Story strip: the story in this book's order">
+<section class="story-strip" class:folded aria-label="Story order in {edition}">
   <div class="head">
-    <b>Story</b>
-    <span class="muted">{photos} photo{photos === 1 ? "" : "s"}, in this book's order</span>
-    <span class="muted how"><kbd>Drag</kbd> changes the story (every book) · <kbd>Alt</kbd>+<kbd>Drag</kbd> this book only</span>
+    <button class="toggle fold" aria-expanded={!folded} onclick={() => (foldChoice = !folded)}>{folded ? "▸" : "▾"} Story order ({photos})</button>
+    {#if !readOnly}
+      <label>Reorder by dragging
+        <select value={String(localOrder)} onchange={(e) => onlocal(e.currentTarget.value === "true")} aria-label="Reorder by dragging" title="Alt+drag always moves locally. Adding new photos changes the shared Story.">
+          <option value="false">Shared Story</option>
+          <option value="true">{walls ? "This exhibition" : "This book"} only</option>
+        </select>
+      </label>
+      <span class="muted how">Ctrl+←/→ Shared Story · Ctrl+Shift+←/→ {edition} only</span>
+    {/if}
     <span class="legend" aria-hidden="true">
       <span><i class="lg mv">↔</i>own order</span>
       <span><i class="lg out"></i>left out</span>
-      <span><i class="lg own"></i>book's own page</span>
+      {#if !walls}<span><i class="lg own"></i>book's own page</span>{/if}
       <span><i class="lg miss"></i>missing</span>
     </span>
   </div>
@@ -226,7 +249,7 @@
     class="row"
     bind:this={row}
     role="listbox"
-    aria-label="The story, in this book's order"
+    aria-label="Story order in {edition}"
     aria-multiselectable="true"
     aria-orientation="horizontal"
     tabindex="-1"
@@ -253,7 +276,7 @@
               {@const out = marks.out.has(id)}
               {@const mv = marks.moved.get(id)}
               {@const name = slotName(p.slot, nameOf)}
-              {@const said = `${pos(p.n)}. ${name}${mv ? `, in its own order here (${mv.place} ${label(mv.anchor)})` : ""}${out ? ", left out of this book" : ""}`}
+              {@const said = `${pos(p.n)}. ${name}${mv ? `, in its own order here (${mv.place} ${label(mv.anchor)})` : ""}${out ? `, left out of ${edition}` : ""}`}
               <div
                 class="tile {p.slot.kind.type}"
                 class:missing={isMissing(p.slot)}
@@ -290,7 +313,12 @@
   .head { display: flex; align-items: center; flex-wrap: nowrap; gap: 12px; padding: 2px 12px; font-size: 11px; white-space: nowrap; overflow: hidden; }
   .muted { color: var(--muted); }
   .how { margin-right: auto; }
-  kbd { font: inherit; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; color: var(--text); }
+  .folded .row, .folded .legend { display: none; }
+  .fold { padding: 3px 6px; }
+  select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 3px; }
+  .head { container-type: inline-size; }
+  @container (max-width: 930px) { .legend { display: none; } }
+  @container (max-width: 680px) { .how { display: none; } }
   .legend { display: inline-flex; gap: 10px; color: var(--muted); }
   .lg { display: inline-block; width: 12px; height: 10px; margin-right: 3px; vertical-align: -1px; border-radius: 2px; font-style: normal; font-size: 10px; line-height: 10px; text-align: center; }
   .lg.mv { color: #ffc46b; }
