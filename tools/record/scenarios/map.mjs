@@ -1,5 +1,4 @@
-// The map as a filter: find a place, open a cluster, pick an area. Uses Kraków, where
-// the fuji catalog has photos with GPS (elsewhere most are placed only by name, ≈).
+// Start in Japan and zoom into Tokyo photos with GPS coordinates.
 const markers = (d) =>
   d.evaluate(`(() => {
     const c = document.querySelector(".map .canvas").getBoundingClientRect();
@@ -34,7 +33,7 @@ export default {
     await d.press(".tabs button", /^Map$/);
     await d.waitFor(".map .find input", null, { timeout: 30000 });
     await d.evaluate(`(() => { const f = document.querySelector(".map-tools .follow input"); if (f && !f.checked) f.click(); })()`);
-    await find(d, "Poland", 0);
+    await find(d, "Japan", 0);
     await d.sleep(4000);
     await d.evaluate(`(() => { const i = document.querySelector(".map .find input"); i.value = ""; i.dispatchEvent(new Event("input", { bubbles: true })); i.blur(); })()`);
     await d.settle();
@@ -42,7 +41,7 @@ export default {
       await d.caption("Photos on the map, clustered; the grid shows what is in view");
       await d.sleep(2200);
       await d.caption("Find a place by name, or type coordinates");
-      await find(d, "Kraków", 110);
+      await find(d, "Tokyo", 110);
       await d.cut(() => still(d));
       await d.settle();
       await d.sleep(800);
@@ -63,6 +62,13 @@ export default {
       await d.sleep(800);
       await d.settle();
       await d.sleep(2000);
+
+      await d.caption("Numbers only: circles with their count instead of thumbnails, so the map stays in sight");
+      await d.click(".map .numbers-toggle");
+      await d.sleep(2600);
+      await d.click(".map .numbers-toggle");
+      await d.sleep(1000);
     });
+    await d.evaluate(`localStorage.removeItem("map-numbers")`);
   },
 };

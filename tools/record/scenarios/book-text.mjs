@@ -1,6 +1,6 @@
-// Text in a book: Book settings › Text styles sets the chapter titles' font (found by a
+// Text in a book: Book setup › Text styles sets the chapter titles' font (found by a
 // search in the font list), bold and capitals, and page numbers at the head counted from 11;
-// a caption's box is sized by its corner and grows to fit its words; + Text puts a text on
+// a caption's box is sized by its corner and grows to fit its words; Add text box puts a text on
 // a page, snapped to the page's centre; dragged too near the trim it is outlined in orange
 // and the bar says why. The project and its book are made off camera (see ../project.mjs)
 // and deleted at the end; nothing is written to the catalog (the caption is the book's own).
@@ -40,7 +40,7 @@ export default {
     const font = await d.evaluate(`(async () => { const all = (await window.__TAURI_INTERNALS__.invoke("fonts")).map((f) => f.name ?? f); return ${JSON.stringify(FONTS)}.find((n) => all.includes(n)) ?? null; })()`);
     try {
       await d.record(async () => {
-        await d.caption("Book settings › Text styles sets the look of each kind of text");
+        await d.caption("Book setup › Text styles sets the look of each kind of text");
         await show(titled.id);
         await d.click(".book .tools button", "Book setup");
         await d.waitFor(".settings button", "Text styles");
@@ -82,6 +82,7 @@ export default {
         await d.key("Tab");
         await d.sleep(1400);
         await d.click(".ts .buttons button", "Close");
+        await d.click(".book .settings .buttons button", "Done");
         await d.sleep(600);
 
         await d.caption("A caption's box is sized by its corners, and grows to fit its words");
@@ -99,7 +100,7 @@ export default {
         await d.key("Enter");
         await d.sleep(1600);
 
-        await d.caption("+ Text puts a text on the page shown, typed in at once");
+        await d.caption("Add text box puts a text on the page shown, typed in at once");
         const at = s.findIndex((x, i) => i > capSpread && x.pages[0] != null && x.template[0] !== "spread" && x.frames.some((f) => f.key));
         await show(s[at].id);
         await d.click(".book .templates button", "left");
@@ -111,6 +112,7 @@ export default {
         await d.sleep(600);
         await d.caption("Box puts a light box behind its words, so they read over the photo");
         await d.waitFor(".textbar", null);
+        await d.click(".textbar button", "More typography");
         await d.click(".textbar button", "Off");
         await d.sleep(1200);
         await d.caption("Dragged, a text snaps to the page's centre and to other frames");

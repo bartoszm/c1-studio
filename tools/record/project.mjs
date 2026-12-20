@@ -140,6 +140,7 @@ const sidebar = (d) => d.evaluate(`(() => { const e = document.querySelector(".a
 /** Back as `room` found it: the sidebar and the photo strip on (reset() turns the details
  *  panel on). */
 export async function unroom(d) {
+  if (await d.evaluate("!!document.querySelector('header.canvas')")) await d.press("nav.tabs button", "Photos");
   await d.evaluate(`localStorage.removeItem("project-strip-off")`);
   if (!(await sidebar(d))) await d.press("header button[aria-label=Sidebar]");
 }

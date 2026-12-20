@@ -32,6 +32,11 @@ recent sources from the menu. A silent install (`/S`) keeps the choice made befo
 `%APPDATA%\c1studio\providers.json`. Without that file every kind is offered. `c1cat`
 always opens every kind.
 
+**Which build is this.** *Settings › About* gives the app's version and commit, with *Copy
+version* for a bug report; the start-up dialog says it in a corner, and `events.log` with
+each open. The version comes from git: `0.14.0` for a release, `0.14.0-5-gabc1234` for a
+build five commits past it. `c1cat --version` says the same.
+
 To build it from source instead:
 
 ```powershell
@@ -631,6 +636,12 @@ network; everything else works without one).
   dashed violet card and the circle it may be off by. Click one to accept or reject it, or
   drag it where the photo was. *Show on map* on a locate card in the AI tab comes here on
   its guess (see [Locate](#describing-photos-with-ai)).
+- **Numbers only** (under *AI guesses*) shows photos as circles with their count at every
+  zoom, a single photo as a circle with 1, so the map under them stays in sight. Photos
+  placed by name, AI guesses and the head of a trip's route lose their thumbnails too.
+  Zoomed in, a circle of one photo, or of several at one spot, can be dragged to move them:
+  its centre is where they go. Zoomed out, circles only pick and zoom. The switch is kept
+  between visits.
 - **Positions placed by AI:** a photo given an AI guess's position, accepted as
   approximate, shows with a solid violet card, in clusters of its own, apart from photos
   with GPS. *Settings › Map › Positions from AI Locate, accepted as approximate*
@@ -1255,8 +1266,9 @@ tab open is kept per project. How pages pair on spreads is each book's (*Book se
 so the Story tab is the sequence as tiles alone.
 
 **Room to work.** Books and exhibitions open with room for the page or wall. *Browse
-library* (Ctrl+J) brings back the grid and library tools. *Project photos* (Ctrl+Alt+B)
-opens the pool of candidates. These choices are remembered separately from Story. In
+library* (Ctrl+J) shows or hides the library grid below the editor. *Project photos* (Ctrl+Alt+B)
+toggles the pool of candidates. The library sidebar stays hidden in Book and Walls.
+These choices are remembered separately from Story. In
 Story, drag the bar above the grid to change its height or click the thin bar to reopen
 it. *Focus* (F) hides surrounding panels temporarily. F again or Esc returns to your
 previous layout. Your library selection is still there when you return to Photos.
@@ -1444,6 +1456,9 @@ moved in the story moves in the book at once. The strip of small spreads under t
 shows every spread (a pin on the ones you changed, a mark on the ones to look at again); a
 click, ← →, Page Up, Page Down, Home and End go from one to another.
 
+Changes in *Book setup* take effect immediately. Choose *Done* to close it. In
+*Format…* and *Room settings*, choose *Apply* to keep changes or *Cancel* to discard them.
+
 *Book setup ▾* in the book bar holds what is this book's alone: *First page* (right, as
 a book opens, the inside cover facing it, or left), *Chapter start* (below) and *Pairs*:
 *Facing pages* (photos on both pages, as the template rhythm lays them) or *One photo per
@@ -1533,12 +1548,18 @@ left over stay empty. *Text-only page* and *Blank* on a photo page push its phot
 page. *Spread* lays the photo across a spread that starts on a left page (a blank page
 before it when needed). The status line says how many photos were pulled in or moved on,
 and how many pages the book gained or lost. *Book default* gives the page the book's
-Default layout again. Right-click a page for the same as *Layout ▸*.
+Default layout again. Right-click a page for the same as *Layout ▸*. Layouts of more than
+one photo keep room under each frame for its caption, so a caption never lands on the
+photo below it or on another caption.
 
-A page's own layout is kept by its page number. When that page no longer holds a photo
-page (the story changed, a page was inserted before it), the layout is dropped and the
-status line says so. *N changes vs story ▾* lists each as *Layout of p.N: …*; *Follow
-story* gives the page the book's default again.
+A photo page's own layout is kept by the photo that leads the page, so it follows that
+photo when pages move (a blank page inserted before it, a photo taken out of the story).
+When its photo leaves the story the layout waits, unused, and comes back with an undo of
+the story. A text or blank page's own layout is kept by its page number, and is dropped
+when that page no longer holds such a page; the status line says so. *N changes vs story
+▾* lists each (*Layout of the page of DSCF2731: 4 grid*, or *Layout of p.N: …*); *Follow
+story* gives the page the book's default again. A book saved before 0.14.0 moves its
+layouts to their photos at its next edit.
 
 To give several pages one layout, pick them: Ctrl+click a page to pick it (or let go of
 it), Shift+click picks every page from the last one picked to this one, across spreads;
@@ -1645,6 +1666,10 @@ wall, make one wider, or let a pinned wall go.
   walls either way. *+ Wall at end* appends a wall. *Insert after* places one immediately
   after the selected wall. Automatic placement can move prints onto it. Check the summary
   or use Ctrl+Z to restore the previous arrangement. Wall names stay the same as positions change.
+- **Inspect a print.** Hold Ctrl and scroll over the wall, or choose *Zoom in* or
+  *Zoom out* in *View*. The menu changes the zoom in steps of 25 percentage points,
+  from 100% (the whole wall) to 300%. Drag empty wall space to pan without moving
+  prints. Drag a print itself to reposition it. *View › Fit wall* restores the full view.
 - **The wall's settings.** The bar over the wall says its name, size and layout, and warns
   when it is pinned or its prints do not fit. A click on its name or *Wall settings* opens its settings
   over the wall: name, size (cm), layout, how a row lines up, gap, *Move back* / *Move on* in
@@ -1728,6 +1753,9 @@ colour profile, unless it has far more pixels than the print needs at 300 ppi (i
 made smaller), is to be turned (its EXIF orientation), or is CMYK (made RGB, with a note:
 colours may look different). TIFF and PNG files become JPEGs, their colour profile kept.
 How sharp a photo prints is then worked out from its file.
+
+When exporting the open book, use *Review page* on a warning to close the export
+window and go to the first affected page. After editing, reopen *Export…* to check again.
 
 Pages are numbered as the book numbers them (see *Texts* above). Before it writes, the
 window says how many pages and photos go in and lists what is wrong: a photo whose preview
@@ -1905,10 +1933,10 @@ the prints then hang in it. New frames in *Frames ▾* are named the same way un
 | Enter (projects) | Open the focused slot's photo in the viewer (in the pool, the focused photo's; comparing versions, the focused tile's); Esc comes back to it |
 | Ctrl+X, Ctrl+V (projects) | Cut the picked slots; put them after the focused slot |
 | Ctrl+A, Ctrl+Z, Ctrl+Y (projects) | Pick every slot; undo, redo in the version shown |
-| `f` (projects) | Focus: only the story, a book (or two versions compared), without the sidebar, the photo strip and the pool; `f` again or Esc brings them back |
-| Ctrl+wheel, Ctrl+plus, Ctrl+minus, Ctrl+0 (projects) | Bigger, smaller tiles; Ctrl+0 makes them fit the board. Comparing versions, the strips' tiles, a size of their own. Over the pool, fewer or more photos per row (1 to 5); Ctrl+0 back to 3 |
-| Ctrl+J (projects) | Show or hide the photo strip under the sequence |
-| Ctrl+Alt+B (projects) | Fold the pool to a rail, or unfold it |
+| `f` (projects) | Focus: only the story, a book, a wall or two versions compared, without the sidebar, the photo strip and the pool; `f` again or Esc brings them back |
+| Ctrl+wheel, Ctrl+plus, Ctrl+minus, Ctrl+0 (projects) | Bigger, smaller tiles; Ctrl+0 makes them fit the board. Comparing versions, the strips' tiles, a size of their own. Over the pool, fewer or more photos per row (1 to 5). Ctrl+0 resets to 3. Over a wall, Ctrl+wheel zooms. Drag empty space to pan when zoomed in. |
+| Ctrl+J (projects) | Show or hide the library grid below Story, Book or Walls |
+| Ctrl+Alt+B (projects) | Show or hide project photos |
 | ↑ ↓ Home End (history) | Move between the sessions (and the changes shown); the board shows the one reached a moment later |
 | → Enter (history) | Show the session's changes, one by one (on a change: look at it) |
 | ← (history) | Hide the session's changes; on a change, back to its session |

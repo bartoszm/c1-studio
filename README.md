@@ -10,8 +10,9 @@ book [printed at home as a booklet or written as a PDF](docs/FEATURES.md#a-book-
 from previews or your final files, or [put online as a zine](docs/FEATURES.md#a-book-as-an-online-zine)
 to page through in a browser and on a phone, with [text styles, captions and page numbers](docs/FEATURES.md#text-in-a-book)
 set as on paper; [part of a past state brought back](docs/FEATURES.md#bring-back-part-of-a-past-state)
-from a version's History; a project's pool to widen, with bigger photos; and [album grades](docs/FEATURES.md#albums-and-smart-albums), a
-rating within one album.
+from a version's History; a project's pool to widen, with bigger photos; [album grades](docs/FEATURES.md#albums-and-smart-albums), a
+rating within one album; and [the map with numbers only](docs/FEATURES.md#on-the-map),
+circles with counts instead of thumbnails.
 
 **New in 0.13.0:** [Projects](docs/FEATURES.md#projects-photos-in-order) put photos in
 order for a book, an exhibition or a photo story: a storyboard of chapters, alternates
@@ -156,17 +157,20 @@ try other orders, keep their history as sessions of work to look back at and res
 compare side by side, bringing changes over one by one. A version is exported to Capture
 One as an album sorted by hand in its order, laid out as a book of spreads that follows
 the story, with page layouts, crops and captions of its own, or hung on the walls of a
-room for an exhibition. A book is exported as a PDF to read, to print at home as a booklet
+room for an exhibition. Use *Preview* to turn the pages without editing. On a wall,
+zoom with Ctrl+wheel and drag empty space to pan. A book is exported as a PDF to read, to print at home as a booklet
 or for a print shop, or as an online zine. Projects are the app's own:
 nothing in them reaches the catalog until a version is exported as an album.
 
-![Walls for an exhibition: + Walls, a wall in rows, prints framed, a print dragged, the Dimensions and the print list](docs/media/features/walls.gif)
+![Walls for an exhibition: + Walls, a wall in rows, prints framed, a print dragged, dimensions, zooming, panning and the print list](docs/media/features/walls.gif)
 
 ### On the map
 
 Photos with GPS are clustered on a map that works as a filter: pan and zoom to narrow the
 grid, box-select a region, search for a place or type coordinates (`44°58′N 14°45′E`), or
 drag photos to set their position. Import a GPX track to place a whole trip at once.
+*Numbers only* swaps the thumbnails for circles with counts, so the map under them stays
+in sight.
 
 Photos with a city, region or country but no GPS show too, marked ≈, at that place while
 the map is zoomed out about as far as the name reaches. Place names are found offline in

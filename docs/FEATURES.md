@@ -5,7 +5,8 @@ real catalog of 100,000 photos. The [user guide](GUIDE.md) has the details.
 
 New in 0.14.0: [walls for an exhibition](#walls-for-an-exhibition),
 [text in a book](#text-in-a-book), [a book on paper or as a PDF](#a-book-on-paper-or-as-a-pdf),
-[a book as an online zine](#a-book-as-an-online-zine), [bring back part of a past state](#bring-back-part-of-a-past-state) and [album grades](#albums-and-smart-albums).
+[a book as an online zine](#a-book-as-an-online-zine), [bring back part of a past state](#bring-back-part-of-a-past-state), [album grades](#albums-and-smart-albums),
+[bigger photos in a project's pool](#projects-photos-in-order) and [the map with numbers only](#on-the-map).
 New in 0.13.0: [projects: photos in order](#projects-photos-in-order),
 [versions and their history](#versions-and-their-history),
 [compare versions](#compare-versions), [a version as a Capture One album](#a-version-as-a-capture-one-album)
@@ -285,8 +286,11 @@ shows what is in view, or Shift+drag a box. Find places by name or coordinates. 
 with only a city or country show at that place, marked ≈. Drag photos onto the map to
 place them, import a GPX track, or take positions from the photos shot just before and
 after. Drag the line under the map to give the photo strip more room.
+*New in 0.14.0:* *Numbers only* shows photos as circles with their count instead of
+thumbnails, so the map under them stays in sight; zoomed in, a circle can be dragged to
+move its photos.
 
-![Finding Kraków, opening a cluster and picking an area](media/features/map.gif)
+![Finding Tokyo, opening a cluster, picking an area, and Numbers only](media/features/map.gif)
 
 [In the guide: Map](GUIDE.md#map)
 
@@ -367,9 +371,10 @@ photo* keeps room for one still to be found, and every change is a step for Ctrl
 pool marks each photo *in sequence* or *alternate*, and *Unused in Story* shows the rest; it
 widens by its edge and shows 1 to 5 photos per row, and Enter opens a pool photo in the
 viewer.
-Ctrl+B, Ctrl+J and `f` give the sequence the whole window.
+In Story, Ctrl+B toggles the sidebar and Ctrl+J toggles the library grid.
+Press F to focus on the sequence and Esc to restore the previous layout.
 
-![A photo dragged in from the grid, a tile moved, a photo stacked on another as its alternate and switched with ] and [, the pool's unused photos, and the zoom](media/features/projects.gif)
+![A photo dragged in from the grid, a tile moved, switching between stacked alternates with the bracket keys, filtering unused project photos, the zoom, the pool widened with bigger photos, and a pool photo in the viewer](media/features/projects.gif)
 
 [In the guide: Projects](GUIDE.md#projects)
 
@@ -429,18 +434,19 @@ slot notes can go along as captions.
 A version can be laid out as one or more books, each a tab beside the *Story*. Frames
 move and resize with snapping to the margins, the middle and each other; Alt and a drag
 swaps two photos; a double-click crops a photo in its frame; each photo's caption is a
-frame of its own. The page size, bleed and margins can change at any time.
+frame of its own. Use *Book setup › Format…* to change the page size,
+bleed and margins. Choose *Preview* to turn spreads with the arrow keys. Press Esc to edit again.
 
-![A book: a page laid out as Window, a frame moved and resized, two photos swapped, a crop, a caption typed, and a new format](media/features/book.gif)
+![A book: a page laid out as Window, a frame moved and resized, two photos swapped, a crop, a caption typed, a new format and a read-only preview](media/features/book.gif)
 
 A book follows its story live, with a few changes of its own. The story strip under the
 spreads shows the story in the book's order. *Reorder by dragging* chooses Shared Story
 or this book only. Alt always moves locally. *Browse library* and *Project photos* open
-the grid and pool when needed. *Preview* hides editing marks. A page's menu inserts a text or blank
+the grid and pool when needed. A page's menu inserts a text or blank
 page, or leaves a photo out of this book. *N changes vs story* lists the book's own
 changes, each with *Apply to story* or *Follow story*.
 
-![The story strip: a photo moved in the story, another in this book only, a text page inserted, a photo left out, then that change applied to the story](media/features/book-story.gif)
+![The story strip: a photo moved in the story, another in this book only, a photo left out, a text page inserted and a selected change applied to the story](media/features/book-story.gif)
 
 The layout bar gives a page a layout of its own (*Full (bleed)*, *Margin*, *Window*, *2
 tall*, *2 wide*, *4 grid*, *Text*, *Blank*, *Spread*); a layout with more frames pulls
@@ -480,10 +486,11 @@ a centre line 145 cm from the floor. Every print takes the show's frame or anoth
 from *Frames ▾* and your library of frames shared by every show; Ctrl+click picks several
 to frame at once, and *Adjust* gives a print a mat or a size of its own. Drag a print and
 it snaps to the centre line and the other prints; Alt and a drag trades two places.
-*Dimensions* draws the wall's measurements and the picked print's distances, and the
+Ctrl+wheel zooms in on the wall. Drag empty space to pan, then choose *View › Fit wall*
+to see the whole arrangement again. *Dimensions* draws the wall's measurements and the picked print's distances, and the
 *Print list* says what to frame, ready to paste into a spreadsheet.
 
-![Walls: + Walls, a wall added, a wall in rows, two prints given a bigger frame, a print dragged, the Dimensions and the print list](media/features/walls.gif)
+![Walls: + Walls, a wall added, a wall in rows, two prints given a bigger frame, a print dragged, dimensions, zooming, panning and the print list](media/features/walls.gif)
 
 [Watch: preparing an exhibition, from the story to the print list (MP4)](media/features/exhibition.mp4)
 

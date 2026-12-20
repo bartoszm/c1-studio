@@ -89,6 +89,13 @@ export default {
         await d.click(".book .format .presets button", "30×30");
         await d.sleep(700);
         await d.click(".book .format button", "Apply");
+        await d.sleep(1200);
+        await d.caption("Preview hides editing marks. Turn spreads with the arrow keys and press Esc to edit again.");
+        await d.click(".book .tools button", /^Preview$/);
+        await d.sleep(1400);
+        await d.key("ArrowRight");
+        await d.sleep(1400);
+        await d.key("Escape");
         await d.sleep(2400);
       });
     } finally {

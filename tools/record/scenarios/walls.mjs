@@ -71,7 +71,7 @@ export async function flow(d, { long = false } = {}) {
       await item("Add a wall at the end");
       await idle();
       await d.sleep(800);
-      await d.caption("+ Wall adds a wall, and the story flows on: each chapter starts a wall of its own");
+      await d.caption("+ Wall at end adds space after the last wall. Each chapter starts on a new wall.");
       await d.click(".walls-ed .room .radd", "+ Wall");
       await idle();
       await d.sleep(1800);
@@ -191,6 +191,18 @@ export async function flow(d, { long = false } = {}) {
         await item("Room");
         await idle();
       }
+
+      await d.caption("Zoom in with Ctrl + wheel, then drag the empty wall to inspect the prints");
+      const stage = await d.evaluate(BOX(".walls-ed .stage"));
+      await d.wheel(stage.x, stage.y, -550, { steps: 12, modifiers: 2 });
+      await d.waitFor(".walls-ed .stage.zoomed");
+      await d.sleep(700);
+      const x = stage.left + stage.w * 0.18;
+      await d.drag(x, stage.bottom - 45, x - 100, stage.top + 45, { ms: 1100 });
+      await d.sleep(1500);
+      await d.click(".walls-ed .top button", "View");
+      await item("Fit wall");
+      await d.sleep(800);
 
       await d.caption("The print list says what to frame, and copies it for a spreadsheet");
       await d.click(".walls-ed .top button", "Print list");

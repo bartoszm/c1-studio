@@ -2363,3 +2363,12 @@ Chosen on a clickable mock-up: the bars keep what is always wanted, the rest is 
   them: `walls::NewWall`, checked as any wall is.
 - Checks: `walls.mjs` (the steps above in the app) and `book.mjs` ALL OK; a 500-slot walls
   tab opens in 71 to 149 ms (278 ms just after the PC started; budget 300).
+
+### 0.14.0 (2026-12-20)
+
+Released: walls for an exhibition (P5a–P5c and the simpler screen), H2 pick-from-past,
+album grades and album groups, book export (PDF, A4 booklets, final photos, online zine),
+text in a book (#203–#212), the map's Numbers only, the pool's zoom, the version from git
+and every error in the events log. Clips added or recorded again in
+`tools/record/scenarios/{walls,exhibition,export-book,zine,pick-changes,grades,book-text,map,projects}.mjs`.
+Next: the shared book/walls editor code, library rounds 2–3, then P6.
