@@ -1934,10 +1934,9 @@ the prints then hang in it. New frames in *Frames ▾* are named the same way un
 | Ctrl+X, Ctrl+V (projects) | Cut the picked slots; put them after the focused slot |
 | Ctrl+A, Ctrl+Z, Ctrl+Y (projects) | Pick every slot; undo, redo in the version shown |
 | `f` (projects) | Focus: only the story, a book, a wall or two versions compared, without the sidebar, the photo strip and the pool; `f` again or Esc brings them back |
-| Ctrl+wheel, Ctrl+plus, Ctrl+minus, Ctrl+0 (projects) | Bigger, smaller tiles; Ctrl+0 makes them fit the board. Comparing versions, the strips' tiles, a size of their own. Over the pool, fewer or more photos per row (1 to 5); Ctrl+0 back to 3 |
+| Ctrl+wheel, Ctrl+plus, Ctrl+minus, Ctrl+0 (projects) | Bigger, smaller tiles; Ctrl+0 makes them fit the board. Comparing versions, the strips' tiles, a size of their own. Over the pool, fewer or more photos per row (1 to 5). Ctrl+0 resets to 3. Over a wall, Ctrl+wheel zooms. Drag empty space to pan when zoomed in. |
 | Ctrl+J (projects) | Show or hide the library grid below Story, Book or Walls |
 | Ctrl+Alt+B (projects) | Show or hide project photos |
-| Ctrl+wheel (walls) | Zoom the wall. Drag empty space to pan when zoomed in |
 | ↑ ↓ Home End (history) | Move between the sessions (and the changes shown); the board shows the one reached a moment later |
 | → Enter (history) | Show the session's changes, one by one (on a change: look at it) |
 | ← (history) | Hide the session's changes; on a change, back to its session |
