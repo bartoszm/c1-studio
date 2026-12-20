@@ -959,7 +959,10 @@
     const { id: frame, add } = lib ? copyOf(lib, showFrames, newId()) : { id: f.frame, add: [] };
     const next: Hang = { centre_mm: v.centre!, side_mm: v.side!, top_mm: v.top!, floor_mm: v.floor!, chapter_start: f.start, frame };
     const name = lib?.name ?? frameName(frame);
-    if (await act([...add, { action: "set_hang", hang: next }], "Hang", () => `Hung on a line ${cm(next.centre_mm)} cm from the floor; the show's frame is “${name}”`)) hangOpen = false;
+    if (await act([...add, { action: "set_hang", hang: next }], "Hang", () => `Hung on a line ${cm(next.centre_mm)} cm from the floor; the show's frame is “${name}”`)) {
+      hangOpen = false;
+      roomButton?.focus({ preventScroll: true });
+    }
   }
 
   async function copyList() {

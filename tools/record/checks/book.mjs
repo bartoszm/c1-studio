@@ -516,7 +516,7 @@ export default {
       check("the said line tells the default layout", await saidLike(/^Default layout: Varied/), await said());
       await d.click(".book .settings .seg button", "Margin");
       check("Default layout: Margin again", await poll(async () => (await lay()).book.default_layout === "margin"));
-      await d.click(".book .settings .buttons button", "Close");
+      await d.click(".book .settings .buttons button", "Done");
 
       // Several pages at once: the left page shown, Ctrl+click the right one, Shift+click on
       // to a page two spreads on; "Window" gives them all theirs in one change, Ctrl+Z takes

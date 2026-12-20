@@ -1423,8 +1423,7 @@
       return true;
     }
     if ((formatOpen || settingsOpen) && e.key === "Escape") {
-      if (formatOpen) backToSetup();
-      else closeSetup();
+      closeSetup();
       return true;
     }
     if (drag && e.key === "Escape") {
@@ -1728,7 +1727,7 @@
         <p class="muted"><b>Continue</b>: no title page, the photos run on. <b>Title page</b>: the chapter's title on a page of its own. <b>Title spread</b>: the title on a left page, the chapter's first photo facing it, on a new spread (a blank page before it when needed). Untitled chapters never get a title page.</p>
         <p class="muted"><b>Default layout</b>: what every photo page without a layout of its own takes. A page's own layout (the layout bar) is kept by its page number.{defaultLayout === "rhythm" ? " Classic rhythm: this book is laid out as before page layouts; once you pick another, it is gone from the list." : ""}</p>
         <p class="muted">These are this book's own: the story and the other books keep theirs.</p>
-        <div class="buttons"><button class="toggle" onclick={closeSetup}>Close</button></div>
+        <div class="buttons"><span class="muted">Changes apply immediately</span><button class="toggle" onclick={closeSetup}>Done</button></div>
       </div>
     {/if}
     {#if textStylesOpen && book && format}
@@ -1771,7 +1770,7 @@
         {#if fmtProblem}<p class="problem" role="alert">{fmtProblem}</p>{/if}
         <div class="buttons">
           <button class="toggle on" disabled={!!fmtProblem} onclick={applyFormat}>Apply</button>
-          <button class="toggle" onclick={closeSetup}>Close</button>
+          <button class="toggle" onclick={closeSetup}>Cancel</button>
         </div>
       </div>
     {/if}
