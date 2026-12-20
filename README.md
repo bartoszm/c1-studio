@@ -157,11 +157,12 @@ try other orders, keep their history as sessions of work to look back at and res
 compare side by side, bringing changes over one by one. A version is exported to Capture
 One as an album sorted by hand in its order, laid out as a book of spreads that follows
 the story, with page layouts, crops and captions of its own, or hung on the walls of a
-room for an exhibition. A book is exported as a PDF to read, to print at home as a booklet
+room for an exhibition. Use *Preview* to turn the pages without editing. On a wall,
+zoom with Ctrl+wheel and drag empty space to pan. A book is exported as a PDF to read, to print at home as a booklet
 or for a print shop, or as an online zine. Projects are the app's own:
 nothing in them reaches the catalog until a version is exported as an album.
 
-![Walls for an exhibition: + Walls, a wall in rows, prints framed, a print dragged, the Dimensions and the print list](docs/media/features/walls.gif)
+![Walls for an exhibition: + Walls, a wall in rows, prints framed, a print dragged, dimensions, zooming, panning and the print list](docs/media/features/walls.gif)
 
 ### On the map
 

@@ -1266,8 +1266,9 @@ tab open is kept per project. How pages pair on spreads is each book's (*Book se
 so the Story tab is the sequence as tiles alone.
 
 **Room to work.** Books and exhibitions open with room for the page or wall. *Browse
-library* (Ctrl+J) brings back the grid and library tools. *Project photos* (Ctrl+Alt+B)
-opens the pool of candidates. These choices are remembered separately from Story. In
+library* (Ctrl+J) shows or hides the library grid below the editor. *Project photos* (Ctrl+Alt+B)
+toggles the pool of candidates. The library sidebar stays hidden in Book and Walls.
+These choices are remembered separately from Story. In
 Story, drag the bar above the grid to change its height or click the thin bar to reopen
 it. *Focus* (F) hides surrounding panels temporarily. F again or Esc returns to your
 previous layout. Your library selection is still there when you return to Photos.
@@ -1454,6 +1455,9 @@ you changed in it; every other spread is laid out from the story each time, so a
 moved in the story moves in the book at once. The strip of small spreads under the spread
 shows every spread (a pin on the ones you changed, a mark on the ones to look at again); a
 click, ← →, Page Up, Page Down, Home and End go from one to another.
+
+Changes in *Book setup* take effect immediately. Choose *Done* to close it. In
+*Format…* and *Room settings*, choose *Apply* to keep changes or *Cancel* to discard them.
 
 *Book setup ▾* in the book bar holds what is this book's alone: *First page* (right, as
 a book opens, the inside cover facing it, or left), *Chapter start* (below) and *Pairs*:
@@ -1662,6 +1666,10 @@ wall, make one wider, or let a pinned wall go.
   walls either way. *+ Wall at end* appends a wall. *Insert after* places one immediately
   after the selected wall. Automatic placement can move prints onto it. Check the summary
   or use Ctrl+Z to restore the previous arrangement. Wall names stay the same as positions change.
+- **Inspect a print.** Hold Ctrl and scroll over the wall, or choose *Zoom in* or
+  *Zoom out* in *View*. The menu changes the zoom in steps of 25 percentage points,
+  from 100% (the whole wall) to 300%. Drag empty wall space to pan without moving
+  prints. Drag a print itself to reposition it. *View › Fit wall* restores the full view.
 - **The wall's settings.** The bar over the wall says its name, size and layout, and warns
   when it is pinned or its prints do not fit. A click on its name or *Wall settings* opens its settings
   over the wall: name, size (cm), layout, how a row lines up, gap, *Move back* / *Move on* in
@@ -1745,6 +1753,9 @@ colour profile, unless it has far more pixels than the print needs at 300 ppi (i
 made smaller), is to be turned (its EXIF orientation), or is CMYK (made RGB, with a note:
 colours may look different). TIFF and PNG files become JPEGs, their colour profile kept.
 How sharp a photo prints is then worked out from its file.
+
+When exporting the open book, use *Review page* on a warning to close the export
+window and go to the first affected page. After editing, reopen *Export…* to check again.
 
 Pages are numbered as the book numbers them (see *Texts* above). Before it writes, the
 window says how many pages and photos go in and lists what is wrong: a photo whose preview
@@ -1922,10 +1933,11 @@ the prints then hang in it. New frames in *Frames ▾* are named the same way un
 | Enter (projects) | Open the focused slot's photo in the viewer (in the pool, the focused photo's; comparing versions, the focused tile's); Esc comes back to it |
 | Ctrl+X, Ctrl+V (projects) | Cut the picked slots; put them after the focused slot |
 | Ctrl+A, Ctrl+Z, Ctrl+Y (projects) | Pick every slot; undo, redo in the version shown |
-| `f` (projects) | Focus: only the story, a book (or two versions compared), without the sidebar, the photo strip and the pool; `f` again or Esc brings them back |
+| `f` (projects) | Focus: only the story, a book, a wall or two versions compared, without the sidebar, the photo strip and the pool; `f` again or Esc brings them back |
 | Ctrl+wheel, Ctrl+plus, Ctrl+minus, Ctrl+0 (projects) | Bigger, smaller tiles; Ctrl+0 makes them fit the board. Comparing versions, the strips' tiles, a size of their own. Over the pool, fewer or more photos per row (1 to 5); Ctrl+0 back to 3 |
-| Ctrl+J (projects) | Show or hide the photo strip under the sequence |
-| Ctrl+Alt+B (projects) | Fold the pool to a rail, or unfold it |
+| Ctrl+J (projects) | Show or hide the library grid below Story, Book or Walls |
+| Ctrl+Alt+B (projects) | Show or hide project photos |
+| Ctrl+wheel (walls) | Zoom the wall. Drag empty space to pan when zoomed in |
 | ↑ ↓ Home End (history) | Move between the sessions (and the changes shown); the board shows the one reached a moment later |
 | → Enter (history) | Show the session's changes, one by one (on a change: look at it) |
 | ← (history) | Hide the session's changes; on a change, back to its session |

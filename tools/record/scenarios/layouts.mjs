@@ -1,5 +1,5 @@
 // Page layouts in a book: the layout bar gives a page a layout of its own (more frames pull
-// the next photos in), Book settings › Default layout lays out the other pages, and pages
+// the next photos in), Book setup › Default layout lays out the other pages, and pages
 // picked across spreads get one layout in one step. The project and its book are made off
 // camera (see ../project.mjs) and deleted at the end; nothing is written to the catalog.
 import { tokyo, book, layout, untokyo, room, unroom } from "../project.mjs";
@@ -42,13 +42,13 @@ export default {
         await d.click(".book .templates .tp", "Full (bleed)");
         await d.sleep(2000);
 
-        await d.caption("Book settings › Default layout lays out every other page: Margin, Full bleed, Window or Varied");
+        await d.caption("Book setup › Default layout lays out every other page: Margin, Full bleed, Window or Varied");
         await d.click(".book .top button", "Book setup");
         await d.waitFor(".book .settings .seg button", "Varied");
         await d.sleep(900);
         await d.click(".book .settings .seg button", "Varied");
         await d.sleep(2000);
-        await d.click(".book .settings .buttons button", "Close");
+        await d.click(".book .settings .buttons button", "Done");
         await d.sleep(600);
 
         await d.caption("Ctrl+click and Shift+click pick pages across spreads: one layout for them all, in one step");

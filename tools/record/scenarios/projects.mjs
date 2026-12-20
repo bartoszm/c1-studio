@@ -20,10 +20,10 @@ export default {
     const [arrival, streets] = p.sections.map((s) => s.slots);
     try {
       await d.record(async () => {
-        await d.caption("A project puts photos in order: chapters of slots, a pool of candidates beside them");
+        await d.caption("A project puts photos in order: chapters of slots, Project photos beside them");
         await d.sleep(2300);
 
-        await d.caption("Drag photos in from the grid under it, or from the pool");
+        await d.caption("Drag photos in from the grid under it, or from Project photos");
         const cell = await d.evaluate(BOX(".cell:nth-child(5)")) ?? (await d.evaluate(BOX(".cell")));
         let a = await tile(streets[1]);
         let b = await tile(streets[2]);
@@ -52,7 +52,7 @@ export default {
         await d.key("[");
         await d.sleep(900);
 
-        await d.caption("The pool marks what the sequence uses; unused only shows the rest");
+        await d.caption("Choose Unused in Story to see which project photos are still available");
         await d.click(".projects .pool label.unused");
         await d.sleep(1900);
         await d.click(".projects .pool label.unused");
