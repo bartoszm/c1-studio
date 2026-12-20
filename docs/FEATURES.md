@@ -5,7 +5,8 @@ real catalog of 100,000 photos. The [user guide](GUIDE.md) has the details.
 
 New in 0.14.0: [walls for an exhibition](#walls-for-an-exhibition),
 [text in a book](#text-in-a-book), [a book on paper or as a PDF](#a-book-on-paper-or-as-a-pdf),
-[a book as an online zine](#a-book-as-an-online-zine), [bring back part of a past state](#bring-back-part-of-a-past-state) and [album grades](#albums-and-smart-albums).
+[a book as an online zine](#a-book-as-an-online-zine), [bring back part of a past state](#bring-back-part-of-a-past-state), [album grades](#albums-and-smart-albums),
+[bigger photos in a project's pool](#projects-photos-in-order) and [the map with numbers only](#on-the-map).
 New in 0.13.0: [projects: photos in order](#projects-photos-in-order),
 [versions and their history](#versions-and-their-history),
 [compare versions](#compare-versions), [a version as a Capture One album](#a-version-as-a-capture-one-album)
@@ -285,8 +286,11 @@ shows what is in view, or Shift+drag a box. Find places by name or coordinates. 
 with only a city or country show at that place, marked ≈. Drag photos onto the map to
 place them, import a GPX track, or take positions from the photos shot just before and
 after. Drag the line under the map to give the photo strip more room.
+*New in 0.14.0:* *Numbers only* shows photos as circles with their count instead of
+thumbnails, so the map under them stays in sight; zoomed in, a circle can be dragged to
+move its photos.
 
-![Finding Kraków, opening a cluster and picking an area](media/features/map.gif)
+![Finding Kraków, opening a cluster, picking an area, and Numbers only](media/features/map.gif)
 
 [In the guide: Map](GUIDE.md#map)
 
@@ -369,7 +373,7 @@ widens by its edge and shows 1 to 5 photos per row, and Enter opens a pool photo
 viewer.
 Ctrl+B, Ctrl+J and `f` give the sequence the whole window.
 
-![A photo dragged in from the grid, a tile moved, a photo stacked on another as its alternate and switched with ] and [, the pool's unused photos, and the zoom](media/features/projects.gif)
+![A photo dragged in from the grid, a tile moved, a photo stacked on another as its alternate and switched with ] and [, the pool's unused photos, the zoom, the pool widened with bigger photos, and a pool photo in the viewer](media/features/projects.gif)
 
 [In the guide: Projects](GUIDE.md#projects)
 

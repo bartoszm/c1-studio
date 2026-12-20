@@ -10,8 +10,9 @@ book [printed at home as a booklet or written as a PDF](docs/FEATURES.md#a-book-
 from previews or your final files, or [put online as a zine](docs/FEATURES.md#a-book-as-an-online-zine)
 to page through in a browser and on a phone, with [text styles, captions and page numbers](docs/FEATURES.md#text-in-a-book)
 set as on paper; [part of a past state brought back](docs/FEATURES.md#bring-back-part-of-a-past-state)
-from a version's History; a project's pool to widen, with bigger photos; and [album grades](docs/FEATURES.md#albums-and-smart-albums), a
-rating within one album.
+from a version's History; a project's pool to widen, with bigger photos; [album grades](docs/FEATURES.md#albums-and-smart-albums), a
+rating within one album; and [the map with numbers only](docs/FEATURES.md#on-the-map),
+circles with counts instead of thumbnails.
 
 **New in 0.13.0:** [Projects](docs/FEATURES.md#projects-photos-in-order) put photos in
 order for a book, an exhibition or a photo story: a storyboard of chapters, alternates
@@ -167,6 +168,8 @@ nothing in them reaches the catalog until a version is exported as an album.
 Photos with GPS are clustered on a map that works as a filter: pan and zoom to narrow the
 grid, box-select a region, search for a place or type coordinates (`44°58′N 14°45′E`), or
 drag photos to set their position. Import a GPX track to place a whole trip at once.
+*Numbers only* swaps the thumbnails for circles with counts, so the map under them stays
+in sight.
 
 Photos with a city, region or country but no GPS show too, marked ≈, at that place while
 the map is zoomed out about as far as the name reaches. Place names are found offline in

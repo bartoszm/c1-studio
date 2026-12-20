@@ -32,6 +32,11 @@ recent sources from the menu. A silent install (`/S`) keeps the choice made befo
 `%APPDATA%\c1studio\providers.json`. Without that file every kind is offered. `c1cat`
 always opens every kind.
 
+**Which build is this.** *Settings › About* gives the app's version and commit, with *Copy
+version* for a bug report; the start-up dialog says it in a corner, and `events.log` with
+each open. The version comes from git: `0.14.0` for a release, `0.14.0-5-gabc1234` for a
+build five commits past it. `c1cat --version` says the same.
+
 To build it from source instead:
 
 ```powershell
@@ -631,6 +636,12 @@ network; everything else works without one).
   dashed violet card and the circle it may be off by. Click one to accept or reject it, or
   drag it where the photo was. *Show on map* on a locate card in the AI tab comes here on
   its guess (see [Locate](#describing-photos-with-ai)).
+- **Numbers only** (under *AI guesses*) shows photos as circles with their count at every
+  zoom, a single photo as a circle with 1, so the map under them stays in sight. Photos
+  placed by name, AI guesses and the head of a trip's route lose their thumbnails too.
+  Zoomed in, a circle of one photo, or of several at one spot, can be dragged to move them:
+  its centre is where they go. Zoomed out, circles only pick and zoom. The switch is kept
+  between visits.
 - **Positions placed by AI:** a photo given an AI guess's position, accepted as
   approximate, shows with a solid violet card, in clusters of its own, apart from photos
   with GPS. *Settings › Map › Positions from AI Locate, accepted as approximate*
@@ -1524,12 +1535,18 @@ left over stay empty. *Text* and *Blank* on a photo page push its photo on to th
 page. *Spread* lays the photo across a spread that starts on a left page (a blank page
 before it when needed). The status line says how many photos were pulled in or moved on,
 and how many pages the book gained or lost. *Book default* gives the page the book's
-Default layout again. Right-click a page for the same as *Layout ▸*.
+Default layout again. Right-click a page for the same as *Layout ▸*. Layouts of more than
+one photo keep room under each frame for its caption, so a caption never lands on the
+photo below it or on another caption.
 
-A page's own layout is kept by its page number. When that page no longer holds a photo
-page (the story changed, a page was inserted before it), the layout is dropped and the
-status line says so. *N changes vs story ▾* lists each as *Layout of p.N: …*; *Follow
-story* gives the page the book's default again.
+A photo page's own layout is kept by the photo that leads the page, so it follows that
+photo when pages move (a blank page inserted before it, a photo taken out of the story).
+When its photo leaves the story the layout waits, unused, and comes back with an undo of
+the story. A text or blank page's own layout is kept by its page number, and is dropped
+when that page no longer holds such a page; the status line says so. *N changes vs story
+▾* lists each (*Layout of the page of DSCF2731: 4 grid*, or *Layout of p.N: …*); *Follow
+story* gives the page the book's default again. A book saved before 0.14.0 moves its
+layouts to their photos at its next edit.
 
 To give several pages one layout, pick them: Ctrl+click a page to pick it (or let go of
 it), Shift+click picks every page from the last one picked to this one, across spreads;

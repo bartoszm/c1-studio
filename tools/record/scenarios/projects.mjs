@@ -1,6 +1,7 @@
 // The Projects tab: a photo story in chapters, photos dragged in from the grid, a tile
 // moved, a photo stacked onto another as its alternate, `]` and `[` between them, the
-// pool's marks and *unused only*, and the zoom. (Not the counter's strip: in a chapter's
+// pool's marks and *unused only*, the zoom, the pool widened with bigger photos, and a pool
+// photo in the viewer. (Not the counter's strip: in a chapter's
 // last row the chapter's content-visibility clips it.) The project is made off camera (see
 // ../project.mjs) and deleted at the end; nothing is written to the catalog.
 import { tokyo, untokyo, room, unroom } from "../project.mjs";
@@ -63,11 +64,30 @@ export default {
         await d.sleep(1600);
         await d.click(".projects .bar button", /^Fit$/);
         await d.sleep(1500);
+
+        await d.caption("Drag the pool's edge to widen it; + and − set 1 to 5 photos per row");
+        const edge = await d.evaluate(BOX(".pool .edge"));
+        await d.drag(edge.x, edge.y, edge.x - 260, edge.y, { ms: 900 });
+        await d.sleep(900);
+        await d.click(".pool .per button[aria-label='Bigger photos']");
+        await d.sleep(1500);
+
+        await d.caption("Enter opens a pool photo in the viewer; ← → step through the pool");
+        const item = await d.evaluate(BOX(".pool .item"));
+        await d.clickAt(item.x, item.y);
+        await d.sleep(400);
+        await d.key("Enter");
+        await d.sleep(1500);
+        await d.key("ArrowRight");
+        await d.sleep(1200);
+        await d.key("Escape");
+        await d.sleep(900);
       });
     } finally {
       await d.key("Escape");
       await untokyo(d);
       await d.evaluate(`localStorage.removeItem("project-tiles")`);
+      await d.evaluate(`(() => { localStorage.removeItem("project-pool-width"); localStorage.removeItem("project-pool-cols"); })()`);
       await unroom(d);
     }
   },

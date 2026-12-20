@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.14.0 — 2026-12-19
+## 0.14.0 — 2026-12-20
 
 ### New
 
@@ -22,6 +22,10 @@
 - **Sort › Album grade sorts the album shown.** Picked with an album shown, it left the photos in date order until the grid was read again, and the first page's tiles did not show their grades.
 - **A catalog Capture One is saving is waited for.** Opened while Capture One was writing it, the catalog was called "not a Capture One catalog (… attempt to write a readonly database)". C1 Studio now waits a few seconds for the write to end, and if it goes on says the catalog is being saved and to try again.
 - **Text pages in the strip of spreads.** A text page with words was drawn empty in the strip of a book's spreads (#183).
+- **Captions in *2 wide*, *4 grid* and *2 tall*.** An upper photo's caption was put on the photo below it, and on small pages two captions could land on the same spot. Layouts of more than one photo now keep room under each frame for its caption, so in a saved book whose spreads are not pinned those pages are laid out again with their photos a little shorter; a pinned spread gets the room from *Reset to template* (#169).
+- **A page's own layout stays with its photo.** A book page's own layout (*2 wide*, *4 grid*…) was kept by its page number, so a blank page inserted before it, or a photo taken out of the story, left it on other photos or dropped it. A photo page's layout now follows the photo that leads the page, waits while that photo is out of the story, and comes back with an undo of the story. A book saved before moves its layouts to their photos at its next edit (#167).
+- **A moved chapter in Compare and History.** Moving a chapter counted every photo of it as moved; now the chapter is reported moved once, and only photos out of order within their chapter are moved (#171).
+- **Keys in Projects.** *Focus* left the Details panel's empty column behind; undoing an insert or a delete lost the keyboard focus, so the next Ctrl+Z undid a library edit instead of the project's; Enter now confirms *Add to project › New project…* and *Book › Format…*, and keeps a crop after *Fit*, *Fill* or *Centre from C1* (#168, #170, #172).
 
 ### Install
 

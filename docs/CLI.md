@@ -10,6 +10,7 @@ cargo build --release -p c1cat
 $c1 = '.\target\release\c1cat.exe'
 & $c1 --help
 & $c1 find --help
+& $c1 --version   # 0.14.0 for a release, 0.14.0-5-gabc1234 five commits past it
 ```
 
 ## Source and library
