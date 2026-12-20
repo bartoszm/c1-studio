@@ -345,6 +345,11 @@ export default {
     await d.sleep(300);
     const again = await shownEl(".projects .pool");
     check("f hides the sidebar, the strip and the pool; Esc and f bring them back", !focusOn.side && !focusOn.strip && !focusOn.pool && !focusOn.rail && focusOff.side && focusOff.strip && focusOff.pool && again, { focusOn, focusOff, again });
+    await d.key("f");
+    await d.key("b", { modifiers: 3 });
+    await d.sleep(300);
+    const shownFromFocus = { pool: await shownEl(".projects .pool"), focused: await d.evaluate(`[...document.querySelectorAll(".projects .room button")].find(b => b.textContent.trim() === "Focus")?.getAttribute("aria-pressed")`) };
+    check("Ctrl+Alt+B exits Focus and opens the pool", shownFromFocus.pool && shownFromFocus.focused === "false", shownFromFocus);
     const size0 = await tileSize();
     await d.key("=", { modifiers: 2 });
     await d.sleep(200);

@@ -200,7 +200,8 @@
   <li>
     {lineText(l)}
     {#if onpage && !busy && !done && current && l.pages.length}
-      <button class="toggle" onclick={() => onpage?.(l.pages[0])}>Review page {l.pages[0]}</button>
+      {@const page = Math.min(...l.pages)}
+      <button class="toggle" onclick={() => onpage?.(page)}>Review page {page}</button>
     {/if}
   </li>
 {/snippet}

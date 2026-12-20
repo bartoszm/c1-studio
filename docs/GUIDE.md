@@ -1490,9 +1490,10 @@ undoes the last change made from the tab, the story's or the book's (a strip dro
 both is one step); with none left, it goes back through the book's own history. Changes
 made in the Story tab are undone there.
 
-**Preview.** Click *Preview* to review the spread without editing marks. Use the arrows
-to turn pages and Esc to return. Select a frame to crop, fit or fill it. If the photo has
-alternates you can cycle through them. *More typography* reveals detailed text controls.
+**Preview.** Click *Preview* to review the spread without editing marks. Preview is
+read-only: use the arrows to turn pages and Esc to return. In the editing view, select a
+frame to crop, fit or fill it, and cycle through a photo's alternates. *More typography*
+reveals detailed text controls.
 
 **Chapter start.** *Chapter start* in *Book setup* says how this book opens its
 chapters: *Continue* (no title pages: the chapter runs on from the one before), *Title

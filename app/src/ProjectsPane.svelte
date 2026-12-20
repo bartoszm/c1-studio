@@ -41,6 +41,7 @@
     photoSlot, pos, slotName, stackOp, stepPlace, textSlot, maxTile, unstackOp, usageOf, type Dragged, type Place, type Target,
   } from "./lib/storyboard";
   import { editionInserts, stripStep, type StripDrop } from "./lib/strip";
+  import { inProjectsCanvas, poolAfterShow, poolAfterToggle } from "./lib/projectsUx";
   import { EMPTY, moved, record, replay, type Kind, type Trail } from "./lib/trail";
 
   let { librarySelection, onbrowse, dragRows, version: libVersion, changed, blocked, onerror, onhide, onqueued, onwrite }: {
@@ -55,9 +56,8 @@
     /** A dialog or menu of the window is open: its keys are its own. */
     blocked: boolean;
     onerror: (text: string) => void;
-    /** What of the window around the tab to hide, for room: the sidebar, the photo strip;
-     *  `rail`: the strip hidden on its own, with a bar left to bring it back. */
-    onhide: (hide: { strip: boolean; rail: boolean }) => void;
+    /** What of the window around the tab to hide: the strip, its rail, and canvas mode. */
+    onhide: (hide: { strip: boolean; rail: boolean; canvas: boolean }) => void;
     /** Edits were queued for the source (an export): the window reads the queue again. */
     onqueued: () => Promise<void> | void;
     /** Opens the Write window. */
@@ -253,7 +253,7 @@
       edits: (ranges) => api.projectSessionRevisions(v, ranges),
     };
   });
-  $effect(() => onhide({ strip: focused || stripOff, rail: story && stripOff && !focused }));
+  $effect(() => onhide({ strip: focused || stripOff, rail: story && stripOff && !focused, canvas: inProjectsCanvas(focused, story) }));
   /** Shows or hides the photo strip (kept); the window's splitter and the bar left in its
    *  place call this too. Showing it ends focus. */
   export function showStrip(on: boolean) {
@@ -274,9 +274,15 @@
     e.preventDefault();
   }
   function togglePool() {
-    if (focused) focused = false;
-    if (story) keepFlag("project-pool-off", (poolOff = !poolOff));
-    else keepFlag("project-edition-pool", (editionPool = !editionPool));
+    applyPoolState(poolAfterToggle({ focused, story, poolOff, editionPool }));
+  }
+  function showPool() {
+    applyPoolState(poolAfterShow({ focused, story, poolOff, editionPool }));
+  }
+  function applyPoolState(next: { focused: boolean; story: boolean; poolOff: boolean; editionPool: boolean }) {
+    focused = next.focused;
+    if (story) keepFlag("project-pool-off", (poolOff = next.poolOff));
+    else keepFlag("project-edition-pool", (editionPool = next.editionPool));
     void keepKeys();
   }
   /** The keys stay the tab's when what had the focus (the pool, its rail) is gone. */
@@ -1087,7 +1093,7 @@
    *  fills it. */
   function fillFromPool(id: SlotId) {
     focus = id;
-    if (hidePool || focused) togglePool();
+    if (hidePool || focused) showPool();
     say("Pick a photo in the pool, then Shift+Enter (or its menu: Fill) fills the missing photo; or drop one on it");
   }
   function insertFromPool(keys: string[], end = false) {

@@ -298,11 +298,11 @@
   let addingToProject = $state.raw<{ rows: number[] | (() => Promise<number[]>); what: string } | null>(null);
   /** Bumped after it added photos: the Projects tab reads its project again. */
   let projectsChanged = $state(0);
-  /** The sidebar hidden (Ctrl+B), for more room, kept; and what the Projects tab hides of the
-   *  window for its focus mode or its own room (the sidebar, the photo strip). */
+  /** The sidebar hidden (Ctrl+B), for more room, kept; and whether Projects has hidden its
+   *  strip or surrounding app chrome for Focus or an edition workspace. */
   let sideOff = $state(readFlag("side-off"));
-  let projectsHide = $state.raw({ strip: false, rail: false });
-  const projectCanvas = $derived(tab === "projects" && projectsHide.strip);
+  let projectsHide = $state.raw({ strip: false, rail: false, canvas: false });
+  const projectCanvas = $derived(tab === "projects" && projectsHide.canvas);
   let projectsPane = $state<ProjectsPane>();
   const toggleSide = () => keepFlag("side-off", (sideOff = !sideOff));
   // However the menu closes (an item, Show on map, an error), its finder goes with it.

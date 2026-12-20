@@ -132,8 +132,13 @@ export default {
       let book = await lay();
       check("the strip shows the book's spreads", book.book.spreads.length > 5, { spreads: book.book.spreads.length });
 
+      const previewChanges = JSON.stringify(book.changes);
       await d.click(".book .tools button", /^Preview$/);
       check("preview leaves the navigator available without editing marks", await when(`!!document.querySelector(".book.previewing .stage[inert]") && !document.querySelector(".book .stage .ppi, .book .foot, .book .templates") && !!document.querySelector(".book .strip .mini")`));
+      await d.click(".book .strip .mini");
+      await d.key("Delete");
+      await d.key("z", { modifiers: 2 });
+      check("Preview ignores Delete and Ctrl+Z while its navigator stays live", JSON.stringify((await lay()).changes) === previewChanges);
       await d.key("Escape");
       check("Esc returns to the editor", await when(`!document.querySelector(".book.previewing") && !!document.querySelector(".book .templates")`));
 

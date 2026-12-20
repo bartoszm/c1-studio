@@ -108,6 +108,14 @@ export default {
     await d.click(".start-story .primary");
     await when("document.querySelectorAll('.board [data-slot]').length === 7");
     await capture("story");
+    await d.key("j", { modifiers: 2 });
+    await d.sleep(250);
+    const storyRoom = await d.evaluate(`(() => ({ canvas: document.querySelector('.app > header')?.classList.contains('canvas'), sidebar: !!document.querySelector('.app > aside')?.getClientRects().length, strip: document.querySelector('.pane > main')?.getBoundingClientRect().height ?? -1 }))()`);
+    assert.equal(storyRoom.canvas, false, "Hiding Story's photo strip does not switch the whole app to canvas mode");
+    assert.equal(storyRoom.sidebar, true, "The sidebar stays available when Story's photo strip is hidden");
+    assert.equal(storyRoom.strip, 0, "Ctrl+J hides only Story's photo strip");
+    await d.key("j", { modifiers: 2 });
+    await d.sleep(250);
     assert.equal(await d.locate(".app.with-info"), null, "Library metadata is closed while arranging photos");
     const story = async () => (await d.invoke("project_doc", { version: project.current })).doc.sequence.sections.flatMap(s => s.slots.map(t => t.id));
     const original = await story();

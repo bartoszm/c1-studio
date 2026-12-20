@@ -43,6 +43,7 @@
   } from "./lib/bookView";
   import { keepFlag, readFlag } from "./lib/stored";
   import { typingIn } from "./lib/keys";
+  import { leaveHiddenReview, previewKeyAction, revealForReview, type HiddenReview } from "./lib/projectsUx";
   import { slotName } from "./lib/storyboard";
 
   let {
@@ -113,6 +114,12 @@
   let guidesOn = $state(!readFlag("book-guides-off"));
   /** Hidden texts and page numbers drawn faintly (else not at all). */
   let showHidden = $state(false);
+  /** Hidden frames temporarily revealed for an export warning, restored after leaving that spread. */
+  let hiddenReview: HiddenReview | null = null;
+  function toggleHidden() {
+    hiddenReview = null;
+    showHidden = !showHidden;
+  }
   let previewing = $state(false);
   let previewButton = $state<HTMLButtonElement>();
   let setupButton = $state<HTMLButtonElement>();
@@ -470,10 +477,14 @@
   export function showPage(page: number) {
     const at = spreads.findIndex((s) => s.pages.includes(page));
     if (at < 0) return say("This page is no longer in the book");
+    const target = spreads[at];
+    const reveal = revealForReview(showHidden, hiddenReview, target.id, target.frames.some((f) => f.hidden));
+    showHidden = reveal.showHidden;
+    hiddenReview = reveal.review;
     previewing = settingsOpen = formatOpen = false;
     go(at);
-    side = spreads[at].pages[0] === page ? 0 : 1;
-    showHidden = true;
+    side = target.pages[0] === page ? 0 : 1;
+    say(`Reviewing page ${page}. Reopen Export to check warnings again.`);
     void tick().then(() => spreadEl?.focus());
   }
 
@@ -483,6 +494,9 @@
     flushNudge();
     if (cropping) done();
     const at = Math.max(0, Math.min(spreads.length - 1, to));
+    const hidden = leaveHiddenReview(showHidden, hiddenReview, spreads[at]?.id ?? "");
+    showHidden = hidden.showHidden;
+    hiddenReview = hidden.review;
     curAt = at;
     curId = spreads[at].id;
     sel = null;
@@ -1414,13 +1428,13 @@
       if (e.key === "Escape") menu = null;
       return e.key === "Escape";
     }
+    const t = e.target as Element | null;
     if (previewing && !typingIn(e)) {
-      if (e.key === "Escape") togglePreview();
-      else if (e.ctrlKey || e.metaKey || e.altKey) return false;
-      else if (e.key === "ArrowRight" || e.key === "PageDown") go(cur + 1);
-      else if (e.key === "ArrowLeft" || e.key === "PageUp") go(cur - 1);
-      else return false;
-      return true;
+      const action = previewKeyAction(e.key, e.ctrlKey || e.metaKey || e.altKey, !!t?.closest?.("button"));
+      if (action === "exit") togglePreview();
+      else if (action === "next") go(cur + 1);
+      else if (action === "previous") go(cur - 1);
+      return action === "swallow" || action === "next" || action === "previous" || action === "exit";
     }
     if ((formatOpen || settingsOpen) && e.key === "Escape") {
       closeSetup();
@@ -1431,7 +1445,6 @@
       return true;
     }
     if (typingIn(e)) return false;
-    const t = e.target as Element | null;
     // Tab and Shift+Tab pick the spread's frames in turn; past the last (or before the
     // first) the focus goes on as usual, to the captions and out.
     if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey && t === spreadEl && spread && !cropping) {
@@ -1668,7 +1681,7 @@
         <button class="toggle" bind:this={previewButton} class:on={previewing} aria-pressed={previewing} title="See the spread without editing marks (Esc to return)" onclick={togglePreview}>{previewing ? "Exit preview" : "Preview"}</button>
         {#if !previewing}
         <button class="toggle" bind:this={setupButton} class:on={settingsOpen || formatOpen || textStylesOpen} aria-expanded={settingsOpen || formatOpen || textStylesOpen} aria-haspopup="dialog" title="First page, Chapter start, Pairs, Captions, Default layout and Text styles: this book's own" onclick={() => { settingsOpen = !(settingsOpen || formatOpen); formatOpen = textStylesOpen = false; }}>Book setup ▾</button>
-        <button class="toggle" class:on={showHidden} aria-pressed={showHidden} title="Show the texts and page numbers hidden in this book, faintly" onclick={() => (showHidden = !showHidden)}>Hidden texts</button>
+        <button class="toggle" class:on={showHidden} aria-pressed={showHidden} title="Show the texts and page numbers hidden in this book, faintly" onclick={toggleHidden}>Hidden texts</button>
         <button class="toggle" class:on={guidesOn} aria-pressed={guidesOn} title="Show the bleed (red) and the margins (blue)" onclick={() => keepFlag("book-guides-off", !(guidesOn = !guidesOn))}>Bleed and margins</button>
         {/if}
         {#if onexport}<button class="toggle" aria-haspopup="dialog" title="The book as a file: to read on a screen, to print at home (also as a booklet), or for a print shop" onclick={onexport}>Export…</button>{/if}
