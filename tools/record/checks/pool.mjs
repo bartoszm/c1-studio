@@ -68,9 +68,31 @@ export default {
     const at = await d.evaluate(BOX(".pool .items"));
     await d.wheel(at.x, at.y, -600, { steps: 6, modifiers: 2 });
     check("Ctrl+wheel up over the pool: one per row, the sequence's tiles as they were", (await d.evaluate(COLS)) === 1 && (await d.evaluate(SEQ_TILE)) === seq, { cols: await d.evaluate(COLS), now: await d.evaluate(SEQ_TILE) });
-    await d.evaluate(`(() => { const i = document.querySelector(".pool .per input"); i.value = "2"; i.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+    await d.evaluate(`(() => { const i = document.querySelector(".pool .per input[type=number]"); i.value = "2"; i.dispatchEvent(new Event("change", { bubbles: true })); })()`);
     await d.sleep(200);
     check("the number sets two per row, and it is kept", (await d.evaluate(COLS)) === 2 && (await d.evaluate(`localStorage.getItem("project-pool-cols")`)) === "2", await d.evaluate(COLS));
+
+    // As the header's tile size: − and + side by side around the slider, the count after them.
+    const order = await d.evaluate(`[...document.querySelector(".pool .per").children].map((e) => e.getAttribute("aria-label") ?? e.tagName.toLowerCase()).join(" | ")`);
+    check("the controls read − | slider | + | count, as in the header", order === "Smaller photos | Photo size | Bigger photos | label", order);
+    await d.click(".pool .per button[aria-label='Bigger photos']");
+    await d.sleep(200);
+    const slider = () => d.evaluate(`+document.querySelector(".pool .per input[type=range]").value`);
+    check("+ gives bigger photos: one per row, the slider at its right end", (await d.evaluate(COLS)) === 1 && (await slider()) === 5, { cols: await d.evaluate(COLS), slider: await slider() });
+    await d.click(".pool .per button[aria-label='Smaller photos']");
+    await d.sleep(200);
+    check("− gives smaller photos: two per row, the slider one step left", (await d.evaluate(COLS)) === 2 && (await slider()) === 4, { cols: await d.evaluate(COLS), slider: await slider() });
+    await d.evaluate(`(() => { const r = document.querySelector(".pool .per input[type=range]"); r.value = "1"; r.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await d.sleep(200);
+    check("the slider at its left end: five per row, the number says 5", (await d.evaluate(COLS)) === 5 && (await d.evaluate(`document.querySelector(".pool .per input[type=number]").value`)) === "5", await d.evaluate(COLS));
+    await d.click(".pool .per button[aria-label='Smaller photos']");
+    await d.sleep(200);
+    const kept = await d.evaluate(`document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName`);
+    check("− at five per row is dimmed, does nothing, and keeps the focus", (await d.evaluate(COLS)) === 5 && kept === "Smaller photos" && (await d.evaluate(`document.querySelector(".pool .per button[aria-label='Smaller photos']").getAttribute("aria-disabled")`)) === "true", { cols: await d.evaluate(COLS), kept });
+    await d.key("+", { modifiers: 2 });
+    check("so Ctrl+plus right after still sizes the pool: four per row", (await d.evaluate(COLS)) === 4, await d.evaluate(COLS));
+    await d.evaluate(`(() => { const i = document.querySelector(".pool .per input[type=number]"); i.value = "2"; i.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+    await d.sleep(200);
 
     // The edge, dragged left: wider, kept; photos bigger.
     const edge = await d.evaluate(BOX(".pool .edge"));
@@ -101,7 +123,7 @@ export default {
     check("Home on the edge: 268 px again, and no previews", (await d.evaluate(WIDTH)) === 268 && (await d.evaluate(`document.querySelectorAll(".pool img.sharp").length`)) === 0, await d.evaluate(WIDTH));
     await d.press("button", /^Sidebar$/);
     await d.press("button", /^Details$/);
-    await d.evaluate(`(() => { const i = document.querySelector(".pool .per input"); i.value = "2"; i.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+    await d.evaluate(`(() => { const i = document.querySelector(".pool .per input[type=number]"); i.value = "2"; i.dispatchEvent(new Event("change", { bubbles: true })); })()`);
     await d.sleep(300);
 
     // The viewer: Enter, the arrows, Esc back to the tile reached.

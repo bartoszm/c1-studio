@@ -303,9 +303,23 @@
     <label class="unused" title="Only the photos this version's sequence does not use">
       <input type="checkbox" bind:checked={unusedOnly} /> unused only ({unusedCount})
     </label>
-    <span class="per" title="Photos per row, 1 to {POOL_COLS_MAX}: Ctrl+wheel over the pool, Ctrl+plus and Ctrl+minus; Ctrl+0 resets">
-      <button aria-label="Smaller photos" disabled={cols >= POOL_COLS_MAX} onclick={() => setCols(cols + 1)}>−</button>
-      <label>
+    <!-- As the grid's tile size in the header: − and + around a size slider (bigger to the
+         right), then the count per row in a box of its own. At an end − or + is only dimmed
+         (setCols clamps): a disabled button would drop the focus, and Ctrl+plus with it. -->
+    <span class="per" title="Photo size: Ctrl+wheel over the pool, Ctrl+plus and Ctrl+minus; Ctrl+0 resets">
+      <button aria-label="Smaller photos" aria-disabled={cols >= POOL_COLS_MAX} onclick={() => setCols(cols + 1)}>−</button>
+      <input
+        type="range"
+        aria-label="Photo size"
+        min="1"
+        max={POOL_COLS_MAX}
+        step="1"
+        value={POOL_COLS_MAX + 1 - cols}
+        oninput={(e) => setCols(POOL_COLS_MAX + 1 - +e.currentTarget.value)}
+        onchange={(e) => e.currentTarget.blur()}
+      />
+      <button aria-label="Bigger photos" aria-disabled={cols <= 1} onclick={() => setCols(cols - 1)}>+</button>
+      <label title="Photos per row, 1 to {POOL_COLS_MAX}">
         <input
           type="number"
           min="1"
@@ -316,7 +330,6 @@
         />
         per row
       </label>
-      <button aria-label="Bigger photos" disabled={cols <= 1} onclick={() => setCols(cols - 1)}>+</button>
     </span>
     <label class="scope" title="Where photos added to this pool go too: the project's default, which Add to project… can change each time">
       New photos go to
@@ -408,11 +421,12 @@
   .fold:hover { background: var(--hover); color: var(--text); }
   .muted { color: var(--muted); }
   .per { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
-  .per label { display: inline-flex; align-items: center; gap: 4px; }
-  .per input { width: 34px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; }
-  .per button { padding: 0 6px; border-radius: 3px; color: var(--muted); }
-  .per button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
-  .per button:disabled { opacity: 0.4; }
+  .per label { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; white-space: nowrap; }
+  .per input[type="range"] { width: 56px; accent-color: var(--accent); }
+  .per input[type="number"] { width: 34px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; }
+  .per button { width: 22px; height: 22px; padding: 0; border-radius: 3px; color: var(--muted); }
+  .per button:hover:not([aria-disabled="true"]) { background: var(--hover); color: var(--text); }
+  .per button[aria-disabled="true"] { opacity: 0.4; cursor: default; }
   .unused, .scope { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
   .scope select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; }
   .items { flex: 1; overflow: auto; padding: 8px; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 6px; align-content: start; }

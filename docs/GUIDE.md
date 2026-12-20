@@ -1302,8 +1302,9 @@ without opening the strip. `s` stacks the picked photo slots onto the first of t
 sequence*, *alternate*) and which other versions use it (*in Version 2*); *unused only*
 leaves out the photos the sequence uses. Its photos can be made bigger: drag the pool's
 left edge to widen it (the arrow keys move the edge too, Home or a double-click resets
-it), and set how many photos a row shows, 1 to 5, with − and + or the number at its top,
-Ctrl+wheel over the pool, or Ctrl+plus and Ctrl+minus (Ctrl+0: 3 again). Both are kept.
+it), and make its photos bigger or smaller, 1 to 5 a row, as the grid's tiles are sized in
+the header: − and + around a slider (bigger to the right), the number per row beside them,
+Ctrl+wheel over the pool, or Ctrl+plus and Ctrl+minus (Ctrl+0: 3 a row again). Both are kept.
 Double-click a photo (or Enter) to open it in the viewer; ← → step through the photos the
 pool shows, Esc comes back. Drag a photo into the sequence, or press Ctrl+Enter (or
 right-click › *Add after the focused slot*) to put it after the focused slot. Shift+Enter (or right-click › *Add as
