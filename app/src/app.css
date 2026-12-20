@@ -289,6 +289,10 @@ aside section { padding: 4px 0; }
 
 .pane { grid-area: main; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .pane > main { flex: 1 1 45%; min-height: 120px; }
+/* Keep app navigation available while composing. Browsing restores the library tools. */
+header.canvas > :is(.trail, .search, .search-help, .head-tools),
+header.canvas .head-end > button:not(.settings) { display: none; }
+header.canvas .head-end { margin-left: auto; }
 .pane.strip > main { flex: 0 0 var(--strip, 190px); min-height: 0; }
 /* The Projects tab folding the strip away, for room. */
 .pane.strip-off > main, .pane.strip-off > .splitter { display: none; }

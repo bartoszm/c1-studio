@@ -1,8 +1,6 @@
 // The book tab's story strip: the story's slots in the book's order, chapter by chapter,
 // with what the book does of its own marked on them, and what a drop or a key there does.
-// Pure: StoryStrip draws it and ProjectsPane makes the change. A drag changes the story
-// (every book follows) unless Alt is held: then it changes this book only (a local move, a
-// slot left out). Ctrl+← → and Ctrl+Shift+← → are the keyboard's way to do the same.
+// Drag scope comes from the selector or an Alt override. Ctrl+← → and Ctrl+Shift+← → are the keyboard's way to do the same.
 
 import type { BookInsert, Edition, Place as Side, ProjectDoc, Section, SlotId, StoryChange } from "./api";
 import { endOf, flatten, isMissing, movesNothing, placeBeside, type Dragged, type Place } from "./storyboard";
@@ -73,11 +71,10 @@ export type StripDrop = { hint: string; local: boolean } & (
   | { do: "leave-out"; ids: SlotId[] }
 );
 
-const STORY = "story: every book follows";
-const BOOK = "this book only; the story stays";
+const STORY = "Shared Story and following layouts";
 
 /**
- * What dropping `what` on `to` does, with Alt held (`alt`) or not. `order` is the book's
+ * What dropping `what` on `to` does for the requested scope. `order` is the book's
  * order of the story's slots, each with its chapter there (the layout's); `name` names a
  * slot for the hint. None where a drop does nothing (a slot beside itself, a local move
  * with nothing to go next to, photos of the pool dropped back on it).
@@ -87,9 +84,11 @@ export function stripDrop(
   order: readonly Ordered[],
   what: Dragged,
   to: StripTarget,
-  alt: boolean,
+  localOnly: boolean,
   name: (id: SlotId) => string,
+  walls = false,
 ): StripDrop | null {
+  const scope = walls ? "this exhibition only; the story stays" : "this book only; the story stays";
   const byId = new Map(flatten(doc).map((p) => [p.slot.id, p]));
   const sections = doc.sequence.sections;
   const title = (id: string) => {
@@ -101,15 +100,15 @@ export function stripDrop(
   if (what.type === "slots") {
     const ids = what.ids;
     if (to.at === "pool") {
-      return alt
-        ? { do: "leave-out", ids, hint: `Leave out — ${BOOK}`, local: true }
-        : { do: "remove", ids, hint: "Take out of the story — every book; the photos stay in the pool", local: false };
+      return localOnly
+        ? { do: "leave-out", ids, hint: `Leave out — ${scope}`, local: true }
+        : { do: "remove", ids, hint: "Remove from Shared Story and following layouts · Keep in project photos", local: false };
     }
     const t = to.at === "onto" ? ({ at: "tile", id: to.id, side: "after" } as const) : to;
-    if (alt) {
+    if (localOnly) {
       const local = localPlace(order, ids, t, sections.findIndex((x) => t.at !== "tile" && x.id === t.section));
       if (!local) return null;
-      return { do: "local-move", ids, anchor: local.anchor, place: local.place, hint: `Move ${where(t)} — ${BOOK}`, local: true };
+      return { do: "local-move", ids, anchor: local.anchor, place: local.place, hint: `Move ${where(t)} — ${scope}`, local: true };
     }
     let place: Place;
     if (t.at === "tile") {
@@ -129,7 +128,7 @@ export function stripDrop(
   if (to.at === "onto") {
     const p = byId.get(to.id);
     if (what.type === "photos" && p && isMissing(p.slot)) {
-      return { do: "fill", id: to.id, keys: what.keys, hint: "Fill the missing photo — in the story, every book gets it", local: false };
+      return { do: "fill", id: to.id, keys: what.keys, hint: "Fill the missing photo — in Shared Story and following layouts", local: false };
     }
   }
   const t = to.at === "onto" ? ({ at: "tile", id: to.id, side: "after" } as const) : to;
@@ -143,7 +142,7 @@ export function stripDrop(
     if (!s) return null;
     place = t.at === "start" ? { section: s.id, after: null } : endOf(s);
   }
-  return { do: "story-add", what, place, hint: `Add to the story ${where(t, "at")} — every book follows`, local: false };
+  return { do: "story-add", what, place, hint: `Add to the story ${where(t, "at")} — affects following layouts`, local: false };
 }
 
 /** Where a local move to `to` puts `ids` in the book: next to a slot not among them. A

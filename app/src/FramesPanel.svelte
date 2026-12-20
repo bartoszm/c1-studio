@@ -26,7 +26,7 @@
   }: {
     /** The exhibition's frames. */
     frames: ShowFrame[];
-    /** The show's frame (Hang ▾). */
+    /** The show's frame (Room settings ▾). */
     defaultId: FrameTypeId;
     /** How many prints hang in each frame. */
     uses: Map<FrameTypeId, number>;
@@ -170,10 +170,17 @@
     const ok = await act([{ action: "remove_frame", frame: r.id, replace }], "Remove frame", () => `“${name}” removed${n ? `: ${plural(n, "print")} hang in ${replace ? `“${nameOf(replace)}”` : "the show's frame"}` : ""}`);
     if (ok) removing = null;
   }
+  let closeButton = $state<HTMLButtonElement>();
+  export function cancelEdit(): boolean {
+    if (!editing && !removing) return false;
+    editing = removing = null;
+    closeButton?.focus();
+    return true;
+  }
   const keys = (e: KeyboardEvent) => {
     e.stopPropagation();
     if (e.key === "Enter") void save();
-    if (e.key === "Escape") editing = null;
+    if (e.key === "Escape") cancelEdit();
   };
 </script>
 
@@ -230,7 +237,7 @@
           {@const lib = source(sf)}
           <div class="item">
             <span class="what">
-              <b>{f.name}</b>{#if f.id === defaultId}<i class="dflt" title="The show's frame (Hang ▾): every print not given another"> show's</i>{/if}
+              <b>{f.name}</b>{#if f.id === defaultId}<i class="dflt" title="The show's frame (Room settings ▾): every print not given another"> show's</i>{/if}
               <span class="muted">{editable(f) ? frameText(f) : "a frame only a newer C1 Studio knows"} · {plural(n, "print")}</span>
             </span>
             {#if removing?.where === "show" && removing.id === f.id}
@@ -251,7 +258,7 @@
                 {#if lib && !same(lib, f)}<button class="mini" title="Take the library's “{lib.name}” as it is now: {frameText(lib)}" onclick={() => update(sf)}>Update from library</button>{/if}
                 {#if !lib && editable(f)}<button class="mini" title="Keep a copy in the library, for other shows" onclick={() => keepInLibrary(sf)}>To library</button>{/if}
                 {#if editable(f)}<button class="mini" onclick={() => edit("show", f, sf.from)}>Edit</button>{/if}
-                <button class="mini danger" disabled={f.id === defaultId} title={f.id === defaultId ? "The show's frame stays: pick another in Hang ▾ first" : "Take it out of this show"} onclick={() => (removing = { where: "show", id: f.id, replace: "" })}>Remove</button>
+                <button class="mini danger" disabled={f.id === defaultId} title={f.id === defaultId ? "The show's frame stays: pick another in Room settings ▾ first" : "Take it out of this show"} onclick={() => (removing = { where: "show", id: f.id, replace: "" })}>Remove</button>
               </span>
             {/if}
           </div>
@@ -282,8 +289,8 @@
         {/each}
       </section>
     </div>
-    <p class="muted small">A show keeps a copy of each library frame it uses: changing the library moves no show until <i>Update from library</i>. Give prints a frame from the print bar; Hang ▾ picks the show's frame.</p>
-    <span class="row end"><button onclick={onclose}>Close</button></span>
+    <p class="muted small">A show keeps a copy of each library frame it uses: changing the library moves no show until <i>Update from library</i>. Give prints a frame from the print bar; Room settings ▾ picks the show's frame.</p>
+    <span class="row end"><button bind:this={closeButton} onclick={onclose}>Close</button></span>
   {/if}
 </div>
 

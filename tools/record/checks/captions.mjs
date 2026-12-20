@@ -121,7 +121,7 @@ export default {
         return b.captions === "none" && b;
       });
       check("Hide all captions: none in this book", !!book && (await when(`!document.querySelector(".book .spread .capf")`)) === true);
-      await d.click(".book .tools button", "Book settings");
+      await d.click(".book .tools button", "Book setup");
       await d.waitFor(".settings button", "Text styles");
       await d.click(".settings button", "Text styles");
       await d.click(".ts .kind", "Captions");

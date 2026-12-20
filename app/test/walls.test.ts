@@ -1,7 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { FrameType, LaidPrint, ShowFrame, WallsLayout } from "../src/lib/api";
-import { arrangeHint, autoName, cm, copyOf, countOf, fitNote, frameCounts, frameMenu, frameProblem, frameText, frameUsed, kindOf, kindText, movedPrint, newFrame, newWall, parseCm, parseCm0, printList, printRows, sizeText, wallDims, withCount } from "../src/lib/walls";
+import type { LaidWall, FrameType, LaidPrint, ShowFrame, WallsLayout } from "../src/lib/api";
+import { arrangeHint, autoName, cm, copyOf, countOf, fitNote, frameCounts, frameMenu, frameProblem, frameText, frameUsed, kindOf, kindText, movedPrint, newFrame, newWall, parseCm, parseCm0, printList, printRows, reassignedPrints, sizeText, wallDims, withCount } from "../src/lib/walls";
+
+test("inserting a wall reports only prints that changed walls, in display order", () => {
+  const make = (id: string, ...numbers: number[]) =>
+    ({ id, prints: numbers.map((number) => ({ slot: "s" + number, number })) }) as LaidWall;
+  const before = [make("A", 1, 2, 3, 4, 5), make("B", 6, 7)];
+  assert.deepEqual(reassignedPrints(before, [before[0], make("C", 6, 7, 8), make("B")]), [6, 7]);
+  assert.deepEqual(reassignedPrints(before, [...before, make("C", 8)]), []);
+  assert.deepEqual(reassignedPrints(before, [before[1], before[0]]), []);
+});
 
 const wall = { width_mm: 5000, height_mm: 3000 };
 const base = { x: 1000, y: 1180, w: 740, h: 540 };
