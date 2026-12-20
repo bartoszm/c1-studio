@@ -3,6 +3,7 @@
   import * as api from "./lib/api";
   import { source } from "./lib/source.svelte";
   import { covers, keywordTree, leftOutBy, matches, numberName, offeredCount, toggle, type KeywordNode, type LeftOut } from "./lib/keywordChoice";
+  import { logShown } from "./lib/errors.svelte";
 
   // The keywords a model is offered to choose from (Settings > AI): the tree with a box
   // each, unticked for those left out (with all below them), and keywords named only with
@@ -11,6 +12,7 @@
 
   let keywords = $state<[string, number][]>([]);
   let error = $state("");
+  logShown("Keywords to suggest", () => error);
   onMount(() => {
     api.keywords().then((k) => (keywords = k)).catch((e) => (error = String(e)));
   });

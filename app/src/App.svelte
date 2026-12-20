@@ -74,6 +74,7 @@
   import Menu from "./Menu.svelte";
   import { SELECTION_MAX, afterPick, afterTurn, describePick, firstUnpicked, isSelection, keeperMark, placeAfter, restAction, selectionId } from "./lib/cull";
   import WriteDialog from "./WriteDialog.svelte";
+  import { logError, logUncaught } from "./lib/errors.svelte";
 
   /** Groups counted whatever the sidebar shows: the analysis tab and the Location fill-in need them. */
   const ALWAYS: Dim[] = ["country", "flag", "shape", "hue", "light", "focus"];
@@ -324,7 +325,7 @@
       // Only for the menu still open: one closed or replaced meanwhile says nothing.
       if (photoMenu === menu) {
         photoMenu = null;
-        editError = String(err);
+        showError(String(err));
       }
     }
   }
@@ -542,6 +543,15 @@
     const gone = setTimeout(() => (editError = null), 10_000);
     return () => clearTimeout(gone);
   });
+  const TAB_NAMES: Record<Tab, string> = { photos: "Photos", map: "Map", analysis: "Analysis", history: "History", ai: "AI", projects: "Projects" };
+  /** Shows an error in the footer, and writes it to the events log with the tab it was
+   *  shown in (and the call that failed, when there was one: lib/errors.svelte.ts), unless
+   *  the Rust side `logged` it already. */
+  function showError(text: string, logged = false) {
+    if (!logged) logError(TAB_NAMES[tab], text);
+    editError = text;
+  }
+  logUncaught();
   /** A word on what an edit did, shown a few seconds in the footer. */
   let editNote = $state<string | null>(null);
   /** A button beside the note: Undo after an edit, Redo after an undo. */
@@ -582,7 +592,7 @@
         }
         editError = null;
       } catch (e) {
-        editError = String(e);
+        showError(String(e));
       }
       await edited();
     });
@@ -1058,7 +1068,8 @@
     refresh();
     api.autosave().then(([on, state]) => { autosaveOn = on; autosaveState = state; }).catch(() => {});
     api.historyEnabled().then(showsHistory).catch(() => {});
-    api.settingsProblem().then((p) => { if (p) editError = `Settings: ${p}`; }).catch(() => {});
+    // The Rust side logged the problem when it read the settings.
+    api.settingsProblem().then((p) => { if (p) showError(`Settings: ${p}`, true); }).catch(() => {});
     api.analysisState().then((s) => (analysis = s)).catch(() => {});
     api.describeState().then((s) => (describing = s)).catch(() => {});
     api.thumbsState().then((s) => (thumbs = s)).catch(() => {});
@@ -1182,7 +1193,7 @@
     try {
       await applyRemap(request);
     } catch (e) {
-      editError = String(e);
+      showError(String(e));
     }
   }
 
@@ -1243,7 +1254,7 @@
       if (its === generation) notice = { kind: "followed", lost: done.rows.length - found.length, total: done.rows.length };
       return true;
     } catch (e) {
-      editError = String(e);
+      showError(String(e));
       return false;
     }
   }
@@ -1357,7 +1368,7 @@
       }
       editError = null;
     } catch (e) {
-      editError = String(e);
+      showError(String(e));
     }
     await edited({ rows });
   }
@@ -1399,7 +1410,7 @@
         note(made ? what : `Nothing to change: ${what}`, made && undoOf(made));
         return;
       } catch (e) {
-        editError = String(e);
+        showError(String(e));
       }
       await edited({ rows, edit });
     });
@@ -1445,7 +1456,7 @@
         }
         editError = null;
       } catch (e) {
-        editError = String(e);
+        showError(String(e));
       }
       await edited();
     });
@@ -1462,7 +1473,7 @@
       const hidden = new Set(await api.hiddenOf(rows));
       await setHidden(hides(rows, hidden), rows);
     } catch (e) {
-      editError = String(e);
+      showError(String(e));
     } finally {
       hiding = false;
     }
@@ -1492,7 +1503,7 @@
         }
         editError = null;
       } catch (e) {
-        editError = String(e);
+        showError(String(e));
       }
       await binChanged();
     });
@@ -1586,7 +1597,7 @@
       }
       editError = null;
     } catch (e) {
-      editError = String(e);
+      showError(String(e));
       syncNote = "";
     }
     await edited(done);
@@ -1641,7 +1652,7 @@
       }
       editError = null;
     } catch (e) {
-      editError = String(e);
+      showError(String(e));
     }
     await edited(done);
   }
@@ -1981,7 +1992,7 @@
       if (settings.fillPlaces) await fillPlaces(groups.flatMap((g) => g.rows));
       else fillOffer = { groups, rows: groups.flatMap((g) => g.rows) };
     } catch (e) {
-      editError = String(e);
+      showError(String(e));
     }
   }
   async function fillPlaces(rows: number[]) {
@@ -1997,7 +2008,7 @@
       }
       editError = null;
     } catch (e) {
-      editError = String(e);
+      showError(String(e));
     }
     await edited(rowsOf(undo));
   }
@@ -2019,7 +2030,7 @@
       }
       editError = null;
     } catch (e) {
-      editError = String(e);
+      showError(String(e));
     }
     await edited(rowsOf(undo));
   }
@@ -2038,7 +2049,7 @@
       }
       editError = null;
     } catch (e) {
-      editError = String(e);
+      showError(String(e));
     }
     await edited(rowsOf(undo));
   }
@@ -2058,7 +2069,7 @@
       const got = await api.trips(compiled($state.snapshot(filter)));
       if (mine === tripsAsked) tripList = got;
     } catch (e) {
-      if (mine === tripsAsked) editError = String(e);
+      if (mine === tripsAsked) showError(String(e));
     }
     return tripList;
   }
@@ -2115,7 +2126,7 @@
       if ("Create" in change) await applyEdit({ AddToAlbum: change.Create.id }, rows);
       if (!editError) note(`Album “${name}” made with ${rows.length.toLocaleString()} photos; Write sends it to ${source.word}`);
     } catch (e) {
-      editError = String(e);
+      showError(String(e));
     }
   }
 
@@ -2260,7 +2271,7 @@
       culling = { series: kind, groups: ids, at, filter: f, done: list.filter((g) => g.picked).map((g) => g.id), picked: chosen };
       keepChoice("cullKind", kind ? "series" : "duplicates");
     } catch (e) {
-      editError = String(e);
+      showError(String(e));
     }
   }
   /** Choosing the best of the photos at `rows`, picked by hand, as one group. */
@@ -2309,7 +2320,7 @@
         cullChanged(!moved || step.binned.some((row) => !rest.includes(row)));
         note(last ? `${what}. That was the last group` : what, undoOf(entry));
       } catch (e) {
-        editError = String(e);
+        showError(String(e));
       }
     });
   }
@@ -2349,7 +2360,7 @@
       c.at = placeAfter(ids, (c.series ? look?.series : look?.duplicates)?.[0], c.at);
       c.done = [...new Set([...c.done.filter((g) => ids.includes(g)), ...picked])];
     } catch (e) {
-      editError = String(e);
+      showError(String(e));
     }
   }
   /** Leaves the choosing: the grid shows what the picks left. */
@@ -2375,7 +2386,7 @@
       await api.setHistory(on);
       showsHistory(on);
     } catch (e) {
-      editError = String(e);
+      showError(String(e));
     }
   }
 
@@ -2384,7 +2395,7 @@
     try {
       await api.setAutosave(on);
     } catch (e) {
-      editError = String(e);
+      showError(String(e));
     }
   }
 
@@ -2658,7 +2669,7 @@
       for (const r of rows) picked.add(r);
       note(`${rows.length.toLocaleString()} photo${rows.length === 1 ? "" : "s"} picked around ${rows.length === 1 ? "it" : "this one"}`);
     } catch (e) {
-      editError = String(e);
+      showError(String(e));
     }
   }
   /** Picks the photos shown that have no preview of the source's own, to have Capture One
@@ -2673,7 +2684,7 @@
       for (const r of rows) picked.add(r);
       note(`${rows.length.toLocaleString()} photo${rows.length === 1 ? "" : "s"} without a ${source.word} preview picked`);
     } catch (e) {
-      editError = String(e);
+      showError(String(e));
     }
   }
   function showFolder(path: string) {
@@ -2720,7 +2731,7 @@
       try {
         await applyCollection({ Move: { id: d.album, parent: target?.id ?? null } });
       } catch (e) {
-        editError = String(e);
+        showError(String(e));
       }
     }
   }
@@ -3234,7 +3245,7 @@
               onpick={pickTrip}
               onchanged={refreshTrips}
               onexport={exportTrip}
-              onerror={(text) => (editError = text)}
+              onerror={(text) => showError(text)}
             />
           {/if}
         </section>
@@ -3436,7 +3447,7 @@
       trip={shownTrip}
       onrange={pickDays}
       ontrip={pickTrip}
-      onerror={(text) => (editError = text)}
+      onerror={(text) => showError(text)}
     />
   {/if}
   {#if mapOn}
@@ -3465,7 +3476,7 @@
       ontile={mapTilePick}
       onselect={mapSelect}
       onsetgeo={mapSetGeo}
-      onerror={(text) => (editError = text)}
+      onerror={(text) => showError(text)}
       onplace={(path) => showOffMap({ places_under: [path], places_under_not: undefined, approx: true, gps: undefined, placed: undefined })}
       onpromote={promotePlace}
       ondragrows={(rows) => (dragging = rows && { rows })}
@@ -3507,7 +3518,7 @@
       albumName={(id) => byId.get(id)?.name}
       picked={filter.history}
       onpick={showHistory}
-      onerror={(text) => (editError = text)}
+      onerror={(text) => showError(text)}
     />
   {/if}
   <!-- Once the source is open: before, there is no library to read the settings from. -->
@@ -3521,12 +3532,12 @@
       onsettings={() => { settingsTab = "ai"; showSettings = true; }}
       onselect={mapSelect}
       onaccepted={aiAccepted}
-      onerror={(m) => (editError = m)}
+      onerror={(m) => showError(m)}
       onmap={aiOnMap}
     />
   {/if}
   {#if tab === "projects" && loaded}
-    <ProjectsPane bind:this={projectsPane} dragRows={dragging && "rows" in dragging ? dragging.rows : null} {version} changed={projectsChanged} blocked={dialogOpen || menuOpen} onerror={(text) => (editError = text)} onhide={(h) => (projectsHide = h)} onqueued={async () => { await refreshCollections(); await edited(); }} onwrite={() => (writing = true)} />
+    <ProjectsPane bind:this={projectsPane} dragRows={dragging && "rows" in dragging ? dragging.rows : null} {version} changed={projectsChanged} blocked={dialogOpen || menuOpen} onerror={(text) => showError(text)} onhide={(h) => (projectsHide = h)} onqueued={async () => { await refreshCollections(); await edited(); }} onwrite={() => (writing = true)} />
   {/if}
   {#if stripped}
     <!-- A window splitter: a separator that can be focused and moved with the arrow keys. -->
@@ -3627,7 +3638,7 @@
       {#if progress}
         <span class="sync" title={progress.note ?? ""}>{progressText(progress)}</span>
       {:else if status.can_rescan}
-        <button class="rescan" title="Look at the folders again for new, moved and removed photos" onclick={() => api.rescan().catch((e) => (editError = String(e)))}>Rescan</button>
+        <button class="rescan" title="Look at the folders again for new, moved and removed photos" onclick={() => api.rescan().catch((e) => showError(String(e)))}>Rescan</button>
       {/if}
     {/if}
     {#if fillOffer}
@@ -3668,7 +3679,7 @@
             "",
             "Click to open the events log: each photo, where its original was looked for, and why.",
           ].join("\n")}
-          onclick={() => api.openLog().catch((e) => (editError = String(e)))}
+          onclick={() => api.openLog().catch((e) => showError(String(e)))}
         >⚠ {thumbs.failed.toLocaleString()} failed</button>
       {/if}
       <button
@@ -3676,7 +3687,7 @@
         title={thumbs.total && thumbs.failed
           ? "Try again, for instance once the drive with the originals is connected."
           : `${source.name} has no thumbnail for these. Make them from each photo's preview, or its original when there is none.`}
-        onclick={() => api.fillThumbnails().catch((e) => (editError = String(e)))}
+        onclick={() => api.fillThumbnails().catch((e) => showError(String(e)))}
       >{thumbs.missing.toLocaleString()} photo{thumbs.missing === 1 ? "" : "s"} without a thumbnail · {thumbs.total ? "Try again" : "Make them"}</button>
     {/if}
     {#if status?.can_list_missing_previews && noPreview}
@@ -3729,7 +3740,7 @@ Pick those among the photos shown, then have ${source.word} build their previews
         class="log"
         title="Events log: what was read from and written to {source.word}, thumbnails made, and what failed"
         aria-label="Open the events log"
-        onclick={() => api.openLog().catch((e) => (editError = String(e)))}
+        onclick={() => api.openLog().catch((e) => showError(String(e)))}
       >ⓘ Log</button>
     {/if}
   </footer>
@@ -3836,7 +3847,7 @@ Pick those among the photos shown, then have ${source.word} build their previews
       {#if movable(c)}
         <button role="menuitem" onclick={() => { albumDialog = { mode: "move", collection: c }; albumMenu = null; }}>Move to…</button>
         {#if c.parent}
-          <button role="menuitem" onclick={() => { const id = c.id; albumMenu = null; applyCollection({ Move: { id, parent: null } }).catch((e) => (editError = String(e))); }}>Move to the top level</button>
+          <button role="menuitem" onclick={() => { const id = c.id; albumMenu = null; applyCollection({ Move: { id, parent: null } }).catch((e) => showError(String(e))); }}>Move to the top level</button>
         {/if}
       {/if}
       {#if c.kind !== "Project"}

@@ -20,6 +20,7 @@
   import { backdrop } from "./lib/backdrop";
   import * as api from "./lib/api";
   import { source } from "./lib/source.svelte";
+  import { logShown } from "./lib/errors.svelte";
 
   // Make an album, smart album or group; rename one; change a smart album's rule; or
   // delete one. Queued like any edit: it shows at once and is written on demand.
@@ -72,6 +73,7 @@
   // svelte-ignore state_referenced_locally
   let fill = $state(mode === "create" && kind === "Album" && picked > 0);
   let error = $state<string | null>(null);
+  logShown("Album", () => error);
   let busy = $state(false);
 
   let smart = $derived(mode === "rule" || (mode === "create" && kind === "Smart"));

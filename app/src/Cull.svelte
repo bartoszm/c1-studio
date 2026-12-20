@@ -7,6 +7,7 @@
   import Compare from "./Compare.svelte";
   import { REST_CHOICES, SUGGEST_CHOICES, askCost, askPlanKey, askRecipient, cullKey, keepers, leftOutNote, lookedAt, modelWords, NOTE_MAX, restLabel, stripScroll, restOf, runToggle, shownRows, stepGroup, stepPhoto, suggestLabel, suggestTitle, suggestedKeep, unframedNote, unseenNote, type RestChoice } from "./lib/cull";
   import { settings } from "./lib/settings.svelte";
+  import { logShown } from "./lib/errors.svelte";
 
   // Choosing the best of alike photos: the duplicate groups or series under the filter, one
   // at a time, or the photos picked by hand as one group. The group's photos are compared
@@ -57,6 +58,7 @@
   let id = $derived<string | undefined>(groups[at]);
   let view = $state<api.CullGroup | null>(null);
   let error = $state<string | null>(null);
+  logShown("Best of", () => error);
   /** The photo edits land on and Enter keeps, by row. */
   let active = $state<number | undefined>(undefined);
   /** Photos marked to be kept too (`k`). */
@@ -155,6 +157,7 @@
    *  would not load, no key, another run goes on): said in the bar, since the group stays
    *  on screen. */
   let lookError = $state<string | null>(null);
+  logShown("Best of", () => lookError);
   /** The group it was last asked to look at by hand. */
   let lookedGroup = $state<string | undefined>(undefined);
   /** The photos of the group shown it could not look at, in words. */

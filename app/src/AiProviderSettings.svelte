@@ -8,6 +8,7 @@
   import type { AiImage, AiView } from "./lib/api";
   import type { LeftOut } from "./lib/keywordChoice";
   import KeywordChoice from "./KeywordChoice.svelte";
+  import { logShown } from "./lib/errors.svelte";
 
   // How photos are described (the AI tab): Claude through the API with a key or through
   // Claude Code on a Claude plan, the model, the captions' language, effort, photos at
@@ -15,6 +16,7 @@
   let view = $state<AiView | null>(null);
   let keyInput = $state("");
   let error = $state("");
+  logShown("AI settings", () => error);
   let busy = $state(false);
 
   async function run(call: () => Promise<AiView>) {

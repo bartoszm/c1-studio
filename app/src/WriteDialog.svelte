@@ -3,6 +3,7 @@
   import * as api from "./lib/api";
   import { opText } from "./lib/format";
   import { source } from "./lib/source.svelte";
+  import { logShown } from "./lib/errors.svelte";
 
   // The queue of edits, checked against the source's latest state, and the one button
   // that writes it. A Capture One catalog is written only while Capture One is closed;
@@ -17,6 +18,7 @@
 
   let plan = $state<api.WritePlan | null>(null);
   let error = $state<string | null>(null);
+  logShown("Write", () => error);
   let busy = $state<string | null>(null);
   let done = $state<api.WriteReport | null>(null);
   let confirmDiscard = $state(false);

@@ -4,6 +4,7 @@
   import { LOCK_HELP, isLockError } from "./lib/lock";
   import { FOLDERS } from "./lib/folders";
   import FoldersDialog from "./FoldersDialog.svelte";
+  import { logShown } from "./lib/errors.svelte";
 
   // What is open, and the way to open something else: a recent source, one of a
   // provider's kind through the system dialog, or a typed path. The window reloads on
@@ -22,6 +23,7 @@
   let view = $state<api.SourcesView | null>(null);
   let busy = $state<string | null>(null);
   let failed = $state<string | null>(null);
+  logShown("Source", () => failed);
   let typed = $state("");
   let kinds = $state(false);
 

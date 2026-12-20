@@ -5,6 +5,7 @@
   import {
     EXAMPLE, PRESETS, TOKENS, addRoot, excludesToText, gbToMb, mbToGb, renderPattern, storeMoved, textToExcludes, withPreset,
   } from "./lib/folders";
+  import { logShown } from "./lib/errors.svelte";
 
   // A photo folders source: its name, the folders it holds, what it leaves out, where its
   // thumbnails and previews are kept, and whether edits are also written as XMP. Nothing is
@@ -25,6 +26,7 @@
   let limit = $state("");
   let problem = $state<string | null>(null);
   let error = $state<string | null>(null);
+  logShown("Folders", () => error);
   let busy = $state(false);
   /** Asking what to do with the images already made, before saving. */
   let asking = $state(false);

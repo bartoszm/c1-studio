@@ -2,6 +2,7 @@
   import { backdrop } from "./lib/backdrop";
   import { onMount } from "svelte";
   import * as api from "./lib/api";
+  import { logShown } from "./lib/errors.svelte";
 
   // A recorded track places photos by when they were taken. Capture One keeps the time on
   // the camera's clock, so the clock's distance from UTC is asked for; the counts update
@@ -20,6 +21,7 @@
   let overwrite = $state(false);
   let plan = $state<api.GpxPlan | null>(null);
   let error = $state<string | null>(null);
+  logShown("GPX tracks", () => error);
   let busy = $state(false);
   let asked = 0;
 

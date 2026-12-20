@@ -3,6 +3,7 @@
   import * as api from "./lib/api";
   import { source } from "./lib/source.svelte";
   import { removalText } from "./lib/bin";
+  import { logShown } from "./lib/errors.svelte";
 
   // Deleting photos in the trash for good: the whole trash, or the photos picked in it
   // (`rows`). The source deletes their files, or marks them deleted; this cannot be undone
@@ -18,6 +19,7 @@
   let status = $state<api.WriteStatus | null>(null);
   let busy = $state(false);
   let failed = $state<string | null>(null);
+  logShown("Empty the trash", () => failed);
   let done = $state<api.EmptyReport | null>(null);
 
   async function check() {

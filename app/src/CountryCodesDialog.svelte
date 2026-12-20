@@ -4,6 +4,7 @@
   import * as api from "./lib/api";
   import { source } from "./lib/source.svelte";
   import { codeFor } from "./lib/countries";
+  import { logShown } from "./lib/errors.svelte";
 
   // Photos with a country but no ISO code, by country, with the code the country's
   // name gives; ticked ones get it, as one edit queued for Capture One.
@@ -17,6 +18,7 @@
   type Row = { country: string; rows: number[]; code: string; on: boolean };
   let list = $state<Row[] | null>(null);
   let error = $state<string | null>(null);
+  logShown("Country codes", () => error);
   let busy = $state(false);
 
   onMount(async () => {
