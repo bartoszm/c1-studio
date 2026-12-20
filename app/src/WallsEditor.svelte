@@ -489,7 +489,8 @@
     if (!e.ctrlKey) return;
     e.preventDefault();
     e.stopPropagation();
-    zoomWallStep(e.deltaY < 0 ? 1 : -1);
+    const delta = e.deltaY * (e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : e.deltaMode === WheelEvent.DOM_DELTA_PAGE ? 800 : 1);
+    zoomWall(wallZoom * Math.exp(-delta * 0.0006));
   }
   const px = (mm: number) => mm * scale;
   let wallEl = $state<HTMLElement>();
