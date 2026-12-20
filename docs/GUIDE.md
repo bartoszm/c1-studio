@@ -1938,7 +1938,10 @@ Keys do not act while you type in a field. `?` shows this list in the app.
   the autosave setting and backups: `%LOCALAPPDATA%\c1studio\<catalog id>\`. AI suggestions
   and calls are in `library\ai.redb` there, the AI settings in `ai.json`. What happened in
   the background and what failed (AI runs, and why a photo was placed nowhere, included) is
-  in `events.log` there.
+  in `events.log` there, with every error the window showed (in red in the footer, in a
+  window of its own, or one nothing caught), the tab or window it was shown in and the
+  action that failed; the same error again within a few seconds is written once, then
+  counted.
 - Recent catalogs: `%APPDATA%\c1studio\sources.json`.
 - The kinds of source offered: `%APPDATA%\c1studio\providers.json`.
 - Photo folders: the same, under `%LOCALAPPDATA%\c1studio\folders-<id>\`, where `<id>` is

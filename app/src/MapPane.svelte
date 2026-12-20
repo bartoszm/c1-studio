@@ -21,6 +21,7 @@
   import {
     circle, circleBounds, guessAim, guessNote as guessText, guessPins, ownPosition, pinPicks, pointTicked, precisePin, type GuessPin,
   } from "./lib/aiGuesses";
+  import { logShown } from "./lib/errors.svelte";
 
   let {
     filter, version, focus, dragRows, pickedRows, tile, trip, center, goTo = null, guess = null, onbox, onview, ontile, onselect, onsetgeo, onerror,
@@ -101,6 +102,7 @@
   let box: HTMLDivElement;
   let map: maplibregl.Map | undefined;
   let failed = $state<string | null>(null);
+  logShown("Map", () => failed);
   let located = $state(0);
   let inView = $state(0);
   /** Photos given a position by AI Locate, accepted as approximate: drawn apart (Settings). */

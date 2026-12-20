@@ -5,18 +5,44 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// Past this, the log moves aside and a new one starts.
 const MAX_BYTES: u64 = 4 << 20;
 
+/// The same error again within this of the last time is counted, not written again.
+pub const REPEAT_WITHIN: Duration = Duration::from_secs(5);
+
 pub struct Log {
     path: PathBuf,
     lock: Mutex<()>,
+    /// The last error written, and how often it came again since.
+    repeat: Mutex<Option<Repeat>>,
+}
+
+struct Repeat {
+    text: String,
+    first: Instant,
+    last: Instant,
+    more: usize,
+    /// A wait for the repeats to stop (to write their count) is under way.
+    waited: bool,
+}
+
+/// What [`Log::error`] did with an error.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Logged {
+    Written,
+    /// Counted as a repeat; the count is written once the repeats stop ([`Log::settle`]).
+    Counted,
+    /// Counted as the first repeat of the last error: its caller calls [`Log::settle`]
+    /// until it says the count is written.
+    CountedFirst,
 }
 
 impl Log {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into(), lock: Mutex::new(()) }
+        Self { path: path.into(), lock: Mutex::new(()), repeat: Mutex::new(None) }
     }
 
     pub fn path(&self) -> &Path {
@@ -41,6 +67,57 @@ impl Log {
         }
         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&self.path) {
             let _ = file.write_all(out.as_bytes());
+        }
+    }
+
+    /// Appends an error the app showed, unless it is the last one again within
+    /// [`REPEAT_WITHIN`]: that is counted, and the count written once they stop.
+    pub fn error(&self, text: &str, details: &[String]) -> Logged {
+        self.error_at(text, details, Instant::now())
+    }
+
+    fn error_at(&self, text: &str, details: &[String], now: Instant) -> Logged {
+        let mut repeat = self.repeat.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(r) = repeat.as_mut()
+            && r.text == text
+            && now.saturating_duration_since(r.last) < REPEAT_WITHIN
+        {
+            r.more += 1;
+            r.last = now;
+            return if std::mem::replace(&mut r.waited, true) { Logged::Counted } else { Logged::CountedFirst };
+        }
+        if let Some(ended) = repeat.take() {
+            self.write_count(&ended);
+        }
+        self.event(text, details);
+        *repeat = Some(Repeat { text: text.to_owned(), first: now, last: now, more: 0, waited: false });
+        Logged::Written
+    }
+
+    /// Writes how often the last error came again, once it has stopped coming. True when
+    /// nothing is left to write.
+    pub fn settle(&self) -> bool {
+        self.settle_at(Instant::now())
+    }
+
+    fn settle_at(&self, now: Instant) -> bool {
+        let mut repeat = self.repeat.lock().unwrap_or_else(|e| e.into_inner());
+        match repeat.as_mut() {
+            Some(r) if r.more > 0 && now.saturating_duration_since(r.last) < REPEAT_WITHIN => false,
+            Some(r) => {
+                self.write_count(r);
+                r.more = 0;
+                r.waited = false;
+                true
+            }
+            None => true,
+        }
+    }
+
+    fn write_count(&self, r: &Repeat) {
+        if r.more > 0 {
+            let secs = r.last.saturating_duration_since(r.first).as_secs().max(1);
+            self.event(&format!("{} more time(s) in {secs} s: {}", r.more, r.text), &[]);
         }
     }
 
@@ -90,5 +167,52 @@ mod tests {
         assert!(lines[0].ends_with("  one"));
         assert!(lines[1].ends_with("  two"));
         assert_eq!(&lines[2..], ["    a", "    b"]);
+    }
+
+    fn lines(log: &Log) -> Vec<String> {
+        let text = std::fs::read_to_string(log.path()).unwrap_or_default();
+        // Past the time, which is "YYYY-MM-DD HH:MM:SS  ".
+        text.lines().map(|l| l.get(21..).unwrap_or(l).to_owned()).collect()
+    }
+
+    #[test]
+    fn an_error_repeated_quickly_is_written_once_then_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::new(dir.path().join("events.log"));
+        let t = Instant::now();
+        assert_eq!(log.error_at("Error: boom", &[], t), Logged::Written);
+        assert_eq!(log.error_at("Error: boom", &[], t + Duration::from_secs(1)), Logged::CountedFirst);
+        assert_eq!(log.error_at("Error: boom", &[], t + Duration::from_secs(3)), Logged::Counted);
+        assert_eq!(lines(&log), ["Error: boom"]);
+        // Still coming: nothing yet.
+        assert!(!log.settle_at(t + Duration::from_secs(4)));
+        assert!(log.settle_at(t + Duration::from_secs(9)));
+        assert_eq!(lines(&log), ["Error: boom", "2 more time(s) in 3 s: Error: boom"]);
+        // Long after, it is written again.
+        assert_eq!(log.error_at("Error: boom", &[], t + Duration::from_secs(20)), Logged::Written);
+        assert_eq!(lines(&log).len(), 3);
+    }
+
+    #[test]
+    fn another_error_writes_the_count_of_the_last_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::new(dir.path().join("events.log"));
+        let t = Instant::now();
+        log.error_at("one", &[], t);
+        log.error_at("one", &[], t);
+        assert_eq!(log.error_at("two", &["why".into()], t), Logged::Written);
+        assert_eq!(lines(&log), ["one", "1 more time(s) in 1 s: one", "two", "    why"]);
+        // Nothing left to count.
+        assert!(log.settle_at(t + Duration::from_secs(9)));
+        assert_eq!(lines(&log).len(), 4);
+    }
+
+    #[test]
+    fn a_single_error_leaves_nothing_to_settle() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::new(dir.path().join("events.log"));
+        log.error_at("once", &[], Instant::now());
+        assert!(log.settle());
+        assert_eq!(lines(&log), ["once"]);
     }
 }

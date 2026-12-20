@@ -5,6 +5,7 @@
   import { source } from "./lib/source.svelte";
   import { codeFor, looseKey } from "./lib/countries";
   import { placeText } from "./lib/tree";
+  import { logShown } from "./lib/errors.svelte";
 
   // Rename a place, or join it into another at the same level: every photo at or under
   // it takes the new country / state / city / location, keeping the levels below, as
@@ -31,6 +32,7 @@
   let filterText = $state("");
   let photos = $state<number | null>(null);
   let error = $state<string | null>(null);
+  logShown("Place", () => error);
   let busy = $state(false);
 
   /** Every place in the catalog with its count, whatever the view's filters. */

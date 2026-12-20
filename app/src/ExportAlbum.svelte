@@ -9,6 +9,7 @@
   import type { AlbumPlan, AlbumQueued, AlbumTarget, Collection, PhotoState, VersionId } from "./lib/api";
   import { backdrop } from "./lib/backdrop";
   import { source } from "./lib/source.svelte";
+  import { logShown } from "./lib/errors.svelte";
 
   let { version, name, onclose, onqueued, onwrite }: {
     version: VersionId;
@@ -38,6 +39,7 @@
   let done = $state.raw<AlbumQueued | null>(null);
   let busy = $state(false);
   let failed = $state<string | null>(null);
+  logShown("Export an album", () => failed);
 
   const holds = (c: Collection) => (c.kind === "Group" || c.kind === "Project") && !c.system;
   let groups = $derived(albums.filter(holds).sort((a, b) => a.path.localeCompare(b.path)));

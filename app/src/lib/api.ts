@@ -1,9 +1,19 @@
 // The Rust side as typed calls. Shapes follow serde's defaults for the Rust types in
 // crates/c1index (Filter, QueryOptions, QueryResult) and crates/c1model (Photo).
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke as call, type InvokeArgs } from "@tauri-apps/api/core";
+import { failedCall } from "./failures";
 import type { LeftOut } from "./keywordChoice";
 import { isWindows } from "./platform";
+
+/** A call to the Rust side; one that fails is noted, for the events log's line on the
+ *  error it makes the window show (lib/errors.svelte.ts). */
+function invoke<T>(cmd: string, args?: InvokeArgs): Promise<T> {
+  return call<T>(cmd, args).catch((e: unknown) => {
+    failedCall(cmd, args && !Array.isArray(args) && !(args instanceof ArrayBuffer) && !(args instanceof Uint8Array) ? (args as Record<string, unknown>) : undefined, e);
+    throw e;
+  });
+}
 
 export type Dim =
   | "rating" | "color" | "year" | "month" | "week" | "camera" | "lens" | "keyword_tree" | "collection" | "folder" | "country" | "city"

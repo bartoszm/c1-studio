@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import * as api from "./lib/api";
   import { GROUPS, inMode, mergeFields, sameSettings, shown, summary, withField } from "./lib/classes";
+  import { logShown } from "./lib/errors.svelte";
 
   // Where the analysis draws the lines between classes (what counts as red, as soft, as a
   // burst). Moving a value previews how many photos each class would get; Apply classes the
@@ -13,6 +14,7 @@
   let preview = $state<api.ClassPreview | null>(null);
   let busy = $state(false);
   let error = $state("");
+  logShown("Class settings", () => error);
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   let changed = $derived(!!saved && !!draft && !sameSettings(saved, draft));

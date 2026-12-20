@@ -2,6 +2,7 @@
   import { backdrop } from "./lib/backdrop";
   import * as api from "./lib/api";
   import { source } from "./lib/source.svelte";
+  import { logShown } from "./lib/errors.svelte";
 
   // The backups made before writes, newest first, putting one back, and deleting old ones.
   // A restore backs the catalog up first, so it shows up here and can be undone the same way.
@@ -11,6 +12,7 @@
   let status = $state<api.WriteStatus>("ReadOnly");
   let folder = $state(false);
   let failed = $state<string | null>(null);
+  logShown("Backups", () => failed);
   /** The backup asked to be restored or deleted, waiting for a yes. */
   let asking = $state<{ b: api.BackupInfo; kind: "restore" | "delete" } | null>(null);
   let busy = $state(false);

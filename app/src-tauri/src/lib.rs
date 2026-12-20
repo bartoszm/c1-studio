@@ -538,6 +538,40 @@ async fn open_log(app: State<'_, App>) -> Result<(), String> {
     s.log.open().map_err(|e| format!("Could not open {}: {e}", s.log.path().display()))
 }
 
+/// An error the window showed (the footer, a window's own place, or one uncaught), for the
+/// events log: `place` is the tab or window, `action` the call that failed when known.
+/// The only way the window's errors reach the log. The same error again within a few
+/// seconds is counted rather than written; with no source open there is no log to write to.
+#[tauri::command]
+async fn log_error(
+    app: State<'_, App>,
+    place: String,
+    action: Option<String>,
+    text: String,
+    details: Option<Vec<String>>,
+) -> Result<(), String> {
+    let Ok(s) = app.session() else { return Ok(()) };
+    let mut lines = text.lines().map(str::trim_end).filter(|l| !l.is_empty());
+    let first = lines.next().unwrap_or("(no message)");
+    let line = match action.as_deref().filter(|a| !a.is_empty()) {
+        Some(action) => format!("Error in {place}, {action}: {first}"),
+        None => format!("Error in {place}: {first}"),
+    };
+    let more: Vec<String> = lines.map(str::to_owned).chain(details.unwrap_or_default()).collect();
+    if s.log.error(&line, &more) == events::Logged::CountedFirst {
+        // The count is written once the repeats stop.
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(events::REPEAT_WITHIN);
+                if s.log.settle() {
+                    break;
+                }
+            }
+        });
+    }
+    Ok(())
+}
+
 /// Measures the photos not measured yet, in the background, unless that is under way.
 /// Uses half the cores, so the window stays quick.
 fn start_analysis(app: &AppHandle) {
@@ -1290,6 +1324,7 @@ pub fn run() {
             thumbs::fill_thumbnails,
             thumbs::thumbs_state,
             open_log,
+            log_error,
             writes::pending,
             writes::discard,
             writes::resolve,
