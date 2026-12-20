@@ -88,6 +88,23 @@ calls (`project.mjs`: the 42 five-star photos of a "tokyo" search in three chapt
 delete it at the end. `export-album` queues an album and takes it back with the Write
 window's *Undo all*: start it with nothing queued.
 
+The 0.14 clips (`walls`, `exhibition`, `book-text`, `export-book`, `zine`, `pick-changes`) use another
+project, *Hong Kong taxis* (`taxis()` in `project.mjs`: the four- and five-star photos of a
+"hong kong taxi" search in the pool, 24 of them in three chapters, by file name), made and
+deleted the same way. `grades` grades photos in the album *exhibitions / taxi / first
+selection* and clears the grades at the end. `exhibition` is a film: MP4 only, the
+`walls` clip at length. Export dialogs ask the system where to save, which a clip cannot
+show: `zine` and `export-book` answer that call at the IPC with a path under
+`<work>\zine`.
+
+## Clips that go on in a browser
+
+A scenario with a `<name>.browser.mjs` beside it (`zine`) goes on in a browser:
+`record.ps1` starts one with `browser.ps1` (Chrome or Edge, its own profile under
+`<work>\browser`, the DevTools protocol on `-BrowserPort`, 9257 unless told), runs the
+second part there (`d.goto(url)` loads a page and draws the overlay again), and
+`join.py` puts its frames after the app's, so the clip is one GIF or MP4.
+
 Scenarios that edit undo their edits at the end, so the copy stays as it was (`hidden`
 shows again what it hid). Only `history` writes, to the copy. `ai` really describes four
 photos, on the Claude plan through Claude Code: Claude Code must be signed in. `reset()` also puts the

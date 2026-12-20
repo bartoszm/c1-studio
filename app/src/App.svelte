@@ -779,8 +779,9 @@
     if (albumsShown && grading) api.albumGradeCounts(asked, grading).then((c) => { if (mine === generation) gradeCounts = c; }).catch(() => {});
     else gradeCounts = null;
     try {
+      // In an album, with its grades (and Album grade sorting by them), as the other pages.
       const first = api.query(asked, {
-        sort: sortBy, limit: PAGE, offset: 0, facets: groups, facets_ignore_own: true,
+        ...ordered, limit: PAGE, offset: 0, facets: groups, facets_ignore_own: true,
       });
       // A photo picked while this ran is the one kept: by its row, as the grid it was picked
       // in goes. Several picked go as after an edit.

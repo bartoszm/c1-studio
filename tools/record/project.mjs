@@ -113,7 +113,7 @@ export const untokyo = (d) =>
 /** The Projects tab with room to work: the details panel off, the sidebar hidden, and the
  *  grid under the sequence narrowed to "tokyo", four stars and up (the candidates), or with
  *  `strip: false`, the grid hidden and nothing filtered. */
-export async function room(d, { strip = true } = {}) {
+export async function room(d, { strip = true, name = NAME } = {}) {
   await d.reset();
   await unroom(d);
   if (strip) await d.evaluate(`localStorage.removeItem("project-strip-off")`);
@@ -129,7 +129,7 @@ export async function room(d, { strip = true } = {}) {
   }
   await d.press("header button.toggle", /^Details$/);
   await d.press("nav.tabs button", "Projects");
-  await d.waitFor(".projects .bar .pick", NAME);
+  await d.waitFor(".projects .bar .pick", name);
   if (await sidebar(d)) await d.press("header button[aria-label=Sidebar]");
   await d.sleep(800);
   await d.settle();
@@ -143,3 +143,61 @@ export async function unroom(d) {
   await d.evaluate(`localStorage.removeItem("project-strip-off")`);
   if (!(await sidebar(d))) await d.press("header button[aria-label=Sidebar]");
 }
+
+/** The project the 0.14 clips (walls, zine) show: "Hong Kong taxis", the four- and
+ *  five-star photos of a "hong kong taxi" search in the pool, 24 of them in three
+ *  chapters, by file name (a name's first variant), a few slots holding alternates. */
+export const TAXIS = "Hong Kong taxis";
+const TAXI_CHAPTERS = [
+  { title: "Street level", note: "Kowloon and Central by day", slots: ["DSCF1175_1", "untitled-0863", ["DSCF8680_1", "DSCF8685_1"], "DSCF6601", "DSCF6219", "DSCF8935", "DSCF9270_1", "DSCF9729_1"] },
+  { title: "Kerbs and garages", note: "", slots: ["DSCF7370", "DSCF7469", "DSCF8890_1", "DSCF0240_1", "DSCF7403", "DSCF9666_1", "DSCF3370_1", "R0016058"] },
+  { title: "Night shift", note: "", slots: ["untitled-0281", "hk-0110", "DSCF7874", ["DSCF8518", "DSCF8522"], "DSCF1683_1", "DSCF2400_1", "DSCF0243", "DSCF3706_1"] },
+];
+
+/** Makes "Hong Kong taxis" afresh and opens it in the Projects tab, as `tokyo` does. */
+export async function taxis(d) {
+  return d.evaluate(`(async () => {
+    const inv = window.__TAURI_INTERNALS__.invoke;
+    for (const p of await inv("project_list")) if (p.meta.name === ${JSON.stringify(TAXIS)}) await inv("project_delete", { id: p.id });
+    const rows = (await inv("query", { filter: { text: "hong kong taxi", rating: { Values: { min: 4 } } }, options: { limit: 200, sort: "Date" } })).rows;
+    const p = await inv("project_create", { name: ${JSON.stringify(TAXIS)} });
+    await inv("project_add_rows", { version: p.current, rows, to: null, scope: "this" });
+    const doc = (await inv("project_doc", { version: p.current })).doc;
+    const byName = new Map();
+    for (const e of doc.pool) {
+      const name = e.photo.name.replace(/\\.[^.]+$/, "");
+      if (!byName.has(name)) byName.set(name, e.photo.key);
+    }
+    const key = (n) => { const k = byName.get(n); if (!k) throw new Error("no photo " + n); return k; };
+    const slot = (n) => {
+      const stack = (Array.isArray(n) ? n : [n]).map(key);
+      return { id: crypto.randomUUID(), kind: { type: "photo", stack, chosen: stack[0] }, note: "" };
+    };
+    const chapters = ${JSON.stringify(TAXI_CHAPTERS)};
+    const ops = [];
+    const sections = [];
+    let after = null;
+    chapters.forEach((c, i) => {
+      const id = i === 0 ? doc.sequence.sections[0].id : crypto.randomUUID();
+      if (i === 0) ops.push({ op: "rename_section", id, title: c.title });
+      else ops.push({ op: "add_section", id, title: c.title, after });
+      if (c.note) ops.push({ op: "note_section", id, note: c.note });
+      const slots = c.slots.map(slot);
+      ops.push({ op: "insert_slots", section: id, after: null, slots });
+      sections.push({ id, slots: slots.map((s) => s.id) });
+      after = id;
+    });
+    await inv("project_edit", { version: p.current, ops, label: "Lay out the story", coalesce: null });
+    localStorage.setItem("project", p.id);
+    localStorage.setItem("project-tab:" + p.id, "story");
+    return { id: p.id, version: p.current, sections };
+  })()`);
+}
+
+/** Deletes "Hong Kong taxis". */
+export const untaxis = (d) =>
+  d.evaluate(`(async () => {
+    const inv = window.__TAURI_INTERNALS__.invoke;
+    for (const p of await inv("project_list")) if (p.meta.name === ${JSON.stringify(TAXIS)}) await inv("project_delete", { id: p.id });
+    localStorage.removeItem("project");
+  })()`);

@@ -1566,6 +1566,52 @@ type: the text starts as the photo's caption in Capture One, and the bar says wh
 is (*from Capture One*, *changed in this book*, *no caption in Capture One*). *Restore
 from C1* goes back to Capture One's; *Save to C1* queues the book's text as the photo's
 caption, written with the other edits. A text page takes its words by a double-click.
+While typing, Enter keeps the words, Shift+Enter starts a new line and Esc leaves them as
+they were; spell check marks words as you type.
+
+**Captions.** A picked caption's box has corners: drag one (or Ctrl+arrows) to size the
+box, which pins the spread. The box grows down when its words need more room, so a
+caption is never cut off; it is marked only when it runs off the page or over a photo.
+All captions share the size set for them in *Text styles*; one caption set to *Auto*
+fits its box, but never under 6 pt (its box grows instead). A caption on a photo gets a
+light box behind its words. *Book settings › Captions*, the Captions kind in *Text
+styles*, and *Hide all captions* in the text bar choose between Capture One's captions,
+only those typed in this book, and none.
+
+**Texts.** *Book settings › Text styles…* sets the look of each kind of text: *Chapter
+titles*, *Text pages*, *Added texts*, *Captions* and *Page numbers*. For each: the font,
+the size in points (empty: the book window's size, which follows the page), colour,
+**B** bold, *I* italic, a weight menu for families with more than regular and bold,
+letter spacing (in thousandths of the size), **AA** capitals (whatever case was typed),
+alignment across and up and down, line spacing, and **Box**: a colour behind the words
+and how solid it is. Titles, text pages and added texts have a default box too, dragged
+on the small page. The font list takes a search (arrows and Enter pick): the fonts this
+book uses come first, then faces made for books, then *Serif*, *Sans serif*, *Script*,
+*Display* and *Monospace*, each name shown in its face. Each change goes to the book at
+once, and a run of changes is one step to undo.
+
+Clicking a text on a spread (a caption, a title, a text page, a text frame) puts the
+**text bar** where the layout bar stands, with the same controls for that text only, over
+its kind's look: it is then marked *own*, and *As its kind* goes back. A size can be
+*Auto*: as large as fits the text's box, growing as well as shrinking. *Hide*, or the eye
+at a text's corner, leaves the text out of this book and its exports; *Hidden texts*
+shows hidden ones faint and hatched. **+ Text** in the layout bar puts a text on the page
+shown, in the *Added texts* box and look, and starts typing in it; Delete (or *Remove
+text*) takes it away, and it stays when its page takes another layout. A frame being
+moved snaps to the pages' centres, to other frames' centres and to equal gaps between
+frames (the gaps matched are marked in pink); texts can be made as small as 5 mm. A
+double-click (or Enter) on a missing photo's frame types its note, which every book of
+the version shows.
+
+A text nearer the trim than 5 mm, or reaching past it, is outlined in orange, and the bar
+says why (*It is 2 mm from the page's edge: keep texts 5 mm in, the cut may wander*);
+the export warns about it too. The book's own layout keeps captions 5 mm in.
+
+**Page numbers.** *Text styles › Page numbers* turns them on or off, leaves them off
+photos to the edge, chapter title pages and blank pages (new books start so), puts them
+at the *Foot* or the *Head*, and says what number the *First page is*; the others count on
+from it. The small foot under a page's number shows or hides that page's number by hand,
+which wins over the rules and is marked ✋.
 
 *Format…* sets the page size (presets 20×25, 24×30, 30×30, 30×21 and A4, or any size in
 mm), the bleed and the margins; *Bleed and margins* shows or hides their guides. Frames
@@ -1673,15 +1719,18 @@ made smaller), is to be turned (its EXIF orientation), or is CMYK (made RGB, wit
 colours may look different). TIFF and PNG files become JPEGs, their colour profile kept.
 How sharp a photo prints is then worked out from its file.
 
-*Page numbers* can be left out. Before it writes, the window says how many pages and
-photos go in and lists what is wrong: a photo whose preview cannot be read (its frame
-stays empty), a placeholder still wanted, a photo with fewer than 200 pixels per inch or a
-text under 6 pt at its size on paper, a booklet of more than 15 sheets, likely too thick
-to staple. After, it also lists a text that does not fit its frame and letters no font on
-this computer has. *Stop* ends a long export and leaves no file. The text is set in
-Georgia, or the nearest serif font the computer has (a Japanese one for Japanese), so a
-line can break at another word than in the editor. Photo numbers, empty frames and
-placeholders are not drawn. Walls cannot be exported yet.
+Pages are numbered as the book numbers them (see *Texts* above). Before it writes, the
+window says how many pages and photos go in and lists what is wrong: a photo whose preview
+cannot be read (its frame stays empty), a placeholder still wanted, a photo with fewer
+than 200 pixels per inch or a text under 6 pt at its size on paper, a booklet of more than
+15 sheets, likely too thick to staple. After, it also lists a text that does not fit its
+frame, a text nearer the trim than 5 mm or past it, and letters no font on this computer
+has. *Stop* ends a long export and leaves no file. Each text is set in its font, weight
+and slant from the book (a family with no bold or italic face is drawn heavier or
+slanted, as the book window does), with letters a font lacks taken from the nearest font
+that has them (a Japanese one for Japanese), so a line can break at another word than in
+the editor. Photo numbers, empty frames and placeholders are not drawn. Walls cannot be
+exported yet.
 
 **An online zine.** *Online* writes the book as a web page that shows it as it lies
 open, two pages side by side, turned with the arrow keys, a click on either half, or a
@@ -1698,8 +1747,13 @@ Write it as:
 Each photo is cut to what its page shows, so what a crop hides is not in it, and made as
 large as a screen needs (1600 px on the page's long side, never larger than it is), as a
 JPEG without location or camera data. A photo across the gutter becomes two halves that
-meet. Texts are text, set in the reader's fonts, so a line may break elsewhere than in
-the editor. It asks nothing of other sites and works without one, opened from a disk.
+meet. Texts are text, so a line may break elsewhere than in the editor. The zine carries
+the fonts its texts use (in `fonts/` beside the page, or inside the one file), so readers
+see the book's faces, except fonts every reader has (Georgia, Times New Roman, Arial,
+Verdana, Trebuchet MS, Courier New, Helvetica) and fonts it may not carry: one whose
+maker forbids it, one inside a font collection (`.ttc`), or one over 4 MB. The window
+names those, and readers without them see another font. It asks nothing of other sites
+and works without one, opened from a disk.
 
 *Title* (the book's name when empty) is what a browser tab and a link say; *Rights* is a
 line under the pages, such as © 2026 and your name. *More for the link…* has a

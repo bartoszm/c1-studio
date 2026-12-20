@@ -3,6 +3,9 @@
 What C1 Studio does, one feature at a time, each with a short recording of the app on a
 real catalog of 100,000 photos. The [user guide](GUIDE.md) has the details.
 
+New in 0.14.0: [walls for an exhibition](#walls-for-an-exhibition),
+[text in a book](#text-in-a-book), [a book on paper or as a PDF](#a-book-on-paper-or-as-a-pdf),
+[a book as an online zine](#a-book-as-an-online-zine), [bring back part of a past state](#bring-back-part-of-a-past-state) and [album grades](#albums-and-smart-albums).
 New in 0.13.0: [projects: photos in order](#projects-photos-in-order),
 [versions and their history](#versions-and-their-history),
 [compare versions](#compare-versions), [a version as a Capture One album](#a-version-as-a-capture-one-album)
@@ -45,9 +48,14 @@ and [variants](#variants). New in 0.7.0: [the selection through filters, Back an
 - [History: the catalog over time](#history-the-catalog-over-time)
 - [Projects: photos in order](#projects-photos-in-order)
 - [Versions and their history](#versions-and-their-history)
+- [Bring back part of a past state](#bring-back-part-of-a-past-state)
 - [Compare versions](#compare-versions)
 - [A version as a Capture One album](#a-version-as-a-capture-one-album)
 - [A version as a book](#a-version-as-a-book)
+- [Text in a book](#text-in-a-book)
+- [Walls for an exhibition](#walls-for-an-exhibition)
+- [A book on paper or as a PDF](#a-book-on-paper-or-as-a-pdf)
+- [A book as an online zine](#a-book-as-an-online-zine)
 - [Describe photos with AI](#describe-photos-with-ai)
 - [Correct the AI, and teach it](#correct-the-ai-and-teach-it)
 
@@ -219,10 +227,12 @@ A smart album is a rule (keyword, rating, year), so it holds whatever matches it
 later, and is counted by it.
 With *Clicking an album group shows the photos of all its albums* on in Settings, a
 click on a group shows every photo in the albums under it.
-*Album grades* (Alt+1–5) rate a photo within one album only, so the same photo can be a 5
+*New in 0.14.0:* *album grades* (Alt+1–5) rate a photo within one album only, so the same photo can be a 5
 in one album and a 2 in another; they are C1 Studio's own and never written to the catalog.
 
 ![A smart album: keyword "tokyo" and at least four stars](media/features/albums.gif)
+
+![Album grades: photos graded with Alt+1–5 in an album, the Grade row filtering by them, and Sort › Album grade](media/features/grades.gif)
 
 [In the guide: Albums](GUIDE.md#albums)
 
@@ -354,7 +364,9 @@ order), or hold a photo on a tile to stack it there as an alternate: `[` `]` swi
 place, and a *1/3* counter opens the strip to choose. Every drag has a key or a menu item
 too (Alt+← →, *Move to position…*, *Move to chapter ▸*, cut and paste), a *Missing
 photo* keeps room for one still to be found, and every change is a step for Ctrl+Z. The
-pool marks each photo *in sequence* or *alternate*, and *unused only* shows the rest.
+pool marks each photo *in sequence* or *alternate*, and *unused only* shows the rest; it
+widens by its edge and shows 1 to 5 photos per row, and Enter opens a pool photo in the
+viewer.
 Ctrl+B, Ctrl+J and `f` give the sequence the whole window.
 
 ![A photo dragged in from the grid, a tile moved, a photo stacked on another as its alternate and switched with ] and [, the pool's unused photos, and the zoom](media/features/projects.gif)
@@ -373,6 +385,18 @@ this* makes it the version's state again as a new step, which one Ctrl+Z takes b
 *Save checkpoint…* names the state the version is in, to find it again.
 
 ![History: a checkpoint looked at, what its session changed, restored, and a new checkpoint saved](media/features/versions.gif)
+
+[In the guide: Projects](GUIDE.md#projects)
+
+## Bring back part of a past state
+
+*New in 0.14.0.* *Pick changes…* on a state looked at in History opens *Compare* with that
+state as B. What it had that the version has not now is listed and marked on both strips;
+the changes ticked come back as one step (*Bring 2 changes from “Version 1” at “Before the
+printer”*), which one Ctrl+Z takes back, and the rest of the version stays as it is now.
+It works the same from another version's past.
+
+![A checkpoint looked at, Pick changes…, two photos taken out since ticked and brought back](media/features/pick-changes.gif)
 
 [In the guide: Projects](GUIDE.md#projects)
 
@@ -423,6 +447,72 @@ in the next photos. *Book settings* has a default layout for the other pages, an
 Ctrl+click and Shift+click pick pages across spreads to give them one layout in one step.
 
 ![Page layouts: 2 tall pulling in a photo, a full-bleed page, Varied as the default, and one layout for pages picked across spreads](media/features/layouts.gif)
+
+[In the guide: Projects](GUIDE.md#projects)
+
+## Text in a book
+
+*New in 0.14.0.* *Book settings › Text styles…* sets the look of chapter titles, text
+pages, added texts, captions and page numbers: font, size, colour, bold, italic, letter
+spacing, capitals, alignment, line spacing and a box behind the words. The font list can
+be searched, the book's own fonts first, then faces made for books, then serif, sans
+serif, script, display and monospace. A text picked on a spread gets the text bar, to give
+it a look of its own, a size that fits its box (*Auto*), or hide it. **+ Text** puts a text
+anywhere, snapping to centres and equal gaps. A caption's box is sized by its corners and
+grows to fit its words. Page numbers follow rules, start from any number and stand at the
+foot or the head. A text too near the trim is outlined in orange. The PDF and the online
+zine set it all as the book window shows it, and the zine carries its fonts.
+
+![Text in a book: Text styles for chapter titles, a font found by search, a caption's box sized by its corner, a text added and snapped to the centre, page numbers at the head from 11](media/features/book-text.gif)
+
+[In the guide: Projects](GUIDE.md#projects)
+
+## Walls for an exhibition
+
+*New in 0.14.0.* *+ Walls* hangs a version's story on the walls of a room, drawn to scale:
+the room's walls in a strip on top, the wall picked big below. The story flows across the
+walls, a new chapter starts a wall, and prints with no room are listed with the reason.
+A wall hangs its prints in one row, in rows, in a grid, with even gaps or symmetrically, on
+a centre line 145 cm from the floor. Every print takes the show's frame or another one,
+from *Frames ▾* and your library of frames shared by every show; Ctrl+click picks several
+to frame at once, and *Adjust* gives a print a mat or a size of its own. Drag a print and
+it snaps to the centre line and the other prints; Alt and a drag trades two places.
+*Dimensions* draws the wall's measurements and the picked print's distances, and the
+*Print list* says what to frame, ready to paste into a spreadsheet.
+
+![Walls: + Walls, a wall added, a wall in rows, two prints given a bigger frame, a print dragged, the Dimensions and the print list](media/features/walls.gif)
+
+[Watch: preparing an exhibition, from the story to the print list (MP4)](media/features/exhibition.mp4)
+
+[In the guide: Wall layouts](GUIDE.md#wall-layouts)
+
+## A book on paper or as a PDF
+
+*New in 0.14.0.* *Export…* in a book's bar writes the book as a PDF: to read on a screen,
+to print at home, or for a print shop with bleed. At home it goes on A4 printed on both
+sides, one page on a side or as a booklet of two or four pages on a side, in the order
+that comes out right once folded. The window shows each sheet's front and back, how much
+paper it takes, which edge to flip on and the steps after printing, and says first what is
+wrong (a photo soft at its size, a text too small, a booklet too thick to staple). The
+photos come from their large previews, or from a folder of final files found by their
+originals' names. `c1cat book export` does the same from the command line.
+
+![Export…: Print at home as a booklet, its sheets front and back, the steps after printing, and the PDF written](media/features/export-book.gif)
+
+[In the guide: Projects](GUIDE.md#projects)
+
+## A book as an online zine
+
+*New in 0.14.0.* *Export… › Online* writes a book as a web page to page through in a
+browser: facing pages turned with the arrow keys, a click or a swipe, and on a phone one
+page at a time with its caption below. It is a folder to put on a site or one `.html` to
+send, with a title, a rights line and what a link to it shows. Each photo is cut to what
+its page shows and made as large as a screen needs, without location or camera data.
+`c1cat book export --zine` does the same.
+
+![Export… › Online: the zine's title, rights and link, exported, then paged through in a browser and on a phone](media/features/zine.gif)
+
+[Watch: making the online zine (MP4)](media/features/zine.mp4)
 
 [In the guide: Projects](GUIDE.md#projects)
 
