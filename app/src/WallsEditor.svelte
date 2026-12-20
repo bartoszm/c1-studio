@@ -494,6 +494,35 @@
   }
   const px = (mm: number) => mm * scale;
   let wallEl = $state<HTMLElement>();
+  let stageEl = $state<HTMLDivElement>();
+  let pan: { pointer: number; x: number; y: number; left: number; top: number } | null = null;
+  let panning = $state(false);
+  function startPan(e: PointerEvent) {
+    if (wallZoom <= 1 || (e.button !== 0 && e.button !== 1)) return;
+    const target = e.target as Element;
+    if (target.closest(".print, .wall-pop, [aria-label='Adjust framing']") || (target !== e.currentTarget && !target.closest(".wall"))) return;
+    const stage = e.currentTarget as HTMLDivElement;
+    pan = { pointer: e.pointerId, x: e.clientX, y: e.clientY, left: stage.scrollLeft, top: stage.scrollTop };
+    panning = false;
+    stage.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  }
+  function movePan(e: PointerEvent) {
+    if (!pan || pan.pointer !== e.pointerId || !stageEl) return;
+    const dx = e.clientX - pan.x;
+    const dy = e.clientY - pan.y;
+    if (Math.abs(dx) + Math.abs(dy) > 3) panning = true;
+    if (!panning) return;
+    stageEl.scrollLeft = pan.left - dx;
+    stageEl.scrollTop = pan.top - dy;
+    e.preventDefault();
+  }
+  function endPan(e: PointerEvent) {
+    if (!pan || pan.pointer !== e.pointerId) return;
+    pan = null;
+    panning = false;
+    if (stageEl?.hasPointerCapture(e.pointerId)) stageEl.releasePointerCapture(e.pointerId);
+  }
   // The room's strip: every wall at one scale, as high as it allows.
   let roomW = $state(0);
   let roomScale = $derived.by(() => {
@@ -1166,7 +1195,7 @@
         {/if}
       </div>
 
-      <div class="stage" class:adjusting class:zoomed={wallZoom > 1} role="region" aria-label="The wall" onwheel={zoomWheel} onpointerdown={(e) => { if (wallOpen && !(e.target as Element).closest(".wall-pop")) closeWall(); }} bind:clientWidth={stageW} bind:clientHeight={stageH} ondragover={dragOver} ondragleave={dragLeave} ondrop={dropped}>
+      <div class="stage" class:adjusting class:zoomed={wallZoom > 1} class:panning role="region" aria-label="The wall" onwheel={zoomWheel} onpointerdown={(e) => { if (wallOpen && !(e.target as Element).closest(".wall-pop")) closeWall(); startPan(e); }} onpointermove={movePan} onpointerup={endPan} onpointercancel={endPan} bind:this={stageEl} bind:clientWidth={stageW} bind:clientHeight={stageH} ondragover={dragOver} ondragleave={dragLeave} ondrop={dropped}>
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (the wall takes the keys: arrows, Delete) -->
         <div
           class="wall"
@@ -1353,6 +1382,7 @@
     <button role="menuitem" disabled={wallZoom >= 3} title="Ctrl+wheel over the wall also zooms" onclick={item(() => zoomWallStep(1))}>Zoom in<span class="key">+</span></button>
     <button role="menuitem" disabled={wallZoom <= 1} title="Return the wall to the available space" onclick={item(() => zoomWall(1))}>Fit wall<span class="key">{Math.round(wallZoom * 100)}%</span></button>
     <button role="menuitem" disabled={wallZoom <= 1} title="Ctrl+wheel over the wall also zooms" onclick={item(() => zoomWallStep(-1))}>Zoom out<span class="key">−</span></button>
+    {#if wallZoom > 1}<div class="menu-note">Drag the wall background to move the view.</div>{/if}
     <div class="menu-sep" role="separator"></div>
     <button role="menuitemcheckbox" aria-checked={dimsOn} title="Measurements on the wall: its size, the centre line above the floor, the room kept clear, and the picked print's distances" onclick={item(() => setDims(!dimsOn))}>Dimensions<span class="key">{dimsOn ? "✓" : ""}</span></button>
     <button role="menuitemcheckbox" aria-checked={fitMarks} title="Mark prints whose frame is of another shape than the photo: ↔ fitted (the mat wider on a side), ✂ cropped to fill" onclick={item(() => setFitMarks(!fitMarks))}>Fit marks<span class="key">{fitMarks ? "✓" : ""}</span></button>
@@ -1438,7 +1468,8 @@
 
   .stage.adjusting { padding-right: 336px; box-sizing: border-box; }
   .stage { flex: 1 1 auto; min-height: 220px; display: grid; place-items: center; overflow: hidden; background: #141414; position: relative; }
-  .stage.zoomed { display: block; overflow: auto; }
+  .stage.zoomed { display: block; overflow: auto; touch-action: none; cursor: grab; }
+  .stage.zoomed.panning { cursor: grabbing; user-select: none; }
   .stage.zoomed > .wall { margin: 20px auto; }
   .wall { position: relative; background: #ece8e1; box-shadow: 0 10px 30px #000a; user-select: none; touch-action: none; outline: none; }
   .wall:focus-visible { box-shadow: 0 0 0 2px var(--queued), 0 10px 30px #000a; }

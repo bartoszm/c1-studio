@@ -297,6 +297,9 @@ export default {
       await view("Fit marks");
       await view("Zoom in");
       check("Zoom in enlarges the wall and makes its stage scrollable", await d.evaluate(`(() => { const s = document.querySelector('.walls-ed .stage'), w = document.querySelector('.walls-ed .stage .wall')?.getBoundingClientRect(); return !!s?.classList.contains('zoomed') && (w?.width > s.clientWidth || w?.height > s.clientHeight); })()`));
+      const panSpot = await d.evaluate(`(() => { const s = document.querySelector('.walls-ed .stage'), r = s.getBoundingClientRect(); for (let y = r.top + 30; y < r.bottom - 10; y += 20) for (let x = r.left + 30; x < r.right - 10; x += 20) if (document.elementFromPoint(x, y)?.classList.contains('wall')) return { x, y, left: s.scrollLeft, top: s.scrollTop }; return null; })()`);
+      if (panSpot) await d.drag(panSpot.x, panSpot.y, panSpot.x - 24, panSpot.y - 24);
+      check("dragging the wall background pans its zoomed view", !!panSpot && await d.evaluate(`(() => { const s = document.querySelector('.walls-ed .stage'); return s.scrollLeft > ${panSpot?.left ?? 0} || s.scrollTop > ${panSpot?.top ?? 0}; })()`));
       await view("Fit wall");
       check("Fit wall returns to the available space", await d.evaluate(`!document.querySelector('.walls-ed .stage.zoomed')`));
       await d.waitFor(`.walls-ed .wall [data-slot="${f2.slot}"] .fitmark`, "cropped");
