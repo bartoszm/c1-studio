@@ -362,13 +362,13 @@ keeps only the changes themselves, as before, and the app does no history work.
 The **Projects** tab puts photos in order for a book, an exhibition or a photo story. A
 project (the app's own, not one of Capture One's, and written to the catalog only when
 exported as an album) has a pool of candidate photos and a sequence in chapters, shown as
-a storyboard whose tiles shrink until the whole sequence is on screen. Drag photos in
+a storyboard whose tiles shrink until the whole sequence is on screen. Start with **Add selected photos** or **Keep as candidates**. Drag photos in
 from the grid below or from the pool, drag tiles to move them (several at once, in
 order), or hold a photo on a tile to stack it there as an alternate: `[` `]` switch in
 place, and a *1/3* counter opens the strip to choose. Every drag has a key or a menu item
 too (Alt+← →, *Move to position…*, *Move to chapter ▸*, cut and paste), a *Missing
 photo* keeps room for one still to be found, and every change is a step for Ctrl+Z. The
-pool marks each photo *in sequence* or *alternate*, and *unused only* shows the rest; it
+pool marks each photo *in sequence* or *alternate*, and *Unused in Story* shows the rest; it
 widens by its edge and shows 1 to 5 photos per row, and Enter opens a pool photo in the
 viewer.
 Ctrl+B, Ctrl+J and `f` give the sequence the whole window.
@@ -438,8 +438,9 @@ frame of its own. The page size, bleed and margins can change at any time.
 ![A book: a page laid out as Window, a frame moved and resized, two photos swapped, a crop, a caption typed, and a new format](media/features/book.gif)
 
 A book follows its story live, with a few changes of its own. The story strip under the
-spreads shows the story in the book's order: a drag there changes the story, so every
-book follows; with Alt it changes this book only. A page's menu inserts a text or blank
+spreads shows the story in the book's order. *Reorder by dragging* chooses Shared Story
+or this book only. Alt always moves locally. *Browse library* and *Project photos* open
+the grid and pool when needed. *Preview* hides editing marks. A page's menu inserts a text or blank
 page, or leaves a photo out of this book. *N changes vs story* lists the book's own
 changes, each with *Apply to story* or *Follow story*.
 
@@ -447,7 +448,7 @@ changes, each with *Apply to story* or *Follow story*.
 
 The layout bar gives a page a layout of its own (*Full (bleed)*, *Margin*, *Window*, *2
 tall*, *2 wide*, *4 grid*, *Text*, *Blank*, *Spread*); a layout with more frames pulls
-in the next photos. *Book settings* has a default layout for the other pages, and
+in the next photos. *Book setup* has a default layout for the other pages, and
 Ctrl+click and Shift+click pick pages across spreads to give them one layout in one step.
 
 ![Page layouts: 2 tall pulling in a photo, a full-bleed page, Varied as the default, and one layout for pages picked across spreads](media/features/layouts.gif)
@@ -456,12 +457,12 @@ Ctrl+click and Shift+click pick pages across spreads to give them one layout in 
 
 ## Text in a book
 
-*New in 0.14.0.* *Book settings › Text styles…* sets the look of chapter titles, text
+*New in 0.14.0.* *Book setup › Text styles…* sets the look of chapter titles, text
 pages, added texts, captions and page numbers: font, size, colour, bold, italic, letter
 spacing, capitals, alignment, line spacing and a box behind the words. The font list can
 be searched, the book's own fonts first, then faces made for books, then serif, sans
 serif, script, display and monospace. A text picked on a spread gets the text bar, to give
-it a look of its own, a size that fits its box (*Auto*), or hide it. **+ Text** puts a text
+it a look of its own, a size that fits its box (*Auto*), or hide it. **Add text box** puts a text
 anywhere, snapping to centres and equal gaps. A caption's box is sized by its corners and
 grows to fit its words. Page numbers follow rules, start from any number and stand at the
 foot or the head. A text too near the trim is outlined in orange. The PDF and the online
@@ -476,6 +477,8 @@ zine set it all as the book window shows it, and the zine carries its fonts.
 *New in 0.14.0.* *+ Walls* hangs a version's story on the walls of a room, drawn to scale:
 the room's walls in a strip on top, the wall picked big below. The story flows across the
 walls, a new chapter starts a wall, and prints with no room are listed with the reason.
+Use *Insert after* to add a wall beside the current one or *+ Wall at end* to append it.
+*Room settings* affects the exhibition and *Wall settings* affects the selected wall.
 A wall hangs its prints in one row, in rows, in a grid, with even gaps or symmetrically, on
 a centre line 145 cm from the floor. Every print takes the show's frame or another one,
 from *Frames ▾* and your library of frames shared by every show; Ctrl+click picks several

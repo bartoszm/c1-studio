@@ -16,10 +16,11 @@
   // out (a page's menu, right-click). The book bar's "changes vs story" chip lists them, each
   // to Apply to story (a move, a slot left out) or Follow story (drop it); the "left out"
   // chip brings slots left out back. How chapters open (Chapter start), the first page and
-  // how photos pair on spreads (Pairs) are the book's, in Book settings.
-  // Each photo page takes the book's Default layout (Book settings) or one of its own, kept
+  // how photos pair on spreads (Pairs) are the book's, in Book setup.
+  // Each photo page takes the book's Default layout (Book setup) or one of its own, kept
   // by its page number: the layout bar under the spreads gives it to the page shown, or to
   // the pages picked (Ctrl+click, Shift+click, the page menu), all in one change.
+  import { MediaQuery } from "svelte/reactivity";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import * as api from "./lib/api";
   import { plural } from "./lib/format";
@@ -42,6 +43,7 @@
   } from "./lib/bookView";
   import { keepFlag, readFlag } from "./lib/stored";
   import { typingIn } from "./lib/keys";
+  import { leaveHiddenReview, previewKeyAction, revealForReview, type HiddenReview } from "./lib/projectsUx";
   import { slotName } from "./lib/storyboard";
 
   let {
@@ -112,9 +114,29 @@
   let guidesOn = $state(!readFlag("book-guides-off"));
   /** Hidden texts and page numbers drawn faintly (else not at all). */
   let showHidden = $state(false);
+  /** Hidden frames temporarily revealed for an export warning, restored after leaving that spread. */
+  let hiddenReview: HiddenReview | null = null;
+  function toggleHidden() {
+    hiddenReview = null;
+    showHidden = !showHidden;
+  }
+  let previewing = $state(false);
+  let previewButton = $state<HTMLButtonElement>();
+  let setupButton = $state<HTMLButtonElement>();
+  let formatButton = $state<HTMLButtonElement>();
+  let backToSetupButton = $state<HTMLButtonElement>();
+  function togglePreview() {
+    if (cropping) done();
+    flushNudge();
+    sel = capSel = null;
+    previewing = !previewing;
+    settingsOpen = formatOpen = false;
+    previewButton?.focus({ preventScroll: true });
+  }
+
   let formatOpen = $state(false);
   let textStylesOpen = $state(false);
-  /** Book settings (First page, Chapter start, Pairs) open. */
+  /** Book setup (First page, Chapter start, Pairs) open. */
   let settingsOpen = $state(false);
   /** A menu open: the changes against the story ("changes"), the slots left out ("out"), or
    *  a page's (right-click on it: `page` is its side). */
@@ -142,6 +164,7 @@
   /** How the book differs from its story: the chapter pages out of it are `removed`. */
   let changes = $derived((layout?.changes ?? []).filter((c) => c.type !== "chapter_page"));
   let changeCount = $derived(changes.length + removed.length);
+  const onlyLayouts = $derived(!removed.length && changes.every(c => c.type === "slot_layout" || c.type === "page_layout"));
   /** The book's own pages and breaks, by id. */
   let inserts = $derived(new Map((layout?.view.doc.layout.type === "book" ? (layout.view.doc.layout.inserts ?? []) : []).map((i) => [i.id, i])));
   /** Where each slot is in the story, from 1. */
@@ -450,12 +473,30 @@
     if (curId) lastSpread.set(info.id, curId);
   });
 
+  /** Export diagnostics refer to physical pages, including inserts and blanks. */
+  export function showPage(page: number) {
+    const at = spreads.findIndex((s) => s.pages.includes(page));
+    if (at < 0) return say("This page is no longer in the book");
+    const target = spreads[at];
+    const reveal = revealForReview(showHidden, hiddenReview, target.id, target.frames.some((f) => f.hidden));
+    showHidden = reveal.showHidden;
+    hiddenReview = reveal.review;
+    previewing = settingsOpen = formatOpen = false;
+    go(at);
+    side = target.pages[0] === page ? 0 : 1;
+    say(`Reviewing page ${page}. Reopen Export to check warnings again.`);
+    void tick().then(() => spreadEl?.focus());
+  }
+
   // Spreads.
   function go(to: number) {
     if (!spreads.length) return;
     flushNudge();
     if (cropping) done();
     const at = Math.max(0, Math.min(spreads.length - 1, to));
+    const hidden = leaveHiddenReview(showHidden, hiddenReview, spreads[at]?.id ?? "");
+    showHidden = hidden.showHidden;
+    hiddenReview = hidden.review;
     curAt = at;
     curId = spreads[at].id;
     sel = null;
@@ -1209,7 +1250,7 @@
     if (readOnly || captionMode === "none") return;
     sel = null;
     capSel = null;
-    void act([{ action: "set_captions", mode: "none" }], "Hide all captions", () => "No captions in this book: Text styles ▸ Captions (or Book settings) brings them back");
+    void act([{ action: "set_captions", mode: "none" }], "Hide all captions", () => "No captions in this book: Text styles ▸ Captions (or Book setup) brings them back");
   }
   /** Slots left out of this book brought back, where the book has them. */
   export function bringBack(ids: SlotId[]) {
@@ -1387,9 +1428,16 @@
       if (e.key === "Escape") menu = null;
       return e.key === "Escape";
     }
+    const t = e.target as Element | null;
+    if (previewing && !typingIn(e)) {
+      const action = previewKeyAction(e.key, e.ctrlKey || e.metaKey || e.altKey, !!t?.closest?.("button"));
+      if (action === "exit") togglePreview();
+      else if (action === "next") go(cur + 1);
+      else if (action === "previous") go(cur - 1);
+      return action === "swallow" || action === "next" || action === "previous" || action === "exit";
+    }
     if ((formatOpen || settingsOpen) && e.key === "Escape") {
-      formatOpen = false;
-      settingsOpen = false;
+      closeSetup();
       return true;
     }
     if (drag && e.key === "Escape") {
@@ -1397,7 +1445,6 @@
       return true;
     }
     if (typingIn(e)) return false;
-    const t = e.target as Element | null;
     // Tab and Shift+Tab pick the spread's frames in turn; past the last (or before the
     // first) the focus goes on as usual, to the captions and out.
     if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey && t === spreadEl && spread && !cropping) {
@@ -1527,17 +1574,18 @@
   });
 
   // The strip of spreads: only those on or near the screen are drawn.
-  const MINI = 142;
+  const compact = new MediaQuery("(max-height: 800px)");
+  let miniWidth = $derived(compact.current ? 100 : 142);
   let stripEl = $state<HTMLElement>();
   let stripLeft = $state(0);
   let stripW = $state(0);
-  let shownMinis = $derived(stripWindow(stripLeft, stripW, MINI, spreads.length));
+  let shownMinis = $derived(stripWindow(stripLeft, stripW, miniWidth, spreads.length));
   $effect(() => {
     const i = cur;
     const el = stripEl;
     if (!el || i < 0) return;
-    const left = i * MINI;
-    if (left < el.scrollLeft || left + MINI > el.scrollLeft + el.clientWidth) el.scrollLeft = Math.max(0, left - el.clientWidth / 2 + MINI / 2);
+    const left = i * miniWidth;
+    if (left < el.scrollLeft || left + miniWidth > el.scrollLeft + el.clientWidth) el.scrollLeft = Math.max(0, left - el.clientWidth / 2 + miniWidth / 2);
   });
 
   // Format.
@@ -1545,13 +1593,29 @@
   function openFormat() {
     if (!format) return;
     fmt = structuredClone($state.snapshot(format) as BookFormat);
-    formatOpen = !formatOpen;
+    settingsOpen = false;
+    formatOpen = true;
+    void tick().then(() => backToSetupButton?.focus());
+  }
+  function backToSetup() {
+    formatOpen = false;
+    settingsOpen = true;
+    void tick().then(() => formatButton?.focus());
+  }
+  function closeSetup() {
+    settingsOpen = formatOpen = false;
+    setupButton?.focus({ preventScroll: true });
+  }
+  function closeTextStyles() {
+    textStylesOpen = false;
+    settingsOpen = true;
+    setupButton?.focus({ preventScroll: true });
   }
   let fmtProblem = $derived(fmt ? formatProblem(fmt) : null);
   function applyFormat() {
     if (!fmt || fmtProblem || !format) return;
     const next = $state.snapshot(fmt) as BookFormat;
-    formatOpen = false;
+    closeSetup();
     if (sameFormat(next, format)) return;
     void act([{ action: "set_format", format: next }], "Format", () => {
       const pinned = spreads.filter((s) => s.review.includes("marked")).length;
@@ -1593,7 +1657,7 @@
   const cornerAt = (h: string) => `left:${h.includes("e") ? 100 : 0}%;top:${h.includes("s") ? 100 : 0}%`;
 </script>
 
-<div class="book">
+<div class="book" class:previewing>
   {#if layout}
     <div class="top" role="toolbar" aria-label="Book">
       <b class="name" title="Book “{info.meta.name}”: its tab's menu (right-click) duplicates, renames or deletes it">Book: {info.meta.name || "Untitled"}</b>
@@ -1603,9 +1667,9 @@
         <button class="chip removed" aria-haspopup="menu" title="How this book differs from its story (the version's sequence): apply a change to the story, or follow the story again" onclick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
           menu = { x: r.left, y: r.bottom + 2, changes: true };
-        }}>{plural(changeCount, "change")} vs story ▾</button>
+        }}>{onlyLayouts ? plural(changeCount, "custom layout") : plural(changeCount, "change") + " vs story"} ▾</button>
       {:else}
-        <span class="chip ok" title="No changes of its own: the book lays the story out as it is">✓ follows the story</span>
+        <span class="chip ok" title="No changes of its own: the book lays the story out as it is">✓ Order follows Story</span>
       {/if}
       {#if leftOut.length}
         <button class="chip out" aria-haspopup="menu" title="Slots of the story this book leaves out: restore them here" onclick={(e) => {
@@ -1614,19 +1678,26 @@
         }}>{leftOut.length} left out ▾</button>
       {/if}
       <span class="tools">
-        <button class="toggle" class:on={settingsOpen} aria-expanded={settingsOpen} aria-haspopup="dialog" title="First page, Chapter start, Pairs, Captions, Default layout and Text styles: this book's own" onclick={() => { formatOpen = false; textStylesOpen = false; settingsOpen = !settingsOpen; }}>Book settings ▾</button>
-        <button class="toggle" class:on={showHidden} aria-pressed={showHidden} title="Show the texts and page numbers hidden in this book, faintly" onclick={() => (showHidden = !showHidden)}>Hidden texts</button>
+        <button class="toggle" bind:this={previewButton} class:on={previewing} aria-pressed={previewing} title="See the spread without editing marks (Esc to return)" onclick={togglePreview}>{previewing ? "Exit preview" : "Preview"}</button>
+        {#if !previewing}
+        <button class="toggle" bind:this={setupButton} class:on={settingsOpen || formatOpen || textStylesOpen} aria-expanded={settingsOpen || formatOpen || textStylesOpen} aria-haspopup="dialog" title="First page, Chapter start, Pairs, Captions, Default layout and Text styles: this book's own" onclick={() => { settingsOpen = !(settingsOpen || formatOpen); formatOpen = textStylesOpen = false; }}>Book setup ▾</button>
+        <button class="toggle" class:on={showHidden} aria-pressed={showHidden} title="Show the texts and page numbers hidden in this book, faintly" onclick={toggleHidden}>Hidden texts</button>
         <button class="toggle" class:on={guidesOn} aria-pressed={guidesOn} title="Show the bleed (red) and the margins (blue)" onclick={() => keepFlag("book-guides-off", !(guidesOn = !guidesOn))}>Bleed and margins</button>
+        {/if}
         {#if onexport}<button class="toggle" aria-haspopup="dialog" title="The book as a file: to read on a screen, to print at home (also as a booklet), or for a print shop" onclick={onexport}>Export…</button>{/if}
-        <button class="toggle" class:on={formatOpen} aria-expanded={formatOpen} disabled={!format || readOnly} onclick={() => { settingsOpen = false; textStylesOpen = false; openFormat(); }}>Format…</button>
       </span>
     </div>
     {#if layout.version_gone}<p class="note">The version this book laid out was deleted: it lays out “{names.get(layout.version) ?? "?"}” now.</p>{/if}
     {#if layout.view.read_only}<p class="note">This book cannot be changed here: it {layout.view.read_only}.</p>{/if}
 
     {#if settingsOpen}
-      <div class="format settings" role="dialog" aria-label="Book settings">
-        <b>Book settings <span class="muted">· {info.meta.name}</span></b>
+      <div class="format settings" role="dialog" aria-label="Book setup">
+        <b>Book setup <span class="muted">· {info.meta.name}</span></b>
+        <div class="set">
+          <span class="muted">Page size and margins</span>
+          <button class="toggle" disabled={!format || readOnly} bind:this={formatButton} onclick={openFormat}>Format…</button>
+          {#if format}<span>{formatText(format)}</span>{/if}
+        </div>
         <div class="set">
           {#if firstPage}
             <span class="muted">First page</span>
@@ -1674,7 +1745,7 @@
         <p class="muted"><b>Continue</b>: no title page, the photos run on. <b>Title page</b>: the chapter's title on a page of its own. <b>Title spread</b>: the title on a left page, the chapter's first photo facing it, on a new spread (a blank page before it when needed). Untitled chapters never get a title page.</p>
         <p class="muted"><b>Default layout</b>: what every photo page without a layout of its own takes. A page's own layout (the layout bar) is kept by its page number.{defaultLayout === "rhythm" ? " Classic rhythm: this book is laid out as before page layouts; once you pick another, it is gone from the list." : ""}</p>
         <p class="muted">These are this book's own: the story and the other books keep theirs.</p>
-        <div class="buttons"><button class="toggle" onclick={() => (settingsOpen = false)}>Close</button></div>
+        <div class="buttons"><span class="muted">Changes apply immediately</span><button class="toggle" onclick={closeSetup}>Done</button></div>
       </div>
     {/if}
     {#if textStylesOpen && book && format}
@@ -1690,12 +1761,13 @@
         onfolios={setFolios}
         oncaptions={setCaptionMode}
         used={fontsIn(book.styles, book.texts)}
-        onclose={() => (textStylesOpen = false)}
+        onclose={closeTextStyles}
       />
     {/if}
     {#if formatOpen && fmt}
       <div class="format" role="dialog" aria-label="Book format">
         <b>Book format</b>
+        <button class="toggle" bind:this={backToSetupButton} onclick={backToSetup}>Back to book setup</button>
         <div class="presets">
           {#each FORMAT_PRESETS as p}
             <button class="toggle" class:on={fmt.width === p.width && fmt.height === p.height} onclick={() => fmt && ((fmt.width = p.width), (fmt.height = p.height))}>{p.name}</button>
@@ -1712,11 +1784,11 @@
           <label>Top margin <span><input type="number" min="0" bind:value={fmt.margins.top} /> mm</span></label>
           <label>Bottom margin <span><input type="number" min="0" bind:value={fmt.margins.bottom} /> mm</span></label>
         </div>
-        <p class="muted">The first page and how chapters start are the book's own, in Book settings. After a change, spreads that follow the sequence are laid out again; pinned ones keep their frames in proportion and are marked to review.</p>
+        <p class="muted">The first page and how chapters start are the book's own, in Book setup. After a change, spreads that follow the sequence are laid out again; pinned ones keep their frames in proportion and are marked to review.</p>
         {#if fmtProblem}<p class="problem" role="alert">{fmtProblem}</p>{/if}
         <div class="buttons">
           <button class="toggle on" disabled={!!fmtProblem} onclick={applyFormat}>Apply</button>
-          <button class="toggle" onclick={() => (formatOpen = false)}>Close</button>
+          <button class="toggle" onclick={closeSetup}>Cancel</button>
         </div>
       </div>
     {/if}
@@ -1724,12 +1796,15 @@
     <div class="ebar" aria-label="Spread">
       {#if spread}
         <span class="muted">Spread {cur + 1} of {spreads.length}{pagesText(spread) ? ` · ${pagesText(spread)}` : ""}</span>
+        {#if previewing}
+          <span class="muted">Layout preview · ← → to turn pages · Esc to edit</span>
+        {:else}
         {#if spread.pinned}<span class="chip pin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={PIN} /></svg>pinned</span>{/if}
         {#if spread.review.length}
           <span class="chip review" title={reviewTitle(spread.review)}>to review: {reviewTitle(spread.review)}</span>
           <button class="toggle" disabled={readOnly} onclick={reviewed}>Mark reviewed</button>
         {/if}
-        {#if spread.pinned && !readOnly}<button class="toggle" title="Lay the spread out from the sequence again, as its template has it" onclick={resetSpread}>Reset to template</button>{/if}
+        {#if spread.pinned && !readOnly}<button class="toggle" title="Discard manual frame positions and added text boxes on this spread. Undo restores them." onclick={resetSpread}>Reset to template</button>{/if}
         {#if cropping}
           {@const c = cropping}
           <span class="sep" aria-hidden="true"></span>
@@ -1743,6 +1818,7 @@
         {:else if editing}
           <span class="sep" aria-hidden="true"></span>
           <b>Typing</b>
+          <button class="toggle on" onmousedown={(e) => e.preventDefault()} onclick={() => spreadEl?.focus()}>Done</button>
           <span class="muted">Enter keeps it · Shift+Enter: a new line · Esc: as it was</span>
         {:else if capSel}
           {@const key = spread.frames.find((x) => x.content.type === "caption" && x.content.slot === capSel)?.key ?? null}
@@ -1797,14 +1873,24 @@
               <button class="toggle" aria-label="Next alternate" title="Next alternate (])" disabled={readOnly} onclick={() => cycle(1)}>›</button>
             </span>
           {/if}
-          <span class="muted">Double-click or Enter: crop · Alt+drag onto another photo, or Alt+← →: swap</span>
+          {#if !readOnly}
+            {@const frame = selFrame}
+            <button class="toggle" onclick={() => { startCrop(frame); spreadEl?.focus(); }}>Crop</button>
+            <button class="toggle" title="Show the whole photo" onclick={() => { startCrop(frame); cropTo("fit"); done(); }}>Fit</button>
+            <button class="toggle" title="Cover the frame" onclick={() => { startCrop(frame); cropTo("fill"); done(); }}>Fill</button>
+            {#if stack.length > 1}
+              <button class="toggle" title="Use the next alternate in this book only" onclick={() => cycle(1)}>Replace with next alternate</button>
+            {/if}
+          {/if}
+          <span class="muted">Alt+drag or Alt+← → to swap</span>
         {:else if !readOnly}
           <span class="muted">Click a frame (or Tab to it), then drag it or a corner; arrows move it by 1 mm (Shift: 5 mm)</span>
+        {/if}
         {/if}
       {/if}
     </div>
 
-    <div class="stage" bind:clientWidth={stageW} bind:clientHeight={stageH}>
+    <div class="stage" inert={previewing} bind:clientWidth={stageW} bind:clientHeight={stageH}>
       {#if spread && format}
         {@const f = format}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (the editor takes the keys: arrows, [ ], Enter) -->
@@ -1832,7 +1918,7 @@
               <div class="pickedpage" style="left:{s * 50}%;{spread.template[0] === 'spread' ? 'width:100%' : ''}" aria-hidden="true"></div>
             {/if}
           {/each}
-          {#if guidesOn}
+          {#if guidesOn && !previewing}
             <div class="bleed" style="inset:{(-f.bleed / f.height) * 100}% {(-f.bleed / (2 * f.width)) * 100}%"></div>
             {#each SIDES as s}
               {#if !(spread.cover && s === 0)}
@@ -1843,7 +1929,7 @@
           {/if}
           {#each spread.frames as fr (fr.id)}
             {@const r = rectOf(fr)}
-            {#if fr.hidden && !showHidden}
+            {#if fr.hidden && (!showHidden || previewing)}
               <!-- hidden in this book -->
             {:else if fr.content.type === "caption"}
               {@const slot = fr.content.slot}
@@ -1905,7 +1991,7 @@
                 {/if}
                 <div class="clip"><div class="ph" style={photoStyle(c, aspect, shape)}>{@render pic(p, fr.key!)}</div></div>
                 {#if fr.number}<i class="num" aria-hidden="true">{fr.number}</i>{/if}
-                {#if q !== null && q < 300}<i class="ppi" class:bad={q < SOFT_PPI} title="Prints at {q} ppi: {q < SOFT_PPI ? 'too soft for print' : 'on the edge'}">{q} ppi</i>{/if}
+                {#if !previewing && q !== null && q < 300}<i class="ppi" class:bad={q < SOFT_PPI} title="Library preview at {q} ppi · {q < SOFT_PPI ? 'too soft for print' : 'on the edge'}. Reduce the frame or export with a larger final file.">{q} ppi</i>{/if}
                 {#if stack.length > 1}<i class="count" title="Alternates in this book: [ ]">{stack.indexOf(fr.key!) + 1}/{stack.length}</i>{/if}
                 {#if inCrop}
                   {@const pl = placement(c, aspect, shape)}
@@ -1965,7 +2051,7 @@
                     use:editable={{ text: ph?.kind.label ?? "", commit: (t) => setPlaceholderNote(fr, t), onblur: () => (editing = null) }}
                   ></span>
                 {:else}
-                  <span class="text">{w.text}</span>
+                  <span class="text">{previewing && w.muted ? "" : w.text}</span>
                 {/if}
                 {#if sel === fr.id && !readOnly && editing !== fr.id}
                   {#each HANDLES as h}<div class="handle" data-handle={h} style={cornerAt(h)}></div>{/each}
@@ -1986,10 +2072,10 @@
               {@const shown = spread.folios[s]}
               {@const byHand = book?.folio_pages[String(n)] !== undefined}
               {@const at = folioAlign(book?.looks.folio.align ?? "start", s)}
-              {#if shown || showHidden}
-                <i class="folio" class:off={!shown} class:top={book?.folios.at === "top"} style="left:{(s + FOLIO_IN) * 50}%;text-align:{at}">{folioNumber(book?.folios, n)}{byHand ? " ✋" : ""}</i>
+              {#if shown || (showHidden && !previewing)}
+                <i class="folio" class:off={!shown} class:top={book?.folios.at === "top"} style="left:{(s + FOLIO_IN) * 50}%;text-align:{at}">{folioNumber(book?.folios, n)}{byHand && !previewing ? " ✋" : ""}</i>
               {/if}
-              {#if !readOnly}
+              {#if !readOnly && !previewing}
                 <button
                   class="foot"
                   style="left:{(s + (at === 'left' ? FOLIO_IN : at === 'right' ? 1 - FOLIO_IN - 0.08 : 0.46)) * 50}%"
@@ -2006,7 +2092,9 @@
       {/if}
     </div>
 
-    {#if selText && spread && !readOnly}
+    {#if previewing}
+      <!-- The spread navigator stays available in preview. -->
+    {:else if selText && spread && !readOnly}
       <TextBar
         of={selText.of}
         own={book ? ownOf(book.texts, selText.of) : null}
@@ -2052,7 +2140,7 @@
                 {:else}<rect x={(tf.rect.x - side) * 30} y={tf.rect.y * 38} width={tf.rect.w * 30} height={tf.rect.h * 38} fill="#8d97a6" />{/if}
               {/each}
             </svg>
-            <span>{t.name}</span>
+            <span>{t.id === "text" ? "Text-only page" : t.name}</span>
           </button>
         {/each}
         <button class="tp" class:on={now === "spread"} aria-pressed={now === "spread"} disabled={!many && spread.cover} title={targets.length ? `One photo across a spread from ${where}, starting on a left page` : "One photo across both pages"} onclick={() => setLayout("spread")}>
@@ -2060,7 +2148,7 @@
           <span>Spread</span>
         </button>
         {#if !many}
-          <button class="toggle addtext" disabled={spread.cover && side === 0} title="Add a text anywhere on {where}: it goes in the Added texts box of Text styles, then drag it where it goes" onclick={addText}>+ Text</button>
+          <button class="toggle addtext" disabled={spread.cover && side === 0} title="Add a text box on {where}. This pins the spread to keep your manual layout." onclick={addText}>Add text box</button>
         {/if}
         {#if targets.length}
           <button class="toggle" disabled={!own} title={own ? `${where} take${many ? "" : "s"} the book's Default layout again (${defaultLayout ? defaultLayoutName(defaultLayout) : ""})` : "Already the book's Default layout"} onclick={() => setLayout(null)}>Book default</button>
@@ -2068,14 +2156,14 @@
       </div>
     {/if}
 
-    <div class="strip" bind:this={stripEl} bind:clientWidth={stripW} onscroll={(e) => (stripLeft = e.currentTarget.scrollLeft)} aria-label="Spreads">
-      <div class="run" style="width:{spreads.length * MINI}px">
+    <div class="strip" class:compact={compact.current} style:--mini-width="{miniWidth - 10}px" bind:this={stripEl} bind:clientWidth={stripW} onscroll={(e) => (stripLeft = e.currentTarget.scrollLeft)} aria-label="Spreads">
+      <div class="run" style="width:{spreads.length * miniWidth}px">
         {#each spreads.slice(shownMinis[0], shownMinis[1]) as s, k (s.id)}
           {@const i = shownMinis[0] + k}
           <button
             class="mini"
             class:on={i === cur}
-            style="left:{i * MINI}px"
+            style="left:{i * miniWidth}px"
             data-spread={s.id}
             aria-current={i === cur ? "true" : undefined}
             aria-label="Spread {i + 1}{pagesText(s) ? `, ${pagesText(s)}` : ''}{s.pinned ? ', pinned' : ''}{s.review.length ? ', to review' : ''}{picked.length && s.sides.some((p) => p.key != null && pickedSet.has(p.key)) ? ', pages picked' : ''}"
@@ -2224,7 +2312,10 @@
   .muted { color: var(--muted); }
   .top, .ebar, .templates { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 5px 12px; border-bottom: 1px solid var(--line); }
   .ebar { min-height: 37px; font-size: 12px; }
-  .top .tools { margin-left: auto; display: flex; gap: 6px; }
+  .previewing .spread :is(.num, .count, .grip, .eye, .handle, .pickedpage, .guide) { display: none; }
+  .previewing .spread .words::before, .previewing .spread .words::after { content: none; }
+  .previewing .spread :is(.capf, .words-frame) { outline: none; border-color: transparent; box-shadow: none; }
+  .top .tools { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }
   .chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 99px; font-size: 11px; color: var(--muted); white-space: nowrap; }
   .chip svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2; }
   .chip.pin { color: var(--queued); border-color: var(--queued); }
@@ -2311,8 +2402,9 @@
   .tp:hover:not(:disabled) { background: var(--hover); }
 
   .strip { flex: none; overflow-x: auto; overflow-y: hidden; border-top: 1px solid var(--line); background: var(--panel); height: 134px; }
+  .strip.compact { height: 108px; }
   .run { position: relative; height: 100%; }
-  .mini { position: absolute; top: 6px; width: 132px; display: flex; flex-direction: column; gap: 3px; padding: 4px; border: 2px solid transparent; border-radius: 5px; }
+  .mini { position: absolute; top: 6px; width: var(--mini-width); display: flex; flex-direction: column; gap: 3px; padding: 4px; border: 2px solid transparent; border-radius: 5px; }
   .mini.on { border-color: var(--queued); }
   .mini:hover { background: var(--hover); }
   .mini .page { position: relative; display: block; width: 100%; background: #efebe4; overflow: hidden; }

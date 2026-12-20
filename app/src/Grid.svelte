@@ -103,6 +103,10 @@
     return Math.max(MIN_TILE, Math.floor((room - GAP * (n - 1)) / n));
   }
 
+  export function focusLibrary() {
+    el?.focus({ preventScroll: true });
+  }
+
   /** One step bigger (fewer per row) or smaller (more per row), keeping the mode. */
   export function step(bigger: boolean) {
     const n = Math.max(1, Math.min(MAX_COUNT, cols + (bigger ? -1 : 1)));
@@ -223,7 +227,7 @@
   }
 </script>
 
-<main bind:this={el} bind:clientWidth={width} bind:clientHeight={height} onscroll={scrolled}>
+<main tabindex="-1" bind:this={el} bind:clientWidth={width} bind:clientHeight={height} onscroll={scrolled}>
   {@render children?.()}
   <div class="space" style:height="{total ? lines * lineH - GAP + 2 * PAD : 0}px">
     {#each shown as i (i)}
