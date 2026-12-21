@@ -4,78 +4,78 @@
 Browse, search and tidy 100,000 photos in milliseconds, then send your edits back to
 Capture One when you choose.
 
-**New in 0.14.0:** a project's story [hung on the walls of a room](docs/FEATURES.md#walls-for-an-exhibition),
+**New in 0.14.0:** a project's story [hung on the walls of a room](docs/features/walls-for-an-exhibition.md),
 drawn to scale, with frames from your own library, the measurements and a print list; a
-book [printed at home as a booklet or written as a PDF](docs/FEATURES.md#a-book-on-paper-or-as-a-pdf),
-from previews or your final files, or [put online as a zine](docs/FEATURES.md#a-book-as-an-online-zine)
-to page through in a browser and on a phone, with [text styles, captions and page numbers](docs/FEATURES.md#text-in-a-book)
-set as on paper; [part of a past state brought back](docs/FEATURES.md#bring-back-part-of-a-past-state)
-from a version's History; a project's pool to widen, with bigger photos; [album grades](docs/FEATURES.md#albums-and-smart-albums), a
-rating within one album; and [the map with numbers only](docs/FEATURES.md#on-the-map),
+book [printed at home as a booklet or written as a PDF](docs/features/a-book-on-paper-or-as-a-pdf.md),
+from previews or your final files, or [put online as a zine](docs/features/a-book-as-an-online-zine.md)
+to page through in a browser and on a phone, with [text styles, captions and page numbers](docs/features/text-in-a-book.md)
+set as on paper; [part of a past state brought back](docs/features/bring-back-part-of-a-past-state.md)
+from a version's History; a project's pool to widen, with bigger photos; [album grades](docs/features/albums-and-smart-albums.md), a
+rating within one album; and [the map with numbers only](docs/features/on-the-map.md),
 circles with counts instead of thumbnails.
 
-**New in 0.13.0:** [Projects](docs/FEATURES.md#projects-photos-in-order) put photos in
+**New in 0.13.0:** [Projects](docs/features/projects-photos-in-order.md) put photos in
 order for a book, an exhibition or a photo story: a storyboard of chapters, alternates
 stacked on a slot, a pool of candidates, and versions to try another order, each with
-[its history as sessions of work](docs/FEATURES.md#versions-and-their-history) and
-[compared side by side](docs/FEATURES.md#compare-versions). A version goes to Capture One
-as [an album in its order](docs/FEATURES.md#a-version-as-a-capture-one-album), or is laid
-out as [a book](docs/FEATURES.md#a-version-as-a-book) that follows the story, with spreads,
+[its history as sessions of work](docs/features/versions-and-their-history.md) and
+[compared side by side](docs/features/compare-versions.md). A version goes to Capture One
+as [an album in its order](docs/features/a-version-as-a-capture-one-album.md), or is laid
+out as [a book](docs/features/a-version-as-a-book.md) that follows the story, with spreads,
 page layouts, crops and captions of its own.
 
-**New in 0.12.0:** [*Best of…*](docs/FEATURES.md#choose-the-best-of-a-burst) chooses
+**New in 0.12.0:** [*Best of…*](docs/features/choose-the-best-of-a-burst.md) chooses
 among the photos you picked, judges composition from the pixels first, and suggests
 several photos to keep when a burst holds more than one good picture. Capture One 16.9
 catalogs are read and written. Previews of photos with Clarity or Structure no longer look
 flat. And C1 Studio is on its way to the Microsoft Store, signed by Microsoft.
 
-**New in 0.11.0:** [choose the best of a burst](docs/FEATURES.md#choose-the-best-of-a-burst):
+**New in 0.11.0:** [choose the best of a burst](docs/features/choose-the-best-of-a-burst.md):
 *Best of…* shows each series or duplicate group side by side with one photo suggested, by
 sharpness, by the local model's eye for composition, moment and mood, or by Claude or
-Gemini comparing the frames. [Keywords from a model on your own computer](docs/FEATURES.md#describe-photos-with-ai)
+Gemini comparing the frames. [Keywords from a model on your own computer](docs/features/describe-photos-with-ai.md)
 (SigLIP 2: free, no account, no photo leaves the machine), which learns your own keywords
 from the photos you keyworded by hand. Several keywords typed at once,
-the [keyword tree](docs/FEATURES.md#the-keyword-tree) sorted by use, find boxes for albums,
+the [keyword tree](docs/features/the-keyword-tree.md) sorted by use, find boxes for albums,
 folders and places, stars and colour tags on the tiles, an *Undo* for every edit, a fuller
 photo menu and every key listed under `?`. Truer previews, and muted colour photos no
 longer count as black & white.
 
-**New in 0.10.0:** [filters](docs/FEATURES.md#filters-only-add-leave-out-or) that read
+**New in 0.10.0:** [filters](docs/features/filters-only-add-leave-out-or.md) that read
 as a sentence: a click shows only a value, Ctrl+click adds one, Alt+click leaves one out
 (*Poland except Kraków*), Shift+click makes sections alternatives (*Kraków or black &
-white*). [Search by camera, lens, exposure, file and shape](docs/FEATURES.md#find-anything-instantly)
+white*). [Search by camera, lens, exposure, file and shape](docs/features/find-anything-instantly.md)
 (`iso:>1600 f:<2 orient:portrait`); *Show on map* from any photo; AI Locate says why it
 placed nothing; and C1 Studio runs on [Linux and WSL](#linux-and-wsl).
 
-**New in 0.9.0:** [AI Locate](docs/FEATURES.md#find-where-photos-were-taken) finds where
+**New in 0.9.0:** [AI Locate](docs/features/find-where-photos-were-taken.md) finds where
 photos were taken, with clues from the catalog, a scene at a time; its guesses show
-[on the map](docs/FEATURES.md#find-where-photos-were-taken) as pins with how far off they
+[on the map](docs/features/find-where-photos-were-taken.md) as pins with how far off they
 may be, to accept, reject or drag into place. Photos Capture One has no preview for show
 their original.
 
-**New in 0.8.0:** [compare 2 to 4 photos](docs/FEATURES.md#compare-photos) side by side,
-split, overlaid, as a difference or blinking; a [composition grid](docs/FEATURES.md#a-composition-grid)
-in the viewer; and Capture One [variants](docs/FEATURES.md#variants) marked in the grid
+**New in 0.8.0:** [compare 2 to 4 photos](docs/features/compare-photos.md) side by side,
+split, overlaid, as a difference or blinking; a [composition grid](docs/features/a-composition-grid.md)
+in the viewer; and Capture One [variants](docs/features/variants.md) marked in the grid
 and collapsed to one per image. Opening a library can be stopped.
 
-**New in 0.7.0:** picked photos [stay picked through a filter](docs/FEATURES.md#the-selection-through-filters-back-and-forward),
+**New in 0.7.0:** picked photos [stay picked through a filter](docs/features/the-selection-through-filters-back-and-forward.md),
 **Back and Forward** go through the filters, and a filter follows an edit instead of
-emptying. *Around* shows a photo's [shoot or its day](docs/FEATURES.md#photos-around-a-photo).
-AI suggestions can be [corrected and turned into lessons](docs/FEATURES.md#correct-the-ai-and-teach-it)
+emptying. *Around* shows a photo's [shoot or its day](docs/features/photos-around-a-photo.md).
+AI suggestions can be [corrected and turned into lessons](docs/features/correct-the-ai-and-teach-it.md)
 for the prompt. Albums made in C1 Studio now show in Capture One.
 
-**New in 0.6.0:** [describe photos with AI](docs/FEATURES.md#describe-photos-with-ai):
+**New in 0.6.0:** [describe photos with AI](docs/features/describe-photos-with-ai.md):
 Claude or Gemini suggest captions, keywords from your own vocabulary, ratings and places,
-and you accept what fits. A [History](docs/FEATURES.md#history-the-catalog-over-time) tab
+and you accept what fits. A [History](docs/features/history-the-catalog-over-time.md) tab
 compares the catalog between two dates, and *No location* finds photos still to place.
 
-**New in 0.5.0:** a [trash](docs/FEATURES.md#delete-with-a-trash): **Delete** takes photos
+**New in 0.5.0:** a [trash](docs/features/delete-with-a-trash.md): **Delete** takes photos
 out of every view, and nothing leaves the catalog or the drive until you empty it. Editing
 in the full-screen viewer is fixed: stars and keywords land on the photo shown.
 
 **New in 0.4.0:** open [photo folders](#photo-folders) (JPEG, PNG, TIFF and raw files,
 on any drive) like a catalog, choose in the installer which kinds of source to offer, and
-[refine places](docs/FEATURES.md#places-from-neighbours-in-time) from the photos taken
+[refine places](docs/features/places-from-neighbours-in-time.md) from the photos taken
 moments before and after.
 
 [![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-%E2%9D%A4-db61a2?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/bartoszm)
@@ -92,7 +92,8 @@ Written in Rust (Tauri 2 + Svelte 5, tantivy + redb). Windows, Capture One 16.
 
 ## What it does
 
-Each feature in motion: [docs/FEATURES.md](docs/FEATURES.md).
+Each feature in motion: [docs/FEATURES.md](docs/FEATURES.md). Projects step by step, from a
+story to a book or an exhibition: [docs/projects](docs/projects/README.md).
 
 ### Find anything, instantly
 
@@ -161,6 +162,7 @@ room for an exhibition. Use *Preview* to turn the pages without editing. On a wa
 zoom with Ctrl+wheel and drag empty space to pan. A book is exported as a PDF to read, to print at home as a booklet
 or for a print shop, or as an online zine. Projects are the app's own:
 nothing in them reaches the catalog until a version is exported as an album.
+[Projects step by step](docs/projects/README.md) walks through it all.
 
 ![Walls for an exhibition: + Walls, a wall in rows, prints framed, a print dragged, dimensions, zooming, panning and the print list](docs/media/features/walls.gif)
 

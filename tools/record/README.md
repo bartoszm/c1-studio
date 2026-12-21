@@ -1,6 +1,7 @@
 # Recording the feature clips
 
-The clips in [docs/FEATURES.md](../../docs/FEATURES.md), and the README's tour and
+The clips on the feature pages ([docs/features](../../docs/features/), listed in
+[docs/FEATURES.md](../../docs/FEATURES.md)) and in [docs/projects](../../docs/projects/README.md), and the README's tour and
 screenshots, are recorded from a running C1 Studio by scripts, so they can be recorded
 again when the app changes, or encoded as MP4 instead of GIF.
 
