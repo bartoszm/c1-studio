@@ -70,7 +70,7 @@ turns them into filters. Every count in the sidebar follows as you go, and the f
 bar above the grid says what is picked. Queries take milliseconds, however big the
 catalog.
 
-![Searching "hong kong street", then picking 2025 and four stars](media/features/search.gif)
+<img src="media/features/search.gif" alt="Searching &quot;hong kong street&quot;, then picking 2025 and four stars" width="960" height="600">
 
 [In the guide: Finding photos](GUIDE.md#finding-photos)
 
@@ -84,7 +84,7 @@ between them. Click a value in it to leave it out or show it again, and click *a
 *or* to switch: two keywords, all or any of them; two pills, both or either. `?` beside
 the search box has it all.
 
-![Only a camera, another added, a third left out and taken back from the bar; two keywords and or; Kraków or black & white](media/features/filters.gif)
+<img src="media/features/filters.gif" alt="Only a camera, another added, a third left out and taken back from the bar; two keywords and or; Kraków or black &amp; white" width="960" height="600">
 
 [In the guide: Finding photos](GUIDE.md#finding-photos)
 
@@ -98,7 +98,7 @@ its edits when its file is moved or renamed, and a drive that is not connected m
 photos offline instead of losing them. The installer, and *Kinds of source…* in the
 source menu, choose whether the app offers catalogs, folders or both.
 
-![Photo folders on Google Drive: a folder, a photo's details, the Folders dialog, Rescan and the kinds of source](media/features/folders.gif)
+<img src="media/features/folders.gif" alt="Photo folders on Google Drive: a folder, a photo&#x27;s details, the Folders dialog, Rescan and the kinds of source" width="960" height="600">
 
 [In the guide: Photo folders](GUIDE.md#photo-folders)
 
@@ -109,7 +109,7 @@ viewer, showing each photo as Capture One renders it: its thumbnails and preview
 your edits and crop. Stars and colour tags show on the tiles; right-click photos to rate,
 tag, keyword, add to an album or trash them; `?` lists every key.
 
-![Picking a photo, the viewer, and resizing the tiles](media/features/browse.gif)
+<img src="media/features/browse.gif" alt="Picking a photo, the viewer, and resizing the tiles" width="960" height="600">
 
 [In the guide: Browsing](GUIDE.md#browsing)
 
@@ -163,7 +163,7 @@ and `t` shows the shoot of the focused photo.
 Sort by date taken, rating, colour label, import, file name, sharpness or brightness,
 with a button that says which way ("Newest first", "Lowest first") and turns it round.
 
-![Sorting by rating, either way, then by sharpness and brightness](media/features/sort.gif)
+<img src="media/features/sort.gif" alt="Sorting by rating, either way, then by sharpness and brightness" width="960" height="600">
 
 [In the guide: Sorting](GUIDE.md#sorting)
 
@@ -174,7 +174,7 @@ first: the reddest and bluest, the darkest, the sharpest. With picks in several 
 scores are averaged; *worst match first* turns it round. The ranking is part of the
 search, so it is as fast as any other order.
 
-![Best match for red and blue, then red, blue, dark and sharp, then the worst match](media/features/match.gif)
+<img src="media/features/match.gif" alt="Best match for red and blue, then red, blue, dark and sharp, then the worst match" width="960" height="600">
 
 [In the guide: Sorting](GUIDE.md#sorting)
 
@@ -186,7 +186,7 @@ Location, GPS and IPTC fields too, and copying fields from one photo to others. 
 show at once and wait in a queue: nothing reaches Capture One until you write them, or
 Autosave does. Ctrl+Z undoes any of them.
 
-![Four photos rated, tagged green and given a keyword; the queue before writing](media/features/edit.gif)
+<img src="media/features/edit.gif" alt="Four photos rated, tagged green and given a keyword; the queue before writing" width="960" height="600">
 
 [In the guide: Editing](GUIDE.md#editing)
 
@@ -196,7 +196,7 @@ Press `h` to keep photos out of every view and every count: the grid, the map, t
 timeline, trips and the analysis. *Hidden* in the header shows them again, marked, and
 `h` brings them back. The mark is C1 Studio's own: Capture One never sees it.
 
-![Hiding two photos, showing hidden photos, and bringing them back](media/features/hidden.gif)
+<img src="media/features/hidden.gif" alt="Hiding two photos, showing hidden photos, and bringing them back" width="960" height="600">
 
 [In the guide: Hidden photos](GUIDE.md#hidden-photos)
 
@@ -207,7 +207,7 @@ them back. Nothing is deleted until you empty the trash: then a photo folder's f
 the Windows Recycle Bin, and a Capture One catalog marks the images deleted, so they show
 in Capture One's own Trash.
 
-![Deleting three photos, the trash with its count, and restoring them](media/features/trash.gif)
+<img src="media/features/trash.gif" alt="Deleting three photos, the trash with its count, and restoring them" width="960" height="600">
 
 [In the guide: Trash](GUIDE.md#trash)
 
@@ -217,7 +217,7 @@ Find a keyword among thousands, and right-click it to rename it, join it with ot
 group it under a parent, or ungroup it. Every photo carrying it follows, as one edit.
 Sort the tree by most used, and hide keywords used only once or twice until you need them.
 
-![Grouping "chess" under a new keyword, "games"](media/features/keywords.gif)
+<img src="media/features/keywords.gif" alt="Grouping &quot;chess&quot; under a new keyword, &quot;games&quot;" width="960" height="600">
 
 [In the guide: Keyword tree](GUIDE.md#keyword-tree)
 
@@ -231,9 +231,9 @@ click on a group shows every photo in the albums under it.
 *New in 0.14.0:* *album grades* (Alt+1–5) rate a photo within one album only, so the same photo can be a 5
 in one album and a 2 in another; they are C1 Studio's own and never written to the catalog.
 
-![A smart album: keyword "tokyo" and at least four stars](media/features/albums.gif)
+<img src="media/features/albums.gif" alt="A smart album: keyword &quot;tokyo&quot; and at least four stars" width="960" height="600">
 
-![Album grades: photos graded with Alt+1–5 in an album, the Grade row filtering by them, and Sort › Album grade](media/features/grades.gif)
+<img src="media/features/grades.gif" alt="Album grades: photos graded with Alt+1–5 in an album, the Grade row filtering by them, and Sort › Album grade" width="960" height="600">
 
 [In the guide: Albums](GUIDE.md#albums)
 
@@ -247,7 +247,7 @@ the photo, or when the photo has a vivid patch of it (a red coat on a grey stree
 you choose in Settings, where every line can be moved and the counts preview as you go.
 The details panel says why a photo is red, bright or sharp.
 
-![The Look tab: red and blue, any or all, and why one photo is red](media/features/analysis.gif)
+<img src="media/features/analysis.gif" alt="The Look tab: red and blue, any or all, and why one photo is red" width="960" height="600">
 
 [In the guide: Look](GUIDE.md#look)
 
@@ -258,7 +258,7 @@ library and listed together, sorted by size, date or sharpness. **Stack** shows 
 per burst in the grid, its sharpest, without ever hiding a frame that matches your
 filter when its sharpest does not.
 
-![Duplicates and series by size, then stacking the grid](media/features/alike.gif)
+<img src="media/features/alike.gif" alt="Duplicates and series by size, then stacking the grid" width="960" height="600">
 
 [In the guide: Look](GUIDE.md#look)
 
@@ -290,7 +290,7 @@ after. Drag the line under the map to give the photo strip more room.
 thumbnails, so the map under them stays in sight; zoomed in, a circle can be dragged to
 move its photos.
 
-![Finding Tokyo, opening a cluster, picking an area, and Numbers only](media/features/map.gif)
+<img src="media/features/map.gif" alt="Finding Tokyo, opening a cluster, picking an area, and Numbers only" width="960" height="600">
 
 [In the guide: Map](GUIDE.md#map)
 
@@ -303,7 +303,7 @@ a short one near the photo or the map's middle, or a short one with a town. With
 and map* on, a photo's pin picks it in the grid, and the photo picked in the grid centres
 the map; the details panel shows a photo's plus code.
 
-![No location, a plus code typed into the map, a pin picking its photo, and the map following the grid](media/features/places.gif)
+<img src="media/features/places.gif" alt="No location, a plus code typed into the map, a pin picking its photo, and the map following the grid" width="960" height="600">
 
 [In the guide: Map](GUIDE.md#map)
 
@@ -316,7 +316,7 @@ photo placed only in *London* takes *London › Barbican* from a neighbour, even
 others that only say London, as long as no neighbour says somewhere else. You see the
 counts and every from → to before anything changes, and Ctrl+Z undoes it.
 
-![Neighbours: rough places made more specific, every change listed, applied and undone](media/features/refine.gif)
+<img src="media/features/refine.gif" alt="Neighbours: rough places made more specific, every change listed, applied and undone" width="960" height="600">
 
 [In the guide: Map](GUIDE.md#map)
 
@@ -326,7 +326,7 @@ Trips are found from when and where the photos were taken, and named after their
 Rename, merge, split or keep them, or make an album of one. The timeline shows photos per
 day, week or month with the trips under the bars: drag across it to pick days.
 
-![Picking the Tokyo, Hong Kong trip, then a few days on the timeline](media/features/trips.gif)
+<img src="media/features/trips.gif" alt="Picking the Tokyo, Hong Kong trip, then a few days on the timeline" width="960" height="600">
 
 [In the guide: Trips and the timeline](GUIDE.md#trips-and-the-timeline)
 
@@ -337,7 +337,7 @@ Every change to the catalog is recorded, whether it was made here, in Capture On
 GPX import or by restoring a backup, and the details panel shows each photo's history.
 The History tab shows all of it over time: [History: the catalog over time](#history-the-catalog-over-time).
 
-![Writing a rating to the catalog, the photo's history, and the backups](media/features/history.gif)
+<img src="media/features/history.gif" alt="Writing a rating to the catalog, the photo&#x27;s history, and the backups" width="960" height="600">
 
 [In the guide: Writing to Capture One](GUIDE.md#writing-to-capture-one)
 
@@ -353,7 +353,7 @@ out of. Every number shows those photos in the grid. Under it, the change log in
 Not wanted? *Settings › History* turns the tab off for a catalog: the change log then
 keeps only the changes themselves, as before, and the app does no history work.
 
-![The History tab: two dates compared, a number showing its photos, and the change log](media/features/changes.gif)
+<img src="media/features/changes.gif" alt="The History tab: two dates compared, a number showing its photos, and the change log" width="960" height="600">
 
 [In the guide: History](GUIDE.md#history)
 
@@ -374,7 +374,7 @@ viewer.
 In Story, Ctrl+B toggles the sidebar and Ctrl+J toggles the library grid.
 Press F to focus on the sequence and Esc to restore the previous layout.
 
-![A photo dragged in from the grid, a tile moved, switching between stacked alternates with the bracket keys, filtering unused project photos, the zoom, the pool widened with bigger photos, and a pool photo in the viewer](media/features/projects.gif)
+<img src="media/features/projects.gif" alt="A photo dragged in from the grid, a tile moved, switching between stacked alternates with the bracket keys, filtering unused project photos, the zoom, the pool widened with bigger photos, and a pool photo in the viewer" width="960" height="600">
 
 [In the guide: Projects](GUIDE.md#projects)
 
@@ -389,7 +389,7 @@ gone now, ↔ moved, ≈ another alternate), or what that session itself changed
 this* makes it the version's state again as a new step, which one Ctrl+Z takes back;
 *Save checkpoint…* names the state the version is in, to find it again.
 
-![History: a checkpoint looked at, what its session changed, restored, and a new checkpoint saved](media/features/versions.gif)
+<img src="media/features/versions.gif" alt="History: a checkpoint looked at, what its session changed, restored, and a new checkpoint saved" width="960" height="600">
 
 [In the guide: Projects](GUIDE.md#projects)
 
@@ -401,7 +401,7 @@ the changes ticked come back as one step (*Bring 2 changes from “Version 1” 
 printer”*), which one Ctrl+Z takes back, and the rest of the version stays as it is now.
 It works the same from another version's past.
 
-![A checkpoint looked at, Pick changes…, two photos taken out since ticked and brought back](media/features/pick-changes.gif)
+<img src="media/features/pick-changes.gif" alt="A checkpoint looked at, Pick changes…, two photos taken out since ticked and brought back" width="960" height="600">
 
 [In the guide: Projects](GUIDE.md#projects)
 
@@ -413,7 +413,7 @@ other has added, removed, moved or changed, and lists those changes: tick some a
 with alternates…* makes a version in which other alternates are shown, picked slot by
 slot.
 
-![The versions as cards, then Compare with a tighter edit: a move and an added photo brought over, and undone](media/features/compare-versions.gif)
+<img src="media/features/compare-versions.gif" alt="The versions as cards, then Compare with a tighter edit: a move and an added photo brought over, and undone" width="960" height="600">
 
 [In the guide: Projects](GUIDE.md#projects)
 
@@ -425,7 +425,7 @@ what goes in, what is left out and why, and what is in the album and not in the 
 (taken out only once you agree). It is queued like any edit and written with the others;
 slot notes can go along as captions.
 
-![A version exported as a new album: the plan, then the album and its order in the Write window](media/features/export-album.gif)
+<img src="media/features/export-album.gif" alt="A version exported as a new album: the plan, then the album and its order in the Write window" width="960" height="600">
 
 [In the guide: Projects](GUIDE.md#projects)
 
@@ -437,7 +437,7 @@ swaps two photos; a double-click crops a photo in its frame; each photo's captio
 frame of its own. Use *Book setup › Format…* to change the page size,
 bleed and margins. Choose *Preview* to turn spreads with the arrow keys. Press Esc to edit again.
 
-![A book: a page laid out as Window, a frame moved and resized, two photos swapped, a crop, a caption typed, a new format and a read-only preview](media/features/book.gif)
+<img src="media/features/book.gif" alt="A book: a page laid out as Window, a frame moved and resized, two photos swapped, a crop, a caption typed, a new format and a read-only preview" width="960" height="600">
 
 A book follows its story live, with a few changes of its own. The story strip under the
 spreads shows the story in the book's order. *Reorder by dragging* chooses Shared Story
@@ -446,14 +446,14 @@ the grid and pool when needed. A page's menu inserts a text or blank
 page, or leaves a photo out of this book. *N changes vs story* lists the book's own
 changes, each with *Apply to story* or *Follow story*.
 
-![The story strip: a photo moved in the story, another in this book only, a photo left out, a text page inserted and a selected change applied to the story](media/features/book-story.gif)
+<img src="media/features/book-story.gif" alt="The story strip: a photo moved in the story, another in this book only, a photo left out, a text page inserted and a selected change applied to the story" width="960" height="600">
 
 The layout bar gives a page a layout of its own (*Full (bleed)*, *Margin*, *Window*, *2
 tall*, *2 wide*, *4 grid*, *Text*, *Blank*, *Spread*); a layout with more frames pulls
 in the next photos. *Book setup* has a default layout for the other pages, and
 Ctrl+click and Shift+click pick pages across spreads to give them one layout in one step.
 
-![Page layouts: 2 tall pulling in a photo, a full-bleed page, Varied as the default, and one layout for pages picked across spreads](media/features/layouts.gif)
+<img src="media/features/layouts.gif" alt="Page layouts: 2 tall pulling in a photo, a full-bleed page, Varied as the default, and one layout for pages picked across spreads" width="960" height="600">
 
 [In the guide: Projects](GUIDE.md#projects)
 
@@ -470,7 +470,7 @@ grows to fit its words. Page numbers follow rules, start from any number and sta
 foot or the head. A text too near the trim is outlined in orange. The PDF and the online
 zine set it all as the book window shows it, and the zine carries its fonts.
 
-![Text in a book: Text styles for chapter titles, a font found by search, a caption's box sized by its corner, a text added and snapped to the centre, page numbers at the head from 11](media/features/book-text.gif)
+<img src="media/features/book-text.gif" alt="Text in a book: Text styles for chapter titles, a font found by search, a caption&#x27;s box sized by its corner, a text added and snapped to the centre, page numbers at the head from 11" width="960" height="600">
 
 [In the guide: Projects](GUIDE.md#projects)
 
@@ -490,7 +490,7 @@ Ctrl+wheel zooms in on the wall. Drag empty space to pan, then choose *View › 
 to see the whole arrangement again. *Dimensions* draws the wall's measurements and the picked print's distances, and the
 *Print list* says what to frame, ready to paste into a spreadsheet.
 
-![Walls: + Walls, a wall added, a wall in rows, two prints given a bigger frame, a print dragged, dimensions, zooming, panning and the print list](media/features/walls.gif)
+<img src="media/features/walls.gif" alt="Walls: + Walls, a wall added, a wall in rows, two prints given a bigger frame, a print dragged, dimensions, zooming, panning and the print list" width="960" height="600">
 
 [Watch: preparing an exhibition, from the story to the print list (MP4)](media/features/exhibition.mp4)
 
@@ -507,7 +507,7 @@ wrong (a photo soft at its size, a text too small, a booklet too thick to staple
 photos come from their large previews, or from a folder of final files found by their
 originals' names. `c1cat book export` does the same from the command line.
 
-![Export…: Print at home as a booklet, its sheets front and back, the steps after printing, and the PDF written](media/features/export-book.gif)
+<img src="media/features/export-book.gif" alt="Export…: Print at home as a booklet, its sheets front and back, the steps after printing, and the PDF written" width="960" height="600">
 
 [In the guide: Projects](GUIDE.md#projects)
 
@@ -520,7 +520,7 @@ send, with a title, a rights line and what a link to it shows. Each photo is cut
 its page shows and made as large as a screen needs, without location or camera data.
 `c1cat book export --zine` does the same.
 
-![Export… › Online: the zine's title, rights and link, exported, then paged through in a browser and on a phone](media/features/zine.gif)
+<img src="media/features/zine.gif" alt="Export… › Online: the zine&#x27;s title, rights and link, exported, then paged through in a browser and on a phone" width="960" height="600">
 
 [Watch: making the online zine (MP4)](media/features/zine.mp4)
 
@@ -543,7 +543,7 @@ leaving the machine. It offers keywords only. *Learn from the rest* has it look 
 photos you keyworded by hand; a photo is then offered the keywords of the keyworded photos
 most like it, so it comes to know your names, places and private words.
 
-![Describing four photos with Claude, the cards, and one accepted into the edit queue](media/features/ai.gif)
+<img src="media/features/ai.gif" alt="Describing four photos with Claude, the cards, and one accepted into the edit queue" width="960" height="600">
 
 [In the guide: Describing photos with AI](GUIDE.md#describing-photos-with-ai)
 
