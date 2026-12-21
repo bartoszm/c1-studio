@@ -1,4 +1,4 @@
-# Records the feature clips for docs/FEATURES.md, and the README's tour (docs/media/demo.gif).
+# Records the feature clips for docs/features/*.md and docs/projects/, and the README's tour (docs/media/demo.gif).
 #
 # usage: tools\record\record.ps1 [-Only search,map] [-Mp4] [-FromFrames] [-Exe <c1studio.exe>] [-Work <dir>] [-Port 9223] [-BrowserPort 9257]
 #

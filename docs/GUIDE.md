@@ -1229,6 +1229,9 @@ opens one. See [CLI.md](CLI.md#photo-folders).
 
 ## Projects
 
+New to projects? [Projects, step by step](projects/README.md) walks through the whole
+process, from a story to a book or an exhibition, with a clip for each step.
+
 The **Projects** tab puts photos in order: a book, an exhibition, a photo story. These are
 the app's own projects, kept in the library (`library\projects.redb`). They are not
 Capture One's projects (the groups of albums in the Albums tree), and nothing in them
