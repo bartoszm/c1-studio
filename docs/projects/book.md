@@ -80,9 +80,10 @@ keep texts inside.
 1. Click **Export…** in the book's bar.
 2. Say what it is for:
    - *On a screen*: facing pages side by side, or one page at a time.
-   - *Print at home*: A4 printed on both sides, one page on each side, or a **booklet** of
-     2 or 4 pages a side to fold and staple. The pages come out in the right order once
-     folded.
+   - *Print at home*: A4 printed on both sides, one page on each side, or a **booklet**:
+     2 pages a side (fold the stack and staple it; pages up to about A5) or 4 pages a side
+     (cut the stack across the middle, lay the upper half on the lower, fold and staple;
+     pages up to about A6). The pages come out in the right order once folded.
    - *For a print shop*: one page per PDF page, *With bleed* if the printer asks for it.
 3. Choose where the photos come from: the library's previews, or **final files from a
    folder** (your print-ready JPEG, TIFF or PNG exports, matched by file name).
