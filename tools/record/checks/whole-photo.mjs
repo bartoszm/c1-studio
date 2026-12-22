@@ -133,6 +133,17 @@ export default {
       b = (await poll(async () => { const x = await lay(); return x.spreads.find((s) => s.id === sid)?.pinned && x; })) || (await lay());
       c = await cut(b);
       check("a nudge pins the spread and cuts nothing", b.spreads.find((s) => s.id === sid)?.pinned && !c.bad.length, c);
+      // The stack's landscape photo again, on the pinned spread.
+      const upright = stackedIn(b);
+      await d.click(`.book .stage [data-frame="${upright.id}"]`);
+      await d.key("]");
+      b = (await poll(async () => { const x = await lay(); return stackedIn(x).key !== upright.key && x; })) || (await lay());
+      c = await cut(b);
+      check("another alternate on a pinned spread is whole too", stackedIn(b).key !== upright.key && b.spreads.find((s) => s.id === sid)?.pinned && !c.bad.length, c);
+      await d.shot(process.env.TEMP + "\\c1-whole-pinned.png");
+      await d.key("z", { modifiers: 2 });
+      await poll(async () => stackedIn(await lay()).key === upright.key);
+      check("Ctrl+Z puts the photo and its frame back", JSON.stringify(stackedIn(await lay()).rect) === JSON.stringify(upright.rect));
       await d.key("z", { modifiers: 2 });
       await poll(async () => !(await lay()).spreads.some((s) => s.pinned));
 

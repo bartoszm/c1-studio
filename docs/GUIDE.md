@@ -1548,7 +1548,8 @@ all.
 *right*, or a click on it) a layout of its own: *Whole photo*, *Full (bleed)*, *Margin*,
 *Window*, *2 tall*, *2 wide*, *3 wide*, *4 in a column*, *4 grid*, *Text-only page*,
 *Blank* or *Spread*. *Whole photo*, *3 wide* and *4 in a column* never cut a photo: each
-frame takes its photo's shape. The bar says *Layout · p.N*, and
+frame takes its photo's shape, on a pinned spread too, unless you resized it to another
+shape. The bar says *Layout · p.N*, and
 *own* when the page has one. A layout with more frames pulls the next photos onto the
 page; it stops at a chapter's start, a break or a page of the book's own, and the frames
 left over stay empty. *Text-only page* and *Blank* on a photo page push its photo on to the next

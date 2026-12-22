@@ -1009,6 +1009,139 @@ fn photos_shapes_never_move_a_photo_to_another_page_nor_change_the_other_layouts
     }
 }
 
+fn book_of(e: &mut Edition) -> &mut Book {
+    let Layout::Book(book) = &mut e.layout else { unreachable!() };
+    book
+}
+
+/// Every photo of the first spread of `e` has its photo's shape; the spread.
+fn all_whole(e: &Edition, doc: &Doc, shapes: &Shapes, what: &str) -> Laid {
+    let l = layout_shaped(e, doc, LEFT, shapes);
+    for f in l.spreads[0].frames.iter().filter(|f| f.key.is_some() && matches!(f.content, Content::Slot { .. })) {
+        let (w, h) = shapes[f.key.as_ref().unwrap()];
+        let off = shape_mm(&f.rect, &l.format) / (f64::from(w) / f64::from(h)) - 1.0;
+        assert!(off.abs() < 1e-6, "{what}: cut by {off}: {f:?}");
+        assert!(f.rect.y >= 0.0 && f.rect.y + f.rect.h <= 1.0, "{what}: on the page {f:?}");
+    }
+    l.spreads[0].clone()
+}
+
+/// The place of the photo frame showing `slot`, and of its caption.
+fn with_caption(s: &Laid, slot: SlotId) -> (Rect, Rect) {
+    let at = |c: Content| s.frames.iter().find(|f| f.content == c).unwrap().rect;
+    (at(Content::Slot { slot }), at(Content::Caption { slot }))
+}
+
+#[test]
+fn whole_photos_of_a_pinned_spread_stay_whole_whatever_photo_or_page_they_get() {
+    use crate::text::Align;
+    for template in WHOLE {
+        // The first photo, a landscape, has an upright alternate; the next one is upright.
+        let mut doc = story(&[("", 12)]);
+        let first = doc.sequence.sections[0].slots[0].id;
+        let key = shown_key(&Edition::book(VersionId::new()), &doc.sequence.sections[0].slots[0]).unwrap();
+        doc.sequence.sections[0].slots[0].kind =
+            SlotKind::Photo { stack: vec![key.clone(), "alt".into()], chosen: key };
+        let mut shapes: Shapes = photo_keys(&Edition::book(VersionId::new()), &doc)
+            .into_iter()
+            .enumerate()
+            .map(|(i, k)| (k, if i % 2 == 0 { (6000, 4000) } else { (4000, 6000) }))
+            .collect();
+        shapes.insert("alt".into(), (4000, 6000));
+        let start = Edition::book(VersionId::new());
+        let id = layout_shaped(&start, &doc, LEFT, &shapes).spreads[0].id;
+        let act = |e: &mut Edition, a: Action| {
+            let ops = plan_shaped(e, &doc, LEFT, &shapes, &[a]).unwrap();
+            apply(e, &ops).unwrap();
+        };
+        let mut start = start;
+        act(&mut start, Action::SetTemplate { spread: id, side: Side::Left, template });
+        let laid = all_whole(&start, &doc, &shapes, "pinned");
+        assert!(laid.pinned);
+        let frame = |s: &Laid, n: u32| {
+            s.frames
+                .iter()
+                .find(|f| f.number == Some(n) && f.key.is_some() && matches!(f.content, Content::Slot { .. }))
+                .unwrap()
+                .clone()
+        };
+
+        // The upright alternate, and back: as it was, the caption too.
+        let mut e = start.clone();
+        act(&mut e, Action::Choose { slot: first, key: Some("alt".into()) });
+        let (photo, caption) = with_caption(&all_whole(&e, &doc, &shapes, "another alternate"), first);
+        assert!((caption.y - photo.y - photo.h - e.as_book().unwrap().styles.caption_box().gap).abs() < 1e-9);
+        act(&mut e, Action::Choose { slot: first, key: None });
+        let (was, now) = (with_caption(&laid, first), with_caption(&all_whole(&e, &doc, &shapes, "and back"), first));
+        assert!(same_place(&was.0, &now.0) && same_place(&was.1, &now.1), "{was:?} {now:?}");
+
+        // Captions hidden or set higher since it was pinned, a frame moved, another page size:
+        // photos that swap stay whole, and so do those of the new page.
+        let (a, b) = (frame(&laid, 1), frame(&laid, 2));
+        for what in ["captions hidden", "captions higher", "moved", "format"] {
+            let mut e = start.clone();
+            match what {
+                "captions hidden" => book_of(&mut e).captions = CaptionMode::None,
+                "captions higher" => book_of(&mut e).styles.caption.height = Some(0.08),
+                "moved" => {
+                    let rect = Rect { x: a.rect.x + 0.01, y: a.rect.y + 0.01, ..a.rect };
+                    act(&mut e, Action::MoveFrame { spread: id, frame: a.id, rect });
+                }
+                _ => {
+                    let format = Format { width: 300.0, height: 210.0, ..Format::default() };
+                    act(&mut e, Action::SetFormat { format });
+                }
+            }
+            all_whole(&e, &doc, &shapes, what);
+            act(&mut e, Action::SwapFrames { spread: id, a: a.id, b: b.id });
+            all_whole(&e, &doc, &shapes, &format!("{what}, then swapped"));
+        }
+
+        // An upright photo left out leaves its frame empty: a landscape swapped into it is whole.
+        let mut e = start.clone();
+        let Content::Slot { slot } = b.content else { unreachable!() };
+        act(&mut e, Action::LeaveOut { slots: vec![slot] });
+        act(&mut e, Action::SwapFrames { spread: id, a: a.id, b: b.id });
+        all_whole(&e, &doc, &shapes, "into an empty frame");
+
+        // A frame the user cut stays as they cut it.
+        let mut e = start.clone();
+        let cut = Rect { h: a.rect.h * 0.6, ..a.rect };
+        act(&mut e, Action::MoveFrame { spread: id, frame: a.id, rect: cut });
+        act(&mut e, Action::Choose { slot: first, key: Some("alt".into()) });
+        assert_eq!(with_caption(&layout_shaped(&e, &doc, LEFT, &shapes).spreads[0], first).0, cut);
+
+        // Another layout: a caption not moved goes with its photo, one moved stays.
+        let mut e = start.clone();
+        act(&mut e, Action::SetTemplate { spread: id, side: Side::Left, template: Template::TwoWide });
+        let (photo, caption) = with_caption(&layout_shaped(&e, &doc, LEFT, &shapes).spreads[0], first);
+        assert!(caption.y >= photo.y + photo.h && caption.y < photo.y + photo.h + 0.03, "{photo:?} {caption:?}");
+        let mut e = start.clone();
+        let c = laid.frames.iter().find(|f| f.content == Content::Caption { slot: first }).unwrap();
+        let moved = Rect { y: 0.9, ..c.rect };
+        act(&mut e, Action::MoveFrame { spread: id, frame: c.id, rect: moved });
+        act(&mut e, Action::SetTemplate { spread: id, side: Side::Left, template: Template::TwoWide });
+        assert_eq!(with_caption(&layout_shaped(&e, &doc, LEFT, &shapes).spreads[0], first).1, moved);
+
+        // Captions set centred or to the right stay in line with a narrow photo.
+        let Content::Slot { slot: upright } = b.content else { unreachable!() };
+        for align in [Align::Centre, Align::End] {
+            let mut e = Edition::book(VersionId::new());
+            book_of(&mut e).styles.caption.style.align = Some(align);
+            act(&mut e, Action::SetTemplate { spread: id, side: Side::Left, template });
+            let (p, c) = with_caption(&layout_shaped(&e, &doc, LEFT, &shapes).spreads[0], upright);
+            if template != Template::FourColumn {
+                continue; // Its photos are wide enough for their captions, or nearly.
+            }
+            assert!(c.w > p.w);
+            match align {
+                Align::Centre => assert!((c.x + c.w / 2.0 - p.x - p.w / 2.0).abs() < 1e-9, "{p:?} {c:?}"),
+                _ => assert!((c.x + c.w - p.x - p.w).abs() < 1e-9, "{p:?} {c:?}"),
+            }
+        }
+    }
+}
+
 #[test]
 fn a_pinned_spread_keeps_its_whole_photos_and_photos_that_swap_stay_whole() {
     let doc = story(&[("", 6)]);
