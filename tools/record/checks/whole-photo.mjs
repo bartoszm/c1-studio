@@ -4,7 +4,8 @@
 // column" pull the next photos in, whole too. `]` shows the alternate of the other
 // orientation and the frame turns with it. A frame nudged pins the spread, the photos still
 // whole; Margin fills the page again. Real mouse and key input; the project made is taken
-// away at the end. Expected: every step ok and "ALL OK". Leaves $env:TEMP\c1-whole-*.png.
+// away at the end. Expected: every step ok and "ALL OK". Leaves $env:TEMP\c1-whole-*.png
+// and c1-whole.pdf.
 //
 // usage: node tools/record/drive.mjs tools/record/checks/whole-photo.mjs --port 9239
 export default {
@@ -118,6 +119,8 @@ export default {
         c = await cut(b);
         check(`${name}: ${n} photos on the page, all whole`, s.template[0] === id && s.sides[0].slots.length === n && !c.bad.length, { template: s.template, c });
         await when(`document.querySelectorAll(".book .stage .frame.photo").length > ${n - 1}`);
+        await d.sleep(400);
+        check(`${name}: every caption has room`, !(await d.evaluate(`!!document.querySelector(".book .stage .capf.over")`)));
         await d.shot(process.env.TEMP + `\\c1-whole-${id}.png`);
       }
 
@@ -138,6 +141,11 @@ export default {
       await inv("project_edition_act", { edition, actions: [{ action: "set_format", format: { width: 148, height: 210, bleed: 3, margins: m } }], label: "A5" });
       c = await cut(await lay());
       check("nothing is cut on A5", !c.bad.length, c);
+      // The export lays the book out with the same shapes: see the PDF it leaves.
+      const preset = { format: "pdf", form: "folder", layout: "singles", paper: "a4", clear_edge: false, bleed: false, folios: true };
+      const done = await inv("project_edition_export", { edition, preset, finals: null, path: process.env.TEMP + "\\c1-whole.pdf" });
+      check("the book is exported", !!done, done);
+      console.log("a5", JSON.stringify((await lay()).spreads.flatMap((s) => s.frames).filter(isPhoto).map((f) => [+(f.rect.w * 148).toFixed(1), +(f.rect.h * 210).toFixed(1)])));
       await d.click(".book .tools button", "Book setup");
       await d.waitFor(".book .settings .seg button", "Whole photo");
       await d.click(".book .settings .seg button", "Margin");

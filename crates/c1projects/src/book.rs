@@ -209,6 +209,22 @@ pub fn caption_rect(photo: &Rect, number: u32, format: &Format, c: CaptionBox) -
     Rect { x: side as f64 + m.left, y, w: 0.45, h: c.h }
 }
 
+/// The least width of a whole photo's caption, in mm (as far as the page has room).
+const MIN_CAPTION_MM: f64 = 60.0;
+
+/// [`caption_rect`] on a page of `template`. The frame of a whole photo can be narrow (an
+/// upright photo in a column): its caption is then wider than it, up to the margin, so its
+/// words do not run down onto the next photo.
+fn caption_in(template: Template, photo: &Rect, number: u32, format: &Format, c: CaptionBox) -> Rect {
+    let rect = caption_rect(photo, number, format, c);
+    if !matches!(template, Template::Whole | Template::ThreeWide | Template::FourColumn) {
+        return rect;
+    }
+    let side = photo.side();
+    let room = side as f64 + 1.0 - format.page_margins(side).right - rect.x;
+    Rect { w: rect.w.max((MIN_CAPTION_MM / format.width).min(room)), ..rect }
+}
+
 /// Where a text frame of a template goes on the page `side`: in its kind's box (a chapter's
 /// title in the title box, other words in the text box).
 fn text_frame(styles: &TextStyles, content: &Content, format: &Format, side: usize) -> Rect {
@@ -715,7 +731,13 @@ impl Builder<'_> {
                 let Content::Slot { slot } = f.content else { unreachable!("a numbered frame shows a slot") };
                 LaidFrame {
                     id: FrameId(derive(id.0, n + 1 + i as u64)),
-                    rect: caption_rect(&f.rect, f.number.unwrap_or(1), self.format, self.book.styles.caption_box()),
+                    rect: caption_in(
+                        template[f.rect.side()],
+                        &f.rect,
+                        f.number.unwrap_or(1),
+                        self.format,
+                        self.book.styles.caption_box(),
+                    ),
                     content: Content::Caption { slot },
                     key: f.key.clone(),
                     crop: None,
@@ -1834,7 +1856,8 @@ fn plan_one(
                 }
                 let Content::Slot { slot } = from.content else { continue };
                 if let Some(caption) = s.frames.iter().find(|f| f.content == Content::Caption { slot }) {
-                    let rect = caption_rect(
+                    let rect = caption_in(
+                        s.template[to.rect.side()],
                         &to_rect,
                         to.number.or(from.number).unwrap_or(1),
                         &book.format,
@@ -2116,7 +2139,8 @@ fn pin(laid: &Laid, book: &Book) -> Vec<EditionOp> {
         let photos = laid.frames.iter().filter(|f| f.key.is_some() && f.number.is_some());
         for f in photos {
             if let Content::Slot { slot } = f.content {
-                let rect = caption_rect(&f.rect, f.number.unwrap_or(1), &book.format, book.styles.caption_box());
+                let t = laid.template[f.rect.side()];
+                let rect = caption_in(t, &f.rect, f.number.unwrap_or(1), &book.format, book.styles.caption_box());
                 spread.frames.push(Frame { id: FrameId::new(), rect, content: Content::Caption { slot } });
             }
         }
@@ -2295,7 +2319,7 @@ fn rebuild(
         let kept = s.frames.iter().find(|f| f.content == Content::Caption { slot });
         let rect = match kept {
             Some(f) if s.pinned => f.rect,
-            _ => caption_rect(rect, n as u32 + 1, format, cap),
+            _ => caption_in(pages[rect.side()], rect, n as u32 + 1, format, cap),
         };
         captions.push(Frame { id: kept.map_or_else(FrameId::new, |f| f.id), rect, content: Content::Caption { slot } });
     }

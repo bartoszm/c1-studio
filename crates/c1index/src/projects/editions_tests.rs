@@ -547,7 +547,7 @@ fn a_story_edit_drops_the_page_layouts_whose_page_holds_no_photo_page_then() {
     let (id, version) = project(&book, 8);
     let ed = book.create_edition(id, "Print", None, 10).unwrap().edition;
     let laid = book.book_layout(ed).unwrap();
-    assert_eq!(laid.book.default_layout, PageDefault::Margin, "a new book: Margin");
+    assert_eq!(laid.book.default_layout, PageDefault::Whole, "a new book: whole photos");
     let keys: Vec<u32> = laid.book.spreads.iter().flat_map(|s| s.sides.iter().filter_map(|p| p.key)).collect();
     let (first, last) = (keys[0], *keys.last().unwrap());
     let pages = vec![first, last];

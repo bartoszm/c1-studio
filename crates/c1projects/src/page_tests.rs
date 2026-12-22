@@ -953,7 +953,10 @@ fn whole_photos_keep_their_shape_and_stay_with_their_captions_within_the_margins
                             assert!((shape_mm(&r, &format) / want - 1.0).abs() < 1e-9, "{at}: nothing cut");
                             assert!(inside && r.y + r.h <= 1.0 - m.bottom + 1e-9, "{at}: in the margins {r:?}");
                         }
-                        Content::Caption { .. } => assert!(inside, "{at}: caption {r:?}"),
+                        Content::Caption { .. } => {
+                            assert!(inside, "{at}: caption {r:?}");
+                            assert!(r.w * format.width > 45.0, "{at}: room for its words {r:?}");
+                        }
                         _ => {}
                     }
                 }
