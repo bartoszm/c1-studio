@@ -13,11 +13,14 @@ import { centred, clamped } from "./bookCrop";
 
 /** The layouts of one page, in the layout bar's order, and their names. */
 export const PAGE_TEMPLATES: { id: Exclude<BookTemplate, "spread" | "unknown">; name: string }[] = [
+  { id: "whole", name: "Whole photo" },
   { id: "full", name: "Full (bleed)" },
   { id: "margin", name: "Margin" },
   { id: "window", name: "Window" },
   { id: "two_tall", name: "2 tall" },
   { id: "two_wide", name: "2 wide" },
+  { id: "three_wide", name: "3 wide" },
+  { id: "four_column", name: "4 in a column" },
   { id: "four", name: "4 grid" },
   { id: "text", name: "Text" },
   { id: "blank", name: "Blank" },
@@ -31,7 +34,8 @@ export function templateName(t: BookTemplate): string {
 /** A book's Default layouts, as Book settings offers them ("rhythm" only shown while the
  *  book has it: a book from before page layouts). */
 export const DEFAULT_LAYOUTS: { id: Exclude<PageDefault, "unknown">; name: string; title: string }[] = [
-  { id: "margin", name: "Margin", title: "Every photo page: one photo within the margins" },
+  { id: "whole", name: "Whole photo", title: "Every photo page: one photo, all of it, within the margins" },
+  { id: "margin", name: "Margin", title: "Every photo page: one photo filling the page within the margins, cut to fit" },
   { id: "full", name: "Full bleed", title: "Every photo page: one photo to the edges" },
   { id: "window", name: "Window", title: "Every photo page: one smaller photo, with room around it" },
   { id: "varied", name: "Varied", title: "Margin, Window, Margin, Full in turn" },
@@ -173,13 +177,30 @@ export const droppedText = (dropped: readonly number[]) =>
 const GAP_MM = 5;
 
 /** The frames of `template` on page `side` of `format`: kind and rect, in reading order.
- *  As `c1projects::book::template_frames`; the strip draws its icons with it. */
+ *  As `c1projects::book::template_frames`, whole photos taken as 3:2; the strip draws its
+ *  icons with it. */
 export function templateFrames(template: BookTemplate, side: 0 | 1, f: BookFormat): { text: boolean; rect: BookRect }[] {
   const m = pageMargins(f, side);
   const [gx, gy] = [GAP_MM / f.width, GAP_MM / f.height];
   const [bw, bh] = [1 - m.left - m.right, 1 - m.top - m.bottom];
   const at = (x: number, y: number, w: number, h: number) => ({ text: false, rect: { x: x + side, y, w, h } });
+  // A 3:2 photo, all of it, in a cell; `up`: how far down the room left over it sits.
+  const whole = (y: number, h: number, up: number) => {
+    const w = Math.min(bw, (h * f.height * 1.5) / f.width);
+    const tall = (w * f.width) / 1.5 / f.height;
+    return at(m.left + (bw - w) / 2, y + (h - tall) * up, w, tall);
+  };
+  const column = (n: number) => {
+    const h = (bh - gy * (n - 1)) / n;
+    return Array.from({ length: n }, (_, i) => whole(m.top + i * (h + gy), h, 0.5));
+  };
   switch (template) {
+    case "whole":
+      return [whole(m.top, bh, 0.42)];
+    case "three_wide":
+      return column(3);
+    case "four_column":
+      return column(4);
     case "full":
       return [at(0, 0, 1, 1)];
     case "margin":

@@ -689,7 +689,8 @@ fn random_action(rng: &mut SmallRng, laid: &BookLayout) -> Action {
             Action::SetLayout { pages, template }
         }
         15 => {
-            let all = [PageDefault::Margin, PageDefault::Full, PageDefault::Window, PageDefault::Varied];
+            let all =
+                [PageDefault::Whole, PageDefault::Margin, PageDefault::Full, PageDefault::Window, PageDefault::Varied];
             Action::SetDefaultLayout { layout: all[rng.random_range(0..all.len())] }
         }
         // The book's own changes against the story: a page, a break, a slot elsewhere.

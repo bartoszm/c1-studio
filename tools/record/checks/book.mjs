@@ -159,11 +159,17 @@ export default {
         await d.click(`.book .strip .mini[data-spread=${id}]`);
         await when(`(${CUR}) === ${id} && !!document.querySelector(".book .stage .spread [data-frame]")`);
       };
-      // A spread of photos laid out from the sequence: a photo on each page, both Margin (a
-      // new book's default layout).
+      // A new book is on Whole photo (see whole-photo.mjs); the rest of this check works on
+      // Margin pages, set in Book setup.
       const photosOn = (s) => s.frames.filter((f) => f.content.type === "slot" && f.key);
       const BAR = `document.querySelector(".book .templates")?.innerText ?? ""`;
-      check("a new book lays out its photo pages in Margin", book.book.default_layout === "margin", book.book.default_layout);
+      check("a new book lays out its photo pages as Whole photo", book.book.default_layout === "whole", book.book.default_layout);
+      await d.click(".book .top button", "Book setup");
+      await d.waitFor(".book .settings .seg button", "Whole photo");
+      await d.click(".book .settings .seg button", "Margin");
+      await poll(async () => (await lay()).book.default_layout === "margin");
+      await d.click(".book .settings .buttons button", "Done");
+      book = await lay();
       let at = book.book.spreads.findIndex((s) => !s.pinned && photosOn(s).length === 2 && !s.cover && s.template[0] === "margin" && s.template[1] === "margin" && s.sides[1].key != null);
       await show(at);
       check("a click on the strip shows that spread", (await d.evaluate(CUR)) === book.book.spreads[at].id, { at });

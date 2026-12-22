@@ -1467,7 +1467,9 @@ a book opens, the inside cover facing it, or left), *Chapter start* (below) and 
 *Facing pages* (photos on both pages, as the template rhythm lays them) or *One photo per
 spread* (each photo on a right page of its own, the left one blank). A book made before
 this setting lays out facing pages, as it did. *Default layout* is the layout of every photo page
-that has none of its own (below): *Margin* (new books), *Full bleed*, *Window*, or
+that has none of its own (below): *Whole photo* (new books: all of the photo, as large as
+the margins allow), *Margin* (fills the page within the margins, cutting what does not
+fit), *Full bleed*, *Window*, or
 *Varied* (Margin, Window, Margin, Full in turn). A book made before page layouts shows
 *Classic rhythm* there and looks exactly as it did: spread by spread, on the old rhythm of
 templates (Blank facing Window, 2 tall facing Margin, a photo across the spread, Margin
@@ -1543,8 +1545,10 @@ book is refused until that one goes to the story first), *Follow story* drops a 
 all.
 
 **Page layouts.** The *layout bar* under the spread gives the page shown (*left*,
-*right*, or a click on it) a layout of its own: *Full (bleed)*, *Margin*, *Window*, *2
-tall*, *2 wide*, *4 grid*, *Text-only page*, *Blank* or *Spread*. The bar says *Layout · p.N*, and
+*right*, or a click on it) a layout of its own: *Whole photo*, *Full (bleed)*, *Margin*,
+*Window*, *2 tall*, *2 wide*, *3 wide*, *4 in a column*, *4 grid*, *Text-only page*,
+*Blank* or *Spread*. *Whole photo*, *3 wide* and *4 in a column* never cut a photo: each
+frame takes its photo's shape. The bar says *Layout · p.N*, and
 *own* when the page has one. A layout with more frames pulls the next photos onto the
 page; it stops at a chapter's start, a break or a page of the book's own, and the frames
 left over stay empty. *Text-only page* and *Blank* on a photo page push its photo on to the next

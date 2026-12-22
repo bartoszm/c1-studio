@@ -3991,6 +3991,13 @@ fn a_books_captions_follow_the_catalog_until_set_and_are_written_back_through_th
     assert_eq!(library.shapes(&[key(7)]).unwrap().get(&key(7)), shapes.get(&key(7)));
 
     let edition = library.projects().create_edition(project.id, "Print", None, 3).unwrap().edition;
+    // A new book shows whole photos: laid out with the library's shapes, the frame is the photo's.
+    let shaped = library.projects().edition_layout(edition, &|keys| library.shapes(keys)).unwrap();
+    let whole = shaped.book.spreads.iter().flat_map(|s| &s.frames).find(|f| f.content == Content::Slot { slot: seven });
+    let (rect, format) = (whole.unwrap().rect, shaped.book.format);
+    let (w, h) = shapes[&key(7)];
+    let on_paper = rect.w * format.width / (rect.h * format.height);
+    assert!((on_paper - f64::from(w) / f64::from(h)).abs() < 1e-6, "{on_paper}");
     let laid = library.projects().book_layout(edition).unwrap();
     let caption =
         laid.book.spreads.iter().flat_map(|s| &s.frames).find(|f| f.content == Content::Caption { slot: seven });

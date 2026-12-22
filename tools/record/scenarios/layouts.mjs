@@ -25,7 +25,7 @@ export default {
       return [r.left + r.w * (side ? 0.75 : 0.25), r.top + r.h * 0.5];
     };
     let s = await spreads();
-    const at = s.findIndex((x) => !x.cover && x.template[0] === "margin" && x.template[1] === "margin");
+    const at = s.findIndex((x) => !x.cover && x.template[0] === "whole" && x.template[1] === "whole");
     try {
       await d.record(async () => {
         await d.caption("The layout bar gives the page shown a layout of its own");
@@ -42,7 +42,7 @@ export default {
         await d.click(".book .templates .tp", "Full (bleed)");
         await d.sleep(2000);
 
-        await d.caption("Book setup › Default layout lays out every other page: Margin, Full bleed, Window or Varied");
+        await d.caption("Book setup › Default layout lays out every other page: Whole photo, Margin, Full bleed, Window or Varied");
         await d.click(".book .top button", "Book setup");
         await d.waitFor(".book .settings .seg button", "Varied");
         await d.sleep(900);

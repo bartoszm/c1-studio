@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **Whole photos in a book.** A new layout, *Whole photo*, shows all of a photo as large as the margins allow, its caption right under it; new books start on it (*Book setup › Default layout*), books already made keep theirs. *3 wide* and *4 in a column* put whole photos one above the other. C1 Studio 0.14.0 opens a book that uses these layouts read-only.
+
 ## 0.14.0 — 2026-12-20
 
 ### New

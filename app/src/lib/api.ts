@@ -1775,9 +1775,12 @@ export type BookTemplate =
   | "blank"
   | "full"
   | "margin"
+  | "whole"
   | "window"
   | "two_tall"
   | "two_wide"
+  | "three_wide"
+  | "four_column"
   | "four"
   | "text"
   | "spread"
@@ -1878,9 +1881,9 @@ export type FontFamily = { name: string; kind: FontKind; weights: number[]; ital
 export const fonts = () => invoke<FontFamily[]>("fonts");
 /** A book's Default layout: the layout of its photo pages that have none of their own.
  *  "rhythm": a book from before page layouts, laid out as it was (spread by spread, on the
- *  rhythm of templates); new books start on "margin"; "varied" gives Margin, Window,
+ *  rhythm of templates); new books start on "whole"; "varied" gives Margin, Window,
  *  Margin, Full in turn. */
-export type PageDefault = "margin" | "full" | "window" | "varied" | "rhythm" | "unknown";
+export type PageDefault = "whole" | "margin" | "full" | "window" | "varied" | "rhythm" | "unknown";
 /** A page's layout of its own (and the words of a text layout). */
 export type PageLayout = { template: BookTemplate; text: string };
 export type InsertId = string;

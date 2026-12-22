@@ -199,7 +199,7 @@ const PRINT_PPI: f64 = 300.0;
 impl Library {
     /// The book `edition` as pages for `preset`.
     fn edition_pages(&self, edition: EditionId, preset: &ExportPreset) -> anyhow::Result<Pages> {
-        let laid = self.projects().book_layout(edition)?;
+        let laid = self.projects().edition_layout(edition, &|keys| self.shapes(keys))?;
         if laid.view.doc.as_book().is_none() {
             bail!("only a book can be exported as a PDF for now");
         }
