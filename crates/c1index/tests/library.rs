@@ -3991,6 +3991,24 @@ fn a_books_captions_follow_the_catalog_until_set_and_are_written_back_through_th
     assert_eq!(library.shapes(&[key(7)]).unwrap().get(&key(7)), shapes.get(&key(7)));
 
     let edition = library.projects().create_edition(project.id, "Print", None, 3).unwrap().edition;
+    // A new book shows whole photos: a frame has the shape the library gives for its photo,
+    // and keeps it when a change pins its spread.
+    let upright = |keys: &[String]| Ok(keys.iter().map(|k| (k.clone(), (4000, 6000))).collect());
+    let shaped = |edition| {
+        let book = library.projects().edition_layout(edition, &upright).unwrap().book;
+        let spread = book.spreads.iter().find(|s| s.slots.contains(&seven)).unwrap().clone();
+        let frame = spread.frames.iter().find(|f| f.content == Content::Slot { slot: seven }).unwrap().clone();
+        let on_paper = frame.rect.w * book.format.width / (frame.rect.h * book.format.height);
+        assert!((on_paper - 2.0 / 3.0).abs() < 1e-6, "{on_paper}");
+        (spread, frame)
+    };
+    let (spread, frame) = shaped(edition);
+    let copy = library.projects().duplicate_edition(edition, "Pinned", 3).unwrap().edition;
+    let same_place = Action::MoveFrame { spread: spread.id, frame: frame.id, rect: frame.rect };
+    library.projects().act_book(copy, &[same_place], "Move".into(), 3, &upright).unwrap();
+    let (pinned, kept) = shaped(copy);
+    assert!(pinned.pinned);
+    assert_eq!((pinned.frames.len(), kept.rect), (spread.frames.len(), frame.rect));
     let laid = library.projects().book_layout(edition).unwrap();
     let caption =
         laid.book.spreads.iter().flat_map(|s| &s.frames).find(|f| f.content == Content::Caption { slot: seven });

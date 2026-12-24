@@ -567,8 +567,8 @@ pub(crate) async fn project_edition_delete(app: State<'_, App>, edition: Edition
     blocking(app, move |s| s.library.projects().delete_edition(edition, now_ms())).await
 }
 
-/// An edition laid out from its version's sequence and what it pins: a book's spreads, or
-/// an exhibition's walls with the photos' shapes as the library has them.
+/// An edition laid out from its version's sequence and what it pins: a book's spreads,
+/// or an exhibition's walls, with the photos' shapes as the library has them.
 #[tauri::command]
 pub(crate) async fn project_edition_layout(app: State<'_, App>, edition: EditionId) -> Result<EditionLayout, String> {
     blocking(app, move |s| s.library.projects().edition_layout(edition, &|keys| s.library.shapes(keys))).await
@@ -595,7 +595,7 @@ pub(crate) async fn project_edition_act(
         if let [Action::SetCaption { slot, text }] = actions.as_slice() {
             return s.library.edition_caption(edition, *slot, text.clone(), now_ms());
         }
-        projects.act(edition, &actions, label, now_ms())
+        projects.act_book(edition, &actions, label, now_ms(), &|keys| s.library.shapes(keys))
     })
     .await
 }

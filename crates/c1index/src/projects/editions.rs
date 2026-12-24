@@ -328,7 +328,7 @@ impl ProjectBook {
     }
 
     /// An edition laid out from the head of the version it lays out: a book as the
-    /// project's settings say, walls with the photos' shapes `shapes` gives.
+    /// project's settings say, or walls, with the photos' shapes `shapes` gives.
     pub fn edition_layout(&self, id: EditionId, shapes: Shapes<'_>) -> anyhow::Result<EditionLayout> {
         let tx = self.db.begin_read()?;
         let stored = read_edition(&tx.open_table(EDITIONS)?, id)?;
@@ -345,7 +345,11 @@ impl ProjectBook {
             &tx.open_table(SNAPS)?,
             &view,
         )?;
-        let book = book::layout(&view.doc, &laid.doc, laid.pairs);
+        let book_shapes = match view.doc.as_book() {
+            Some(_) => shapes(&book::photo_keys(&view.doc, &laid.doc))?,
+            None => HashMap::new(),
+        };
+        let book = book::layout_shaped(&view.doc, &laid.doc, laid.pairs, &book_shapes);
         let walls = match view.doc.as_walls() {
             Some(_) => Some(walls::layout(&view.doc, &laid.doc, &shapes(&walls::keys(&view.doc, &laid.doc))?)),
             None => None,
@@ -419,15 +423,30 @@ impl ProjectBook {
     /// Makes the window's `actions` in a book, as one revision called `label`: each is
     /// read against the book as laid out now (a change to a spread laid out from the
     /// sequence pins it). A run of one kind of small change (frames dragged, a crop
-    /// adjusted) joins into one revision. All or nothing.
+    /// adjusted) joins into one revision. All or nothing. Photos are taken as 3:2: for a
+    /// change that pins no spread (see [`ProjectBook::act_book`]).
     pub fn act(&self, id: EditionId, actions: &[Action], label: String, at: i64) -> anyhow::Result<EditionView> {
+        self.act_book(id, actions, label, at, &|_| Ok(HashMap::new()))
+    }
+
+    /// [`ProjectBook::act`] with the photos' shapes `shapes` gives, which a spread it pins
+    /// keeps its frames by.
+    pub fn act_book(
+        &self,
+        id: EditionId,
+        actions: &[Action],
+        label: String,
+        at: i64,
+        shapes: Shapes<'_>,
+    ) -> anyhow::Result<EditionView> {
         let versions = actions.iter().filter_map(|a| match a {
             Action::SetVersion { version } => Some(*version),
             _ => None,
         });
         let coalesce = joined(actions.iter().map(Action::coalesce));
         self.act_with(id, versions.collect(), label, coalesce, at, |view, laid| {
-            Ok(book::plan(&view.doc, &laid.doc, laid.pairs, actions)?)
+            let shapes = shapes(&book::photo_keys(&view.doc, &laid.doc))?;
+            Ok(book::plan_shaped(&view.doc, &laid.doc, laid.pairs, &shapes, actions)?)
         })
     }
 

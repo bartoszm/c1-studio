@@ -17,8 +17,8 @@ Before you start, gather the photos and shape the story:
 2. Open **Book setup ▾** in the book's bar:
    - *Format…*: the page size (20×25, 24×30, 30×30, 30×21, A4 or any size in mm), the
      bleed and the margins. *Apply* keeps them.
-   - *Default layout*: how a photo page looks unless you say otherwise: *Margin*, *Full
-     bleed*, *Window* or *Varied*.
+   - *Default layout*: how a photo page looks unless you say otherwise: *Whole photo* (nothing
+     cut; new books start on it), *Margin*, *Full bleed*, *Window* or *Varied*.
    - *Chapter start*: chapters run on (*Continue*), or start with a *Title page* or a
      *Title spread*.
    - *Pairs*: photos on both pages (*Facing pages*) or *One photo per spread*.
@@ -32,8 +32,8 @@ Before you start, gather the photos and shape the story:
 ## Step 2: Lay out the pages
 
 1. Click a page (or *left* / *right* in the **layout bar** under the spread).
-2. Pick a layout: *Full (bleed)*, *Margin*, *Window*, *2 tall*, *2 wide*, *4 grid*,
-   *Text-only page*, *Blank* or *Spread*. A layout with more frames pulls the next photos
+2. Pick a layout: *Whole photo*, *Full (bleed)*, *Margin*, *Window*, *2 tall*, *2 wide*,
+   *3 wide*, *4 in a column*, *4 grid*, *Text-only page*, *Blank* or *Spread*. A layout with more frames pulls the next photos
    onto the page.
 3. To give many pages one layout, Ctrl+click or Shift+click them (across spreads too),
    then pick the layout once.

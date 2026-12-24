@@ -20,8 +20,8 @@ export default {
     await d.waitFor(".book .stage .spread [data-frame]", null);
     await d.settle();
     let l = await layout(d, edition);
-    // The first spread with a photo on each page, both Margin.
-    const at = l.book.spreads.findIndex((s) => !s.cover && s.template[0] === "margin" && s.template[1] === "margin");
+    // The first spread with a photo on each page, both Whole photo.
+    const at = l.book.spreads.findIndex((s) => !s.cover && s.template[0] === "whole" && s.template[1] === "whole");
     const sid = l.book.spreads[at].id;
     const photos = (s) => s.frames.filter((f) => f.content.type === "slot");
     try {

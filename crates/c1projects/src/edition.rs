@@ -95,11 +95,11 @@ impl Default for Edition {
 
 impl Edition {
     /// A new book of `version`, in the default format, every spread laid out from it, its
-    /// photo pages on the *Margin* layout. (A book from before page layouts has no default
+    /// photo pages on the *Whole photo* layout. (A book from before page layouts has no default
     /// layout: it keeps its rhythm, see [`PageDefault::Rhythm`].)
     pub fn book(version: VersionId) -> Self {
         let book =
-            Book { default_layout: Some(PageDefault::Margin), folios: Some(Folios::new_book()), ..Book::default() };
+            Book { default_layout: Some(PageDefault::Whole), folios: Some(Folios::new_book()), ..Book::default() };
         Self { version, layout: Layout::Book(book), ..Self::default() }
     }
 
@@ -284,13 +284,15 @@ pub enum CaptionMode {
 /// The layout a book gives the photo pages that have none of their own (*Default layout*).
 ///
 /// A book from before page layouts has none set and keeps its rhythm ([`PageDefault::Rhythm`]):
-/// the spreads it showed, page for page. New books start on [`PageDefault::Margin`].
+/// the spreads it showed, page for page. New books start on [`PageDefault::Whole`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PageDefault {
     /// One photo a page, within the margins.
     #[default]
     Margin,
+    /// One photo a page, all of it, as large as the margins allow.
+    Whole,
     /// One photo a page, to the trim edges and into the bleed.
     Full,
     /// One photo a page, smaller, with room around it.
@@ -313,6 +315,7 @@ impl PageDefault {
     pub fn template(self) -> Option<Template> {
         match self {
             PageDefault::Margin => Some(Template::Margin),
+            PageDefault::Whole => Some(Template::Whole),
             PageDefault::Full => Some(Template::Full),
             PageDefault::Window => Some(Template::Window),
             PageDefault::Varied | PageDefault::Rhythm | PageDefault::Unknown => None,
@@ -628,12 +631,18 @@ pub enum Template {
     Full,
     /// One photo filling the page within its margins.
     Margin,
+    /// One photo, all of it, as large as the margins allow: its frame has its shape.
+    Whole,
     /// One photo, smaller, with room around it.
     Window,
     /// Two photos side by side, upright.
     TwoTall,
     /// Two photos one above the other.
     TwoWide,
+    /// Three photos one above the other, all of each.
+    ThreeWide,
+    /// Four photos one above the other, all of each.
+    FourColumn,
     /// Four photos, two by two.
     Four,
     /// A line of text: a chapter's title, a text of the sequence.

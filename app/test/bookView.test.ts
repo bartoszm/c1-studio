@@ -42,7 +42,11 @@ test("a page's templates sit within its margins, on its side", () => {
 
 test("templates hold as many frames as the backend says, the gap 5 mm", () => {
   const n = (t: Parameters<typeof templateFrames>[0]) => templateFrames(t, 0, F).length;
-  assert.deepEqual(["blank", "full", "margin", "window", "two_tall", "two_wide", "four", "text", "spread", "unknown"].map((t) => n(t as never)), [0, 1, 1, 1, 2, 2, 4, 1, 1, 0]);
+  assert.deepEqual(["blank", "full", "margin", "whole", "window", "two_tall", "two_wide", "three_wide", "four_column", "four", "text", "spread", "unknown"].map((t) => n(t as never)), [0, 1, 1, 1, 1, 2, 2, 3, 4, 4, 1, 1, 0]);
+  // Whole photos are drawn 3:2, whatever the page.
+  for (const t of ["whole", "three_wide", "four_column"] as const) {
+    for (const { rect } of templateFrames(t, 0, F)) close((rect.w * F.width) / (rect.h * F.height), 1.5, t);
+  }
   const [a, b] = templateFrames("two_tall", 0, F);
   close((b.rect.x - (a.rect.x + a.rect.w)) * F.width, 5, "gap");
   assert.ok(templateFrames("text", 1, F)[0].text);
@@ -306,7 +310,7 @@ test("own layouts a change dropped by itself, not those it named or a pinned spr
   assert.equal(changeText({ type: "slot_layout", slot: "s9", template: "four" }, (id) => `photo ${id}`, String), "Layout of the page of photo s9: 4 grid");
   assert.equal(appliesToStory({ type: "slot_layout", slot: "s9", template: "four" }), false);
   assert.equal(defaultLayoutName("varied"), "Varied");
-  assert.deepEqual(DEFAULT_LAYOUTS.map((d) => d.id), ["margin", "full", "window", "varied", "rhythm"]);
+  assert.deepEqual(DEFAULT_LAYOUTS.map((d) => d.id), ["whole", "margin", "full", "window", "varied", "rhythm"]);
 });
 
 test("own layouts of no photo, kept by their page numbers, that a change left on other photos", () => {

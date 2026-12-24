@@ -49,13 +49,19 @@ impl Pairs {
 }
 
 pub use crate::text::CAPTION_H;
-use crate::text::{CaptionBox, FolioSkip, Folios, Look, Looks, TextOf, TextStyles};
+use crate::text::{Align, CaptionBox, FolioSkip, Folios, Look, Looks, TextOf, TextStyles};
 /// The gap between two photos of a template, in mm.
 const GAP_MM: f64 = 5.0;
 /// The smallest a photo frame can be resized to, in mm: the window keeps to it.
 pub const MIN_FRAME_MM: f64 = 15.0;
 /// The smallest any frame is kept at, a caption's too, in mm.
 const MIN_KEPT_MM: f64 = 5.0;
+
+/// Photos' shapes as shown (width by height), by key; one not known is taken as 3:2.
+pub type Shapes = HashMap<String, (u32, u32)>;
+
+/// The shape a photo is taken to have until its own is known.
+const UNKNOWN_ASPECT: f64 = 1.5;
 
 /// What a frame of a template holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,7 +102,13 @@ pub fn template_frames(
     match template {
         Template::Blank | Template::Unknown => Vec::new(),
         Template::Full => vec![photo(at(0.0, 0.0, 1.0, 1.0))],
-        Template::Margin => vec![photo(at(m.left, m.top, bw, bh - lacks))],
+        // *Whole photo* and the columns give the cells their photos go in ([`fitted`]).
+        Template::Margin | Template::Whole => vec![photo(at(m.left, m.top, bw, bh - lacks))],
+        Template::ThreeWide | Template::FourColumn => {
+            let n = photos_in(template);
+            let row = (bh - gy * (n as f64 - 1.0)) / n as f64;
+            (0..n).map(|i| photo(at(m.left, m.top + i as f64 * (row + gy), bw, row - multi))).collect()
+        }
         Template::Window => {
             let (w, bh) = (bw * 0.84, bh - lacks);
             let h = (w * format.width / format.height / 1.5).min(bh);
@@ -128,10 +140,37 @@ pub fn template_frames(
 /// How many photos `template` takes.
 pub fn photos_in(template: Template) -> usize {
     match template {
-        Template::Full | Template::Margin | Template::Window | Template::Spread => 1,
+        Template::Full | Template::Margin | Template::Whole | Template::Window | Template::Spread => 1,
         Template::TwoTall | Template::TwoWide => 2,
-        Template::Four => 4,
+        Template::ThreeWide => 3,
+        Template::Four | Template::FourColumn => 4,
         Template::Blank | Template::Text | Template::Unknown => 0,
+    }
+}
+
+/// The frame of a photo of shape `aspect` (width / height) in the cell `cell` of `template`:
+/// the cell itself, but for the layouts that show the whole photo the largest frame of the
+/// photo's shape in it, across its middle. A photo alone on its page sits a little above the
+/// middle, as in a *Window*.
+fn fitted(template: Template, cell: Rect, aspect: f64, format: &Format) -> Rect {
+    let up = match template {
+        Template::Whole => 0.42,
+        Template::ThreeWide | Template::FourColumn => 0.5,
+        _ => return cell,
+    };
+    let (w, h) = (cell.w * format.width, cell.h * format.height);
+    let fw = w.min(h * aspect);
+    let (fw, fh) = (fw / format.width, fw / aspect / format.height);
+    Rect { x: cell.x + (cell.w - fw) / 2.0, y: cell.y + (cell.h - fh) * up, w: fw, h: fh }
+}
+
+/// The shape of the photo `content` shows in `edition`; 3:2 for one not known, or none.
+fn aspect_of(content: &Content, edition: &Edition, doc: &Doc, shapes: &Shapes) -> f64 {
+    let Content::Slot { slot } = content else { return UNKNOWN_ASPECT };
+    let key = doc.sequence.slot(*slot).and_then(|s| shown_key(edition, s));
+    match key.and_then(|k| shapes.get(&k).copied()) {
+        Some((w, h)) if w > 0 && h > 0 => f64::from(w) / f64::from(h),
+        _ => UNKNOWN_ASPECT,
     }
 }
 
@@ -168,6 +207,40 @@ pub fn caption_rect(photo: &Rect, number: u32, format: &Format, c: CaptionBox) -
     }
     let y = (1.0 - m.bottom + 0.01 + f64::from(number.saturating_sub(1)) * 0.03).min(0.94).min(limit - c.h);
     Rect { x: side as f64 + m.left, y, w: 0.45, h: c.h }
+}
+
+/// The least width of a whole photo's caption, in mm (as far as the page has room).
+const MIN_CAPTION_MM: f64 = 60.0;
+
+/// Whether `template` shows all of each photo ([`fitted`]).
+fn shows_whole(template: Template) -> bool {
+    matches!(template, Template::Whole | Template::ThreeWide | Template::FourColumn)
+}
+
+/// [`caption_rect`] on a page of `template` of a book set as `styles`. The frame of a whole
+/// photo can be narrow (an upright photo in a column): its caption is then wider than it, as
+/// far as the margins, so its words do not run down onto the next photo. It grows away from
+/// the side its words stand at, so they stay in line with the photo.
+fn caption_in(template: Template, photo: &Rect, number: u32, format: &Format, styles: &TextStyles) -> Rect {
+    let rect = caption_rect(photo, number, format, styles.caption_box());
+    let least = MIN_CAPTION_MM / format.width;
+    if !shows_whole(template) || rect.w >= least {
+        return rect;
+    }
+    let side = photo.side();
+    let m = format.page_margins(side);
+    let (left, right) = (rect.x - side as f64 - m.left, side as f64 + 1.0 - m.right - rect.x - rect.w);
+    let more = least - rect.w;
+    let (before, after) = match styles.caption.style.align {
+        Some(Align::Centre) => {
+            let each = (more / 2.0).min(left).min(right);
+            (each, each)
+        }
+        Some(Align::End) => (more.min(left), 0.0),
+        _ => (0.0, more.min(right)),
+    };
+    let (before, after) = (before.max(0.0), after.max(0.0));
+    Rect { x: rect.x - before, w: rect.w + before + after, ..rect }
 }
 
 /// Where a text frame of a template goes on the page `side`: in its kind's box (a chapter's
@@ -443,6 +516,8 @@ struct Builder<'a> {
     opening: ChapterOpening,
     format: &'a Format,
     slots: &'a HashMap<SlotId, &'a Slot>,
+    doc: &'a Doc,
+    shapes: &'a Shapes,
     out: Vec<Laid>,
     /// A left page laid out whose right page is still to come; `true` for the inside cover.
     open: Option<(Page, bool)>,
@@ -648,8 +723,13 @@ impl Builder<'_> {
                 template_frames(page.template, side, self.format, self.captions()).into_iter().zip(&page.contents)
             {
                 let id = FrameId(derive(id.0, frames.len() as u64 + 1));
-                let rect =
-                    if kind == Kind::Text { text_frame(&self.book.styles, content, self.format, side) } else { rect };
+                let rect = match kind {
+                    Kind::Text => text_frame(&self.book.styles, content, self.format, side),
+                    Kind::Photo => {
+                        let aspect = aspect_of(content, self.edition, self.doc, self.shapes);
+                        fitted(page.template, rect, aspect, self.format)
+                    }
+                };
                 frames.push(Frame { id, rect, content: content.clone() });
             }
         }
@@ -669,7 +749,13 @@ impl Builder<'_> {
                 let Content::Slot { slot } = f.content else { unreachable!("a numbered frame shows a slot") };
                 LaidFrame {
                     id: FrameId(derive(id.0, n + 1 + i as u64)),
-                    rect: caption_rect(&f.rect, f.number.unwrap_or(1), self.format, self.book.styles.caption_box()),
+                    rect: caption_in(
+                        template[f.rect.side()],
+                        &f.rect,
+                        f.number.unwrap_or(1),
+                        self.format,
+                        &self.book.styles,
+                    ),
                     content: Content::Caption { slot },
                     key: f.key.clone(),
                     crop: None,
@@ -870,13 +956,40 @@ enum Item<'a> {
 /// edition's order and with its own pages, as the book's settings say (the project's
 /// `pairs` for a book from before it had its own). An edition of a kind this build does not
 /// know lays out as no spreads.
+///
+/// Every photo is taken as 3:2: which page a slot is on never depends on the photos' shapes,
+/// but the frames of the layouts that show a whole photo do. What is drawn, exported or
+/// pinned is laid out with them ([`layout_shaped`]).
 pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
-    lay_out(edition, doc, pairs, None).0
+    layout_shaped(edition, doc, pairs, &Shapes::new())
+}
+
+/// [`layout`], the photos `shapes` ([`photo_keys`]) giving the frames that show whole photos.
+pub fn layout_shaped(edition: &Edition, doc: &Doc, pairs: Pairs, shapes: &Shapes) -> BookLayout {
+    lay_out(edition, doc, pairs, shapes, None).0
+}
+
+/// The keys of the photos `edition` shows from the story of `doc`: what [`layout_shaped`]
+/// wants the shapes of.
+pub fn photo_keys(edition: &Edition, doc: &Doc) -> Vec<String> {
+    let mut seen = HashSet::new();
+    doc.sequence
+        .slots()
+        .filter(|s| !edition.left_out.contains(&s.id))
+        .filter_map(|s| shown_key(edition, s))
+        .filter(|k| seen.insert(k.clone()))
+        .collect()
 }
 
 /// [`layout`], giving `pick`'s layout to the pages it picks as it goes; and the pick, with
 /// the pages that took it.
-fn lay_out(edition: &Edition, doc: &Doc, pairs: Pairs, pick: Option<Pick>) -> (BookLayout, Option<Pick>) {
+fn lay_out(
+    edition: &Edition,
+    doc: &Doc,
+    pairs: Pairs,
+    shapes: &Shapes,
+    pick: Option<Pick>,
+) -> (BookLayout, Option<Pick>) {
     let Some(book) = edition.as_book() else {
         let empty = BookLayout {
             format: crate::edition::Format::default(),
@@ -914,6 +1027,8 @@ fn lay_out(edition: &Edition, doc: &Doc, pairs: Pairs, pick: Option<Pick>) -> (B
         opening,
         format: &book.format,
         slots: &slots,
+        doc,
+        shapes,
         out: Vec::new(),
         open: (first_page == FirstPage::Right).then(|| (Page::blank(), true)),
         used: book.spreads.iter().map(|s| s.id).collect(),
@@ -1480,15 +1595,27 @@ impl Action {
 
 /// The ops that make `actions` in `edition`, laid out from `doc` as `pairs` say: each
 /// action read against the edition as the ones before it left it. An action that cannot
-/// be made is an error, and none is.
+/// be made is an error, and none is. Every photo is taken as 3:2, as in [`layout`].
 pub fn plan(edition: &Edition, doc: &Doc, pairs: Pairs, actions: &[Action]) -> Result<Vec<EditionOp>, Error> {
+    plan_shaped(edition, doc, pairs, &Shapes::new(), actions)
+}
+
+/// [`plan`], with the photos' `shapes` ([`photo_keys`]): a spread an action pins keeps the
+/// frames it was shown with.
+pub fn plan_shaped(
+    edition: &Edition,
+    doc: &Doc,
+    pairs: Pairs,
+    shapes: &Shapes,
+    actions: &[Action],
+) -> Result<Vec<EditionOp>, Error> {
     let mut now = edition.clone();
     // A book from before layouts by photo gets them first, while its pages are where they were.
     let mut out = migrate_layouts(edition, doc, pairs);
     crate::edition::apply(&mut now, &out)?;
     let mut moves = false;
     for action in actions {
-        let ops = plan_one(&now, doc, pairs, action)?;
+        let ops = plan_one(&now, doc, pairs, shapes, action)?;
         crate::edition::apply(&mut now, &ops)?;
         moves |= action.moves_pages(&ops);
         out.extend(ops);
@@ -1628,7 +1755,7 @@ fn set_layout(
         template,
         done: Vec::new(),
     };
-    let (after, pick) = lay_out(edition, doc, pairs, Some(pick));
+    let (after, pick) = lay_out(edition, doc, pairs, &Shapes::new(), Some(pick));
     let pick = pick.unwrap_or_else(|| unreachable!("a pick is given back"));
     // What the book keeps afterwards: the picked pages' layouts cleared, and those pages
     // that took the template given it, by their number (no photo) or by their lead slot.
@@ -1676,9 +1803,16 @@ fn kept_text(book: &Book, key: u32, lead: Option<SlotId>) -> String {
 
 const NOT_LEFT_OUT: &str = "that is not left out of this book";
 
-fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Result<Vec<EditionOp>, Error> {
+fn plan_one(
+    edition: &Edition,
+    doc: &Doc,
+    pairs: Pairs,
+    shapes: &Shapes,
+    action: &Action,
+) -> Result<Vec<EditionOp>, Error> {
     let book = edition.as_book().ok_or(Error::Unknown)?;
-    let laid = || layout(edition, doc, pairs).spreads;
+    let laid = || layout_shaped(edition, doc, pairs, shapes).spreads;
+    let aspect = |c: &Content| aspect_of(c, edition, doc, shapes);
     let find = |spreads: &[Laid], id: SpreadId| -> Result<usize, Error> {
         spreads.iter().position(|s| s.id == id).ok_or(Error::Invalid("no such spread"))
     };
@@ -1686,7 +1820,7 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
         Action::SetTemplate { spread, side, template } => {
             let spreads = laid();
             let at = find(&spreads, *spread)?;
-            let mut rebuilt = rebuild(&spreads, at, *side, *template, book, doc)?;
+            let mut rebuilt = rebuild(&spreads, at, *side, *template, book, doc, &aspect)?;
             // Texts added anywhere stay where they were.
             rebuilt.frames.extend(
                 spreads[at]
@@ -1731,15 +1865,25 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
             }
             let mut ops = pin(s, book);
             ops.push(EditionOp::SwapFrames { spread: *spread, a: *a, b: *b });
-            // Each caption goes with its photo, to where a caption of the frame goes.
+            // Each caption goes with its photo, to where a caption of the frame goes. A frame
+            // that shows a whole photo takes the shape of the photo it gets.
             for (from, to) in [(fa, fb), (fb, fa)] {
+                let to_rect = match from.content {
+                    // A frame left empty keeps its place.
+                    Content::Empty => to.rect,
+                    _ => refitted(s, to, aspect(&to.content), aspect(&from.content), book, &book.format),
+                };
+                if to_rect != to.rect {
+                    ops.push(EditionOp::SetFrame { spread: *spread, frame: to.id, rect: to_rect });
+                }
                 let Content::Slot { slot } = from.content else { continue };
                 if let Some(caption) = s.frames.iter().find(|f| f.content == Content::Caption { slot }) {
-                    let rect = caption_rect(
-                        &to.rect,
+                    let rect = caption_in(
+                        s.template[to.rect.side()],
+                        &to_rect,
                         to.number.or(from.number).unwrap_or(1),
                         &book.format,
-                        book.styles.caption_box(),
+                        &book.styles,
                     );
                     ops.push(EditionOp::SetFrame { spread: *spread, frame: caption.id, rect });
                 }
@@ -1805,11 +1949,30 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
                     return Err(Error::Invalid("that photo is not in the stack"));
                 }
             }
-            vec![EditionOp::Choose { slot: *slot, key: key.clone() }]
+            let mut ops = vec![EditionOp::Choose { slot: *slot, key: key.clone() }];
+            // On a pinned spread too, a frame that shows a whole photo shows all of this one.
+            if book.spreads.iter().any(|s| s.slots.contains(slot) && s.template.iter().any(|t| shows_whole(*t))) {
+                let mut then = edition.clone();
+                crate::edition::apply(&mut then, &ops)?;
+                let new = |c: &Content| aspect_of(c, &then, doc, shapes);
+                for s in laid().iter().filter(|s| s.pinned) {
+                    ops.extend(refit(s, book, &book.format, &aspect, &new, |c| *c == Content::Slot { slot: *slot }));
+                }
+            }
+            ops
         }
         Action::ResetSpread { spread } => vec![EditionOp::ResetSpread { spread: *spread }],
         Action::Reviewed { spread } => vec![EditionOp::Reviewed { spread: *spread }],
-        Action::SetFormat { format } => vec![EditionOp::SetFormat { format: *format }],
+        Action::SetFormat { format } => {
+            // The whole photos of pinned spreads stay whole on the new page.
+            let mut ops = vec![EditionOp::SetFormat { format: *format }];
+            if book.spreads.iter().any(|s| s.template.iter().any(|t| shows_whole(*t))) {
+                for s in laid().iter().filter(|s| s.pinned) {
+                    ops.extend(refit(s, book, format, &aspect, &aspect, |_| true));
+                }
+            }
+            ops
+        }
         Action::SetChapterPages { mode } => {
             if *mode == ChapterPages::Unknown {
                 return Err(Error::Unknown);
@@ -1899,7 +2062,7 @@ fn plan_one(edition: &Edition, doc: &Doc, pairs: Pairs, action: &Action) -> Resu
             Change::LeftOut { slot } => overlay::bring_back(edition, &[*slot], NOT_LEFT_OUT)?,
             Change::Insert { insert, .. } => take_insert(book, *insert, None)?,
             Change::ChapterPage { section } => {
-                plan_one(edition, doc, pairs, &Action::RestoreChapterPage { section: *section })?
+                plan_one(edition, doc, pairs, shapes, &Action::RestoreChapterPage { section: *section })?
             }
             Change::PageLayout { page, .. } => {
                 if !book.pages.contains_key(page) {
@@ -2017,7 +2180,8 @@ fn pin(laid: &Laid, book: &Book) -> Vec<EditionOp> {
         let photos = laid.frames.iter().filter(|f| f.key.is_some() && f.number.is_some());
         for f in photos {
             if let Content::Slot { slot } = f.content {
-                let rect = caption_rect(&f.rect, f.number.unwrap_or(1), &book.format, book.styles.caption_box());
+                let t = laid.template[f.rect.side()];
+                let rect = caption_in(t, &f.rect, f.number.unwrap_or(1), &book.format, &book.styles);
                 spread.frames.push(Frame { id: FrameId::new(), rect, content: Content::Caption { slot } });
             }
         }
@@ -2066,6 +2230,85 @@ fn within(rect: &Rect, format: &Format) -> Result<Rect, Error> {
     Ok(Rect { x: rect.x.clamp(-0.02, 2.02 - w), y: rect.y.clamp(-0.02, 1.02 - h), w, h })
 }
 
+/// The place of the frame `f` of `s` when it gets a photo of shape `new` for one of shape
+/// `old`, on a page of `format`: where its layout shows whole photos and it shows all of its
+/// photo now, a place that shows all of the new one; else (a frame the user cut) as it is. In
+/// its cell when it is where the layout put it, else around where it was moved to.
+fn refitted(s: &Laid, f: &LaidFrame, old: f64, new: f64, book: &Book, format: &Format) -> Rect {
+    let side = f.rect.side();
+    let (template, was) = (s.template[side], &book.format);
+    if !shows_whole(template) {
+        return f.rect;
+    }
+    let shape = f.rect.w * was.width / (f.rect.h * was.height);
+    // An empty frame has the shape of the photo that was in it.
+    let old = if f.key.is_some() { old } else { shape };
+    if (shape / old - 1.0).abs() > 0.005 || (was == format && (new / old - 1.0).abs() < 1e-9) {
+        return f.rect;
+    }
+    let captions = book.styles.caption_box();
+    let now = (book.captions != CaptionMode::None).then_some(captions);
+    // Captions may have been shown or hidden since it was pinned.
+    for shown in [now, if now.is_some() { None } else { Some(captions) }] {
+        let at = template_frames(template, side, was, shown)
+            .iter()
+            .position(|(_, cell)| same_place(&fitted(template, *cell, old, was), &f.rect));
+        if let Some((_, cell)) = at.and_then(|i| template_frames(template, side, format, now).into_iter().nth(i)) {
+            return fitted(template, cell, new, format);
+        }
+    }
+    // Around its middle, in the margins: as long as it was, in a column as high as it was (the
+    // photos above and below are near).
+    let (x, y) = (f.rect.x + f.rect.w / 2.0, f.rect.y + f.rect.h / 2.0);
+    let (w, h) = (f.rect.w * format.width, f.rect.h * format.height);
+    let m = format.page_margins(side);
+    let s = side as f64;
+    let room = |from: f64, to: f64, size: f64| if from.min(to) > 0.0 { from.min(to) * 2.0 * size } else { f64::MAX };
+    let long = if template == Template::Whole { w.max(h) } else { f64::MAX };
+    let high = if template == Template::Whole { long } else { h };
+    let wide = long.min(room(x - s - m.left, s + 1.0 - m.right - x, format.width).max(w));
+    let high = high.min(room(y - m.top, 1.0 - m.bottom - y, format.height).max(h));
+    let w = wide.min(high * new);
+    let (w, h) = (w / format.width, w / new / format.height);
+    Rect { x: x - w / 2.0, y: y - h / 2.0, w, h }
+}
+
+fn same_place(a: &Rect, b: &Rect) -> bool {
+    [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].iter().all(|d| d.abs() < 1e-6)
+}
+
+/// The ops that keep the photos of the pinned spread `s` whole ([`refitted`]) as their shapes
+/// go from `old` to `new` and the page to `format`; only the frames whose content `which`
+/// takes. A caption the user has not moved goes with its photo.
+fn refit(
+    s: &Laid,
+    book: &Book,
+    format: &Format,
+    old: &dyn Fn(&Content) -> f64,
+    new: &dyn Fn(&Content) -> f64,
+    which: impl Fn(&Content) -> bool,
+) -> Vec<EditionOp> {
+    let mut ops = Vec::new();
+    let mut set = |frame: FrameId, rect: Rect| ops.push(EditionOp::SetFrame { spread: s.id, frame, rect });
+    for f in s.frames.iter().filter(|f| f.key.is_some() && which(&f.content)) {
+        let Content::Slot { slot } = f.content else { continue };
+        let rect = refitted(s, f, old(&f.content), new(&f.content), book, format);
+        if rect == f.rect {
+            continue;
+        }
+        set(f.id, rect);
+        // The stored spread has its captions when the book hides them too.
+        let caption = book.spread(s.id).and_then(|p| p.frames.iter().find(|c| c.content == Content::Caption { slot }));
+        let (template, n) = (s.template[f.rect.side()], f.number.unwrap_or(1));
+        if let Some(c) = caption
+            && same_place(&c.rect, &caption_in(template, &f.rect, n, &book.format, &book.styles))
+        {
+            set(c.id, caption_in(template, &rect, n, format, &book.styles));
+        }
+    }
+    ops
+}
+
 /// The spread at `at` of `spreads` with `template` on its page `side` (across it, for a
 /// spread template): its contents in reading order put into the new frames, the photos
 /// laid out next pulled into frames left empty, and its captions kept where moved.
@@ -2076,6 +2319,7 @@ fn rebuild(
     template: Template,
     book: &Book,
     doc: &Doc,
+    aspect: &dyn Fn(&Content) -> f64,
 ) -> Result<Spread, Error> {
     let format = &book.format;
     let cap = book.styles.caption_box();
@@ -2151,7 +2395,10 @@ fn rebuild(
                     .unwrap_or(Content::Empty),
                 Kind::Text => texts.pop_front().unwrap_or(Content::Text { text: String::new(), added: false }),
             };
-            let rect = if kind == Kind::Text { text_frame(&book.styles, &content, format, side) } else { rect };
+            let rect = match kind {
+                Kind::Text => text_frame(&book.styles, &content, format, side),
+                Kind::Photo => fitted(pages[side], rect, aspect(&content), format),
+            };
             out.push(Frame { id: FrameId::new(), rect, content });
         }
     }
@@ -2169,6 +2416,7 @@ fn rebuild(
     let mut photos_now: Vec<(usize, Rect)> =
         out.iter().enumerate().filter(|(_, f)| is_photo(&f.content)).map(|(i, f)| (i, f.rect)).collect();
     photos_now.sort_by(|a, b| reading(&a.1, &b.1));
+    let whole = s.template.iter().chain(&pages).any(|t| shows_whole(*t));
     let mut captions = Vec::new();
     for (n, (i, rect)) in photos_now.iter().enumerate() {
         let Content::Slot { slot } = out[*i].content else { continue };
@@ -2176,9 +2424,17 @@ fn rebuild(
             continue;
         }
         let kept = s.frames.iter().find(|f| f.content == Content::Caption { slot });
+        // Where it goes by its photo's frame as it was: there, the user has not moved it. (The
+        // layouts that do not show whole photos keep it all the same, as they always did.)
+        let by_default = |c: &LaidFrame| {
+            s.frames.iter().find(|f| f.content == Content::Slot { slot }).is_some_and(|f| {
+                let was = caption_in(s.template[f.rect.side()], &f.rect, f.number.unwrap_or(1), format, &book.styles);
+                same_place(&c.rect, &was)
+            })
+        };
         let rect = match kept {
-            Some(f) if s.pinned => f.rect,
-            _ => caption_rect(rect, n as u32 + 1, format, cap),
+            Some(f) if s.pinned && !(whole && by_default(f)) => f.rect,
+            _ => caption_in(pages[rect.side()], rect, n as u32 + 1, format, &book.styles),
         };
         captions.push(Frame { id: kept.map_or_else(FrameId::new, |f| f.id), rect, content: Content::Caption { slot } });
     }
