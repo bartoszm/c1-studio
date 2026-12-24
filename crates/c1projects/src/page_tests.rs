@@ -649,6 +649,21 @@ fn several_pages_take_a_layout_at_once_each_following_its_photo() {
     assert_eq!(pages(&layout(&e, &doc, LEFT)).len(), 8);
 }
 
+#[test]
+fn a_page_pushed_onto_a_picked_pages_number_keeps_its_own_layout() {
+    let doc = story(&[("", 12)]);
+    let mut e = plain(&doc, LEFT);
+    let ids: Vec<SlotId> = doc.sequence.slots().map(|s| s.id).collect();
+    // p.4 is 2 tall; Blank on p.1 and p.5 pushes it to p.5.
+    act(&mut e, &doc, LEFT, Action::SetLayout { pages: vec![4], template: Some(Template::TwoTall) });
+    act(&mut e, &doc, LEFT, Action::SetLayout { pages: vec![1, 5], template: Some(Template::Blank) });
+    let l = layout(&e, &doc, LEFT);
+    assert_eq!((template_of(&l, 5), &page(&l, 5).slots[..]), (Template::TwoTall, &ids[3..5]));
+    // The photo p.5 held has its blank page before it.
+    assert_eq!(e.as_book().unwrap().pages.keys().copied().collect::<Vec<_>>(), [1, 6]);
+    assert_eq!((template_of(&l, 6), page(&l, 6).lead), (Template::Blank, Some(ids[5])));
+}
+
 /// [`Action::SetLayout`] made the long way: the picked pages' own layouts dropped, then for
 /// each photo they held (or pushed on), in order, the layout set on the first page laid out
 /// with it first, the book laid out again after each.
@@ -734,8 +749,8 @@ fn random_layout(rng: &mut SmallRng, edition: &Edition, doc: &Doc, pairs: Pairs)
 #[test]
 fn several_pages_at_once_are_the_pages_one_at_a_time_in_order() {
     let mut tried = 0;
-    // Seed 38 gives Text to pages of which some have it already: #222.
-    for seed in (0..150u64).filter(|s| *s != 38) {
+    // Few books have a page's own layout land on a picked page's number (#222: 6 of these).
+    for seed in 0..1500u64 {
         let mut rng = SmallRng::seed_from_u64(1000 + seed);
         let doc = random_story(&mut rng, seed, false);
         let pairs = if seed % 2 == 0 { LEFT } else { RIGHT };
@@ -765,7 +780,7 @@ fn several_pages_at_once_are_the_pages_one_at_a_time_in_order() {
         assert_eq!(at_once.as_book().unwrap().pages, one_by_one.as_book().unwrap().pages, "{case}");
         assert_eq!(at_once.as_book().unwrap().slots, one_by_one.as_book().unwrap().slots, "{case}");
     }
-    assert!(tried > 100, "{tried}");
+    assert!(tried > 1000, "{tried}");
 }
 
 #[test]
