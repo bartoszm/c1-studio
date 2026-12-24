@@ -8,6 +8,10 @@
 - **Varied looks at the photos.** *Varied* as a book's *Default layout* now goes Whole photo, Window, Whole photo, Full in turn, by each photo's shape: *Window* only for a landscape photo, and *Window* or *Full* only where it cuts a quarter of the photo or less, else *Whole photo*. A book already on Varied keeps its layouts as *Varied (classic)*, offered only while the book has it. C1 Studio 0.14.0 opens a book on the new Varied read-only.
 - **A mark on photos cut a lot.** A photo in a book that loses more than a quarter to its frame says how much (*✂ 47%*), on the spread and in the strip below, unless you set its crop by hand. The mark is never exported.
 
+### Fixed
+
+- **A layout given to several pages of a book at once.** *Text-only page* or *Blank* on several pages picked together could miss some of them, land on others, and undo the own layout of a page not picked. Each picked page now gets its layout, as when given one at a time (#222).
+
 ## 0.14.0 — 2026-12-20
 
 ### New

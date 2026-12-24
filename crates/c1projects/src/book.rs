@@ -598,9 +598,16 @@ impl Builder<'_> {
                     return Some(PageLayout { template, text: text() });
                 }
             }
-            // A picked page back on the default; a page not picked keeps its own.
-            if pick.cleared.contains(&key) || (by_slot && pick.cleared_slots.contains(&lead)) {
+            // A picked page back on the default; a page not picked keeps its own, whatever
+            // number it has by now: only a layout kept by number goes by the number.
+            let slot_cleared = pick.cleared_slots.contains(&lead);
+            if by_slot && slot_cleared {
                 return None;
+            }
+            if !by_slot && pick.cleared.contains(&key) {
+                // The one its photo has shows again.
+                let own = self.book.slots.get(&lead).filter(|l| !slot_cleared && l.template != Template::Unknown);
+                return own.cloned();
             }
         }
         kept.cloned()
