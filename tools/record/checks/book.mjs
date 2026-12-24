@@ -11,7 +11,7 @@
 // format by a preset (pinned spreads to review, one marked reviewed), undoes and redoes,
 // resets a spread to its template, takes a chapter's title page out and puts it back (by
 // the bar, the book bar's "changes vs story" chip, Delete and Ctrl+Z, and Chapter start: Continue
-// in Book settings), sets the Default layout (Varied, Margin), picks several pages (Ctrl+click,
+// in Book settings), sets the Default layout (Varied (by shape), Margin), picks several pages (Ctrl+click,
 // Shift+click across spreads, the page menu's chapter pick) and gives them one layout in
 // one change (Ctrl+Z, Book default, Esc), uses Layout ▸ in the page menu (Shift+F10) and
 // sees a page's own layout dropped when a page put before it takes its number, renames
@@ -516,14 +516,14 @@ export default {
       await d.click(".book .settings .seg button", "Title spread");
       check("Title spread brings them back", await poll(titled));
 
-      // Default layout: Varied gives the photo pages Margin, Window, Margin, Full in turn.
+      // Default layout: Varied gives the photo pages Whole photo, Window or Full, by their shapes.
       await d.click(".book .settings .seg button", "Varied");
       const varied = await poll(async () => {
         const l = await lay();
-        return l.book.default_layout === "varied" && l;
+        return l.book.default_layout === "varied_by_shape" && l;
       });
       const used = new Set((varied?.book.spreads ?? []).flatMap((x) => [0, 1].flatMap((k) => (x.sides[k].key != null && !x.sides[k].own ? [x.template[k]] : []))));
-      check("Default layout: Varied lays the photo pages out in turn", varied && ["margin", "window", "full"].every((t) => used.has(t)), { used: [...used], said: await said() });
+      check("Default layout: Varied lays the photo pages out by their shapes", varied && used.has("whole") && [...used].every((t) => ["whole", "window", "full"].includes(t)), { used: [...used], said: await said() });
       check("the said line tells the default layout", await saidLike(/^Default layout: Varied/), await said());
       await d.click(".book .settings .seg button", "Margin");
       check("Default layout: Margin again", await poll(async () => (await lay()).book.default_layout === "margin"));

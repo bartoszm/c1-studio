@@ -27,7 +27,7 @@ use crate::crop::Crop;
 use crate::edition::{
     Book, CaptionMode, ChapterOpening, ChapterPages, Content, Edition, EditionOp, Format, Frame, FrameId, Insert,
     InsertId, InsertKind, PageDefault, PageLayout, PageMargins, Pairing, Place, Rect, Spread, SpreadId, Template,
-    VARIED, default_rhythm,
+    VARIED, default_rhythm, varied_by_shape,
 };
 use crate::flow::{self, Step, Unit, Why};
 use crate::overlay::{self, Change, Placed};
@@ -531,7 +531,8 @@ struct Builder<'a> {
     /// The rhythm a book from before page layouts is laid out on, and its next beat.
     rhythm: Vec<[Template; 2]>,
     beat: usize,
-    /// How many photo pages took the default so far (for [`PageDefault::Varied`]).
+    /// How many photo pages took the default so far (for [`PageDefault::Varied`] and
+    /// [`PageDefault::VariedByShape`]).
     auto: usize,
     /// A layout being given to several pages at once.
     pick: Option<Pick>,
@@ -605,19 +606,29 @@ impl Builder<'_> {
         kept.cloned()
     }
 
-    /// The template the book's default gives the next photo page, `left` photos of its run
-    /// still to lay (this page's too). `facing`: the page faces its chapter's title. A
-    /// book's rhythm lays a spread at a time: on a left page it says the right page's too,
-    /// into `due`; on a right page it lays `was`, the one due, if any.
+    /// The template the book's default gives the next photo page, which starts with `lead`,
+    /// `left` photos of its run still to lay (this page's too). `facing`: the page faces its
+    /// chapter's title. A book's rhythm lays a spread at a time: on a left page it says the
+    /// right page's too, into `due`; on a right page it lays `was`, the one due, if any.
     fn auto_template(
         &mut self,
+        lead: SlotId,
         left: usize,
         facing: bool,
         was: Option<Template>,
         due: &mut Option<Template>,
     ) -> Template {
         if self.default != PageDefault::Rhythm {
-            let t = self.default.template().unwrap_or(VARIED[self.auto % VARIED.len()]);
+            let t = match self.default {
+                PageDefault::VariedByShape => {
+                    let photo = aspect_of(&Content::Slot { slot: lead }, self.edition, self.doc, self.shapes);
+                    let page = self.format.width / self.format.height;
+                    // Its shape is the same on both pages.
+                    let window = template_frames(Template::Window, 0, self.format, self.captions())[0].1;
+                    varied_by_shape(self.auto, photo, page, page * window.w / window.h)
+                }
+                d => d.template().unwrap_or(VARIED[self.auto % VARIED.len()]),
+            };
             self.auto += 1;
             return t;
         }
@@ -958,8 +969,9 @@ enum Item<'a> {
 /// know lays out as no spreads.
 ///
 /// Every photo is taken as 3:2: which page a slot is on never depends on the photos' shapes,
-/// but the frames of the layouts that show a whole photo do. What is drawn, exported or
-/// pinned is laid out with them ([`layout_shaped`]).
+/// but the frames of the layouts that show a whole photo do, and which layouts of one photo
+/// [`PageDefault::VariedByShape`] gives. What is drawn, exported or pinned is laid out with
+/// them ([`layout_shaped`]).
 pub fn layout(edition: &Edition, doc: &Doc, pairs: Pairs) -> BookLayout {
     layout_shaped(edition, doc, pairs, &Shapes::new())
 }
@@ -1342,7 +1354,7 @@ fn lay_run(b: &mut Builder<'_>, run: Vec<SlotId>, facing: bool) {
         let own = b.own_layout(key, lead);
         let template = match &own {
             Some(l) => l.template,
-            None => b.auto_template(queue.len(), facing, was, &mut due),
+            None => b.auto_template(lead, queue.len(), facing, was, &mut due),
         };
         facing = false;
         let mark = |page: Page| Page { key: Some(key), own: own.is_some(), lead: Some(lead), ..page };

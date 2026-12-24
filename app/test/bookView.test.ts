@@ -4,7 +4,7 @@ import type { BookFormat, BookPhoto, BookSpread, Edition, LaidFrame, LaidSpread,
 import {
   CHAPTER_START, FORMAT_PRESETS, appliesToStory, changeText, nearOf, PAGE_TEMPLATES, aspectOf, captionSource, captionText, chapterName, chapterPageOn, chooseKey, cornerScale, cropOf,
   cycledKey, formatProblem, formatText, frameAt, isPhoto, needsSharp, nudged, pagesText, removedChapterPages, sameCrop, sameFormat, sideOf, slotOf,
-  stripWindow, takesPhoto, templateFrames, templateName, DEFAULT_LAYOUTS, anchorsOf, chapterKeys, defaultLayoutName, droppedLayouts, droppedText,
+  stripWindow, takesPhoto, templateFrames, templateName, heavyCut, offeredLayouts, anchorsOf, chapterKeys, defaultLayoutName, droppedLayouts, droppedText,
   keysBetween, keysLeading, layoutEffect, layoutPages, leadOf, ownLayouts, pageCount, shiftedLayouts, shiftedText,
 } from "../src/lib/bookView";
 
@@ -309,8 +309,27 @@ test("own layouts a change dropped by itself, not those it named or a pinned spr
   assert.equal(appliesToStory({ type: "page_layout", page: 7, template: "four" }), false);
   assert.equal(changeText({ type: "slot_layout", slot: "s9", template: "four" }, (id) => `photo ${id}`, String), "Layout of the page of photo s9: 4 grid");
   assert.equal(appliesToStory({ type: "slot_layout", slot: "s9", template: "four" }), false);
-  assert.equal(defaultLayoutName("varied"), "Varied");
-  assert.deepEqual(DEFAULT_LAYOUTS.map((d) => d.id), ["whole", "margin", "full", "window", "varied", "rhythm"]);
+  assert.equal(defaultLayoutName("varied_by_shape"), "Varied");
+  assert.equal(defaultLayoutName("varied"), "Varied (classic)");
+});
+
+test("the older Default layouts are offered only to a book that has them", () => {
+  const ids = (now: Parameters<typeof offeredLayouts>[0]) => offeredLayouts(now).map((d) => d.id);
+  const now = ["whole", "margin", "full", "window", "varied_by_shape"];
+  assert.deepEqual(ids("whole"), now);
+  assert.deepEqual(ids("varied"), [...now, "varied"]);
+  assert.deepEqual(ids("rhythm"), [...now, "rhythm"]);
+});
+
+test("a photo cut by more than a quarter is marked, unless its crop was set by hand", () => {
+  const photo = (w: number, h: number) => ({ shown: [w, h] }) as unknown as Parameters<typeof heavyCut>[1];
+  const auto = { crop: null };
+  assert.equal(heavyCut(auto, photo(6000, 4000), 0.8), 47, "a landscape photo filling an upright page");
+  assert.equal(heavyCut(auto, photo(4000, 6000), 1.5), 56);
+  assert.equal(heavyCut(auto, photo(3000, 4000), 1), null, "a quarter is not marked");
+  assert.equal(heavyCut(auto, photo(6000, 4000), 1.5), null);
+  assert.equal(heavyCut({ crop: { zoom: 1, cx: 0.3, cy: 0.5 } }, photo(6000, 4000), 0.8), null);
+  assert.equal(heavyCut(auto, undefined, 0.5), null, "its size not known yet");
 });
 
 test("own layouts of no photo, kept by their page numbers, that a change left on other photos", () => {
