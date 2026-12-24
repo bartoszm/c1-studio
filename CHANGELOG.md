@@ -5,6 +5,8 @@
 ### New
 
 - **Whole photos in a book.** A new layout, *Whole photo*, shows all of a photo as large as the margins allow, its caption right under it; new books start on it (*Book setup › Default layout*), books already made keep theirs. *3 wide* and *4 in a column* put whole photos one above the other. C1 Studio 0.14.0 opens a book that uses these layouts read-only.
+- **Varied looks at the photos.** *Varied* as a book's *Default layout* now goes Whole photo, Window, Whole photo, Full in turn, by each photo's shape: *Window* only for a landscape photo, *Full* only where it cuts a quarter of the photo or less, *Whole photo* instead. A book already on Varied keeps its layouts as *Varied (classic)*, offered only while the book has it. C1 Studio 0.14.0 opens a book on the new Varied read-only.
+- **A mark on photos cut a lot.** A photo in a book that loses more than a quarter to its frame says how much (*✂ 47%*), on the spread and in the strip below, unless you set its crop by hand. The mark is never exported.
 
 ## 0.14.0 — 2026-12-20
 

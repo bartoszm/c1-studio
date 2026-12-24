@@ -9,7 +9,7 @@ import type {
   Place, ReviewWhy, SectionId, SlotId, StoryChange,
 } from "./api";
 import { pageMargins, reviewText } from "./book";
-import { centred, clamped } from "./bookCrop";
+import { centred, clamped, fitZoom } from "./bookCrop";
 
 /** The layouts of one page, in the layout bar's order, and their names. */
 export const PAGE_TEMPLATES: { id: Exclude<BookTemplate, "spread" | "unknown">; name: string }[] = [
@@ -31,16 +31,20 @@ export function templateName(t: BookTemplate): string {
   return PAGE_TEMPLATES.find((p) => p.id === t)?.name ?? "Unknown";
 }
 
-/** A book's Default layouts, as Book settings offers them ("rhythm" only shown while the
- *  book has it: a book from before page layouts). */
+/** A book's Default layouts. */
 export const DEFAULT_LAYOUTS: { id: Exclude<PageDefault, "unknown">; name: string; title: string }[] = [
   { id: "whole", name: "Whole photo", title: "Every photo page: one photo, all of it, within the margins" },
   { id: "margin", name: "Margin", title: "Every photo page: one photo filling the page within the margins, cut to fit" },
   { id: "full", name: "Full bleed", title: "Every photo page: one photo to the edges" },
   { id: "window", name: "Window", title: "Every photo page: one smaller photo, with room around it" },
-  { id: "varied", name: "Varied", title: "Margin, Window, Margin, Full in turn" },
+  { id: "varied_by_shape", name: "Varied", title: "Whole photo, Window, Whole photo, Full in turn, by each photo's shape: Window only for a landscape photo, Full only where it cuts a quarter of the photo or less, Whole photo instead" },
+  { id: "varied", name: "Varied (classic)", title: "Margin, Window, Margin, Full in turn, whatever the photo's shape" },
   { id: "rhythm", name: "Classic rhythm", title: "As books were laid out before page layouts: spread by spread, on a rhythm of templates" },
 ];
+
+/** The Default layouts Book setup offers a book on `now`: the older ones ("varied", "rhythm")
+ *  only while the book has them. */
+export const offeredLayouts = (now: PageDefault | null) => DEFAULT_LAYOUTS.filter((d) => (d.id !== "varied" && d.id !== "rhythm") || d.id === now);
 
 export const defaultLayoutName = (d: PageDefault) => DEFAULT_LAYOUTS.find((x) => x.id === d)?.name ?? "Unknown";
 
@@ -296,6 +300,17 @@ export const aspectOf = (p: BookPhoto | undefined) => (p?.shown ? p.shown[0] / p
  *  bounds for the frame's shape now. */
 export function cropOf(f: Pick<LaidFrame, "crop">, p: BookPhoto | undefined, shape: number): BookCrop {
   return clamped(f.crop ?? centred(p?.subject), aspectOf(p), shape);
+}
+
+/** The most of a photo a frame cuts without a mark. */
+const MARK_CUT = 0.25;
+
+/** The share of its photo the frame `f` (now of shape `shape`) cuts, in percent, where that
+ *  is a lot; null for less, for a crop set by hand, and until the photo's size is known. */
+export function heavyCut(f: Pick<LaidFrame, "crop">, p: BookPhoto | undefined, shape: number): number | null {
+  if (f.crop || !p?.shown) return null;
+  const cut = 1 - fitZoom(aspectOf(p), shape);
+  return cut > MARK_CUT ? Math.round(cut * 100) : null;
 }
 
 /** Two crops the same, near enough to change nothing. */

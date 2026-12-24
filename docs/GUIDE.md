@@ -1470,7 +1470,11 @@ this setting lays out facing pages, as it did. *Default layout* is the layout of
 that has none of its own (below): *Whole photo* (new books: all of the photo, as large as
 the margins allow), *Margin* (fills the page within the margins, cutting what does not
 fit), *Full bleed*, *Window*, or
-*Varied* (Margin, Window, Margin, Full in turn). A book made before page layouts shows
+*Varied* (Whole photo, Window, Whole photo, Full in turn, by each photo's shape: Window
+only for a landscape photo, Full only where it cuts a quarter of the photo or less, Whole
+photo instead). A book on the Varied of 0.14.0 or before keeps it as *Varied (classic)*
+(Margin, Window, Margin, Full in turn, whatever the shape) until you pick another; then it
+is gone from the list. A book made before page layouts shows
 *Classic rhythm* there and looks exactly as it did: spread by spread, on the old rhythm of
 templates (Blank facing Window, 2 tall facing Margin, a photo across the spread, Margin
 facing Blank, 2 wide facing Full, Window facing Window; a run too short for the next one
@@ -1559,6 +1563,11 @@ and how many pages the book gained or lost. *Book default* gives the page the bo
 Default layout again. Right-click a page for the same as *Layout ▸*. Layouts of more than
 one photo keep room under each frame for its caption, so a caption never lands on the
 photo below it or on another caption.
+
+**Photos cut a lot.** A photo that loses more than a quarter to its frame has a mark with
+the share cut (*✂ 47%*), and so has its spread in the strip (the most any of its photos
+loses). Give the page *Whole photo* to show all of it, or set the crop by hand
+(double-click): a crop of your own is not marked. The mark is never exported.
 
 A photo page's own layout is kept by the photo that leads the page, so it follows that
 photo when pages move (a blank page inserted before it, a photo taken out of the story).

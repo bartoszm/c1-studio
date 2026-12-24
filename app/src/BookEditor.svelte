@@ -36,9 +36,9 @@
   import { centred, clamped, fitZoom, panned, placement, ppi, scaled } from "./lib/bookCrop";
   import {
     CAPTION_SOURCE, CHAPTER_START, FORMAT_PRESETS, INSERT_NAMES, appliesToStory, changeText, nearOf, PAGE_TEMPLATES, aspectOf, captionSource, captionText, chapterName, chapterPageOn, chooseKey,
-    cornerScale, cropOf, cycledKey, formatProblem, formatText, frameAt, isPhoto, isText, needsSharp, nudged, pagesText, removedChapterPages,
+    cornerScale, cropOf, cycledKey, formatProblem, formatText, frameAt, heavyCut, isPhoto, isText, needsSharp, nudged, offeredLayouts, pagesText, removedChapterPages,
     reviewTitle, sameCrop, sameFormat, sideOf, slotOf, stripWindow, takesPhoto, templateFrames, templateName,
-    DEFAULT_LAYOUTS, anchorsOf, chapterKeys, defaultLayoutName, droppedLayouts, droppedText, keysBetween, keysLeading, layoutEffect, layoutPages,
+    anchorsOf, chapterKeys, defaultLayoutName, droppedLayouts, droppedText, keysBetween, keysLeading, layoutEffect, layoutPages,
     leadOf, ownLayouts, pageCount, shiftedLayouts, shiftedText, type LayoutPage,
   } from "./lib/bookView";
   import { keepFlag, readFlag } from "./lib/stored";
@@ -1636,6 +1636,9 @@
     if (!p?.shown || !format) return null;
     return Math.round(ppi(c, aspectOf(p), frameShape(format, r), p.shown[0], r.w * format.width));
   }
+  /** The most any photo of `s` is cut, in percent; 0 when none is cut a lot. */
+  const worstCut = (s: LaidSpread) =>
+    format ? Math.max(0, ...s.frames.filter(isPhoto).map((f) => heavyCut(f, photos.get(f.key!), frameShape(format, f.rect)) ?? 0)) : 0;
   /** A text page of the book's own: typed in place, as a text frame is. */
   const ownText = (f: LaidFrame) => f.content.type === "insert" && inserts.get(f.content.insert)?.kind === "text";
   function slotWords(f: LaidFrame): { text: string; muted: boolean } {
@@ -1736,14 +1739,14 @@
           {#if defaultLayout && defaultLayout !== "unknown"}
             <span class="muted">Default layout</span>
             <span class="seg" role="group" aria-label="Default layout">
-              {#each DEFAULT_LAYOUTS.filter((d) => d.id !== "rhythm" || defaultLayout === "rhythm") as d (d.id)}
+              {#each offeredLayouts(defaultLayout) as d (d.id)}
                 <button class="toggle" class:on={defaultLayout === d.id} aria-pressed={defaultLayout === d.id} title={d.title} disabled={readOnly} onclick={() => setDefaultLayout(d.id)}>{d.name}</button>
               {/each}
             </span>
           {/if}
         </div>
         <p class="muted"><b>Continue</b>: no title page, the photos run on. <b>Title page</b>: the chapter's title on a page of its own. <b>Title spread</b>: the title on a left page, the chapter's first photo facing it, on a new spread (a blank page before it when needed). Untitled chapters never get a title page.</p>
-        <p class="muted"><b>Default layout</b>: what every photo page without a layout of its own takes. A page's own layout (the layout bar) is kept by its page number.{defaultLayout === "rhythm" ? " Classic rhythm: this book is laid out as before page layouts; once you pick another, it is gone from the list." : ""}</p>
+        <p class="muted"><b>Default layout</b>: what every photo page without a layout of its own takes. A page's own layout (the layout bar) is kept by its page number.{defaultLayout === "rhythm" ? " Classic rhythm: this book is laid out as before page layouts; once you pick another, it is gone from the list." : defaultLayout === "varied" ? " Varied (classic) does not look at the photos' shapes; once you pick another, it is gone from the list." : ""}</p>
         <p class="muted">These are this book's own: the story and the other books keep theirs.</p>
         <div class="buttons"><span class="muted">Changes apply immediately</span><button class="toggle" onclick={closeSetup}>Done</button></div>
       </div>
@@ -1984,6 +1987,7 @@
               {@const c = inCrop && cropping ? cropping.now : cropOf(fr, p, shape)}
               {@const aspect = aspectOf(p)}
               {@const q = ppiOf(fr, r, c)}
+              {@const cut = inCrop ? null : heavyCut(fr, p, shape)}
               {@const stack = stackOf(fr)}
               <div class="frame photo" class:sel={sel === fr.id && !inCrop} class:cropping={inCrop} class:target={swapTo === fr.id} data-frame={fr.id} style={boxStyle(r)}>
                 {#if inCrop}
@@ -1992,6 +1996,7 @@
                 <div class="clip"><div class="ph" style={photoStyle(c, aspect, shape)}>{@render pic(p, fr.key!)}</div></div>
                 {#if fr.number}<i class="num" aria-hidden="true">{fr.number}</i>{/if}
                 {#if !previewing && q !== null && q < 300}<i class="ppi" class:bad={q < SOFT_PPI} title="Library preview at {q} ppi · {q < SOFT_PPI ? 'too soft for print' : 'on the edge'}. Reduce the frame or export with a larger final file.">{q} ppi</i>{/if}
+                {#if cut !== null}<i class="cutmark" title="{cut}% of this photo is cut. The Whole photo layout shows all of it; a double-click sets the crop by hand.">✂ {cut}%</i>{/if}
                 {#if stack.length > 1}<i class="count" title="Alternates in this book: [ ]">{stack.indexOf(fr.key!) + 1}/{stack.length}</i>{/if}
                 {#if inCrop}
                   {@const pl = placement(c, aspect, shape)}
@@ -2160,13 +2165,14 @@
       <div class="run" style="width:{spreads.length * miniWidth}px">
         {#each spreads.slice(shownMinis[0], shownMinis[1]) as s, k (s.id)}
           {@const i = shownMinis[0] + k}
+          {@const cut = worstCut(s)}
           <button
             class="mini"
             class:on={i === cur}
             style="left:{i * miniWidth}px"
             data-spread={s.id}
             aria-current={i === cur ? "true" : undefined}
-            aria-label="Spread {i + 1}{pagesText(s) ? `, ${pagesText(s)}` : ''}{s.pinned ? ', pinned' : ''}{s.review.length ? ', to review' : ''}{picked.length && s.sides.some((p) => p.key != null && pickedSet.has(p.key)) ? ', pages picked' : ''}"
+            aria-label="Spread {i + 1}{pagesText(s) ? `, ${pagesText(s)}` : ''}{s.pinned ? ', pinned' : ''}{s.review.length ? ', to review' : ''}{cut ? `, ${cut}% of a photo cut` : ''}{picked.length && s.sides.some((p) => p.key != null && pickedSet.has(p.key)) ? ', pages picked' : ''}"
             onclick={() => go(i)}
           >
             <span class="page" style="aspect-ratio:{format ? (2 * format.width) / format.height : 1.6}">
@@ -2184,7 +2190,7 @@
                 {/if}
               {/each}
             </span>
-            <span class="label">{pagesText(s) || "cover"}</span>
+            <span class="label">{pagesText(s) || "cover"}{#if cut}<i class="cut" title="{cut}% of a photo is cut">✂ {cut}%</i>{/if}</span>
             {#if s.pinned}<i class="badge pin" title="pinned"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={PIN} /></svg></i>{/if}
             {#if s.review.length}<i class="badge review" title="to review: {reviewTitle(s.review)}">!</i>{/if}
             {#if picked.length && s.sides.some((p) => p.key != null && pickedSet.has(p.key))}<i class="badge picked" title="pages picked for a layout">✓</i>{/if}
@@ -2312,7 +2318,7 @@
   .muted { color: var(--muted); }
   .top, .ebar, .templates { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 5px 12px; border-bottom: 1px solid var(--line); }
   .ebar { min-height: 37px; font-size: 12px; }
-  .previewing .spread :is(.num, .count, .grip, .eye, .handle, .pickedpage, .guide) { display: none; }
+  .previewing .spread :is(.num, .count, .cutmark, .grip, .eye, .handle, .pickedpage, .guide) { display: none; }
   .previewing .spread .words::before, .previewing .spread .words::after { content: none; }
   .previewing .spread :is(.capf, .words-frame) { outline: none; border-color: transparent; box-shadow: none; }
   .top .tools { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }
@@ -2367,6 +2373,7 @@
   .num { position: absolute; left: 0.7cqw; top: 0.7cqw; z-index: 3; background: #fff; color: #222; border-radius: 50%; width: 2.1cqw; height: 2.1cqw; min-width: 16px; min-height: 16px; display: grid; place-items: center; font: 700 max(10px, 1.05cqw) "Segoe UI", sans-serif; font-style: normal; }
   .ppi { position: absolute; right: 4px; top: 4px; z-index: 3; font: 600 11px/1 "Segoe UI", sans-serif; background: #ffc46bee; color: #221; padding: 3px 5px; border-radius: 3px; font-style: normal; }
   .ppi.bad { background: #ff7b7bee; }
+  .cutmark { position: absolute; left: 4px; bottom: 4px; z-index: 3; font: 600 11px/1 "Segoe UI", sans-serif; background: #ffc46bee; color: #221; padding: 3px 5px; border-radius: 3px; font-style: normal; }
   .count { position: absolute; right: 4px; bottom: 4px; z-index: 3; font: 600 11px/1 "Segoe UI", sans-serif; background: #000b; color: #fff; padding: 3px 6px; border-radius: 10px; font-style: normal; }
   .capf { position: absolute; z-index: 6; font-family: var(--caption-font, Georgia, serif); font-size: var(--caption-size, 1.2cqw); line-height: var(--caption-lh, 1.3); color: var(--caption-colour, #3a352f); text-align: var(--caption-align, start); font-weight: var(--caption-weight, 400); font-style: var(--caption-style, normal); letter-spacing: var(--caption-ls, normal); text-transform: var(--caption-tt, none); display: flex; gap: 0.6cqw; align-items: baseline; padding: 0.3cqw; border: 1px dashed #0000; border-radius: 2px; }
   .capf.onphoto { background: var(--caption-back, #fffc); }
@@ -2415,6 +2422,7 @@
   .mt { background: linear-gradient(#0000 45%, #6b655c 45% 55%, #0000 55%); }
   .me { border: 1px dashed #9e978c; }
   .label { font-size: 11px; color: var(--muted); text-align: left; }
+  .label .cut { float: right; background: #ffc46b; color: #221; border-radius: 3px; padding: 0 3px; font: 600 10px/14px "Segoe UI", sans-serif; }
   .badge { position: absolute; top: 7px; width: 17px; height: 17px; border-radius: 50%; display: grid; place-items: center; font: 700 11px "Segoe UI", sans-serif; font-style: normal; }
   .badge.pin { right: 7px; background: var(--queued); color: #0b1220; }
   .badge.pin svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2; }

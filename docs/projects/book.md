@@ -18,7 +18,8 @@ Before you start, gather the photos and shape the story:
    - *Format…*: the page size (20×25, 24×30, 30×30, 30×21, A4 or any size in mm), the
      bleed and the margins. *Apply* keeps them.
    - *Default layout*: how a photo page looks unless you say otherwise: *Whole photo* (nothing
-     cut; new books start on it), *Margin*, *Full bleed*, *Window* or *Varied*.
+     cut; new books start on it), *Margin*, *Full bleed*, *Window* or *Varied* (in
+     turn, by each photo's shape). A photo cut by more than a quarter is marked *✂ N%*.
    - *Chapter start*: chapters run on (*Continue*), or start with a *Title page* or a
      *Title spread*.
    - *Pairs*: photos on both pages (*Facing pages*) or *One photo per spread*.
