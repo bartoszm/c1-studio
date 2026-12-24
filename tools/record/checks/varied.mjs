@@ -121,7 +121,7 @@ export default {
         const f = s.frames.find((x) => isPhoto(x) && x.content.slot === s.sides[k].slots[0]);
         const a = shown.get(f.key);
         const t = turn++ % 4;
-        const want = t === 1 && a > 1 ? "window" : t === 3 && Math.min(a / page, page / a) >= 0.75 ? "full" : "whole";
+        const want = t === 1 && a >= 1.125 && a <= 2 ? "window" : t === 3 && Math.min(a / page, page / a) >= 0.75 ? "full" : "whole";
         if (s.template[k] !== want) wrong.push([s.sides[k].key, a, s.template[k], want]);
       }
       check("Varied goes by the photos' shapes", b.default_layout === "varied_by_shape" && turn === 15 && !wrong.length, { turn, wrong });
@@ -136,6 +136,11 @@ export default {
       check("on Margin a landscape photo's mark tells the share cut", m.spread.length && m.spread.join() === heavy(b.spreads[at]).join(), { m, want: heavy(b.spreads[at]) });
       check("the strip marks the spreads with such photos", m.strip.length === b.spreads.filter((s) => heavy(s).length).length, { m, of: b.spreads.length });
       await d.shot(process.env.TEMP + "\\c1-varied-marks.png");
+      const visible = () => d.evaluate(`[...document.querySelectorAll(".book .cutmark, .book .strip .label .cut")].filter((e) => e.getClientRects().length).length`);
+      await d.click(".book .tools button", "Preview");
+      check("Preview shows no marks", await poll(async () => (await visible()) === 0), await visible());
+      await d.click(".book .tools button", "Exit preview");
+      check("and they are back after it", await poll(async () => (await visible()) > 0));
       // Fit is a crop set by hand.
       const f = b.spreads[at].frames.find((x) => isPhoto(x) && shown.get(x.key) > 1.3);
       await d.click(`.book .stage [data-frame="${f.id}"]`);

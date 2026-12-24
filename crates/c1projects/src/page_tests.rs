@@ -1015,14 +1015,17 @@ fn varied_by_shape_gives_window_and_full_only_to_photos_they_suit() {
     // Turn by turn: a landscape, an upright, a square and a panorama, on an upright page, a
     // landscape one and a square one.
     let page = [240.0 / 300.0, 300.0 / 210.0, 1.0];
-    let of = |photo: f64, page: f64| [0, 1, 2, 3, 4, 5].map(|turn| varied_by_shape(turn, photo, page));
+    let of = |photo: f64, page: f64| [0, 1, 2, 3, 4, 5].map(|turn| varied_by_shape(turn, photo, page, 1.5));
     assert_eq!(of(1.5, page[0]), [Whole, Window, Whole, Whole, Whole, Window], "Full would cut 47%");
     assert_eq!(of(2.0 / 3.0, page[0]), [Whole, Whole, Whole, Full, Whole, Whole], "no Window for an upright photo");
     assert_eq!(of(1.0, page[0]), [Whole, Whole, Whole, Full, Whole, Whole], "a square is no landscape; Full cuts 20%");
     assert_eq!(of(1.5, page[1]), [Whole, Window, Whole, Full, Whole, Window]);
-    assert_eq!(of(3.2, page[1]), [Whole, Window, Whole, Whole, Whole, Window]);
-    assert_eq!(varied_by_shape(3, 0.75, page[2]), Full, "a quarter cut is still fine");
-    assert_eq!(varied_by_shape(3, 0.74, page[2]), Whole);
+    assert_eq!(of(3.2, page[1]), [Whole; 6], "a panorama: Window and Full would cut half");
+    assert_eq!(of(1.1, page[0]), [Whole, Whole, Whole, Whole, Whole, Whole], "Window would cut 27%, Full 27%");
+    assert_eq!(of(4.0 / 3.0, page[0])[1], Window);
+    assert_eq!((varied_by_shape(1, 2.0, 0.8, 1.5), varied_by_shape(1, 2.01, 0.8, 1.5)), (Window, Whole));
+    assert_eq!(varied_by_shape(3, 0.75, page[2], 1.5), Full, "a quarter cut is still fine");
+    assert_eq!(varied_by_shape(3, 0.74, page[2], 1.5), Whole);
 
     // In a book: by each photo's own shape, one not known as 3:2.
     let doc = story(&[("", 8)]);
@@ -1037,12 +1040,12 @@ fn varied_by_shape_gives_window_and_full_only_to_photos_they_suit() {
     };
     let f = e.as_book().unwrap().format;
     for (shapes, photo) in [(&upright, 4.0 / 6.0), (&Shapes::new(), 1.5)] {
-        let want: Vec<Template> = (0..8).map(|i| varied_by_shape(i, photo, f.width / f.height)).collect();
+        let want: Vec<Template> = (0..8).map(|i| varied_by_shape(i, photo, f.width / f.height, 1.5)).collect();
         assert_eq!(got(shapes), want);
     }
     assert_eq!(
         got(&mixed)[..6],
-        [Whole, Window, Whole, varied_by_shape(3, 4.0 / 6.0, f.width / f.height), Whole, Whole]
+        [Whole, Window, Whole, varied_by_shape(3, 4.0 / 6.0, f.width / f.height, 1.5), Whole, Whole]
     );
 
     // Saved under a name of its own: an older book's Varied reads back as it was.
@@ -1074,6 +1077,36 @@ fn varied_by_shape_never_moves_a_photo_to_another_page() {
             assert_eq!((a.id, &a.slots, &a.sides), (b.id, &b.slots, &b.sides), "seed {seed}");
         }
         whole(&shaped, &e, &doc);
+    }
+}
+
+#[test]
+fn varied_by_shape_never_cuts_more_than_a_quarter_of_a_photo() {
+    use crate::edition::Margins;
+    let doc = story(&[("", 40)]);
+    let kinds = [(6500, 2400), (6000, 4000), (4400, 4000), (4000, 6000), (4000, 3000), (3000, 3000), (2000, 7000)];
+    let margins = Margins { outer: 15.0, inner: 20.0, top: 18.0, bottom: 26.0 };
+    // The last page is so low that its Window is wider than 3:2.
+    for (width, height) in [(148.0, 210.0), (240.0, 300.0), (300.0, 300.0), (300.0, 210.0), (400.0, 160.0)] {
+        for turned in 0..kinds.len() {
+            let mut e = Edition::book(VersionId::new());
+            let format = Format { width, height, bleed: 3.0, margins };
+            let varied = EditionOp::SetDefaultLayout { layout: PageDefault::VariedByShape };
+            apply(&mut e, &[EditionOp::SetFormat { format }, varied]).unwrap();
+            let keys = photo_keys(&e, &doc).into_iter().enumerate();
+            let shapes: Shapes = keys.map(|(i, k)| (k, kinds[(i + turned) % kinds.len()])).collect();
+            let mut seen = 0;
+            for s in &layout_shaped(&e, &doc, LEFT, &shapes).spreads {
+                for f in s.frames.iter().filter(|f| matches!(f.content, Content::Slot { .. })) {
+                    let (w, h) = shapes[f.key.as_ref().unwrap()];
+                    let off = shape_mm(&f.rect, &format) / (f64::from(w) / f64::from(h));
+                    let cut = 1.0 - off.min(1.0 / off);
+                    assert!(cut <= 0.25 + 1e-6, "{width}x{height} {w}x{h} {:?}: cut {cut}", s.template);
+                    seen += 1;
+                }
+            }
+            assert_eq!(seen, 40);
+        }
     }
 }
 

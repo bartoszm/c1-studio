@@ -1471,8 +1471,8 @@ that has none of its own (below): *Whole photo* (new books: all of the photo, as
 the margins allow), *Margin* (fills the page within the margins, cutting what does not
 fit), *Full bleed*, *Window*, or
 *Varied* (Whole photo, Window, Whole photo, Full in turn, by each photo's shape: Window
-only for a landscape photo, Full only where it cuts a quarter of the photo or less, Whole
-photo instead). A book on the Varied of 0.14.0 or before keeps it as *Varied (classic)*
+only for a landscape photo, and Window or Full only where it cuts a quarter of the photo
+or less, else Whole photo). A book on the Varied of 0.14.0 or before keeps it as *Varied (classic)*
 (Margin, Window, Margin, Full in turn, whatever the shape) until you pick another; then it
 is gone from the list. A book made before page layouts shows
 *Classic rhythm* there and looks exactly as it did: spread by spread, on the old rhythm of

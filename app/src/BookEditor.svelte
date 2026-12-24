@@ -2319,6 +2319,7 @@
   .top, .ebar, .templates { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 5px 12px; border-bottom: 1px solid var(--line); }
   .ebar { min-height: 37px; font-size: 12px; }
   .previewing .spread :is(.num, .count, .cutmark, .grip, .eye, .handle, .pickedpage, .guide) { display: none; }
+  .previewing .label .cut { display: none; }
   .previewing .spread .words::before, .previewing .spread .words::after { content: none; }
   .previewing .spread :is(.capf, .words-frame) { outline: none; border-color: transparent; box-shadow: none; }
   .top .tools { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }

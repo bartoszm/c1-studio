@@ -37,7 +37,7 @@ export const DEFAULT_LAYOUTS: { id: Exclude<PageDefault, "unknown">; name: strin
   { id: "margin", name: "Margin", title: "Every photo page: one photo filling the page within the margins, cut to fit" },
   { id: "full", name: "Full bleed", title: "Every photo page: one photo to the edges" },
   { id: "window", name: "Window", title: "Every photo page: one smaller photo, with room around it" },
-  { id: "varied_by_shape", name: "Varied", title: "Whole photo, Window, Whole photo, Full in turn, by each photo's shape: Window only for a landscape photo, Full only where it cuts a quarter of the photo or less, Whole photo instead" },
+  { id: "varied_by_shape", name: "Varied", title: "Whole photo, Window, Whole photo, Full in turn, by each photo's shape: Window only for a landscape photo, and Window or Full only where it cuts a quarter of the photo or less; else Whole photo" },
   { id: "varied", name: "Varied (classic)", title: "Margin, Window, Margin, Full in turn, whatever the photo's shape" },
   { id: "rhythm", name: "Classic rhythm", title: "As books were laid out before page layouts: spread by spread, on a rhythm of templates" },
 ];

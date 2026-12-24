@@ -24,7 +24,7 @@ export default {
     // Pages of several layouts, with no captions (the catalog's are long).
     await d.invoke("project_edition_act", {
       edition,
-      actions: [{ action: "set_default_layout", layout: "varied" }, { action: "set_captions", mode: "none" }],
+      actions: [{ action: "set_default_layout", layout: "varied_by_shape" }, { action: "set_captions", mode: "none" }],
       label: "Zine pages",
     });
     await d.evaluate(`localStorage.removeItem("export-edition"); localStorage.removeItem("export-photos:" + ${JSON.stringify(edition)});`);

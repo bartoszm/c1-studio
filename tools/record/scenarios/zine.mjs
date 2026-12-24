@@ -31,7 +31,7 @@ export default {
     ];
     await d.invoke("project_edition_act", {
       edition,
-      actions: [{ action: "set_default_layout", layout: "varied" }, { action: "set_captions", mode: "typed" }, ...words.map(([slot, text]) => ({ action: "set_caption", slot, text }))],
+      actions: [{ action: "set_default_layout", layout: "varied_by_shape" }, { action: "set_captions", mode: "typed" }, ...words.map(([slot, text]) => ({ action: "set_caption", slot, text }))],
       label: "Zine pages",
     });
     await d.evaluate(`localStorage.removeItem("export-edition"); localStorage.removeItem("export-photos:" + ${JSON.stringify(edition)});`);

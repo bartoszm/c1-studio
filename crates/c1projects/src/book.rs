@@ -622,7 +622,10 @@ impl Builder<'_> {
             let t = match self.default {
                 PageDefault::VariedByShape => {
                     let photo = aspect_of(&Content::Slot { slot: lead }, self.edition, self.doc, self.shapes);
-                    varied_by_shape(self.auto, photo, self.format.width / self.format.height)
+                    let page = self.format.width / self.format.height;
+                    // Its shape is the same on both pages.
+                    let window = template_frames(Template::Window, 0, self.format, self.captions())[0].1;
+                    varied_by_shape(self.auto, photo, page, page * window.w / window.h)
                 }
                 d => d.template().unwrap_or(VARIED[self.auto % VARIED.len()]),
             };

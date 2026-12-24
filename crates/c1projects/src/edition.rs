@@ -314,18 +314,18 @@ pub enum PageDefault {
 /// The layouts [`PageDefault::Varied`] gives photo pages, in turn.
 pub const VARIED: [Template; 4] = [Template::Margin, Template::Window, Template::Margin, Template::Full];
 
-/// The most of a photo (0 to 1) a *Full* page of [`PageDefault::VariedByShape`] cuts.
+/// The most of a photo (0 to 1) a *Window* or *Full* page of [`PageDefault::VariedByShape`] cuts.
 const MOST_CUT: f64 = 0.25;
 
 /// The layout [`PageDefault::VariedByShape`] gives the photo page that takes the default
-/// `turn`th (from 0), for a photo of shape `photo` on a page of shape `page` (width /
-/// height): a *Window* only for a landscape photo, a *Full* only if it cuts a quarter of the
-/// photo or less. Always a layout of one photo, so shapes never change the paging.
-pub fn varied_by_shape(turn: usize, photo: f64, page: f64) -> Template {
-    let cut = 1.0 - (photo / page).min(page / photo);
+/// `turn`th (from 0), for a photo of shape `photo` on a page of shape `page` whose *Window*
+/// has the shape `window` (width / height): a *Window* only for a landscape photo, and it or
+/// a *Full* only if it cuts a quarter of the photo or less. Always a layout of one photo, so shapes never change the paging.
+pub fn varied_by_shape(turn: usize, photo: f64, page: f64, window: f64) -> Template {
+    let suits = |frame: f64| 1.0 - (photo / frame).min(frame / photo) <= MOST_CUT + 1e-9;
     match turn % 4 {
-        1 if photo > 1.0 => Template::Window,
-        3 if cut <= MOST_CUT + 1e-9 => Template::Full,
+        1 if photo > 1.0 && suits(window) => Template::Window,
+        3 if suits(page) => Template::Full,
         _ => Template::Whole,
     }
 }
