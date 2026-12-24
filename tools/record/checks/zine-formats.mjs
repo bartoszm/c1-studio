@@ -91,6 +91,18 @@ export default {
       await d.click(".book .tools button", "Book setup");
       await d.click('.book .settings [aria-label="First page"] button', "Left");
       check("starting on the left, the blank page before it counts", await when(`document.querySelector(".book .chip.fit")?.textContent.trim() === "7 pages · 2 sheets ✓ ▾"`), await chip());
+      // The last spread changed by hand: its empty right page is still no page of the book.
+      const act = (actions) => inv("project_edition_act", { edition, actions, label: "check" });
+      const end = (await lay()).spreads.at(-1);
+      const photo = end.frames.find((f) => f.content.type === "slot");
+      await act([{ action: "move_frame", spread: end.id, frame: photo.id, rect: { ...photo.rect, x: photo.rect.x + 0.01 } }]);
+      b = await lay();
+      check("a last spread changed by hand counts the same pages", b.spreads.at(-1).pinned && b.page_count === 7, [b.spreads.at(-1).pinned, b.page_count]);
+      await act([{ action: "insert_page", near: { type: "slot", slot: photo.content.slot }, place: "after", kind: "blank" }]);
+      b = await lay();
+      check("a blank page added goes on its empty page", b.page_count === 8 && !!b.spreads.at(-1).sides[1].insert, b.page_count);
+      await inv("project_edition_undo", { edition });
+      await inv("project_edition_undo", { edition });
       await d.click('.book .settings [aria-label="First page"] button', "Right");
       await d.click('.book .settings [aria-label="Binding"] button', "Glued");
       check("glued, pages come in twos", await when(`document.querySelector(".book .chip.fit")?.textContent.trim() === "7 pages · 1 more: leaves have two pages ▾"`), await chip());
