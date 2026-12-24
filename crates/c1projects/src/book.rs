@@ -25,9 +25,9 @@ use uuid::Uuid;
 
 use crate::crop::Crop;
 use crate::edition::{
-    Book, CaptionMode, ChapterOpening, ChapterPages, Content, Edition, EditionOp, Format, Frame, FrameId, Insert,
-    InsertId, InsertKind, PageDefault, PageLayout, PageMargins, Pairing, Place, Rect, Spread, SpreadId, Template,
-    VARIED, default_rhythm, varied_by_shape,
+    Book, CaptionMode, ChapterOpening, ChapterPages, Content, Edition, EditionOp, Fastening, Format, Frame, FrameId,
+    Insert, InsertId, InsertKind, PageDefault, PageLayout, PageMargins, Pairing, Place, Rect, Spread, SpreadId,
+    Template, VARIED, default_rhythm, varied_by_shape,
 };
 use crate::flow::{self, Step, Unit, Why};
 use crate::overlay::{self, Change, Placed};
@@ -364,6 +364,11 @@ pub struct LaidFrame {
 pub struct BookLayout {
     pub format: Format,
     pub spreads: Vec<Laid>,
+    /// How many pages it has: the number of the last one, without the empty right page the
+    /// layout adds to fill the last spread.
+    pub page_count: u32,
+    /// How its leaves are held together (*Binding*), if it says.
+    pub fastening: Option<Fastening>,
     /// The page the book starts on, its own or the project's.
     pub first_page: FirstPage,
     /// How its chapters open, its own setting or what it showed before it had one.
@@ -1013,6 +1018,8 @@ fn lay_out(
         let empty = BookLayout {
             format: crate::edition::Format::default(),
             spreads: Vec::new(),
+            page_count: 0,
+            fastening: None,
             first_page: pairs.first_page,
             chapter_start: ChapterOpening::from_legacy(pairs.chapter_start, ChapterPages::default()),
             pairing: Pairing::default(),
@@ -1152,9 +1159,12 @@ fn lay_out(
         spread.folios =
             [folio_shown(&folios, &book.folio_pages, spread, 0), folio_shown(&folios, &book.folio_pages, spread, 1)];
     }
+    let page_count = spreads.last().map_or(0, |s| s.pages[1].unwrap_or(0) - u32::from(s.sides[1].auto));
     let laid = BookLayout {
         format: book.format,
         spreads,
+        page_count,
+        fastening: book.fastening,
         first_page,
         chapter_start: opening,
         pairing: book.pairs(),
@@ -1539,6 +1549,10 @@ pub enum Action {
     /// How the book lays its photos on spreads (*Pairs*).
     SetPairing {
         pairing: Pairing,
+    },
+    /// How the book's leaves are held together (*Binding*).
+    SetFastening {
+        fastening: Fastening,
     },
     /// Which captions the book shows (*Captions*).
     SetCaptions {
@@ -2056,6 +2070,12 @@ fn plan_one(
                 return Err(Error::Unknown);
             }
             vec![EditionOp::SetPairing { pairing: *pairing }]
+        }
+        Action::SetFastening { fastening } => {
+            if *fastening == Fastening::Unknown {
+                return Err(Error::Unknown);
+            }
+            vec![EditionOp::SetFastening { fastening: *fastening }]
         }
         Action::SetTextStyles { styles } => vec![EditionOp::SetTextStyles { styles: styles.clone() }],
         Action::SetFolios { folios } => vec![EditionOp::SetFolios { folios: folios.clone() }],

@@ -1811,6 +1811,11 @@ export type ChapterOpening = "continue" | "title_page" | "title_spread" | "unkno
 /** How a book lays its photos on spreads (its Pairs): facing pages (what a book from before
  *  the setting lays out), or one photo to a spread, on its right page. */
 export type Pairing = "facing" | "one_per_spread" | "unknown";
+/** How a book's leaves are held together (its Binding): sheets folded into one another and
+ *  stapled (four pages each), or single leaves glued (two each). */
+export type Fastening = "stapled" | "glued" | "unknown";
+/** What a new book starts as. */
+export type NewBook = { format: BookFormat; fastening: Exclude<Fastening, "unknown"> };
 /** Which captions a book shows: Capture One's unless typed, only those typed, none. */
 export type CaptionMode = "from_c1" | "typed" | "none" | "unknown";
 /** How large a text is set: points, or as large as fits its frame. */
@@ -2145,6 +2150,10 @@ export type EditionLayout = {
   book: {
     format: BookFormat;
     spreads: LaidSpread[];
+    /** Its pages, without the empty one that fills the last spread. */
+    page_count: number;
+    /** None for a book from before the setting. */
+    fastening: Fastening | null;
     first_page: FirstPage;
     chapter_start: ChapterOpening;
     pairing: Pairing;
@@ -2201,6 +2210,7 @@ export type BookAction =
   | { action: "set_chapter_start"; start: Exclude<ChapterOpening, "unknown"> }
   | { action: "set_first_page"; page: FirstPage }
   | { action: "set_pairing"; pairing: Exclude<Pairing, "unknown"> }
+  | { action: "set_fastening"; fastening: Exclude<Fastening, "unknown"> }
   | { action: "set_captions"; mode: Exclude<CaptionMode, "unknown"> }
   /** All of the book's Text styles; a run of them is one change. */
   | { action: "set_text_styles"; styles: TextStyles }
@@ -2265,8 +2275,8 @@ export type BookPhoto = {
 /** A project's books; their changes against the story counted for those laying out `count` (every one for none). */
 export const projectEditions = (id: ProjectId, count?: VersionId) => invoke<EditionInfo[]>("project_editions", { id, count: count ?? null });
 /** A new book (or walls) laying out `version` (the project's current one for none). */
-export const projectEditionCreate = (id: ProjectId, name: string, version?: VersionId, kind: EditionKind = "book", like?: NewWall) =>
-  invoke<EditionView>("project_edition_create", { id, name, version: version ?? null, kind, like: like ?? null });
+export const projectEditionCreate = (id: ProjectId, name: string, version?: VersionId, kind: EditionKind = "book", like?: NewWall, book?: NewBook) =>
+  invoke<EditionView>("project_edition_create", { id, name, version: version ?? null, kind, like: like ?? null, book: book ?? null });
 /** A copy of a book as it is now, with a history of its own from there. */
 export const projectEditionDuplicate = (edition: EditionId, name: string) =>
   invoke<EditionView>("project_edition_duplicate", { edition, name });

@@ -40,6 +40,7 @@
     reviewTitle, sameCrop, sameFormat, sideOf, slotOf, stripWindow, takesPhoto, templateFrames, templateName,
     anchorsOf, chapterKeys, defaultLayoutName, droppedLayouts, droppedText, keysBetween, keysLeading, layoutEffect, layoutPages,
     leadOf, ownLayouts, pageCount, shiftedLayouts, shiftedText, type LayoutPage,
+    FASTENINGS, pageCountText, pageFit, withPreset,
   } from "./lib/bookView";
   import { keepFlag, readFlag } from "./lib/stored";
   import { typingIn } from "./lib/keys";
@@ -140,7 +141,7 @@
   let settingsOpen = $state(false);
   /** A menu open: the changes against the story ("changes"), the slots left out ("out"), or
    *  a page's (right-click on it: `page` is its side). */
-  let menu = $state.raw<{ x: number; y: number; changes?: boolean; out?: boolean; page?: 0 | 1; layouts?: 0 | 1 } | null>(null);
+  let menu = $state.raw<{ x: number; y: number; changes?: boolean; out?: boolean; count?: boolean; page?: 0 | 1; layouts?: 0 | 1 } | null>(null);
 
   let book = $derived(layout?.book ?? null);
   let format = $derived(book?.format ?? null);
@@ -158,6 +159,9 @@
   let chapterStart = $derived<ChapterOpening | null>(layout?.book.chapter_start ?? null);
   let firstPage = $derived<FirstPage | null>(layout?.book.first_page ?? null);
   let pairing = $derived<Pairing | null>(layout?.book.pairing ?? null);
+  let fastening = $derived(layout?.book.fastening ?? null);
+  /** How its pages come out in its binding; null for a book that does not say. */
+  let fit = $derived(layout && fastening && fastening !== "unknown" ? pageFit(layout.book.page_count, layout.book.first_page, fastening) : null);
   /** The story's slots this book leaves out, in its order. */
   let leftOut = $derived((layout?.changes ?? []).flatMap((c) => (c.type === "left_out" ? [c.slot] : [])));
   let removed = $derived(layout && edoc ? removedChapterPages(layout.view.doc, layout.book.spreads, edoc.sequence.sections, layout.book.chapter_start) : []);
@@ -1156,6 +1160,49 @@
       page === "left" ? "The book starts on a left page: its first spread is two pages" : "The book starts on a right page, a blank page facing it, as a book opens",
     );
   }
+  function setFastening(to: Exclude<api.Fastening, "unknown">) {
+    if (readOnly || fastening === to) return;
+    void act([{ action: "set_fastening", fastening: to }], "Binding", () =>
+      to === "stapled" ? "Binding: stapled, four pages a sheet" : "Binding: glued, two pages a leaf",
+    );
+  }
+
+  // The page count: the last pages, blank ones added at the end or taken out again.
+  /** The page numbered `n`, its spread and what it is (one across both pages: the left's). */
+  function pageAt(n: number) {
+    const at = spreads.findIndex((s) => s.pages.includes(n));
+    if (at < 0) return null;
+    const s = spreads[at].pages[0] === n ? 0 : 1;
+    const info = spreads[at].sides[s];
+    return { at, side: s as 0 | 1, info: nearOf(info, "after") ? info : spreads[at].sides[0] };
+  }
+  function toPage(n: number) {
+    const p = pageAt(n);
+    if (!p) return;
+    go(p.at);
+    side = p.side;
+    void tick().then(() => spreadEl?.focus({ preventScroll: true }));
+  }
+  /** The blank pages of the book's own it ends with, the last first. */
+  let endBlanks = $derived.by(() => {
+    const out: InsertId[] = [];
+    for (let n = book?.page_count ?? 0; n > 0; n--) {
+      const id = pageAt(n)?.info.insert;
+      if (!id || inserts.get(id)?.kind !== "blank") break;
+      out.push(id);
+    }
+    return out;
+  });
+  async function addBlanks(n: number) {
+    const near = nearOf(pageAt(book?.page_count ?? 0)?.info ?? spreads[0].sides[0], "after");
+    if (!near || readOnly) return;
+    const add = Array.from({ length: n }, () => ({ action: "insert_page", near, place: "after", kind: "blank" }) as const);
+    if (await act(add, "Blank pages at the end", () => `${plural(n, "blank page")} added at the end, in this book only`)) toPage(book?.page_count ?? 0);
+  }
+  function takeBlanks(ids: InsertId[]) {
+    if (readOnly) return;
+    void act(ids.map((insert) => ({ action: "delete_page", insert }) as const), "Blank pages at the end", () => `${plural(ids.length, "blank page")} taken out`);
+  }
   function setPairing(to: Exclude<Pairing, "unknown">) {
     if (readOnly || pairing === to) return;
     void act([{ action: "set_pairing", pairing: to }], "Pairs", () =>
@@ -1624,6 +1671,8 @@
   }
 
   // What a frame shows.
+  /** A spread's pages in words, without the empty one that fills the last spread. */
+  const pagesOf = (s: LaidSpread) => pagesText(book && (s.pages[1] ?? 0) > book.page_count ? { pages: [s.pages[0], null] } : s);
   const PIN = "M9 3h6l-1 6 4 4H6l4-4z M12 13v8";
   const pct = (v: number) => `${v * 100}%`;
   const boxStyle = (r: BookRect) => `left:${pct(r.x / 2)};top:${pct(r.y)};width:${pct(r.w / 2)};height:${pct(r.h)}`;
@@ -1665,6 +1714,16 @@
     <div class="top" role="toolbar" aria-label="Book">
       <b class="name" title="Book “{info.meta.name}”: its tab's menu (right-click) duplicates, renames or deletes it">Book: {info.meta.name || "Untitled"}</b>
       {#if format}<span class="muted">{formatText(format)}</span>{/if}
+      {#if book?.page_count}
+        {#if fit}
+          <button class="chip fit" class:ok={!fit.more} aria-haspopup="menu" title="How the book's pages come out in its binding (Book setup)" onclick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            menu = { x: r.left, y: r.bottom + 2, count: true };
+          }}>{pageCountText(book.page_count, fit, fastening)} ▾</button>
+        {:else}
+          <span class="muted">{pageCountText(book.page_count, null, null)}</span>
+        {/if}
+      {/if}
       <span class="sep" aria-hidden="true"></span>
       {#if changeCount}
         <button class="chip removed" aria-haspopup="menu" title="How this book differs from its story (the version's sequence): apply a change to the story, or follow the story again" onclick={(e) => {
@@ -1702,6 +1761,12 @@
           {#if format}<span>{formatText(format)}</span>{/if}
         </div>
         <div class="set">
+          <span class="muted">Binding</span>
+          <span class="seg" role="group" aria-label="Binding">
+            {#each FASTENINGS as f (f.id)}
+              <button class="toggle" class:on={fastening === f.id} aria-pressed={fastening === f.id} title={f.title} disabled={readOnly} onclick={() => setFastening(f.id)}>{f.name}</button>
+            {/each}
+          </span>
           {#if firstPage}
             <span class="muted">First page</span>
             <span class="seg" role="group" aria-label="First page">
@@ -1773,7 +1838,7 @@
         <button class="toggle" bind:this={backToSetupButton} onclick={backToSetup}>Back to book setup</button>
         <div class="presets">
           {#each FORMAT_PRESETS as p}
-            <button class="toggle" class:on={fmt.width === p.width && fmt.height === p.height} onclick={() => fmt && ((fmt.width = p.width), (fmt.height = p.height))}>{p.name}</button>
+            <button class="toggle" class:on={fmt.width === p.width && fmt.height === p.height} title="{p.width} × {p.height} mm" onclick={() => fmt && (fmt = withPreset($state.snapshot(fmt), p))}>{p.name}</button>
           {/each}
         </div>
         <!-- Enter in a size field applies, as the button does. -->
@@ -1798,7 +1863,7 @@
 
     <div class="ebar" aria-label="Spread">
       {#if spread}
-        <span class="muted">Spread {cur + 1} of {spreads.length}{pagesText(spread) ? ` · ${pagesText(spread)}` : ""}</span>
+        <span class="muted">Spread {cur + 1} of {spreads.length}{pagesOf(spread) ? ` · ${pagesOf(spread)}` : ""}</span>
         {#if previewing}
           <span class="muted">Layout preview · ← → to turn pages · Esc to edit</span>
         {:else}
@@ -1905,7 +1970,7 @@
           tabindex="0"
           role="application"
           aria-roledescription="spread"
-          aria-label="Spread {cur + 1} of {spreads.length}{pagesText(spread) ? `, ${pagesText(spread)}` : ''}{spread.pinned ? ', pinned' : ''}"
+          aria-label="Spread {cur + 1} of {spreads.length}{pagesOf(spread) ? `, ${pagesOf(spread)}` : ''}{spread.pinned ? ', pinned' : ''}"
           onpointerdown={down}
           onpointermove={moveTo}
           onpointerup={up}
@@ -2172,7 +2237,7 @@
             style="left:{i * miniWidth}px"
             data-spread={s.id}
             aria-current={i === cur ? "true" : undefined}
-            aria-label="Spread {i + 1}{pagesText(s) ? `, ${pagesText(s)}` : ''}{s.pinned ? ', pinned' : ''}{s.review.length ? ', to review' : ''}{cut ? `, ${cut}% of a photo cut` : ''}{picked.length && s.sides.some((p) => p.key != null && pickedSet.has(p.key)) ? ', pages picked' : ''}"
+            aria-label="Spread {i + 1}{pagesOf(s) ? `, ${pagesOf(s)}` : ''}{s.pinned ? ', pinned' : ''}{s.review.length ? ', to review' : ''}{cut ? `, ${cut}% of a photo cut` : ''}{picked.length && s.sides.some((p) => p.key != null && pickedSet.has(p.key)) ? ', pages picked' : ''}"
             onclick={() => go(i)}
           >
             <span class="page" style="aspect-ratio:{format ? (2 * format.width) / format.height : 1.6}">
@@ -2190,7 +2255,7 @@
                 {/if}
               {/each}
             </span>
-            <span class="label">{pagesText(s) || "cover"}{#if cut}<i class="cut" title="{cut}% of a photo is cut">✂ {cut}%</i>{/if}</span>
+            <span class="label">{pagesOf(s) || "cover"}{#if cut}<i class="cut" title="{cut}% of a photo is cut">✂ {cut}%</i>{/if}</span>
             {#if s.pinned}<i class="badge pin" title="pinned"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={PIN} /></svg></i>{/if}
             {#if s.review.length}<i class="badge review" title="to review: {reviewTitle(s.review)}">!</i>{/if}
             {#if picked.length && s.sides.some((p) => p.key != null && pickedSet.has(p.key))}<i class="badge picked" title="pages picked for a layout">✓</i>{/if}
@@ -2300,6 +2365,25 @@
       {/if}
     {/if}
   </Menu>
+{:else if menu?.count && fit && book}
+  {@const count = book.page_count}
+  <Menu x={menu.x} y={menu.y} title={plural(count, "page")} onclose={() => (menu = null)}>
+    <div class="menu-note">
+      {#if fit.more}{fastening === "stapled" ? "A folded sheet has four pages" : "A leaf has two pages"}: {count + fit.more} pages would make {plural(fit.sheets, fastening === "stapled" ? "sheet" : "leaf", fastening === "stapled" ? "sheets" : "leaves")}.
+      {:else}{plural(fit.sheets, fastening === "stapled" ? "sheet" : "leaf", fastening === "stapled" ? "sheets" : "leaves")}: the pages come out even.{/if}
+      {#if fit.lead}The book starts on a left page, so a blank one comes before it on paper.{/if}
+    </div>
+    {#if fit.more}
+      <button role="menuitem" disabled={readOnly} onclick={() => { const n = fit!.more; menu = null; void addBlanks(n); }}>Add {plural(fit.more, "blank page")} at the end</button>
+      {#if count > fit.over && fit.over}
+        <button role="menuitem" title="Take these out, or put them with other photos, to end on a full {fastening === 'stapled' ? 'sheet' : 'leaf'}" onclick={() => { const n = count - fit!.over + 1; menu = null; toPage(n); }}>Show the last {plural(fit.over, "page")}: the ones too many</button>
+      {/if}
+      <div class="menu-note">Or leave it: Export adds the blank pages when it makes a booklet.</div>
+    {/if}
+    {#if endBlanks.length}
+      <button role="menuitem" disabled={readOnly} onclick={() => { const ids = endBlanks; menu = null; takeBlanks(ids); }}>Take out the {endBlanks.length === 1 ? "blank page" : plural(endBlanks.length, "blank page")} at the end</button>
+    {/if}
+  </Menu>
 {:else if menu?.out}
   <Menu x={menu.x} y={menu.y} title="“{info.meta.name}”: {leftOut.length} left out" onclose={() => (menu = null)}>
     {#each leftOut as id (id)}
@@ -2334,6 +2418,9 @@
   .chip.out { color: #ff9b9b; border-color: #ff9b9b88; cursor: pointer; }
   .chip.out:hover { background: var(--hover); }
   .chip.out:focus-visible { outline: 2px solid var(--queued); outline-offset: 1px; }
+  .chip.fit { color: #ffc46b; border-color: #ffc46b; cursor: pointer; }
+  .chip.fit:hover { background: var(--hover); }
+  .chip.fit:focus-visible { outline: 2px solid var(--queued); outline-offset: 1px; }
   .chip.ok { color: #5fcf8e; border-color: #5fcf8e66; }
   .name { font-size: 13px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sep { width: 1px; height: 18px; background: var(--line); }

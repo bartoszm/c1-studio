@@ -865,3 +865,31 @@ fn a_book_of_typed_captions_never_follows_the_source() {
     book.redo_edition(ed).unwrap();
     assert_eq!(book.book_layout(ed).unwrap().book.captions, CaptionMode::Typed);
 }
+
+#[test]
+fn a_book_starts_in_the_format_and_binding_asked_for() {
+    use c1projects::edition::{Fastening, Format, Margins, NewBook};
+    let dir = tempfile::tempdir().unwrap();
+    let book = open(&dir);
+    let (id, _) = project(&book, 2);
+    let margins = Margins { outer: 10.0, inner: 13.0, top: 10.0, bottom: 15.0 };
+    let a5 =
+        NewBook { format: Format { width: 148.0, height: 210.0, bleed: 3.0, margins }, fastening: Fastening::Stapled };
+    let ed = book.create_book(id, "Zine", None, &a5, 10).unwrap().edition;
+    let laid = book.book_layout(ed).unwrap().book;
+    assert_eq!((laid.format, laid.fastening), (a5.format, Some(Fastening::Stapled)));
+    // One made without asking says nothing of its binding.
+    let plain = book.create_edition(id, "Print", None, 11).unwrap().edition;
+    assert_eq!(book.book_layout(plain).unwrap().book.fastening, None);
+    // Changed, and undone.
+    book.act(ed, &[Action::SetFastening { fastening: Fastening::Glued }], "Binding".into(), 20).unwrap();
+    assert_eq!(book.book_layout(ed).unwrap().book.fastening, Some(Fastening::Glued));
+    book.undo_edition(ed).unwrap();
+    assert_eq!(book.book_layout(ed).unwrap().book.fastening, Some(Fastening::Stapled));
+    // No book is made of what cannot be one.
+    let tiny = NewBook { format: Format { width: 10.0, ..a5.format }, ..a5 };
+    assert!(book.create_book(id, "Tiny", None, &tiny, 30).is_err());
+    let newer = NewBook { fastening: Fastening::Unknown, ..a5 };
+    assert!(book.create_book(id, "Newer", None, &newer, 31).is_err());
+    assert_eq!(book.editions(id, None).unwrap().len(), 2);
+}

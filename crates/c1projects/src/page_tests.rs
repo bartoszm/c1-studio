@@ -1287,3 +1287,32 @@ fn a_pinned_spread_keeps_its_whole_photos_and_photos_that_swap_stay_whole() {
     }
     assert_eq!(after.frames.iter().find(|f| f.id == a.id).unwrap().key, b.key);
 }
+
+#[test]
+fn a_book_counts_its_pages_without_the_empty_one_that_fills_the_last_spread() {
+    let mut e = Edition::book(VersionId::new());
+    let story = |n: usize| {
+        let slots = (0..n)
+            .map(|i| Slot { id: SlotId::new(), kind: SlotKind::photo(format!("k{i}")), note: String::new() })
+            .collect();
+        let mut doc = Doc::default();
+        doc.sequence.sections =
+            vec![Section { id: SectionId::new(), title: String::new(), note: String::new(), slots }];
+        doc
+    };
+    let count = |e: &Edition, doc: &Doc| layout(e, doc, Pairs::default()).page_count;
+    assert_eq!([0, 1, 2, 3, 4].map(|n| count(&e, &story(n))), [0, 1, 2, 3, 4]);
+    // Blank pages put at the end are pages of the book.
+    let doc = story(2);
+    let last = doc.sequence.slots().last().unwrap().id;
+    let blank = || Action::InsertPage {
+        near: Near::Slot { slot: last },
+        place: Place::After,
+        kind: InsertKind::Blank,
+        text: String::new(),
+    };
+    act(&mut e, &doc, Pairs::default(), blank());
+    assert_eq!(count(&e, &doc), 3);
+    act(&mut e, &doc, Pairs::default(), blank());
+    assert_eq!(count(&e, &doc), 4);
+}

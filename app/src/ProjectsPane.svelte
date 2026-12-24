@@ -13,6 +13,8 @@
   import { settings } from "./lib/settings.svelte";
   import type { Comparison, DocView, EditionId, EditionInfo, EditionLayout, InsertId, PhotoUsage, PoolEdited, PoolScope, Project, ProjectOp, ProjectPhoto, Scope, Section, SlotId, VersionId } from "./lib/api";
   import Ask from "./Ask.svelte";
+  import NewBookFields from "./NewBookFields.svelte";
+  import { newBookChoice, newBookOf, type NewBookChoice } from "./lib/bookView";
   import ExportAlbum from "./ExportAlbum.svelte";
   import ExportEdition from "./ExportEdition.svelte";
   import Menu from "./Menu.svelte";
@@ -329,7 +331,7 @@
   type TabMenu = { kind: "tab"; x: number; y: number; id: EditionId; page?: "versions" };
   type OthersMenu = { kind: "others"; x: number; y: number };
   let menu = $state.raw<SlotMenu | PoolMenu | ChapterMenu | StripMenu | InsertMenu | TabMenu | OthersMenu | null>(null);
-  type Asking = { text: string; note?: string; value?: string; verb: string; danger?: boolean; scope?: boolean; ok: (value: string) => unknown };
+  type Asking = { text: string; note?: string; value?: string; verb: string; danger?: boolean; scope?: boolean; book?: boolean; ok: (value: string) => unknown };
   let asking = $state.raw<Asking | null>(null);
   /** The version being exported as an album, with the name the album starts from. */
   let exporting = $state.raw<{ version: VersionId; name: string } | null>(null);
@@ -337,6 +339,8 @@
   let exportingBook = $state.raw<{ edition: EditionId; name: string } | null>(null);
   let askValue = $state<string | undefined>(undefined);
   let askScope = $state<"this" | "all">("all");
+  /** What the book being asked for starts as; kept in the settings once it is made. */
+  let askBook = $state<NewBookChoice>(newBookChoice(null));
 
   let doc = $derived((preview ?? view)?.doc ?? null);
   let flat = $derived(doc ? flatten(doc) : []);
@@ -1337,7 +1341,9 @@
     const v = view?.version;
     if (!project || !v) return;
     const walls = kind === "walls";
+    askBook = $state.snapshot(settings.newBook);
     ask({
+      book: !walls,
       text: walls ? "Name of the new exhibition" : "Name of the new book",
       note: walls
         ? `It hangs “${names.get(v) ?? ""}” on the walls of a room, following its story: what you change on the walls alone stays theirs.`
@@ -1345,8 +1351,10 @@
       value: "",
       verb: "Create",
       ok: async (name) => {
+        const start = $state.snapshot(askBook);
         try {
-          const made = await api.projectEditionCreate(project!.id, name.trim() || (walls ? "Exhibition" : "Book"), v, kind, walls ? $state.snapshot(settings.newWall) : undefined);
+          const made = await api.projectEditionCreate(project!.id, name.trim() || (walls ? "Exhibition" : "Book"), v, kind, walls ? $state.snapshot(settings.newWall) : undefined, walls ? undefined : newBookOf(start));
+          if (!walls) settings.newBook = start;
           await readEditions();
           setTab(made.edition);
           say(`Made ${walls ? "the exhibition" : "the book"} “${made.meta.name}”, ${walls ? "hanging" : "laying out"} “${names.get(v) ?? ""}”`);
@@ -2151,6 +2159,7 @@
   {@const a = asking}
   <Ask text={a.text} note={a.note} bind:value={askValue} verb={a.verb} danger={a.danger} onok={a.ok} onclose={() => (asking = null)}>
     {#if a.scope}{@render scopeChoice()}{/if}
+    {#if a.book}<NewBookFields bind:choice={askBook} />{/if}
   </Ask>
 {/if}
 

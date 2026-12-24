@@ -1259,7 +1259,8 @@ grid does, a moment after scrolling stops.
 **Tabs: the story and its books.** Under the bar is a tab for the **Story** (the version's
 sequence, which every book follows) and one for each book laying the version out (*Book:
 Zine*, *Book: Hardcover*), each with an amber count of the changes it has of its own
-against the story. *+ Book* makes a book of the version (it asks for its name). Right-click
+against the story. *+ Book* makes a book of the version: it asks for its name and whether it is a *Zine* or a
+*Photo book*, with the page size and binding. Right-click
 a book's tab (or Shift+F10 on it) to *Duplicate* it (a copy with its changes, which then
 goes its own way), *Rename…* it, point it at another version (*Lays out ▸*: its tab moves
 to that version, and the app goes with it) or *Delete…* it (asked first). The books of the
@@ -1654,14 +1655,21 @@ A text nearer the trim than 5 mm, or reaching past it, is outlined in orange, an
 says why (*It is 2 mm from the page's edge: keep texts 5 mm in, the cut may wander*);
 the export warns about it too. The book's own layout keeps captions 5 mm in.
 
+**How many pages.** The book's bar says how many pages the book has. With *Book setup ›
+Binding* on *Stapled* it also says how many a booklet still lacks, as a folded sheet has
+four pages (*35 pages · 1 more for a stapled booklet*); on *Glued* pages come in twos.
+Click it to add the blank pages at the end, or to go to the pages too many. You can also
+leave it: *Export…* adds blank pages when it makes a booklet.
+
 **Page numbers.** *Text styles › Page numbers* turns them on or off, leaves them off
 photos to the edge, chapter title pages and blank pages (new books start so), puts them
 at the *Foot* or the *Head*, and says what number the *First page is*; the others count on
 from it. The small foot under a page's number shows or hides that page's number by hand,
 which wins over the rules and is marked ✋.
 
-*Book setup › Format…* sets the page size (presets 20×25, 24×30, 30×30, 30×21 and A4, or any size in
-mm), the bleed and the margins; *Bleed and margins* shows or hides their guides. Frames
+*Book setup › Format…* sets the page size (presets A5, B5 JIS, B5 ISO, 20×25, 24×30, 30×30, 30×21 and A4, or any size in
+mm), the bleed and the margins (a preset brings margins that fit it, unless you set your
+own); *Bleed and margins* shows or hides their guides. Frames
 are kept relative to the page, so a new format keeps the layout; pinned spreads are then
 marked to look at again, and *Mark reviewed* takes the mark off. Every change in the
 book is a step for Ctrl+Z and Ctrl+Y (the book's own, apart from the version's), and a

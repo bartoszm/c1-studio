@@ -96,6 +96,10 @@ pub fn build(
         for side in 0..2 {
             // The inside of the cover is no page of the book.
             let Some(number) = spread.pages[side] else { continue };
+            // Nor is the empty page that fills the last spread: it would cost a sheet more.
+            if number > layout.page_count {
+                continue;
+            }
             let mut page = Page {
                 trim: SizeMm { w: format.width, h: format.height },
                 bleed: format.bleed,
@@ -413,6 +417,20 @@ mod tests {
         let shown: usize = out.doc.pages.iter().map(|p| images(p).len()).sum();
         assert_eq!(shown, 5);
         assert!(out.problems.iter().all(|p| p.level == Level::Note), "{:?}", out.problems);
+    }
+
+    #[test]
+    fn the_empty_page_that_fills_the_last_spread_is_not_exported() {
+        for (photos_of, pages) in [(3, 3), (4, 4)] {
+            let (doc, photos) = story(photos_of, "");
+            let out = built(&book_of(PageDefault::Margin), &doc, &photos, FirstPage::Right);
+            assert_eq!(out.doc.pages.len(), pages);
+        }
+        // Four pages are one sheet, folded once.
+        let (doc, photos) = story(4, "");
+        let out = built(&book_of(PageDefault::Margin), &doc, &photos, FirstPage::Right);
+        let run = crate::impose::print_run(&out.doc, crate::impose::Imposition::Booklet).unwrap();
+        assert_eq!((run.papers, run.blanks_last), (1, 0));
     }
 
     #[test]
