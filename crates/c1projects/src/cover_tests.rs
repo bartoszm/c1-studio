@@ -64,7 +64,6 @@ fn its_photos_are_the_ones_chosen_else_the_books_first_and_last() {
         },
         inside_back: page(CoverLayout::Title),
         back: CoverPage { crop: Some(PhotoCrop { key: "k0".into(), crop }), ..page(CoverLayout::Full) },
-        ..Cover::default()
     };
     let e = covered(cover, &doc);
     let l = laid(&e, &doc);
