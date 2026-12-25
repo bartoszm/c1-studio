@@ -37,7 +37,11 @@
   } = $props();
 
   let shows = $derived(COVER_LAYOUTS.find((l) => l.id === page.layout) ?? null);
-  let atFront = $derived(coverIndex(of) < 2);
+  let around = $derived(page.layout === "around");
+  let atFront = $derived(coverIndex(of) < 2 || around);
+  let name = $derived(around ? "cover" : coverName(of).toLowerCase());
+  /** Only the outside of the cover has two pages side by side. */
+  let layouts = $derived(COVER_LAYOUTS.filter((l) => l.id !== "around" || of === "front" || of === "back"));
   let choosing = $state(false);
   let button = $state<HTMLButtonElement>();
   let list = $state<HTMLElement>();
@@ -61,9 +65,9 @@
 
 {#if choosing}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Esc shuts it from any of its buttons) -->
-  <div class="photos" role="dialog" tabindex="-1" aria-label="Photo of the {coverName(of).toLowerCase()}" bind:this={list} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); shut(); } }}>
+  <div class="photos" role="dialog" tabindex="-1" aria-label="Photo of the {name}" bind:this={list} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); shut(); } }}>
     <div class="head">
-      <b>Photo of the {coverName(of).toLowerCase()}</b>
+      <b>Photo of the {name}</b>
       <button class="toggle" class:on={!page.photo} aria-pressed={!page.photo} onclick={() => { onphoto(null); shut(); }}>{atFront ? "The book's first photo" : "The book's last photo"}</button>
       <button class="toggle" onclick={shut}>Close</button>
     </div>
@@ -79,13 +83,21 @@
 {/if}
 <div class="bar" role="toolbar" aria-label="Layout of the {coverName(of).toLowerCase()}">
   <span class="muted">{coverName(of)}</span>
-  {#each COVER_LAYOUTS as l (l.id)}
-    <button class="tp" class:on={page.layout === l.id} aria-pressed={page.layout === l.id} onclick={() => onlayout(l.id)}>
+  {#each layouts as l (l.id)}
+    <button class="tp" class:on={page.layout === l.id} aria-pressed={page.layout === l.id} title={l.id === "around" ? "One photo across the back and the front: whole on the outer sheet of a booklet" : undefined} onclick={() => onlayout(l.id)}>
+      {#if l.id === "around"}
+        <svg viewBox="0 0 60 38" width="60" height="38" aria-hidden="true">
+          <rect width="60" height="38" fill="#8d97a6" />
+          <path d="M30 0v38" stroke="#fff" stroke-width="1" stroke-dasharray="3 2" />
+          <rect x="36" y="6" width="18" height="2.5" fill="#fff" />
+        </svg>
+      {:else}
       <svg viewBox="0 0 30 38" width="30" height="38" aria-hidden="true">
         <rect width="30" height="38" fill="#ece8e1" />
         {#if l.photo === "full"}<rect width="30" height="38" fill="#8d97a6" />{:else if l.photo}<rect x="4" y="9" width="22" height="15" fill="#8d97a6" />{/if}
         {#if l.words}<rect x="6" y={l.words === "top" ? 6 : 18} width="18" height="2.5" fill={l.photo ? "#fff" : "#6b655c"} />{/if}
       </svg>
+      {/if}
       <span>{l.name}</span>
     </button>
   {/each}

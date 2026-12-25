@@ -91,6 +91,9 @@ pub enum CoverLayout {
     PhotoTitle,
     /// A photo to the edges.
     Full,
+    /// On the front: one photo round the outside of the cover, across the back and the front
+    /// as they lie open, words over it. The back then shows its half, whatever its own layout.
+    Around,
     /// All of a photo, inside the margins.
     Whole,
     /// Words alone.
@@ -106,13 +109,14 @@ impl CoverLayout {
     fn photo(self) -> Option<Template> {
         match self {
             Self::PhotoTitle | Self::Full => Some(Template::Full),
+            Self::Around => Some(Template::Spread),
             Self::Whole => Some(Template::Whole),
             Self::Title | Self::Blank | Self::Unknown => None,
         }
     }
 
     fn words(self) -> bool {
-        matches!(self, Self::PhotoTitle | Self::Title)
+        matches!(self, Self::PhotoTitle | Self::Around | Self::Title)
     }
 }
 
@@ -177,7 +181,7 @@ const TITLE_SIZE: f64 = 0.09;
 /// white at the head of a photo, dark in the middle of an empty page.
 fn look(layout: CoverLayout, format: &Format, looks: &Looks) -> Look {
     let pt = (format.width * TITLE_SIZE * PT_PER_MM).round();
-    let over = layout == CoverLayout::PhotoTitle;
+    let over = matches!(layout, CoverLayout::PhotoTitle | CoverLayout::Around);
     Look {
         size: TextSize::Pt(pt),
         pt,
@@ -200,8 +204,17 @@ pub(crate) fn lay_out(
 ) -> LaidCover {
     let page = |at: usize| {
         let (page, side) = (cover.pages()[at], CoverSide::ALL[at]);
-        let photo = page.layout.photo().map(|template| {
-            let key = page.photo.clone().or_else(|| ends[at / 2].map(str::to_owned));
+        let outer = matches!(side, CoverSide::Front | CoverSide::Back);
+        // The front's photo, across the back too: open, the back is the left page.
+        let around = outer && cover.front.layout == CoverLayout::Around;
+        let layout = match page.layout {
+            _ if around => CoverLayout::Around,
+            CoverLayout::Around => CoverLayout::Full,
+            own => own,
+        };
+        let (from, end) = if around { (&cover.front, ends[0]) } else { (page, ends[at / 2]) };
+        let photo = layout.photo().map(|template| {
+            let key = from.photo.clone().or_else(|| end.map(str::to_owned));
             let aspect = match key.as_ref().and_then(|k| shapes.get(k)) {
                 Some(&(w, h)) if w > 0 && h > 0 => f64::from(w) / f64::from(h),
                 _ => UNKNOWN_ASPECT,
@@ -211,14 +224,14 @@ pub(crate) fn lay_out(
                 .find_map(|(kind, rect)| (kind == Kind::Photo).then_some(rect))
                 .unwrap_or_default();
             // A whole photo is shown whole: a crop made while it filled the page waits for that.
-            let crop = page
+            let crop = from
                 .crop
                 .as_ref()
-                .filter(|c| key.as_ref() == Some(&c.key) && page.layout != CoverLayout::Whole)
+                .filter(|c| key.as_ref() == Some(&c.key) && layout != CoverLayout::Whole)
                 .map(|c| c.crop);
             LaidCoverPhoto { rect: fitted(template, cell, aspect, format), key, crop }
         });
-        let text = page.layout.words().then(|| {
+        let text = layout.words().then(|| {
             let m = format.page_margins(side.side());
             let rect =
                 Rect { x: side.side() as f64 + m.left, y: m.top, w: 1.0 - m.left - m.right, h: 1.0 - m.top - m.bottom };
@@ -226,9 +239,9 @@ pub(crate) fn lay_out(
                 None if side == CoverSide::Front => None,
                 text => Some(text.clone().unwrap_or_default()),
             };
-            LaidCoverText { rect, text, look: page.style.over(&look(page.layout, format, looks)) }
+            LaidCoverText { rect, text, look: page.style.over(&look(layout, format, looks)) }
         });
-        LaidCoverPage { layout: page.layout, photo, text }
+        LaidCoverPage { layout, photo, text }
     };
     LaidCover { pages: [page(0), page(1), page(2), page(3)] }
 }

@@ -16,6 +16,7 @@ export const coverSide = (key: CoverKey) => COVER_PAGES[coverIndex(key)].side;
 
 export const COVER_LAYOUTS: { id: Exclude<CoverLayout, "unknown">; name: string; photo: "full" | "whole" | null; words: "top" | "middle" | null }[] = [
   { id: "photo_title", name: "Photo and title", photo: "full", words: "top" },
+  { id: "around", name: "Around the cover", photo: "full", words: "top" },
   { id: "full", name: "Full (bleed)", photo: "full", words: null },
   { id: "whole", name: "Whole photo", photo: "whole", words: null },
   { id: "title", name: "Title only", photo: null, words: "middle" },
@@ -49,6 +50,25 @@ export function withPage(cover: BookCover, key: CoverKey, change: Partial<CoverP
   const page = { ...cover[key], ...change };
   for (const k of ["photo", "crop", "text"] as const) if (page[k] === undefined) delete page[k];
   return { ...cover, [key]: page };
+}
+
+/** Whether one photo goes round the outside: the front's, across the back too. */
+export const isAround = (cover: BookCover) => cover.front.layout === "around";
+
+/** The page as it shows: around the cover, the back has the front's photo and layout. */
+export const asShown = (cover: BookCover, key: CoverKey): CoverPage =>
+  key === "back" && isAround(cover) ? { ...cover.back, layout: "around", photo: cover.front.photo, crop: cover.front.crop } : cover[key];
+
+/** `cover` with a change made on its page `key`. What goes round the cover is the front's,
+ *  from either side of it; another layout for one side ends it for both. */
+export function changedPage(cover: BookCover, key: CoverKey, change: Partial<CoverPage>): BookCover {
+  if (key !== "back") return withPage(cover, key, change);
+  if (change.layout === "around") return withPage(cover, "front", { layout: "around" });
+  if (!isAround(cover)) return withPage(cover, key, change);
+  if (change.layout) return withPage(withPage(cover, "front", { layout: "photo_title" }), key, change);
+  const { photo, crop, ...own } = change;
+  const front = { ...("photo" in change ? { photo } : {}), ...("crop" in change ? { crop } : {}) };
+  return withPage(withPage(cover, "front", front), key, own);
 }
 
 /** A cover as it is when turned on (`Cover::default`). */

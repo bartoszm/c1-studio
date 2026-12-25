@@ -88,9 +88,29 @@ fn its_photos_are_the_ones_chosen_else_the_books_first_and_last() {
 }
 
 #[test]
+fn a_photo_round_the_cover_is_one_across_the_back_and_the_front() {
+    let doc = story(3);
+    let crop = Crop { zoom: 1.0, cx: 0.4, cy: 0.5 };
+    let front = CoverPage {
+        layout: CoverLayout::Around,
+        photo: Some("k1".into()),
+        crop: Some(PhotoCrop { key: "k1".into(), crop }),
+        ..CoverPage::default()
+    };
+    let inside_front = CoverPage { layout: CoverLayout::Around, ..CoverPage::default() };
+    let l = laid(&covered(Cover { front, inside_front, ..Cover::default() }, &doc), &doc);
+    let pages = &l.cover.as_ref().unwrap().pages;
+    let across = pages[0].photo.as_ref().unwrap();
+    assert_eq!((across.rect, across.crop), (Rect { x: 0.0, y: 0.0, w: 2.0, h: 1.0 }, Some(crop)));
+    assert_eq!(pages[3].photo.as_ref(), Some(across), "the back has the same photo in the same place");
+    assert_eq!(pages[3].text.as_ref().unwrap().text.as_deref(), Some(""), "the name is the front's");
+    assert_eq!(pages[1].layout, CoverLayout::Full, "nothing is beside an inner page");
+}
+
+#[test]
 fn a_cover_of_a_newer_build_is_not_changed_here() {
     let read = |json: &str| serde_json::from_str::<Cover>(json).unwrap();
-    let newer = read(r#"{"front":{"layout":"around"}}"#);
+    let newer = read(r#"{"front":{"layout":"spiral"}}"#);
     assert!(!newer.is_known());
     let mut e = Edition::book(VersionId::new());
     let op = EditionOp::SetCover { cover: Some(Box::new(newer.clone())) };

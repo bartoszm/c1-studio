@@ -46,7 +46,7 @@
   import { typingIn } from "./lib/keys";
   import CoverBar from "./CoverBar.svelte";
   import CoverPageView from "./CoverPageView.svelte";
-  import { COVER_LAYOUTS, coverIndex, coverName, coverSide, newCover, stopAt, stopsOf, withPage, type Stop } from "./lib/cover";
+  import { COVER_LAYOUTS, changedPage, coverIndex, coverName, coverSide, newCover, asShown, stopAt, stopsOf, type Stop } from "./lib/cover";
   import { leaveHiddenReview, previewKeyAction, revealForReview, type HiddenReview } from "./lib/projectsUx";
   import { slotName } from "./lib/storyboard";
 
@@ -173,6 +173,11 @@
     const s = stops[stop];
     return s && "cover" in s ? s.cover : null;
   });
+  /** The pages drawn for a stop of the cover: the back and the front together where one photo
+   *  goes round them. */
+  const drawn = (pages: [CoverKey | null, CoverKey | null]): [CoverKey | null, CoverKey | null] =>
+    cover?.pages[0].layout === "around" && (pages.includes("front") || pages.includes("back")) ? ["back", "front"] : pages;
+  let sheet = $derived(alone && drawn(alone));
   let spread = $derived<LaidSpread | null>(cur >= 0 && !alone ? spreads[cur] : null);
   /** The page of the cover on the page `s` of the spread `i`, if one is. */
   const insideOn = (i: number, s: 0 | 1): CoverKey | null =>
@@ -537,7 +542,7 @@
     // A crop being made is of the page as it is before this change.
     if (coverCrop) keepCoverCrop();
     const now = sentCover ?? ($state.snapshot(coverDoc) as api.BookCover | null);
-    if (now) void setCover(withPage(now, key, change), coverName(key), text);
+    if (now) void setCover(changedPage(now, key, change), coverName(key), text);
   }
   /** The words being typed are sent while the page they are for is still the one picked. */
   function keepWords() {
@@ -568,6 +573,8 @@
     coverText = false;
   }
   let coverPhoto = $derived(cover && onCover ? cover.pages[coverIndex(onCover)].photo : null);
+  /** Whether the crop being made shows on the page `key`: both halves of one round the cover. */
+  const cropsOn = (key: CoverKey) => onCover === key || (!!sheet?.[0] && !!sheet[1] && cover?.pages[0].layout === "around");
   function startCoverCrop() {
     if (!coverPhoto?.key || !format || readOnly) return;
     coverCropOf = coverPhoto.key;
@@ -2010,7 +2017,7 @@
               bind:this={wordsEl}
               rows="1"
               disabled={readOnly}
-              placeholder={key === "front" ? info.meta.name : "Type here"}
+              placeholder={key !== "front" ? "Type here" : laid.text.text === "" ? "No words" : info.meta.name}
               value={laid.text.text ?? ""}
               onkeydown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.currentTarget.blur(); holdFocus(); }
@@ -2125,15 +2132,16 @@
     </div>
 
     <div class="stage" inert={previewing} bind:clientWidth={stageW} bind:clientHeight={stageH}>
-      {#if alone && cover && format}
+      {#if sheet && cover && format}
         {@const f = format}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (the arrows turn the pages) -->
-        <div class="spread alone" bind:this={aloneEl} style="width:{spreadW}px;aspect-ratio:{2 * f.width}/{f.height}" tabindex="0" role="application" aria-roledescription="cover" aria-label={alone.flatMap((k) => (k ? [coverName(k)] : [])).join(", ")}>
-          {#each alone as key (key)}
+        <div class="spread alone" class:around={!!sheet[0] && !!sheet[1]} bind:this={aloneEl} style="width:{spreadW}px;aspect-ratio:{2 * f.width}/{f.height}" tabindex="0" role="application" aria-roledescription="cover" aria-label={sheet.flatMap((k) => (k ? [coverName(k)] : [])).join(", ")}>
+          {#if guidesOn && !previewing}
+            {@const [from, pages] = [sheet[0] ? 0 : 1, sheet[0] && sheet[1] ? 2 : 1]}
+            <div class="bleed" style="inset:{(-f.bleed / f.height) * 100}% auto {(-f.bleed / f.height) * 100}% {(from - f.bleed / f.width) * 50}%;width:{(pages + (2 * f.bleed) / f.width) * 50}%"></div>
+          {/if}
+          {#each sheet as key (key)}
             {#if key}
-              {#if guidesOn && !previewing}
-                <div class="bleed" style="inset:{(-f.bleed / f.height) * 100}% auto {(-f.bleed / f.height) * 100}% {(coverSide(key) - f.bleed / f.width) * 50}%;width:{(1 + (2 * f.bleed) / f.width) * 50}%"></div>
-              {/if}
               {@render coverPage(key)}
             {/if}
           {/each}
@@ -2350,7 +2358,7 @@
     {:else if onCover && cover && coverDoc && !readOnly}
       {@const key = onCover}
       {@const words = cover.pages[coverIndex(key)].text}
-      {@const own = coverDoc[key]}
+      {@const own = asShown(coverDoc, key)}
       {#if coverText && words}
         <TextBar
           of={{ type: "section", section: `cover ${key}` }}
@@ -2358,10 +2366,10 @@
           look={words.look}
           label={`Words of the ${coverName(key).toLowerCase()}`}
           hidden={false}
-          hidetitle="Take the words off this page: its layout becomes one without them"
+          hidetitle="Take the words off this page"
           {readOnly}
           onown={(o) => changeCover(o.of.type === "section" ? (o.of.section.slice(6) as CoverKey) : key, { style: o.style }, "Text look kept")}
-          onhide={() => { coverText = false; changeCover(key, { layout: own.layout === "photo_title" ? "full" : "blank" }, "No words on this page"); }}
+          onhide={() => { coverText = false; changeCover(key, own.layout === "around" ? { text: "" } : { layout: own.layout === "photo_title" ? "full" : "blank" }, "No words on this page"); }}
           used={book ? fontsIn(book.styles, book.texts) : []}
         />
       {:else}
@@ -2448,7 +2456,7 @@
             {@const names = st.cover.flatMap((c) => (c ? [coverName(c)] : [])).join(", ")}
             <button class="mini" class:on={at === stop} style="left:{at * miniWidth}px" data-covers={names} aria-current={at === stop ? "true" : undefined} aria-label={names} onclick={() => goStop(at)}>
               <span class="page none" style="aspect-ratio:{format ? (2 * format.width) / format.height : 1.6}">
-                {#each st.cover as c (c)}{#if c}{@render coverMini(c)}{/if}{/each}
+                {#each drawn(st.cover) as c (c)}{#if c}{@render coverMini(c)}{/if}{/each}
               </span>
               <span class="label">{names}</span>
             </button>
@@ -2518,7 +2526,7 @@
       {format}
       guides={guidesOn && !previewing}
       picked={previewing || onCover !== key ? null : coverText ? "text" : "page"}
-      bind:cropping={() => (onCover === key ? coverCrop : null), (c) => { if (onCover === key) coverCrop = c; }}
+      bind:cropping={() => (cropsOn(key) ? coverCrop : null), (c) => { if (cropsOn(key)) coverCrop = c; }}
       onpick={(what) => pickCover(key, what)}
     />
   {/if}
@@ -2685,7 +2693,7 @@
   .spread:focus-visible { box-shadow: 0 0 0 2px var(--queued), 0 10px 30px #000a; }
   .spread::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 6px; margin-left: -3px; background: linear-gradient(90deg, #0000, #0000001f, #0000); z-index: 3; pointer-events: none; }
   .spread.alone, .mini .page.none { background: #1f1f1f; box-shadow: none; }
-  .spread.alone::before { display: none; }
+  .spread.alone:not(.around)::before { display: none; }
   .coverwords { display: flex; align-items: center; gap: 6px; }
   .coverwords textarea { width: 260px; height: 24px; padding: 2px 6px; resize: vertical; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; color: var(--text); font: inherit; }
   .cover { position: absolute; left: 0; top: 0; bottom: 0; width: 50%; background: repeating-linear-gradient(45deg, #c2bbaf 0 5px, #b8b1a5 5px 10px); }

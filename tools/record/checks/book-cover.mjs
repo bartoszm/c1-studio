@@ -126,6 +126,20 @@ export default {
       await d.key("z", { modifiers: 2 });
       check("Ctrl+Z takes it back", await until((c) => c.back.layout === "blank"), await cover());
 
+      // One photo across the back and the front, from the back's bar.
+      await d.click(".book .bar .tp", "Around the cover");
+      const both = `document.querySelectorAll('.stage [data-cover="back"] .ph img:not(.sharp), .stage [data-cover="front"] .ph img:not(.sharp)')`;
+      check("around the cover: both pages show the front's photo", (await until((c) => c.front.layout === "around" && c.back.layout === "blank")) && (await when(`${both}.length === 2 && ${both}[0].src === ${both}[1].src`)), await cover());
+      check("its halves meet at the fold", await d.evaluate(`(() => { const r = [...document.querySelectorAll('.stage [data-cover] .ph')].map((x) => x.getBoundingClientRect()); return r.length === 2 && Math.abs(r[0].left - r[1].left) < 1 && Math.abs(r[0].width - r[1].width) < 1; })()`));
+      await d.shot(process.env.TEMP + "\\c1-cover-around.png");
+      await d.click(".book .bar button", "Crop");
+      await when(`document.querySelectorAll(".stage .photo.cropping").length === 2`);
+      await d.key("+");
+      await d.key("Enter");
+      check("a crop from the back is the front's", await until((c) => c.front.crop?.crop.zoom > 1 && !c.back.crop), await cover());
+      await d.click(".book .bar .tp", "Blank");
+      check("another layout on the back ends it", await until((c) => c.front.layout === "photo_title" && c.back.layout === "blank"), await cover());
+
       const shown = () => d.evaluate(`document.querySelector(".book .strip .mini.on")?.dataset.covers ?? document.querySelector(".book .strip .mini.on .label")?.textContent.trim()`);
       await d.key("Home");
       check("Home goes to the front", await when(`document.querySelector(".book .strip .mini.on")?.dataset.covers === "Front cover"`), await shown());
@@ -134,6 +148,7 @@ export default {
       await d.shot(process.env.TEMP + "\\c1-cover-first.png");
       await d.click('.stage [data-cover="inside_front"]');
       await d.click(".book .bar .tp", "Full (bleed)");
+      check("an inner page is not offered Around the cover", !(await d.evaluate(`document.querySelector(".book .bar").innerText.includes("Around")`)));
       check("the inside front is laid out in its place", await until((c) => c.inside_front.layout === "full"), await cover());
       await d.click(".book .bar .tp", "Title only");
       await d.waitFor(".book .coverwords textarea");

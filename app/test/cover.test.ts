@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { newCover, stopAt, stopsOf, withPage } from "../src/lib/cover";
+import { changedPage, newCover, asShown, stopAt, stopsOf, withPage } from "../src/lib/cover";
 
 test("the cover stands round the spreads, its inner pages on them where there is room", () => {
   assert.deepEqual(stopsOf(2, false, true, true), [{ spread: 0 }, { spread: 1 }]);
@@ -24,4 +24,19 @@ test("a change to one page leaves the others, and what is unset goes", () => {
   assert.deepEqual(cover.back, { layout: "full", photo: "k", style: {} });
   assert.deepEqual(withPage(cover, "back", { photo: undefined }).back, { layout: "full", style: {} });
   assert.deepEqual(cover.front, newCover().front);
+});
+
+test("a photo round the cover is the front's, changed from either side", () => {
+  const around = changedPage(newCover(), "back", { layout: "around" });
+  assert.equal(around.front.layout, "around");
+  assert.equal(around.back.layout, "blank");
+  const crop = { key: "k", crop: { zoom: 1, cx: 0.4, cy: 0.5 } };
+  const with_ = changedPage(changedPage(around, "back", { photo: "k" }), "back", { crop });
+  assert.deepEqual([with_.front.photo, with_.front.crop, with_.back.photo], ["k", crop, undefined]);
+  assert.deepEqual([asShown(with_, "back").photo, asShown(with_, "back").layout], ["k", "around"]);
+  const words = changedPage(with_, "back", { text: "x" });
+  assert.deepEqual([words.back.text, words.front.text, words.front.photo], ["x", undefined, "k"]);
+  assert.equal(changedPage(with_, "back", { photo: undefined }).front.photo, undefined);
+  const ended = changedPage(with_, "back", { layout: "full" });
+  assert.deepEqual([ended.front.layout, ended.back.layout, ended.front.photo], ["photo_title", "full", "k"]);
 });

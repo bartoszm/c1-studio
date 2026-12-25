@@ -1817,7 +1817,7 @@ export type Fastening = "stapled" | "glued" | "unknown";
 /** What a new book starts as. */
 export type NewBook = { format: BookFormat; fastening: Exclude<Fastening, "unknown">; cover: boolean };
 /** What a page of a cover shows. */
-export type CoverLayout = "photo_title" | "full" | "whole" | "title" | "blank" | "unknown";
+export type CoverLayout = "photo_title" | "around" | "full" | "whole" | "title" | "blank" | "unknown";
 export type CoverKey = "front" | "inside_front" | "inside_back" | "back";
 /** A page of a cover as set. No `photo`: the book's first (the last, at the back). No
  *  `text`: the book's name on the front, nothing elsewhere. */

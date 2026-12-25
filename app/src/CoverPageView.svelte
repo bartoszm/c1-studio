@@ -118,7 +118,7 @@
       {/if}
     </div>
   {/if}
-  {#if page.text && (words || !mini)}
+  {#if page.text && (words || (picked && !mini))}
     {@const r = page.text.rect}
     {@const look = page.text.look}
     {#if mini}

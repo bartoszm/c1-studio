@@ -1666,7 +1666,9 @@ one) puts four pages round the book: the front cover, the inside front, the insi
 the back cover. The strip shows them in reading order, the front first and the back last;
 the inner two are on the first and the last spread where those have an empty page, else on
 their own. Click one and the layout bar offers what it shows: *Photo and title*, *Full
-(bleed)*, *Whole photo*, *Title only* or *Blank*. *Choose photo…* takes any photo of the
+(bleed)*, *Whole photo*, *Title only* or *Blank*. The front and the back also have *Around
+the cover*: one photo across both, shown as they lie open, the back on the left; on a
+booklet it is printed whole on the outer sheet. *Choose photo…* takes any photo of the
 project (without a choice, the front shows the book's first photo and the back its last),
 *Crop* moves and scales it, and *Words* above the page types its text: the front shows the
 book's name until you type another. Click the words on the page to change how they look.
