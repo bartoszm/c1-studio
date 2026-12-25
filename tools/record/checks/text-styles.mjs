@@ -17,7 +17,8 @@ export default {
   name: "check-text-styles",
   title: "A book's text styles",
   async run(d) {
-    await d.waitFor(".cell img", null, { timeout: 900000 });
+    await d.click("nav.tabs button", "Photos");
+    await d.waitFor(".cell img", null, { timeout: 60000 });
     await d.reset();
     await d.settle();
     const results = [];
@@ -122,17 +123,17 @@ export default {
 
       // The font list: searched, the first found picked with Enter.
       await d.click(".ts .fp .current");
-      await d.waitFor(".ts .fp .search", null);
+      await d.waitFor(".ts .fp .find", null);
       const font = await (async () => {
         for (const name of ["Segoe UI", "Arial", "Verdana", "Calibri"]) {
-          await d.evaluate(`(() => { const s = document.querySelector(".ts .fp .search"); s.value = ${JSON.stringify(name)}; s.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+          await d.evaluate(`(() => { const s = document.querySelector(".ts .fp .find"); s.value = ${JSON.stringify(name)}; s.dispatchEvent(new Event("input", { bubbles: true })); })()`);
           await d.sleep(100);
           if (await d.evaluate(`[...document.querySelectorAll(".ts .fp .opt")].some((o) => o.textContent.trim() === ${JSON.stringify(name)})`)) return name;
         }
         return null;
       })();
       if (font) {
-        await d.evaluate(`(() => { const s = document.querySelector(".ts .fp .search"); s.value = ${JSON.stringify(font)}; s.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+        await d.evaluate(`(() => { const s = document.querySelector(".ts .fp .find"); s.value = ${JSON.stringify(font)}; s.dispatchEvent(new Event("input", { bubbles: true })); })()`);
         await d.sleep(100);
         // The family named exactly as typed comes first among those found.
         const first = await d.evaluate(`document.querySelector(".ts .fp .opt.on")?.textContent.trim()`);
@@ -188,9 +189,11 @@ export default {
       const numbered = book && book.spreads.find((s) => s.folios.some(Boolean));
       if (numbered) await d.click(`.book .strip .mini[data-spread="${numbered.id}"]`);
       await d.sleep(300);
-      await d.click(".book .tools button", "Book setup");
-      await d.waitFor(".settings button", "Text styles");
-      await d.click(".settings button", "Text styles");
+      if (!(await d.evaluate(`!!document.querySelector(".ts .kind")`))) {
+        if (!(await d.evaluate(`!!document.querySelector(".settings button")`))) await d.click(".book .tools button", "Book setup");
+        await d.waitFor(".settings button", "Text styles");
+        await d.click(".settings button", "Text styles");
+      }
       await d.click(".ts .kind", "Page numbers");
       await d.click(".ts .seg button", "Head");
       book = await poll(async () => {

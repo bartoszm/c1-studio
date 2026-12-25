@@ -64,9 +64,6 @@ export function changedText(page: CoverPage, n: number, change: Partial<CoverTex
   return { more: change ? more.map((t, i) => (i === n ? { ...t, ...change } : t)) : more.filter((_, i) => i !== n) };
 }
 
-/** Where a text is added: in the middle, each lower than the one before. */
-export const addedAt = (n: number): BookRect => ({ x: 0.25, y: Math.min(0.85, 0.45 + 0.1 * n), w: 0.5, h: 0.08 });
-
 /** `r` on the open book, kept on the page `side`, as places are kept: in fractions of it. */
 export function onPage(r: BookRect, side: 0 | 1): BookRect {
   const [w, h] = [Math.min(1, r.w), Math.min(1, r.h)];

@@ -76,10 +76,20 @@ export default {
       await d.sleep(300);
       await d.click(".book .templates button", "left");
 
-      // + Text: on the left page, typed in at once.
-      await d.click(".book .templates .addtext");
-      const typing = await when(`document.activeElement?.matches?.('.book .spread .words-frame [contenteditable]') ?? false`);
-      check("+ Text adds a text, typed in at once", typing);
+      // The text tool: a click on the left page starts typing there; nothing typed, nothing made.
+      await d.click(".book .texttool");
+      await d.waitFor(".book .stage .tool", null);
+      await d.clickAt(...(await d.evaluate(`(() => { const r = document.querySelector(".book .stage .spread").getBoundingClientRect(); return [r.left + r.width * 0.06, r.top + r.height * 0.08]; })()`)));
+      await when(`document.activeElement?.matches?.('.book .stage .tool [contenteditable]') ?? false`);
+      await d.key("Escape");
+      check("Esc with no words makes no text", (await when(`!document.querySelector(".book .stage .tool")`)) && !(await lay()).spreads[at].frames.some((f) => f.content.added));
+      await d.click(".book .texttool");
+      await d.waitFor(".book .stage .tool", null);
+      const sp = await d.evaluate(BOX(".book .stage .spread"));
+      const [px, py] = [sp.x - sp.w / 2, sp.y - sp.h / 2];
+      await d.drag(px + sp.w * 0.08, py + sp.h * 0.08, px + sp.w * 0.23, py + sp.h * 0.16, { ms: 300 });
+      const typing = await when(`document.activeElement?.matches?.('.book .stage .tool [contenteditable]') ?? false`);
+      check("a drag of the text tool draws the box typed in", typing);
       await d.type("Ferry at dusk", 20);
       await d.key("Enter");
       const added = (b) => b.spreads[at].frames.find((f) => f.content.type === "text" && f.content.added);
@@ -88,14 +98,17 @@ export default {
         return added(b)?.content.text === "Ferry at dusk" && b;
       });
       check("its words are kept, as an added text", !!book, book && added(book));
-      check("in the Added texts look", book && JSON.stringify(added(book).look) === JSON.stringify(book.looks.added));
+      const overPhoto = (b) => { const r = added(b).rect; return b.spreads[at].frames.some((f) => f.key && f.rect.x < r.x + 0.1 && r.x + 0.1 < f.rect.x + f.rect.w && f.rect.y < r.y + r.h / 2 && r.y + r.h / 2 < f.rect.y + f.rect.h); };
+      check("as large as it was drawn", book && Math.abs(added(book).rect.x - 0.16) < 0.01 && Math.abs(added(book).rect.w - 0.3) < 0.02 && added(book).rect.h > 0.07, book && added(book).rect);
+      check("in the Added texts look, white over a photo", book && JSON.stringify(added(book).look) === JSON.stringify({ ...book.looks.added, ...(overPhoto(book) ? { colour: "#ffffff" } : {}) }));
       const id = added(book).id;
 
-      // Dragged with its centre 1 mm right of the left page's centre: onto it.
+      // Dragged with its centre 1 mm left of the left page's centre: onto it, or
+      // onto the photo's own centre, beside it.
       const r0 = added(book).rect;
       const box = await d.evaluate(BOX(`.book .spread [data-frame="${id}"]`));
       const spreadBox = await d.evaluate(BOX(".book .stage .spread"));
-      const want = 0.5 + 1 / book.format.width - (r0.x + r0.w / 2); // in fractions of a page
+      const want = 0.5 - 1 / book.format.width - (r0.x + r0.w / 2); // in fractions of a page
       const dx = (want * spreadBox.w) / 2;
       await d.click(`.book .spread [data-frame="${id}"]`);
       await d.drag(box.x, box.y, box.x + dx, box.y + 6, { ms: 600 });
@@ -105,7 +118,7 @@ export default {
         return r && Math.abs(r.x + r.w / 2 - r0.x - r0.w / 2) > 1e-4 && b;
       });
       const r1 = book && added(book).rect;
-      check("dragged near the page's centre, it lands on it", r1 && Math.abs(r1.x + r1.w / 2 - 0.5) < 1e-6, r1);
+      check("dragged near the page's centre, it lands on it", r1 && [0.5, ...book.spreads[at].frames.filter((f) => f.key).map((f) => f.rect.x + f.rect.w / 2)].some((c) => Math.abs(r1.x + r1.w / 2 - c) < 1e-6), r1);
       await d.shot(`${process.env.TEMP}\\c1-text-add.png`);
 
       // Delete takes it away.

@@ -1639,12 +1639,15 @@ book uses come first, then faces made for books, then *Serif*, *Sans serif*, *Sc
 once, and a run of changes is one step to undo.
 
 Clicking a text on a spread (a caption, a title, a text page, a text frame) puts the
-**text bar** where the layout bar stands, with the same controls for that text only, over
-its kind's look: it is then marked *own*, and *As its kind* goes back. A size can be
+**text bar** above the page, beside *Text*, with the same controls for that text only, over
+its kind's look (*Box* puts a colour behind the words): it is then marked *own*, and *As its kind* goes back. A size can be
 *Auto*: as large as fits the text's box, growing as well as shrinking. *Hide*, or the eye
 at a text's corner, leaves the text out of this book and its exports; *Hidden texts*
-shows hidden ones faint and hatched. **Add text box** in the layout bar puts a text on the page
-shown, in the *Added texts* box and look, and starts typing in it; Delete (or *Remove
+shows hidden ones faint and hatched. To add a text, press **T** (or *Text* in the bar above
+the page), click where it goes and type; drag instead of clicking to draw its box. A
+double-click on an empty place starts one there too, and so does *Add text here* in a
+page's right-click menu. Enter keeps it, Shift+Enter starts a new line, Esc leaves no
+text. It is in the *Added texts* look, white over a photo. Delete (or *Remove
 text*) takes it away, and it stays when its page takes another layout. A frame being
 moved snaps to the pages' centres, to other frames' centres and to equal gaps between
 frames (the gaps matched are marked in pink); texts can be made as small as 5 mm. A
@@ -1670,10 +1673,10 @@ their own. Click one and the layout bar offers what it shows: *Photo and title*,
 the cover*: one photo across both, shown as they lie open, the back on the left; on a
 booklet it is printed whole on the outer sheet. *Choose photo…* takes any photo of the
 project (without a choice, the front shows the book's first photo and the back its last),
-*Crop* moves and scales it, and *Words* above the page types its text: the front shows the
-book's name until you type another. Click the words on the page to change how they look,
-and drag them to put them anywhere on it; *Put back* returns them to the layout's place.
-*Add text box* adds more texts, to any page of the cover: drag one, or move it with the
+*Crop* moves and scales it. Double-click the words on the page to type them: the front shows
+the book's name until you type another. Click them to change how they look, and drag them
+to put them anywhere on the page; *Put back* returns them to the layout's place. *Text*
+(T) adds more texts to any page of the cover, as on the book's pages: drag one, or move it with the
 arrows (Shift for 5 mm), drag a handle to change its box, Delete to take it out.
 The cover has no page numbers and counts as no pages of the book. Exports take it: a PDF
 and an online zine open with the front and end with the back, and the outer sheet of a
@@ -1995,6 +1998,7 @@ the prints then hang in it. New frames in *Frames ▾* are named the same way un
 | Alt+drag, Alt+← Alt+→ (spreads) | Swap two photos: drop one frame onto another; the picked photo with the one before, after it |
 | `[` `]` (spreads) | Show the picked photo slot's previous, next alternate, in this book only |
 | Enter, double-click (spreads) | Crop the picked photo, or type in a text frame; cropping, keep the crop |
+| T (spreads) | Text: click where it goes and type, on a page or the cover (a double-click on an empty place types right there) |
 | Wheel, `+` `-` (spreads) | Cropping: zoom the photo in its frame |
 | Delete, Backspace (spreads) | On a chapter's title page: take the chapter page out of this book; on a page of the book's own: delete it |
 | Ctrl+click, Shift+click (spreads) | Pick a photo page for a layout, or let go of it; pick the pages from the last one picked to this one, across spreads |

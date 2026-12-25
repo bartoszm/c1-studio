@@ -10,6 +10,7 @@
   import { panned, placement, scaled } from "./lib/bookCrop";
   import { aspectOf, cropOf } from "./lib/bookView";
   import { MAIN, coverName, coverSide, onPage, tightBox } from "./lib/cover";
+  import { editable } from "./lib/editable";
   import { CAPTION_FIT_MIN_PT, cqwOf, fitMaxCqw, frameLook, largestFitting } from "./lib/textStyle";
 
   let {
@@ -27,6 +28,11 @@
     onpick,
     onplace,
     onedit,
+    editing = null,
+    ontyped,
+    onleft,
+    oncrop,
+    ontext,
   }: {
     page: LaidCoverPage;
     of: CoverKey;
@@ -49,6 +55,15 @@
     onplace?: (n: number, rect: api.BookRect) => void;
     /** A text double-clicked: its words are typed. */
     onedit?: () => void;
+    /** The text being typed in its place. */
+    editing?: number | null;
+    ontyped?: (n: number, words: string) => void;
+    /** Its typing is over. */
+    onleft?: () => void;
+    /** The photo double-clicked. */
+    oncrop?: () => void;
+    /** An empty place double-clicked, at `p` on the open book: a text goes there. */
+    ontext?: (p: { x: number; y: number }) => void;
   } = $props();
 
   let side = $derived(coverSide(of));
@@ -77,7 +92,7 @@
   // Cropping: a drag moves the photo in its frame, the wheel scales it.
   let from: { x: number; y: number; crop: BookCrop; w: number; h: number } | null = null;
   function down(e: PointerEvent) {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || (e.target as Element).closest("[contenteditable]")) return;
     if (!cropping) return grab(e);
     const el = e.currentTarget as HTMLElement;
     const frame = el.querySelector(".photo")?.getBoundingClientRect();
@@ -119,6 +134,20 @@
     place = { n: drag.n, rect: { ...at, x: at.x + side } };
     lines = to.guides;
   }
+  /** As on the book's pages: words are typed, a photo is cropped, an empty place takes a text. */
+  function dbl(e: MouseEvent) {
+    // By the point: the press captured the pointer, so the target is the page itself.
+    const under = document.elementsFromPoint(e.clientX, e.clientY);
+    if (cropping || under.some((x) => x.closest("[contenteditable]"))) return;
+    if (picked != null && picked !== "page" && under.some((x) => x.closest(`[data-text="${picked}"]`))) return onedit?.();
+    if (page.photo && under.some((x) => x.closest(".photo"))) return oncrop?.();
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    ontext?.({ x: side + (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height });
+  }
+  function typing(node: HTMLElement) {
+    node.focus();
+    getSelection()?.selectAllChildren(node);
+  }
   function letGo(keep: boolean) {
     from = null;
     const d = drag;
@@ -142,8 +171,9 @@
    *  the page is resized or they change. */
   function autofit(node: HTMLElement, o: { auto: boolean; h: number; key: string }) {
     let now = o;
-    const text = node.querySelector<HTMLElement>("span")!;
     const run = () => {
+      const text = node.querySelector<HTMLElement>("span");
+      if (!text) return;
       if (!now.auto) return void (text.style.fontSize = "");
       const cqw = largestFitting(cqwOf(CAPTION_FIT_MIN_PT, format), fitMaxCqw(now.h, format), (v) => {
         text.style.fontSize = `${v}cqw`;
@@ -153,6 +183,7 @@
     };
     const seen = new ResizeObserver(run);
     seen.observe(node);
+    node.addEventListener("input", run);
     run();
     return {
       update(next: typeof o) {
@@ -189,10 +220,18 @@
           class:sel={picked === t.n}
           class:placed={t.placed}
           data-text={t.n}
-          use:autofit={{ auto: look.size === "auto", h: r.h, key: `${t.words}|${JSON.stringify(look)}` }}
+          use:autofit={{ auto: look.size === "auto", h: r.h, key: `${t.words}|${JSON.stringify(look)}|${editing === t.n}` }}
           style="{box({ ...r, x: (r.x - side) * 2, w: r.w * 2 })};{frameLook(look, format)}"
-        ><span class:empty={!t.words}>{t.words || "no words yet"}</span>
-          {#if picked === t.n && !readOnly && t.placed}
+        >{#if editing === t.n}<span
+            contenteditable="plaintext-only"
+            role="textbox"
+            tabindex="0"
+            aria-label="Words of the {coverName(of).toLowerCase()}"
+            spellcheck="true"
+            use:editable={{ text: t.words, commit: (w) => ontyped?.(t.n, w), onblur: () => onleft?.() }}
+            use:typing
+          ></span>{:else}<span class:empty={!t.words}>{t.words || "Double-click to type"}</span>{/if}
+          {#if editing !== t.n && picked === t.n && !readOnly && t.placed}
             {#each HANDLES as h (h)}<i class="handle {h}" data-handle={h}></i>{/each}
           {/if}
         </div>
@@ -215,7 +254,7 @@
     onpointermove={(e) => (drag ? dragged(e) : move(e))}
     onpointerup={() => letGo(true)}
     onpointercancel={() => letGo(false)}
-    ondblclick={(e) => { if ((e.target as Element).closest(".words span")) onedit?.(); }}
+    ondblclick={dbl}
     use:wheel
   >
     {@render contents()}
@@ -242,14 +281,16 @@
   .words.sel { outline: 2px solid var(--queued); outline-offset: 1px; }
   .empty { opacity: 0.5; }
   .margin { position: absolute; border: 1px dashed #6ea8ffaa; pointer-events: none; }
+  .words span[contenteditable] { cursor: text; outline: none; background: #4fa3e02a; min-width: 2em; user-select: text; }
   .words.sel.placed { cursor: move; }
   .handle { position: absolute; width: 10px; height: 10px; margin: -5px; background: #fff; border: 2px solid var(--queued); border-radius: 2px; cursor: nwse-resize; }
-  .handle.nw { left: 0; top: 0; }
-  .handle.ne { left: 100%; top: 0; cursor: nesw-resize; }
-  .handle.sw { left: 0; top: 100%; cursor: nesw-resize; }
-  .handle.se { left: 100%; top: 100%; }
-  .handle.w { left: 0; top: 50%; cursor: ew-resize; }
-  .handle.e { left: 100%; top: 50%; cursor: ew-resize; }
+  /* Outside the box: a low one keeps its words in sight. */
+  .handle.nw { left: 0; top: 0; translate: -5px -5px; }
+  .handle.ne { left: 100%; top: 0; translate: 5px -5px; cursor: nesw-resize; }
+  .handle.sw { left: 0; top: 100%; translate: -5px 5px; cursor: nesw-resize; }
+  .handle.se { left: 100%; top: 100%; translate: 5px 5px; }
+  .handle.w { left: 0; top: 50%; translate: -5px; cursor: ew-resize; }
+  .handle.e { left: 100%; top: 50%; translate: 5px; cursor: ew-resize; }
   .guide { position: absolute; background: #ff5fa8; pointer-events: none; }
   .line { position: absolute; height: 3px; margin-top: -1px; outline: 1px solid #0003; }
 </style>

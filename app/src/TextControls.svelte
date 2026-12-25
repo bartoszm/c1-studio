@@ -55,6 +55,11 @@
     const b = (style.back ?? under ?? "").toLowerCase();
     return /^#[0-9a-f]{8}$/.test(b) && !b.endsWith("00") ? b : null;
   });
+  /** Light words get a dark box, dark ones a white one: either way they read on it. */
+  const lightWords = $derived.by(() => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt((style.colour ?? look.colour).slice(i, i + 2), 16));
+    return 0.3 * r + 0.59 * g + 0.11 * b > 140;
+  });
   /** The weights to offer: the family's, and the one set if it has no face for it. */
   const weights = $derived([...new Set([...(family?.weights ?? [400, 700]), weight])].sort((a, b) => a - b));
 
@@ -93,7 +98,7 @@
   ];
 </script>
 
-<div class="tc" class:compact>
+<div class="tc" class:compact class:more={compact && advanced}>
   <div class="field">
     <span>Font</span>
     <span class="row">
@@ -161,10 +166,6 @@
       {#if style.colour}<button class="toggle mini" disabled={readOnly} title="Its kind's colour" onclick={() => onpatch({ colour: undefined })}>×</button>{/if}
     </span>
   </label>
-  {#if compact}
-    <button class="toggle" aria-expanded={advanced} onclick={() => (advanced = !advanced)}>{advanced ? "Fewer options" : "More typography…"}</button>
-  {/if}
-  {#if !compact || advanced}
   {#if !folio}
     <div class="field">
       <span>Box</span>
@@ -175,7 +176,7 @@
           aria-pressed={!!box}
           disabled={readOnly}
           title={box ? "No box behind the words" : "A box behind the words, so they read over a photo"}
-          onclick={() => onpatch({ back: box ? (under ? "#ffffff00" : undefined) : under ? undefined : "#ffffffcc" })}>{box ? "On" : "Off"}</button>
+          onclick={() => onpatch({ back: box ? (under ? "#ffffff00" : undefined) : under ? undefined : lightWords ? "#000000b3" : "#ffffffcc" })}>{box ? "On" : "Off"}</button>
         {#if box}
           <input type="color" aria-label="Box colour" disabled={readOnly} value={box.slice(0, 7)} oninput={(e) => onpatch({ back: e.currentTarget.value + box.slice(7, 9) }, true)} />
           <input
@@ -197,6 +198,10 @@
       </span>
     </div>
   {/if}
+  {#if compact}
+    <button class="toggle" aria-expanded={advanced} onclick={() => (advanced = !advanced)}>{advanced ? "Fewer options" : "More typography…"}</button>
+  {/if}
+  {#if !compact || advanced}
   <div class="field">
     <span>{folio ? "Where" : "Across"}</span>
     <span class="seg" role="group" aria-label="Alignment">
@@ -260,7 +265,10 @@
   .tc { display: flex; flex-direction: column; gap: 8px; }
   .tc label, .field { display: grid; grid-template-columns: 96px 1fr; gap: 8px; align-items: center; color: var(--muted); }
   .tc label > :global(*:last-child), .field > :last-child { color: var(--text); }
-  .compact { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+  .compact { flex-direction: row; align-items: center; gap: 6px 12px; }
+  .compact > * { flex: none; }
+  .compact .seg { flex-wrap: nowrap; }
+  .compact.more { flex-wrap: wrap; }
   .compact label, .compact .field { display: flex; gap: 5px; }
   .compact select { max-width: 170px; }
   .row { display: flex; gap: 6px; align-items: center; }

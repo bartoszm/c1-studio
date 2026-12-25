@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MAIN, addedAt, changedPage, changedText, onPage, newCover, asShown, stopAt, stopsOf, withPage } from "../src/lib/cover";
+import { MAIN, changedPage, changedText, onPage, newCover, asShown, stopAt, stopsOf, withPage } from "../src/lib/cover";
 
 test("the cover stands round the spreads, its inner pages on them where there is room", () => {
   assert.deepEqual(stopsOf(2, false, true, true), [{ spread: 0 }, { spread: 1 }]);
@@ -42,7 +42,7 @@ test("a photo round the cover is the front's, changed from either side", () => {
 });
 
 test("texts added to a page are changed and taken away one at a time", () => {
-  const text = (t: string) => ({ text: t, at: addedAt(0), style: {} });
+  const text = (t: string) => ({ text: t, at: { x: 0.25, y: 0.45, w: 0.5, h: 0.08 }, style: {} });
   const page = { ...newCover().back, more: [text("a"), text("b")] };
   assert.deepEqual(changedText(page, 1, { text: "c" }).more?.map((t) => t.text), ["a", "c"]);
   assert.deepEqual(changedText(page, 0, null).more?.map((t) => t.text), ["b"]);

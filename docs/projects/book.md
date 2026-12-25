@@ -45,8 +45,8 @@ Before you start, gather the photos and shape the story:
    then pick the layout once.
 4. *Book default* puts a page back on the book's default layout.
 5. If the book has a cover, click *Front cover* at the start of the strip: pick what it
-   shows, *Choose photo…*, and type its *Words* (the book's name until you do).
-   Drag the words where you want them; *Add text box* adds more. The back
+   shows, *Choose photo…*, and double-click its words to type them (the book's name until
+   you do). Drag the words where you want them; *Text* (T) adds more. The back
    cover is at the end of the strip.
 
 ![Page layouts: 2 tall pulling in a photo, a full-bleed page, Varied as the default, and one layout for pages picked across spreads](../media/features/layouts.gif)
@@ -73,7 +73,8 @@ The **story strip** under the spreads shows the story in this book's order.
 2. **Captions** start as the photos' captions in Capture One. Click one to type your own
    for this book; drag a corner of its box to size it. *Save to C1* sends your text back
    as the photo's caption.
-3. **Add text box** in the layout bar puts a text on the page and starts typing. A text
+3. Press **T** (or *Text* in the bar above the page), click where a text goes and type. A
+   double-click on an empty place does the same. A text
    snaps to the page's centre and to other frames.
 4. Click any text to change its look for that text alone in the **text bar**. *Hide* or
    the eye at its corner leaves it out of this book.

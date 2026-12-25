@@ -182,6 +182,8 @@ pub struct LaidCoverPage {
     pub text: Option<LaidCoverText>,
     /// The texts added to it ([`CoverPage::more`]).
     pub more: Vec<LaidCoverText>,
+    /// The look a text added to it starts with.
+    pub added: Look,
 }
 
 /// The photo of a page of the cover. Places are on the open book, as a spread's frames.
@@ -275,12 +277,22 @@ pub(crate) fn lay_out(
             };
             LaidCoverText { rect, text, look: page.style.over(&look(layout, format, looks)), placed: page.at.is_some() }
         });
-        let added = |t: &CoverText| {
-            let pt = (format.width * ADDED_SIZE * PT_PER_MM).round();
-            let kind = Look { size: TextSize::Pt(pt), pt, valign: VAlign::Middle, ..look(layout, format, looks) };
-            LaidCoverText { rect: on_spread(t.at), text: Some(t.text.clone()), look: t.style.over(&kind), placed: true }
+        let pt = (format.width * ADDED_SIZE * PT_PER_MM).round();
+        // As a text added to any page: from the top left.
+        let kind = Look {
+            size: TextSize::Pt(pt),
+            pt,
+            align: Align::Start,
+            valign: VAlign::Top,
+            ..look(layout, format, looks)
         };
-        LaidCoverPage { layout, photo, text, more: page.more.iter().map(added).collect() }
+        let added = |t: &CoverText| LaidCoverText {
+            rect: on_spread(t.at),
+            text: Some(t.text.clone()),
+            look: t.style.over(&kind),
+            placed: true,
+        };
+        LaidCoverPage { layout, photo, text, more: page.more.iter().map(added).collect(), added: kind.clone() }
     };
     LaidCover { pages: [page(0), page(1), page(2), page(3)] }
 }

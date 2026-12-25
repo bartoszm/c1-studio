@@ -1,6 +1,6 @@
 // Text in a book: Book setup › Text styles sets the chapter titles' font (found by a
 // search in the font list), bold and capitals, and page numbers at the head counted from 11;
-// a caption's box is sized by its corner and grows to fit its words; Add text box puts a text on
+// a caption's box is sized by its corner and grows to fit its words; the text tool puts a text on
 // a page, snapped to the page's centre; dragged too near the trim it is outlined in orange
 // and the bar says why. The project and its book are made off camera (see ../project.mjs)
 // and deleted at the end; nothing is written to the catalog (the caption is the book's own).
@@ -53,7 +53,7 @@ export default {
 
         await d.caption("The font list: the book's fonts first, then faces made for books, serif, sans serif…");
         await d.click(".ts .fp .current");
-        await d.waitFor(".ts .fp .search", null);
+        await d.waitFor(".ts .fp .find", null);
         await d.sleep(1800);
         if (font) {
           await d.type(font.slice(0, 5).toLowerCase(), 120);
@@ -100,19 +100,20 @@ export default {
         await d.key("Enter");
         await d.sleep(1600);
 
-        await d.caption("Add text box puts a text on the page shown, typed in at once");
+        await d.caption("Text (T): click where it goes and type");
         const at = s.findIndex((x, i) => i > capSpread && x.pages[0] != null && x.template[0] !== "spread" && x.frames.some((f) => f.key));
         await show(s[at].id);
         await d.click(".book .templates button", "left");
         await d.sleep(400);
-        await d.click(".book .templates .addtext");
+        await d.click(".book .texttool");
+        await d.waitFor(".book .stage .tool", null);
+        await d.clickAt(...(await d.evaluate(`(() => { const r = document.querySelector(".book .stage .spread").getBoundingClientRect(); return [r.left + r.width * 0.06, r.top + r.height * 0.1]; })()`)));
         await d.sleep(400);
         await d.type("Kowloon, 6 a.m.", 70);
         await d.key("Enter");
         await d.sleep(600);
         await d.caption("Box puts a light box behind its words, so they read over the photo");
         await d.waitFor(".textbar", null);
-        await d.click(".textbar button", "More typography");
         await d.click(".textbar button", "Off");
         await d.sleep(1200);
         await d.caption("Dragged, a text snaps to the page's centre and to other frames");

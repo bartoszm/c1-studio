@@ -92,6 +92,22 @@
       open = false;
     }
   }
+  /** Over everything, by its button: above it or below, where there is more room. */
+  function float(node: HTMLElement) {
+    node.showPopover();
+    const place = () => {
+      const r = rootEl!.getBoundingClientRect();
+      const [over, under] = [r.top - 12, innerHeight - r.bottom - 12];
+      const up = over > under;
+      node.style.left = `${Math.max(8, Math.min(innerWidth - node.offsetWidth - 8, r.left))}px`;
+      node.style.top = up ? "auto" : `${r.bottom + 4}px`;
+      node.style.bottom = up ? `${innerHeight - r.top + 4}px` : "auto";
+      node.style.maxHeight = `${Math.min(420, Math.max(over, under))}px`;
+    };
+    place();
+    addEventListener("resize", place);
+    return { destroy: () => removeEventListener("resize", place) };
+  }
   function outside(e: PointerEvent) {
     if (open && rootEl && !rootEl.contains(e.target as Node)) open = false;
   }
@@ -111,10 +127,10 @@
     onclick={() => (open ? (open = false) : show())}
   >{value ?? empty}{missing ? " (not here)" : ""}</button>
   {#if open}
-    <div class="pop" role="dialog" aria-label="Fonts">
+    <div class="pop" popover="manual" use:float role="dialog" aria-label="Fonts">
       <input
         bind:this={searchEl}
-        class="search"
+        class="find"
         placeholder="Find a font"
         aria-label="Find a font"
         aria-controls="font-list"
@@ -145,12 +161,11 @@
   .fp { position: relative; display: inline-block; min-width: 0; }
   .current { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; color: var(--text); font-size: 13px; text-align: left; cursor: pointer; }
   .current:disabled { opacity: 0.45; cursor: default; }
-  .pop { position: absolute; z-index: 60; left: 0; bottom: calc(100% + 4px); width: 260px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 12px 30px #000a; padding: 6px; display: flex; flex-direction: column; gap: 6px; }
-  :global(.ts) .pop { top: calc(100% + 4px); bottom: auto; }
-  .search { padding: 4px 7px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; color: var(--text); font-size: 13px; }
-  .list { max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; }
-  .group { position: sticky; top: 0; background: var(--panel); color: var(--muted); font: 600 10px/1.8 "Segoe UI", sans-serif; text-transform: uppercase; letter-spacing: 0.05em; padding: 4px 4px 0; }
-  .opt { text-align: left; padding: 3px 6px; border: none; border-radius: 3px; background: none; color: var(--text); font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; content-visibility: auto; contain-intrinsic-size: auto 24px; }
+  .pop { position: fixed; inset: auto; margin: 0; box-sizing: border-box; width: 280px; color: var(--text); overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 12px 30px #000a; padding: 6px; display: flex; flex-direction: column; gap: 6px; }
+  .find { flex: none; padding: 4px 7px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; color: var(--text); font-size: 13px; }
+  .list { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+  .group { flex: none; position: sticky; top: 0; background: var(--panel); color: var(--muted); font: 600 10px/1.8 "Segoe UI", sans-serif; text-transform: uppercase; letter-spacing: 0.05em; padding: 4px 4px 0; }
+  .opt { flex: none; min-height: 26px; text-align: left; padding: 3px 6px; border: none; border-radius: 3px; background: none; color: var(--text); font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; content-visibility: auto; contain-intrinsic-size: auto 24px; }
   .opt:hover, .opt.on { background: var(--bg); }
   .opt[aria-selected="true"] { box-shadow: inset 2px 0 0 var(--queued); }
   .none { color: var(--muted); padding: 6px; font-size: 12px; }

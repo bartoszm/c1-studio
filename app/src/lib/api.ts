@@ -1832,6 +1832,8 @@ export type LaidCoverPage = {
   photo: { rect: BookRect; key: string | null; crop: BookCrop | null } | null;
   text: LaidCoverText | null;
   more: LaidCoverText[];
+  /** The look a text added to it starts with. */
+  added: Look;
 };
 /** Which captions a book shows: Capture One's unless typed, only those typed, none. */
 export type CaptionMode = "from_c1" | "typed" | "none" | "unknown";

@@ -1,6 +1,6 @@
 <!--
   The text bar: the look of the one text picked on a spread, over its kind's (Text styles),
-  and the eye that hides it. It stands where the layout bar stands while a text is picked.
+  and the eye that hides it. It stands above the page, beside *Text*, while a text is picked.
 
   It keeps what you set as you set it: what the book sends back after your own changes is
   not shown again, so a field never jumps under the cursor; a change from elsewhere (Ctrl+Z)
@@ -109,7 +109,7 @@
   }
 </script>
 
-<div class="templates textbar" role="toolbar" aria-label="Text: {label}">
+<div class="textbar" role="toolbar" aria-label="Text: {label}">
   <span class="muted name">{label}</span>
   {#if hasOwn}<span class="chip own" title="This text has a look of its own, over its kind's (Book settings ▸ Text styles…)">own</span>{/if}
   <TextControls bind:this={controls} {style} {look} {readOnly} {used} {under} compact vertical={of.type !== "caption"} onpatch={patch} />
@@ -131,10 +131,12 @@
 </div>
 
 <style>
-  .textbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 6px 10px; border-top: 1px solid var(--line); background: var(--panel); font-size: 12px; }
+  .textbar { display: flex; align-items: center; gap: 6px 10px; min-width: 0; flex: 0 1 auto; overflow-x: auto; scrollbar-width: none; font-size: 12px; }
+  .textbar > :global(*) { flex: none; white-space: nowrap; }
+  .textbar > :global(.tc.more) { flex: 0 1 auto; }
   .name { font-weight: 600; }
   .chip.own { font-size: 10px; padding: 0 6px; border-radius: 8px; background: #d9902a33; color: #e8b062; }
-  .end { margin-left: auto; display: flex; gap: 6px; }
+  .end { display: flex; gap: 6px; }
   .toggle { padding: 2px 9px; font-size: 12px; }
   .toggle.on { color: var(--text); border-color: var(--queued); }
 </style>

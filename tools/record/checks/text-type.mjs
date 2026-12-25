@@ -101,7 +101,7 @@ export default {
       check("the book window spaces them", parseFloat((await css(`${sel} .words`, "letterSpacing")) ?? "0") > 0, await css(`${sel} .words`, "letterSpacing"));
 
       await d.click(".ts .fp .current");
-      await d.waitFor(".ts .fp .search", null);
+      await d.waitFor(".ts .fp .find", null);
       const titles = await d.evaluate(`[...document.querySelectorAll(".ts .fp .group")].map((g) => g.textContent.trim())`);
       check("the font list is grouped", titles.includes("Suggested for books") && titles.includes("Serif") && titles.includes("Sans serif"), titles);
       await d.type("georg", 30);

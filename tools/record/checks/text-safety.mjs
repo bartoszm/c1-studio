@@ -80,8 +80,10 @@ export default {
       await d.click(`.book .strip .mini[data-spread="${book.spreads[at].id}"]`);
       await d.sleep(300);
       await d.click(".book .templates button", "left");
-      await d.click(".book .templates .addtext");
-      await when(`document.activeElement?.matches?.('.book .spread .words-frame [contenteditable]') ?? false`);
+      await d.click(".book .texttool");
+      await d.waitFor(".book .stage .tool", null);
+      await d.clickAt(...(await d.evaluate(`(() => { const r = document.querySelector(".book .stage .spread").getBoundingClientRect(); return [r.left + r.width * 0.06, r.top + r.height * 0.08]; })()`)));
+      await when(`document.activeElement?.matches?.('.book .stage .tool [contenteditable]') ?? false`);
       await d.type("Star Ferry", 20);
       await d.key("Enter");
       const added = (b) => b.spreads[at].frames.find((f) => f.content.type === "text" && f.content.added);
@@ -115,7 +117,7 @@ export default {
       await d.click(".textbar button", "Off");
       book = await poll(async () => {
         const b = await lay();
-        return b.texts.some((t) => t.style.back === "#ffffffcc") && b;
+        return b.texts.some((t) => ["#ffffffcc", "#000000b3"].includes(t.style.back)) && b;
       });
       check("Box in the text bar sets a box behind it", !!book, book?.texts);
       const bg = await poll(async () => {

@@ -18,7 +18,6 @@
     onlayout,
     onphoto,
     oncrop,
-    onaddtext,
     onread,
   }: {
     of: CoverKey;
@@ -33,8 +32,6 @@
     /** Null: the book's first photo, or its last, again. */
     onphoto: (key: string | null) => void;
     oncrop: () => void;
-    /** Puts another text on the page, to be moved anywhere on it. */
-    onaddtext: () => void;
     /** Reads the details of `keys`, to show them. */
     onread: (keys: string[]) => void;
   } = $props();
@@ -108,7 +105,6 @@
     <button class="toggle" bind:this={button} aria-haspopup="dialog" aria-expanded={choosing} onclick={choose}>Choose photo…</button>
     {#if shows.photo === "full"}<button class="toggle" title="Move or scale the photo on the page" onclick={oncrop}>Crop</button>{/if}
   {/if}
-  <button class="toggle" title="Put a text on this page and drag it where you want it" onclick={onaddtext}>Add text box</button>
   {#if beside}<button class="toggle" onclick={beside}>The page beside it</button>{/if}
 </div>
 
