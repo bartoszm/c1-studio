@@ -75,10 +75,18 @@ export default {
       await d.click('.book .strip .mini[data-covers="Front cover"]');
       check("the front shows the book's name over its first photo", await when(`document.querySelector('.stage [data-cover="front"] .words')?.innerText.trim() === "Taxis" && !!document.querySelector('.stage [data-cover="front"] .ph img')`));
       await d.shot(process.env.TEMP + "\\c1-cover-front.png");
-      await d.click(".book .coverwords textarea");
+      const words = async (page) => {
+        const p = await d.evaluate(`(() => { const r = document.querySelector('.stage [data-cover="${page}"] [data-text="-1"] span').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+        await d.clickAt(...p);
+        await d.sleep(600);
+        await d.key("Enter");
+        return when(`document.activeElement?.matches('.stage [data-cover="${page}"] [contenteditable]') ?? false`);
+      };
+      check("the words are typed in their place", await words("front"));
       await d.type("Hong Kong", 10);
       await d.key("Enter");
       check("its words can be typed", (await until((c) => c.front.text === "Hong Kong")) && (await when(`document.querySelector('.stage [data-cover="front"] .words').innerText.trim() === "Hong Kong"`)), await cover());
+      await d.key("Escape"); // the words stay picked, and the arrows would move them
       await d.key("ArrowRight");
       const into = await when(`!!document.querySelector(".stage [data-frame]")`);
       await d.key("ArrowLeft");
@@ -119,12 +127,78 @@ export default {
       check("the words open the text bar", await when(`!!document.querySelector(".book .textbar, .book [aria-label*='Words of the front']")`));
       await d.shot(process.env.TEMP + "\\c1-cover-text.png");
 
+      // The words dragged down the page, then texts added.
+      const boxOf = (n) => d.evaluate(`(() => { const r = document.querySelector('.stage [data-cover="front"] [data-text="${n}"] span').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      const pageH = await d.evaluate(`document.querySelector('.stage [data-cover="front"]').getBoundingClientRect().height`);
+      const was = await boxOf(-1);
+      await d.drag(was.x, was.y, was.x, was.y + pageH * 0.5, { ms: 300 });
+      const put = await until((c) => c.front.at);
+      const is = await boxOf(-1);
+      check("the words are dragged down the page", !!put && Math.abs(is.y - was.y - pageH * 0.5) < pageH * 0.03 && Math.abs(is.x - was.x) < 4, [put?.front?.at, was, is]);
+      await d.key("ArrowUp", { modifiers: 8 });
+      const up = await until((c) => c.front.at.y < put.front.at.y);
+      check("the arrows move them, Shift by 5 mm", Math.abs((put.front.at.y - (up?.front?.at.y ?? 0)) * 210 - 5) < 0.01, [put.front.at, up?.front?.at]);
+      await d.click(".book .ebar button", "Put back");
+      check("Put back: where the layout has them", await until((c) => !c.front.at), await cover());
+      await d.key("Escape");
+      const top = () => d.evaluate(`document.querySelector('.stage [data-cover="front"]').getBoundingClientRect().top`);
+      const unpicked = await top();
+      await d.key("t");
+      await when(`!!document.querySelector(".stage .tool")`);
+      const spot = await d.evaluate(`(() => { const r = document.querySelector('.stage [data-cover="front"]').getBoundingClientRect(); return [r.left + r.width * 0.4, r.top + r.height * 0.3]; })()`);
+      await d.clickAt(...spot);
+      await when(`document.activeElement?.matches(".stage .tool [contenteditable]") ?? false`);
+      await d.type("No. 1", 10);
+      await d.key("Enter");
+      const put1 = await until((c) => c.front.more?.[0].text === "No. 1");
+      check("T and a click: a text is typed there", !!put1 && Math.abs(put1.front.more[0].at.x - 0.4) < 0.02 && Math.abs(put1.front.more[0].at.y - 0.3) < 0.04, await cover());
+      await d.waitFor('.stage [data-text="0"] [data-handle]', null);
+      const row = await d.evaluate(`["Text", "As its kind"].map((t) => { const r = [...document.querySelectorAll(".book .ebar button")].find((b) => b.textContent.trim().endsWith(t))?.getBoundingClientRect(); return r && r.top + r.height / 2; })`);
+      check("its look is set beside the text tool, in one row", Math.abs(row[0] - row[1]) < 4, row);
+      check("the cover's layouts stay below", await d.evaluate(`!!document.querySelector(".book .bar .tp")`));
+      check("the page does not move when a text is picked", (await top()) === unpicked, [await top(), unpicked]);
+      await d.click(".textbar button", "Off");
+      check("a box behind the words, dark under white ones", await until((c) => c.front.more[0].style.back === "#000000b3"), await cover());
+      await d.click(".book .fp .current");
+      await d.sleep(800);
+      const fonts = await d.evaluate(`(() => { const p = document.querySelector(".fp .pop"); const r = p.getBoundingClientRect(); const o = [...p.querySelectorAll(".opt")]; return { inside: r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth, field: p.querySelector(".find").offsetHeight, least: Math.min(...o.map((x) => x.offsetHeight)), n: o.length }; })()`);
+      check("the font list is whole: a one-line field, every name readable", fonts.inside && fonts.field < 40 && fonts.least >= 24 && fonts.n > 5, fonts);
+      await d.shot(process.env.TEMP + "\\c1-cover-fonts.png");
+      await d.key("Escape");
+      const added = await boxOf(0);
+      await d.drag(added.x, added.y, added.x - 40, added.y + pageH * 0.3, { ms: 300 });
+      check("and dragged where it is wanted", await until((c) => c.front.more[0].at.y > 0.55), await cover());
+      const grip = await d.evaluate(`(() => { const r = document.querySelector('.stage [data-text="0"] [data-handle="e"]').getBoundingClientRect(); return [r.left + 5, r.top + 5]; })()`);
+      const wide = (await cover()).front.more[0].at.w;
+      await d.drag(grip[0], grip[1], grip[0] - 30, grip[1], { ms: 300 });
+      check("its box is made narrower", await until((c) => c.front.more[0].at.w < wide), await cover());
+      await d.shot(process.env.TEMP + "\\c1-cover-added.png");
+      await d.key("Delete");
+      check("Delete takes it out", await until((c) => !c.front.more), await cover());
+      await d.key("z", { modifiers: 2 });
+      check("Ctrl+Z puts it back", await until((c) => c.front.more?.[0].text === "No. 1"), await cover());
+
       await d.click('.book .strip .mini[data-covers="Back cover"]');
       await d.click(".book .bar .tp", "Whole photo");
       const back = await until((c) => c.back.layout === "whole");
       check("the back takes a layout, the front stays", back?.front?.text === "Hong Kong" && (await when(`!!document.querySelector('.stage [data-cover="back"] .ph img')`)), await cover());
       await d.key("z", { modifiers: 2 });
       check("Ctrl+Z takes it back", await until((c) => c.back.layout === "blank"), await cover());
+
+      // One photo across the back and the front, from the back's bar.
+      await d.click(".book .bar .tp", "Around the cover");
+      const both = `document.querySelectorAll('.stage [data-cover="back"] .ph img:not(.sharp), .stage [data-cover="front"] .ph img:not(.sharp)')`;
+      check("around the cover: both pages show the front's photo", (await until((c) => c.front.layout === "around" && c.back.layout === "blank")) && (await when(`${both}.length === 2 && ${both}[0].src === ${both}[1].src`)), await cover());
+      check("its halves meet at the fold", await d.evaluate(`(() => { const r = [...document.querySelectorAll('.stage [data-cover] .ph')].map((x) => x.getBoundingClientRect()); return r.length === 2 && Math.abs(r[0].left - r[1].left) < 1 && Math.abs(r[0].width - r[1].width) < 1; })()`));
+      await d.shot(process.env.TEMP + "\\c1-cover-around.png");
+      await d.click(".book .bar button", "Crop");
+      await when(`document.querySelectorAll(".stage .photo.cropping").length === 2`);
+      const zoomed = (await cover()).front.crop?.crop.zoom ?? 1;
+      await d.key("+");
+      await d.key("Enter");
+      check("a crop from the back is the front's", await until((c) => c.front.crop?.crop.zoom > zoomed && !c.back.crop), await cover());
+      await d.click(".book .bar .tp", "Blank");
+      check("another layout on the back ends it", await until((c) => c.front.layout === "photo_title" && c.back.layout === "blank"), await cover());
 
       const shown = () => d.evaluate(`document.querySelector(".book .strip .mini.on")?.dataset.covers ?? document.querySelector(".book .strip .mini.on .label")?.textContent.trim()`);
       await d.key("Home");
@@ -134,10 +208,11 @@ export default {
       await d.shot(process.env.TEMP + "\\c1-cover-first.png");
       await d.click('.stage [data-cover="inside_front"]');
       await d.click(".book .bar .tp", "Full (bleed)");
+      check("an inner page is not offered Around the cover", !(await d.evaluate(`document.querySelector(".book .bar").innerText.includes("Around")`)));
       check("the inside front is laid out in its place", await until((c) => c.inside_front.layout === "full"), await cover());
       await d.click(".book .bar .tp", "Title only");
-      await d.waitFor(".book .coverwords textarea");
-      await d.click(".book .coverwords textarea");
+      await until((c) => c.inside_front.layout === "title");
+      await words("inside_front");
       await d.type("Inside", 10);
       await d.click(".stage [data-frame]");
       check("words typed are kept by a click on the page beside", await until((c) => c.inside_front.text === "Inside"), await cover());

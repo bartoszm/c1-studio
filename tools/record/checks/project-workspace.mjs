@@ -190,13 +190,15 @@ export default {
     await d.key("z", { modifiers: 2 });
     await check(original, original);
     // Pin a page with text, then fork the Story and make a change in the copy only.
-    await d.waitFor(".book .addtext");
-    await d.click(".book .addtext");
-    await when("document.activeElement?.matches('.book .words-frame [contenteditable]')");
+    await d.waitFor(".book .texttool");
+    await d.click(".book .texttool");
+      await d.waitFor(".book .stage .tool", null);
+      await d.clickAt(...(await d.evaluate(`(() => { const r = document.querySelector(".book .stage .spread").getBoundingClientRect(); return [r.left + r.width * 0.6, r.top + r.height * 0.5]; })()`)));
+    await when("document.activeElement?.matches('.book .stage [contenteditable]:focus')");
     await d.type("Winter light", 10);
     await capture("text");
     await d.key("Enter");
-    await when("!document.querySelector('.book .words-frame [contenteditable]')");
+    await when("!document.querySelector('.book .stage [contenteditable]:focus')");
     await d.click(".edition-tabs .tab", /^Story$/);
     await d.waitFor(".board .chapter");
     await d.click(".projects .pick.version");

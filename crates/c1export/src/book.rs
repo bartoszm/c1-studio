@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 
 use c1projects::book::{BookLayout, Laid, LaidFrame};
-use c1projects::cover::{CoverSide, LaidCoverPage};
+use c1projects::cover::{CoverLayout, CoverSide, LaidCoverPage};
 use c1projects::crop::Crop;
 use c1projects::edition::{CaptionMode, Content, Edition, Format, InsertKind, Rect};
 use c1projects::{Doc, PlaceholderKind, SlotId, SlotKind};
@@ -156,13 +156,15 @@ fn cover_page(
     };
     if let Some(shown) = &laid.photo {
         // Alone on its side of the open book: it bleeds on all four edges.
-        let alone = [(side == 0).then_some(0), (side == 1).then_some(0)];
+        // Round the outside, the back and the front lie open side by side.
+        let around = laid.layout == CoverLayout::Around;
+        let alone = [(side == 0 || around).then_some(0), (side == 1 || around).then_some(0)];
         let mut wrong = Vec::new();
         let item = photo(&shown.rect, shown.key.as_deref(), shown.crop, alone, side, format, words, None, &mut wrong);
         page.items.extend(item);
         problems.extend(wrong.into_iter().map(|p| Problem { what: format!("{}: {}", at.name(), p.what), ..p }));
     }
-    if let Some(shown) = &laid.text {
+    for shown in laid.text.iter().chain(&laid.more) {
         let text = shown.text.as_deref().unwrap_or(words.name).trim_end().to_owned();
         if !text.is_empty() {
             let style = TextStyle::of_look(&shown.look);
@@ -475,7 +477,7 @@ mod tests {
 
     #[test]
     fn a_cover_goes_round_the_pages_with_no_numbers() {
-        use c1projects::cover::{Cover, CoverLayout, CoverPage};
+        use c1projects::cover::{Cover, CoverPage};
         let (doc, mut photos) = story(4, "");
         let mut edition = book_of(PageDefault::Margin);
         let page = |layout| CoverPage { layout, ..CoverPage::default() };
@@ -508,6 +510,24 @@ mod tests {
         photos.get_mut("k3").unwrap().available = false;
         let wrong = built(&edition, &doc, &photos, FirstPage::Right).problems;
         assert!(wrong.iter().any(|p| p.page.is_none() && p.what.starts_with("Back cover: ")), "{wrong:?}");
+    }
+
+    #[test]
+    fn a_photo_round_the_cover_meets_at_the_fold() {
+        use c1projects::cover::{Cover, CoverPage};
+        let (doc, photos) = story(4, "");
+        let mut edition = book_of(PageDefault::Margin);
+        let front = CoverPage { layout: CoverLayout::Around, ..CoverPage::default() };
+        let op = EditionOp::SetCover { cover: Some(Box::new(Cover { front, ..Cover::default() })) };
+        c1projects::edition::apply(&mut edition, &[op]).unwrap();
+        let out = built(&edition, &doc, &photos, FirstPage::Right).doc.pages;
+        let (front, back) = (images(&out[0])[0], images(&out[7])[0]);
+        // Into the bleed on the outside, to the fold and no further at it.
+        assert_eq!(front.0, &MmRect { x: 0.0, y: -3.0, w: 243.0, h: 306.0 });
+        assert_eq!(back.0, &MmRect { x: -3.0, y: -3.0, w: 243.0, h: 306.0 });
+        // The same photo, a page's width further on.
+        assert!((back.1.x - front.1.x - 240.0).abs() < 1e-6 && (back.1.w - front.1.w).abs() < 1e-6);
+        assert_eq!((texts(&out[0], TextRole::Title), texts(&out[7], TextRole::Title)), (vec!["Zine"], vec![]));
     }
 
     #[test]

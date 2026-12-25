@@ -1,6 +1,6 @@
 <!--
   The text bar: the look of the one text picked on a spread, over its kind's (Text styles),
-  and the eye that hides it. It stands where the layout bar stands while a text is picked.
+  and the eye that hides it. It stands above the page, beside *Text*, while a text is picked.
 
   It keeps what you set as you set it: what the book sends back after your own changes is
   not shown again, so a field never jumps under the cursor; a change from elsewhere (Ctrl+Z)
@@ -25,6 +25,7 @@
     used = [],
     under = null,
     hidetitle,
+    hidename,
   }: {
     of: TextOf;
     /** Its entry in the book, if it has one. */
@@ -42,6 +43,8 @@
     used?: readonly string[];
     /** What *Hide* does, where it is not what it does for `of`. */
     hidetitle?: string;
+    /** And what it is called then. */
+    hidename?: string;
     /** The box behind it with none of its own (its kind's, or a caption's on a photo). */
     under?: string | null;
   } = $props();
@@ -97,6 +100,17 @@
   }
   onDestroy(flush);
 
+  /** The wheel moves a bar too wide for its window; it has no other way sideways by mouse. */
+  function sideways(node: HTMLElement) {
+    const on = (e: WheelEvent) => {
+      if (e.deltaX || node.scrollWidth <= node.clientWidth) return;
+      e.preventDefault();
+      node.scrollLeft += e.deltaY;
+    };
+    node.addEventListener("wheel", on, { passive: false });
+    return { destroy: () => node.removeEventListener("wheel", on) };
+  }
+
   const hasOwn = $derived(Object.keys(style).length > 0);
   function hide() {
     if (!hidesItself(of)) return onhide();
@@ -106,7 +120,7 @@
   }
 </script>
 
-<div class="templates textbar" role="toolbar" aria-label="Text: {label}">
+<div class="textbar" use:sideways role="toolbar" aria-label="Text: {label}">
   <span class="muted name">{label}</span>
   {#if hasOwn}<span class="chip own" title="This text has a look of its own, over its kind's (Book settings ▸ Text styles…)">own</span>{/if}
   <TextControls bind:this={controls} {style} {look} {readOnly} {used} {under} compact vertical={of.type !== "caption"} onpatch={patch} />
@@ -120,7 +134,7 @@
       aria-pressed={hidden}
       disabled={readOnly}
       title={hidetitle ? hidetitle : of.type === "section" ? "Take this chapter's title page out of this book" : of.type === "slot" ? "Leave this text out of this book (the story keeps it)" : hidden ? "Show it again" : "Hide it: it stays here, faint, and prints nowhere"}
-      onclick={hide}>{hidden ? "Show" : "Hide"}</button>
+      onclick={hide}>{hidename ?? (hidden ? "Show" : "Hide")}</button>
     {#if of.type === "caption" && onhideall}
       <button class="toggle" disabled={readOnly} title="No captions in this book, and no room kept for them (Text styles ▸ Captions brings them back)" onclick={() => { flush(); onhideall?.(); }}>Hide all captions</button>
     {/if}
@@ -128,10 +142,13 @@
 </div>
 
 <style>
-  .textbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 6px 10px; border-top: 1px solid var(--line); background: var(--panel); font-size: 12px; }
+  .textbar { display: flex; align-items: center; gap: 6px 10px; min-width: 0; flex: 0 1 auto; overflow-x: auto; scrollbar-width: none; font-size: 12px; }
+  .textbar > :global(*) { flex: none; white-space: nowrap; }
+  .textbar > :global(.tc.more) { flex: 0 1 auto; }
   .name { font-weight: 600; }
   .chip.own { font-size: 10px; padding: 0 6px; border-radius: 8px; background: #d9902a33; color: #e8b062; }
-  .end { margin-left: auto; display: flex; gap: 6px; }
+  /* Always in sight: what does not fit goes under it, which shows there is more. */
+  .end { display: flex; gap: 6px; position: sticky; right: 0; padding-left: 8px; background: var(--bg); box-shadow: -8px 0 8px -6px #000a; }
   .toggle { padding: 2px 9px; font-size: 12px; }
   .toggle.on { color: var(--text); border-color: var(--queued); }
 </style>

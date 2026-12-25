@@ -88,9 +88,54 @@ fn its_photos_are_the_ones_chosen_else_the_books_first_and_last() {
 }
 
 #[test]
+fn a_photo_round_the_cover_is_one_across_the_back_and_the_front() {
+    let doc = story(3);
+    let crop = Crop { zoom: 1.0, cx: 0.4, cy: 0.5 };
+    let front = CoverPage {
+        layout: CoverLayout::Around,
+        photo: Some("k1".into()),
+        crop: Some(PhotoCrop { key: "k1".into(), crop }),
+        ..CoverPage::default()
+    };
+    let inside_front = CoverPage { layout: CoverLayout::Around, ..CoverPage::default() };
+    let l = laid(&covered(Cover { front, inside_front, ..Cover::default() }, &doc), &doc);
+    let pages = &l.cover.as_ref().unwrap().pages;
+    let across = pages[0].photo.as_ref().unwrap();
+    assert_eq!((across.rect, across.crop), (Rect { x: 0.0, y: 0.0, w: 2.0, h: 1.0 }, Some(crop)));
+    assert_eq!(pages[3].photo.as_ref(), Some(across), "the back has the same photo in the same place");
+    assert_eq!(pages[3].text.as_ref().unwrap().text.as_deref(), Some(""), "the name is the front's");
+    assert_eq!(pages[1].layout, CoverLayout::Full, "nothing is beside an inner page");
+}
+
+#[test]
+fn its_words_stand_where_they_are_put_and_more_can_be_added() {
+    let doc = story(2);
+    let at = Rect { x: 0.1, y: 0.7, w: 0.5, h: 0.1 };
+    let more = |at| vec![CoverText { text: "No. 1".into(), at, style: TextStyle::default() }];
+    let front = CoverPage { layout: CoverLayout::PhotoTitle, at: Some(at), more: more(at), ..CoverPage::default() };
+    let back = CoverPage { more: more(at), ..CoverPage::default() };
+    let cover = Cover { front, back, ..Cover::default() };
+    let kept = serde_json::to_string(&cover).unwrap();
+    assert_eq!(serde_json::from_str::<Cover>(&kept).unwrap(), cover);
+    let l = laid(&covered(cover, &doc), &doc);
+    let pages = &l.cover.as_ref().unwrap().pages;
+    let right = Rect { x: 1.1, ..at };
+    let title = pages[0].text.as_ref().unwrap();
+    assert_eq!((title.rect, title.placed, title.text.as_ref()), (right, true, None), "still the book's name");
+    let added = &pages[0].more[0];
+    assert_eq!((added.rect, added.look.colour.as_str()), (right, "#ffffff"), "white over a photo");
+    assert!(added.look.pt < title.look.pt);
+    // On a blank page too, on its own side of the open book.
+    assert!(pages[3].text.is_none() && pages[3].more[0].rect == at && pages[3].more[0].look.colour != "#ffffff");
+    let off = CoverPage { more: more(Rect { x: 0.8, ..at }), ..CoverPage::default() };
+    let op = EditionOp::SetCover { cover: Some(Box::new(Cover { back: off, ..Cover::default() })) };
+    assert!(apply(&mut Edition::book(VersionId::new()), &[op]).is_err(), "not past its page");
+}
+
+#[test]
 fn a_cover_of_a_newer_build_is_not_changed_here() {
     let read = |json: &str| serde_json::from_str::<Cover>(json).unwrap();
-    let newer = read(r#"{"front":{"layout":"around"}}"#);
+    let newer = read(r#"{"front":{"layout":"spiral"}}"#);
     assert!(!newer.is_known());
     let mut e = Edition::book(VersionId::new());
     let op = EditionOp::SetCover { cover: Some(Box::new(newer.clone())) };
