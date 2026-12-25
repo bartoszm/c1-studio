@@ -24,6 +24,7 @@
     onhideall,
     used = [],
     under = null,
+    hidetitle,
   }: {
     of: TextOf;
     /** Its entry in the book, if it has one. */
@@ -39,6 +40,8 @@
     onhideall?: () => void;
     /** Fonts already in this book. */
     used?: readonly string[];
+    /** What *Hide* does, where it is not what it does for `of`. */
+    hidetitle?: string;
     /** The box behind it with none of its own (its kind's, or a caption's on a photo). */
     under?: string | null;
   } = $props();
@@ -116,7 +119,7 @@
       class:on={hidden}
       aria-pressed={hidden}
       disabled={readOnly}
-      title={of.type === "section" ? "Take this chapter's title page out of this book" : of.type === "slot" ? "Leave this text out of this book (the story keeps it)" : hidden ? "Show it again" : "Hide it: it stays here, faint, and prints nowhere"}
+      title={hidetitle ? hidetitle : of.type === "section" ? "Take this chapter's title page out of this book" : of.type === "slot" ? "Leave this text out of this book (the story keeps it)" : hidden ? "Show it again" : "Hide it: it stays here, faint, and prints nowhere"}
       onclick={hide}>{hidden ? "Show" : "Hide"}</button>
     {#if of.type === "caption" && onhideall}
       <button class="toggle" disabled={readOnly} title="No captions in this book, and no room kept for them (Text styles ▸ Captions brings them back)" onclick={() => { flush(); onhideall?.(); }}>Hide all captions</button>

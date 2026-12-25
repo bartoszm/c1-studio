@@ -210,7 +210,12 @@ pub(crate) fn lay_out(
                 .into_iter()
                 .find_map(|(kind, rect)| (kind == Kind::Photo).then_some(rect))
                 .unwrap_or_default();
-            let crop = page.crop.as_ref().filter(|c| key.as_ref() == Some(&c.key)).map(|c| c.crop);
+            // A whole photo is shown whole: a crop made while it filled the page waits for that.
+            let crop = page
+                .crop
+                .as_ref()
+                .filter(|c| key.as_ref() == Some(&c.key) && page.layout != CoverLayout::Whole)
+                .map(|c| c.crop);
             LaidCoverPhoto { rect: fitted(template, cell, aspect, format), key, crop }
         });
         let text = page.layout.words().then(|| {

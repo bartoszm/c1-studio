@@ -131,6 +131,7 @@
   let backToSetupButton = $state<HTMLButtonElement>();
   function togglePreview() {
     if (cropping) done();
+    if (coverCrop) keepCoverCrop();
     flushNudge();
     sel = capSel = null;
     previewing = !previewing;
@@ -163,6 +164,9 @@
   /** The words of the page picked, to be styled. */
   let coverText = $state(false);
   let coverCrop = $state.raw<BookCrop | null>(null);
+  /** The photo `coverCrop` is of. */
+  let coverCropOf: string | null = null;
+  let wordsEl = $state<HTMLTextAreaElement>();
   let stops = $derived(stopsOf(spreads.length, !!cover, !!spreads[0]?.cover, !!book && (spreads.at(-1)?.pages[1] ?? 0) > book.page_count));
   let stop = $derived(stopAt(stops, cover ? onCover : null, cur));
   let alone = $derived.by(() => {
@@ -430,7 +434,7 @@
     if (!id || readOnly) return Promise.resolve(false);
     flushNudge();
     cancelDrag();
-    cropping = null;
+    cropping = coverCrop = null;
     const made = chain.then(async () => {
       if (edition !== id) return false;
       try {
@@ -454,6 +458,8 @@
   export function settle(): Promise<unknown> {
     flushNudge();
     if (cropping) done();
+    keepWords();
+    if (coverCrop) keepCoverCrop();
     return chain;
   }
   /** Resolves once the book is laid out for the story as it is now: the strip's order is
@@ -475,7 +481,7 @@
   export function show(id: SlotId): boolean {
     const at = spreads.findIndex((s) => s.slots.includes(id));
     if (at < 0) return false;
-    if (at !== cur) go(at);
+    if (at !== cur || onCover) go(at);
     const f = spreads[at].frames.find((x) => x.content.type === "slot" && x.content.slot === id);
     sel = f?.id ?? null;
     if (f) side = spreads[at].cover ? 1 : sideOf(f.rect);
@@ -497,6 +503,7 @@
     flushNudge();
     cancelDrag();
     if (cropping) done();
+    if (coverCrop) keepCoverCrop();
     if (curId) lastSpread.set(info.id, curId);
   });
 
@@ -527,10 +534,17 @@
     });
   }
   function changeCover(key: CoverKey, change: Partial<api.CoverPage>, text: string) {
+    // A crop being made is of the page as it is before this change.
+    if (coverCrop) keepCoverCrop();
     const now = sentCover ?? ($state.snapshot(coverDoc) as api.BookCover | null);
     if (now) void setCover(withPage(now, key, change), coverName(key), text);
   }
+  /** The words being typed are sent while the page they are for is still the one picked. */
+  function keepWords() {
+    if (wordsEl && document.activeElement === wordsEl) wordsEl.blur();
+  }
   function pickCover(key: CoverKey, what: "page" | "text" = "page") {
+    keepWords();
     flushNudge();
     if (cropping) done();
     if (coverCrop && key !== onCover) keepCoverCrop();
@@ -547,6 +561,7 @@
   }
   function leaveCover() {
     if (!onCover) return;
+    keepWords();
     if (coverCrop) keepCoverCrop();
     holdFocus();
     onCover = null;
@@ -555,13 +570,14 @@
   let coverPhoto = $derived(cover && onCover ? cover.pages[coverIndex(onCover)].photo : null);
   function startCoverCrop() {
     if (!coverPhoto?.key || !format || readOnly) return;
+    coverCropOf = coverPhoto.key;
     coverCrop = cropOf(coverPhoto, photos.get(coverPhoto.key), frameShape(format, coverPhoto.rect));
   }
   function keepCoverCrop() {
     const [key, now, p] = [onCover, coverCrop, coverPhoto];
     coverCrop = null;
     holdFocus();
-    if (!key || !now || !p?.key || !format) return;
+    if (!key || !now || !p?.key || p.key !== coverCropOf || !format) return;
     const info = photos.get(p.key);
     if (sameCrop(now, cropOf(p, info, frameShape(format, p.rect)))) return;
     changeCover(key, { crop: { key: p.key, crop: $state.snapshot(now) } }, `Cropped on the ${coverName(key).toLowerCase()}`);
@@ -1409,6 +1425,9 @@
   function pageMenu(e: MouseEvent) {
     if (!spread || !spreadEl || cropping || drag) return;
     e.preventDefault();
+    const inside = (e.target as Element).closest<HTMLElement>("[data-cover]");
+    if (inside) return pickCover(inside.dataset.cover as CoverKey);
+    leaveCover();
     const s: 0 | 1 = spread.cover || at(e, spreadEl.getBoundingClientRect()).x >= 1 ? 1 : 0;
     side = s;
     menu = { x: e.clientX, y: e.clientY, page: s };
@@ -1587,7 +1606,7 @@
     if (typingIn(e)) return false;
     // Tab and Shift+Tab pick the spread's frames in turn; past the last (or before the
     // first) the focus goes on as usual, to the captions and out.
-    if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey && t === spreadEl && spread && !cropping) {
+    if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey && t === spreadEl && spread && !cropping && !onCover) {
       const order = spread.frames.filter((x) => x.content.type !== "caption");
       const i = order.findIndex((x) => x.id === sel);
       const next = e.shiftKey ? (i < 0 ? -1 : i - 1) : i + 1;
@@ -1620,8 +1639,11 @@
       return true;
     }
     if (coverCrop) {
+      const step = e.shiftKey ? 0.05 : 0.01;
+      const pan = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
       if (e.key === "Enter") keepCoverCrop();
       else if (e.key === "Escape") coverCrop = null;
+      else if (pan && coverPhoto?.key && format) coverCrop = panned(coverCrop, aspectOf(photos.get(coverPhoto.key)), frameShape(format, coverPhoto.rect), -pan[0], -pan[1]);
       else if (e.key === "+" || e.key === "=") scaleCover(1.05);
       else if (e.key === "-") scaleCover(1 / 1.05);
       else return false;
@@ -1663,6 +1685,8 @@
       say("Pages let go of: the layout bar gives the page shown a layout");
       return true;
     }
+    // A page of the cover is picked, not the book's page beside it.
+    if (onCover && ["Delete", "Backspace", "ContextMenu", "F10"].includes(e.key)) return false;
     // The page menu from the keyboard, for the page shown.
     if ((e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) && spread && spreadEl && t === spreadEl && !cropping) {
       const r = spreadEl.getBoundingClientRect();
@@ -1983,6 +2007,7 @@
         {:else if laid.text}
           <label class="coverwords"><span class="muted">Words</span>
             <textarea
+              bind:this={wordsEl}
               rows="1"
               disabled={readOnly}
               placeholder={key === "front" ? info.meta.name : "Type here"}
@@ -2333,6 +2358,7 @@
           look={words.look}
           label={`Words of the ${coverName(key).toLowerCase()}`}
           hidden={false}
+          hidetitle="Take the words off this page: its layout becomes one without them"
           {readOnly}
           onown={(o) => changeCover(o.of.type === "section" ? (o.of.section.slice(6) as CoverKey) : key, { style: o.style }, "Text look kept")}
           onhide={() => { coverText = false; changeCover(key, { layout: own.layout === "photo_title" ? "full" : "blank" }, "No words on this page"); }}

@@ -57,6 +57,11 @@ fn its_photos_are_the_ones_chosen_else_the_books_first_and_last() {
             crop: Some(PhotoCrop { key: "elsewhere".into(), crop }),
             ..page(CoverLayout::Whole)
         },
+        inside_front: CoverPage {
+            photo: Some("elsewhere".into()),
+            crop: Some(PhotoCrop { key: "elsewhere".into(), crop }),
+            ..page(CoverLayout::Full)
+        },
         inside_back: page(CoverLayout::Title),
         back: CoverPage { crop: Some(PhotoCrop { key: "k0".into(), crop }), ..page(CoverLayout::Full) },
         ..Cover::default()
@@ -65,7 +70,8 @@ fn its_photos_are_the_ones_chosen_else_the_books_first_and_last() {
     let l = laid(&e, &doc);
     let pages = &l.cover.as_ref().unwrap().pages;
     let front = pages[0].photo.as_ref().unwrap();
-    assert_eq!((front.key.as_deref(), front.crop), (Some("elsewhere"), Some(crop)));
+    assert_eq!((front.key.as_deref(), front.crop), (Some("elsewhere"), None), "a whole photo is not cropped");
+    assert_eq!(pages[1].photo.as_ref().unwrap().crop, Some(crop));
     let shape = front.rect.w * l.format.width / (front.rect.h * l.format.height);
     assert!((shape - 1.5).abs() < 1e-6 && front.rect.side() == 1, "all of it: {front:?}");
     let back = pages[3].photo.as_ref().unwrap();
