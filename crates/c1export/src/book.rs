@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 
 use c1projects::book::{BookLayout, Laid, LaidFrame};
+use c1projects::cover::{CoverSide, LaidCoverPage};
 use c1projects::crop::Crop;
 use c1projects::edition::{CaptionMode, Content, Edition, Format, InsertKind, Rect};
 use c1projects::{Doc, PlaceholderKind, SlotId, SlotKind};
@@ -90,8 +91,13 @@ pub fn build(
         problems: Vec::new(),
     };
     let styles = built.doc.styles.clone();
-    let words = Words { edition, doc, photos, captions: layout.captions, styles: &styles };
+    let words = Words { edition, doc, photos, captions: layout.captions, styles: &styles, name: title };
     let edition_folios = &layout.folios;
+    let mut cover = layout.cover.iter().flat_map(|c| &c.pages).zip(CoverSide::ALL);
+    for (laid, side) in cover.by_ref().take(2) {
+        let page = cover_page(laid, side, format, &words, &mut built.problems);
+        built.doc.pages.push(page);
+    }
     for spread in &layout.spreads {
         for side in 0..2 {
             // The inside of the cover is no page of the book.
@@ -105,6 +111,7 @@ pub fn build(
                 bleed: format.bleed,
                 side: if side == 0 { Side::Left } else { Side::Right },
                 number: Some(number),
+                cover: false,
                 items: Vec::new(),
             };
             for frame in &spread.frames {
@@ -122,7 +129,54 @@ pub fn build(
             built.doc.pages.push(page);
         }
     }
+    for (laid, side) in cover {
+        let page = cover_page(laid, side, format, &words, &mut built.problems);
+        built.doc.pages.push(page);
+    }
     built
+}
+
+/// The page `at` of the cover, laid out as `laid`: with no number, and called by its name
+/// in what is wrong with it.
+fn cover_page(
+    laid: &LaidCoverPage,
+    at: CoverSide,
+    format: &Format,
+    words: &Words<'_>,
+    problems: &mut Vec<Problem>,
+) -> Page {
+    let side = at.side();
+    let mut page = Page {
+        trim: SizeMm { w: format.width, h: format.height },
+        bleed: format.bleed,
+        side: if side == 0 { Side::Left } else { Side::Right },
+        number: None,
+        cover: true,
+        items: Vec::new(),
+    };
+    if let Some(shown) = &laid.photo {
+        // Alone on its side of the open book: it bleeds on all four edges.
+        let alone = [(side == 0).then_some(0), (side == 1).then_some(0)];
+        let mut wrong = Vec::new();
+        let item = photo(&shown.rect, shown.key.as_deref(), shown.crop, alone, side, format, words, None, &mut wrong);
+        page.items.extend(item);
+        problems.extend(wrong.into_iter().map(|p| Problem { what: format!("{}: {}", at.name(), p.what), ..p }));
+    }
+    if let Some(shown) = &laid.text {
+        let text = shown.text.as_deref().unwrap_or(words.name).trim_end().to_owned();
+        if !text.is_empty() {
+            let style = TextStyle::of_look(&shown.look);
+            page.items.push(Item::Text {
+                text,
+                role: TextRole::Title,
+                at: on_page(&shown.rect, side, format),
+                align: style.align,
+                valign: style.valign,
+                style: Some(Box::new(style)),
+            });
+        }
+    }
+    page
 }
 
 /// Where the words of a book come from.
@@ -134,6 +188,8 @@ struct Words<'a> {
     captions: CaptionMode,
     /// How each kind of text is set.
     styles: &'a Styles,
+    /// The book's name.
+    name: &'a str,
 }
 
 impl Words<'_> {
@@ -220,7 +276,17 @@ fn place(
                 }
                 None
             }
-            Some(SlotKind::Photo { .. }) => photo(frame, spread, side, format, words, page, problems),
+            Some(SlotKind::Photo { .. }) => photo(
+                &frame.rect,
+                frame.key.as_deref(),
+                frame.crop,
+                spread.pages,
+                side,
+                format,
+                words,
+                page.number,
+                problems,
+            ),
             _ => None,
         },
         Content::Section { section } => set(words.title(*section), TextRole::Title),
@@ -237,26 +303,28 @@ fn place(
     page.items.extend(item);
 }
 
-/// The photo `frame` shows, as the page `side` sees it; none where the frame is not on
-/// that page, or the photo cannot be had.
+/// The photo `key` in the frame `r`, cropped as `crop`, as the page `side` of an open book
+/// of the pages `open` sees it (`number`: that page's); none where the frame is not on that
+/// page, or the photo cannot be had.
 #[allow(clippy::too_many_arguments)]
 fn photo(
-    frame: &LaidFrame,
-    spread: &Laid,
+    r: &Rect,
+    key: Option<&str>,
+    crop: Option<Crop>,
+    open: [Option<u32>; 2],
     side: usize,
     format: &Format,
     words: &Words<'_>,
-    page: &Page,
+    number: Option<u32>,
     problems: &mut Vec<Problem>,
 ) -> Option<Item> {
     // The frame on the spread, in mm from the left page's corner, let into the bleed
     // where it stands on an outer edge.
     let (w, h, bleed) = (format.width, format.height, format.bleed);
-    let r = &frame.rect;
     let (mut x0, mut y0, mut x1, mut y1) = (r.x * w, r.y * h, (r.x + r.w) * w, (r.y + r.h) * h);
     // The spread's outer edges: its left one is no page's when the left is the cover's inside.
-    let left_edge = if spread.pages[0].is_some() { 0.0 } else { w };
-    let right_edge = if spread.pages[1].is_some() { 2.0 * w } else { w };
+    let left_edge = if open[0].is_some() { 0.0 } else { w };
+    let right_edge = if open[1].is_some() { 2.0 * w } else { w };
     if (x0 - left_edge).abs() <= AT_EDGE_MM {
         x0 = left_edge - bleed;
     }
@@ -273,29 +341,29 @@ fn photo(
     // This page with its bleed, on the spread; at the spine the other page begins.
     let origin = side as f64 * w;
     let mut sheet = MmRect { x: origin - bleed, y: -bleed, w: w + 2.0 * bleed, h: h + 2.0 * bleed };
-    let other = if side == 0 { spread.pages[1] } else { spread.pages[0] };
+    let other = if side == 0 { open[1] } else { open[0] };
     if other.is_some() {
         sheet = if side == 0 { MmRect { w: w + bleed, ..sheet } } else { MmRect { x: origin, w: w + bleed, ..sheet } };
     }
     let clip = on_spread.within(&sheet)?;
     // The page that holds the frame's middle speaks for it.
     let speaks = r.side() == side;
-    let Some(key) = frame.key.as_deref() else {
+    let Some(key) = key else {
         if speaks {
-            problems.push(Problem::warning(page.number, "A frame whose photo is missing"));
+            problems.push(Problem::warning(number, "A frame whose photo is missing"));
         }
         return None;
     };
     let info = words.photos.get(key);
     if !info.is_some_and(|p| p.available) {
         if speaks {
-            problems.push(Problem::warning(page.number, format!("The library no longer has the photo {key}")));
+            problems.push(Problem::warning(number, format!("The library no longer has the photo {key}")));
         }
         return None;
     }
     let aspect = info.and_then(|p| p.shown).map_or(UNKNOWN_ASPECT, |(pw, ph)| f64::from(pw) / f64::from(ph.max(1)));
     let shape = on_spread.w / on_spread.h;
-    let crop = frame.crop.unwrap_or_else(|| Crop::centred(info.and_then(|p| p.subject))).clamped(aspect, shape);
+    let crop = crop.unwrap_or_else(|| Crop::centred(info.and_then(|p| p.subject))).clamped(aspect, shape);
     let p = crop.placement(aspect, shape);
     let whole = MmRect {
         x: on_spread.x + p.left * on_spread.w,
@@ -403,6 +471,43 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_cover_goes_round_the_pages_with_no_numbers() {
+        use c1projects::cover::{Cover, CoverLayout, CoverPage};
+        let (doc, mut photos) = story(4, "");
+        let mut edition = book_of(PageDefault::Margin);
+        let page = |layout| CoverPage { layout, ..CoverPage::default() };
+        let cover = Cover {
+            inside_back: CoverPage { text: Some("Thanks".into()), ..page(CoverLayout::Title) },
+            back: page(CoverLayout::Full),
+            ..Cover::default()
+        };
+        let op = EditionOp::SetCover { cover: Some(Box::new(cover)) };
+        c1projects::edition::apply(&mut edition, &[op]).unwrap();
+        let out = built(&edition, &doc, &photos, FirstPage::Right).doc.pages;
+        assert_eq!(out.len(), 8);
+        let numbers: Vec<Option<u32>> = out.iter().map(|p| p.number).collect();
+        assert_eq!(numbers, [None, None, Some(1), Some(2), Some(3), Some(4), None, None]);
+        assert!(
+            out.iter()
+                .all(|p| p.cover == p.number.is_none() && (p.number.is_some() || texts(p, TextRole::Folio).is_empty()))
+        );
+        // The photo goes into the bleed on all four edges, the words on it are the book's name.
+        let whole = MmRect { x: -3.0, y: -3.0, w: 246.0, h: 306.0 };
+        assert_eq!(images(&out[0])[0].0, &whole);
+        assert_eq!(images(&out[7])[0].0, &whole);
+        assert_eq!((texts(&out[0], TextRole::Title), texts(&out[6], TextRole::Title)), (vec!["Zine"], vec!["Thanks"]));
+        assert!(out[1].items.is_empty());
+        assert_eq!(
+            (out[0].side, out[1].side, out[6].side, out[7].side),
+            (Side::Right, Side::Left, Side::Right, Side::Left)
+        );
+        // What is wrong with it is said by the page's name.
+        photos.get_mut("k3").unwrap().available = false;
+        let wrong = built(&edition, &doc, &photos, FirstPage::Right).problems;
+        assert!(wrong.iter().any(|p| p.page.is_none() && p.what.starts_with("Back cover: ")), "{wrong:?}");
     }
 
     #[test]
@@ -642,8 +747,14 @@ mod tests {
         let (doc, photos) = story(1, " ");
         let edition = book_of(PageDefault::Margin);
         let styles = Styles::of_book(240.0, 300.0);
-        let words =
-            Words { edition: &edition, doc: &doc, photos: &photos, captions: CaptionMode::FromC1, styles: &styles };
+        let words = Words {
+            edition: &edition,
+            doc: &doc,
+            photos: &photos,
+            captions: CaptionMode::FromC1,
+            styles: &styles,
+            name: "",
+        };
         assert_eq!(words.title(doc.sequence.sections[0].id), "Part 1");
     }
 

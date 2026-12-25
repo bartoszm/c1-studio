@@ -355,10 +355,10 @@ test("a preset brings its margins, unless they were set by hand", () => {
 
 test("a new book: the kept choice, or a photo book at first", () => {
   const first = newBookChoice(null);
-  assert.deepEqual(newBookOf(first), { format: { width: 240, height: 300, bleed: 3, margins: { outer: 15, inner: 20, top: 18, bottom: 26 } }, fastening: "glued" });
+  assert.deepEqual(newBookOf(first), { format: { width: 240, height: 300, bleed: 3, margins: { outer: 15, inner: 20, top: 18, bottom: 26 } }, fastening: "glued", cover: false });
   const zine = newBookOf({ ...first, kind: "zine" });
-  assert.deepEqual([zine.format.width, zine.format.height, zine.fastening], [148, 210, "stapled"]);
-  const kept = { kind: "zine", zine: { size: "B5 (JIS)", fastening: "glued" }, book: { size: "30×30 square", fastening: "glued" } };
+  assert.deepEqual([zine.format.width, zine.format.height, zine.fastening, zine.cover], [148, 210, "stapled", true]);
+  const kept = { kind: "zine", zine: { size: "B5 (JIS)", fastening: "glued", cover: false }, book: { size: "30×30 square", fastening: "glued", cover: true } };
   assert.deepEqual(newBookChoice(JSON.parse(JSON.stringify(kept))), kept);
   assert.deepEqual(newBookChoice({ kind: "scroll", zine: { size: "A4 portrait", fastening: "sewn" }, book: 3 }), first);
 });

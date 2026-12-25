@@ -73,6 +73,7 @@ id!(
 
 // After the `id!` macro, which they use too.
 pub mod book;
+pub mod cover;
 pub mod edition;
 pub mod frames;
 pub mod overlay;

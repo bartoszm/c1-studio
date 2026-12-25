@@ -69,7 +69,7 @@ export default {
       const lay = async () => (await inv("project_edition_layout", { edition })).book;
       let b = await lay();
       check("the book is made so, its margins fitting", b.format.width === 148 && b.format.height === 210 && b.format.margins.inner === 13 && b.fastening === "stapled", [b.format, b.fastening]);
-      check("the bar says a page lacks", b.page_count === 7 && (await chip()) === "7 pages · 1 more for a stapled booklet ▾", [b.page_count, await chip()]);
+      check("the bar says a page lacks", b.page_count === 7 && (await chip()) === "7 pages · 1 more for a stapled booklet + cover ▾", [b.page_count, await chip()]);
       check("the count stands in the book's bar", await d.evaluate(`(() => { const a = document.querySelector(".book .chip.fit").getBoundingClientRect(), b = document.querySelector(".book .top").getBoundingClientRect(); return a.top >= b.top && a.bottom <= b.bottom && a.left < innerWidth / 2; })()`));
       const menu = async (item) => {
         await d.click(".book .chip.fit");
@@ -80,9 +80,9 @@ export default {
       await menu("Show the last 3 pages");
       check("the pages too many are shown", await when(`document.querySelector(".book .strip .mini.on .label")?.textContent.includes("5")`), await d.evaluate(`document.querySelector(".book .strip .mini.on .label")?.textContent`));
       await menu("Add 1 blank page");
-      check("with a blank page added the booklet is whole", await when(`document.querySelector(".book .chip.fit")?.textContent.trim() === "8 pages · 2 sheets ✓ ▾"`), await chip());
+      check("with a blank page added the booklet is whole", await when(`document.querySelector(".book .chip.fit")?.textContent.trim() === "8 pages · 2 sheets ✓ + cover ▾"`), await chip());
       b = await lay();
-      check("the last spread is called by its one page", (await d.evaluate(`[...document.querySelectorAll(".book .strip .mini .label")].at(-1).textContent.trim()`)) === "p. 8");
+      check("the last spread is called by its one page", (await d.evaluate(`[...document.querySelectorAll(".book .strip .mini[data-spread] .label")].at(-1).textContent.trim()`)) === "p. 8");
       check("the blank page is the last", b.page_count === 8 && !!b.spreads.at(-1).sides[0].insert, b.page_count);
       const plan = await inv("project_edition_layout", { edition });
       check("the empty page beside it is not counted", plan.book.spreads.at(-1).pages[1] === 9 && plan.book.spreads.at(-1).sides[1].auto, plan.book.spreads.at(-1).pages);
@@ -90,7 +90,7 @@ export default {
       check("and taken out again", await when(`document.querySelector(".book .chip.fit")?.textContent.startsWith("7 pages")`), await chip());
       await d.click(".book .tools button", "Book setup");
       await d.click('.book .settings [aria-label="First page"] button', "Left");
-      check("starting on the left, the blank page before it counts", await when(`document.querySelector(".book .chip.fit")?.textContent.trim() === "7 pages · 2 sheets ✓ ▾"`), await chip());
+      check("starting on the left, the blank page before it counts", await when(`document.querySelector(".book .chip.fit")?.textContent.trim() === "7 pages · 2 sheets ✓ + cover ▾"`), await chip());
       // The last spread changed by hand: its empty right page is still no page of the book.
       const act = (actions) => inv("project_edition_act", { edition, actions, label: "check" });
       const end = (await lay()).spreads.at(-1);
@@ -105,7 +105,7 @@ export default {
       await inv("project_edition_undo", { edition });
       await d.click('.book .settings [aria-label="First page"] button', "Right");
       await d.click('.book .settings [aria-label="Binding"] button', "Glued");
-      check("glued, pages come in twos", await when(`document.querySelector(".book .chip.fit")?.textContent.trim() === "7 pages · 1 more: leaves have two pages ▾"`), await chip());
+      check("glued, pages come in twos", await when(`document.querySelector(".book .chip.fit")?.textContent.trim() === "7 pages · 1 more: leaves have two pages + cover ▾"`), await chip());
       await d.shot(process.env.TEMP + "\\c1-zine-setup.png");
       await d.click(".book .settings button", "Format…");
       await d.click(".book .format .presets button", "30×30");

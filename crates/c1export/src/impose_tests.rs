@@ -4,7 +4,7 @@ use crate::{SCHEMA, Styles};
 const A5: SizeMm = SizeMm { w: 148.0, h: 210.0 };
 
 fn doc_of(trim: SizeMm, sides: &[Side]) -> ExportDoc {
-    let page = |side: &Side| Page { trim, bleed: 3.0, side: *side, number: None, items: Vec::new() };
+    let page = |side: &Side| Page { trim, bleed: 3.0, side: *side, number: None, cover: false, items: Vec::new() };
     ExportDoc {
         schema: SCHEMA,
         title: String::new(),
@@ -23,6 +23,39 @@ fn book(n: usize, first: Side, binding: Binding) -> ExportDoc {
     let other = if first == Side::Left { Side::Right } else { Side::Left };
     let sides: Vec<Side> = (0..n).map(|i| if i.is_multiple_of(2) { first } else { other }).collect();
     ExportDoc { binding, ..doc(&sides) }
+}
+
+/// [`book`] with a cover round it.
+fn covered(n: usize, first: Side) -> ExportDoc {
+    let mut doc = book(n, first, Binding::Left);
+    let cover = |side| Page { trim: A5, bleed: 3.0, side, number: None, cover: true, items: Vec::new() };
+    doc.pages.splice(0..0, [cover(Side::Right), cover(Side::Left)]);
+    doc.pages.extend([cover(Side::Right), cover(Side::Left)]);
+    doc
+}
+
+#[test]
+fn a_cover_is_the_outer_sheet_of_a_booklet_and_blanks_go_inside_it() {
+    let on = |doc: &ExportDoc, how: Imposition| sides(doc, how);
+    // Four pages and the cover: the cover's back and front outside, its inner pages behind.
+    let four = on(&covered(4, Side::Right), Imposition::Booklet);
+    assert_eq!(four[0], [Some(7), Some(0)]);
+    assert_eq!(four[1], [Some(1), Some(6)]);
+    // Three pages lack one: before the inside of the back, not after the back.
+    let three = covered(3, Side::Right);
+    assert_eq!(on(&three, Imposition::Booklet)[..2], [[Some(6), Some(0)], [Some(1), Some(5)]]);
+    let run = print_run(&three, Imposition::Booklet).unwrap();
+    assert_eq!((run.papers, run.blanks_first, run.blanks_last), (2, 0, 1));
+    // A book that starts on the left has its blank behind the front cover's leaf.
+    let left = on(&covered(3, Side::Left), Imposition::Booklet);
+    assert_eq!(left[2], [Some(4), None]);
+    // Single pages: a leaf of the cover, the pages, a leaf of the cover.
+    let leaves: Vec<Option<usize>> = on(&three, Imposition::OneUp).into_iter().flatten().collect();
+    assert_eq!(leaves, [Some(0), Some(1), Some(2), Some(3), Some(4), None, Some(5), Some(6)]);
+    // Open, its inner pages face the first page and the last.
+    let open = sheets(&covered(4, Side::Right), Imposition::Spreads);
+    let pages: Vec<Vec<usize>> = open.iter().map(|s| s.placed.iter().map(|p| p.page).collect()).collect();
+    assert_eq!(pages, [vec![0], vec![1, 2], vec![3, 4], vec![5, 6], vec![7]]);
 }
 
 const PAPER: [Imposition; 3] = [Imposition::OneUp, Imposition::Booklet, Imposition::BookletFour];

@@ -618,7 +618,11 @@ fn page_html(
         for placed in &sheet.placed {
             let Some(page) = doc.pages.get(placed.page) else { continue };
             let side = if placed.x > 0.0 { "r" } else { "l" };
-            let label = page.number.map_or_else(String::new, |n| format!(" aria-label=\"Page {n}\""));
+            let label = match page.number {
+                Some(n) => format!(" aria-label=\"Page {n}\""),
+                None if page.cover => " aria-label=\"Cover\"".to_owned(),
+                None => String::new(),
+            };
             let _ = write!(out, "<section class=\"pg {side}\" data-i=\"{}\"{label}>", placed.page);
             out.push_str(&pages[placed.page]);
             out.push_str("</section>");

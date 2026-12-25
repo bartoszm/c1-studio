@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::cover::Cover;
 use crate::crop::Crop;
 use crate::frames::{FrameTypeId, PrintFrame, ShowFrame};
 use crate::history::Document;
@@ -114,6 +115,7 @@ impl Edition {
         let mut edition = Self::book(version);
         let book = edition.book_mut()?;
         (book.format, book.fastening) = (start.format, Some(start.fastening));
+        book.cover = start.cover.then(Box::default);
         Ok(edition)
     }
 
@@ -298,6 +300,9 @@ pub enum Fastening {
 pub struct NewBook {
     pub format: Format,
     pub fastening: Fastening,
+    /// Whether it has a cover ([`Cover::default`]).
+    #[serde(default)]
+    pub cover: bool,
 }
 
 /// Which captions a book shows (its *Captions*): where the words come from, or none at all.
@@ -484,6 +489,9 @@ pub struct Book {
     /// setting, which is not told how many pages it needs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fastening: Option<Fastening>,
+    /// Its cover; none: it has none, its first page is its front.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover: Option<Box<Cover>>,
 }
 
 /// A book's own page layouts in JSON: an object by page number, its keys as text, as JSON
@@ -527,6 +535,7 @@ impl Default for Book {
             texts: Vec::new(),
             folio_pages: BTreeMap::new(),
             fastening: None,
+            cover: None,
         }
     }
 }
@@ -966,6 +975,11 @@ pub enum EditionOp {
     SetFastening {
         fastening: Fastening,
     },
+    /// The book's cover, all of it; none: no cover.
+    SetCover {
+        #[serde(default)]
+        cover: Option<Box<Cover>>,
+    },
     /// Which captions the book shows (*Captions*).
     SetCaptionMode {
         mode: CaptionMode,
@@ -1094,6 +1108,7 @@ impl EditionOp {
             }
             EditionOp::SetHang { hang } => hang.is_known(),
             EditionOp::SetTextStyles { styles } => styles.is_known(),
+            EditionOp::SetCover { cover: Some(cover) } => cover.is_known(),
             EditionOp::SetFolios { folios } => folios.is_known(),
             EditionOp::SetTextOwn { own } => own.of != crate::text::TextOf::Unknown && own.style.is_known(),
             EditionOp::AddShowFrame { frame } | EditionOp::SetShowFrame { frame } => frame.frame.is_known(),
@@ -1131,6 +1146,7 @@ impl EditionOp {
             EditionOp::TakeLayout => "layout taken".to_owned(),
             EditionOp::SetPairing { .. } => "pairing".to_owned(),
             EditionOp::SetFastening { .. } => "binding".to_owned(),
+            EditionOp::SetCover { .. } => "cover".to_owned(),
             EditionOp::SetCaptionMode { .. } => "caption mode".to_owned(),
             EditionOp::SetTextStyles { .. } => "text styles".to_owned(),
             EditionOp::SetFolios { .. } => "page numbers".to_owned(),
@@ -1180,6 +1196,7 @@ impl Document for Edition {
             || book.fastening == Some(Fastening::Unknown)
             || book.captions == CaptionMode::Unknown
             || !book.styles.is_known()
+            || book.cover.as_ref().is_some_and(|c| !c.is_known())
             || book.texts.iter().any(|t| t.of == crate::text::TextOf::Unknown || !t.style.is_known())
             || book.folios.as_ref().is_some_and(|f| !f.is_known())
             || book.default_layout == Some(PageDefault::Unknown)
@@ -1418,6 +1435,13 @@ fn apply_one(edition: &mut Edition, op: &EditionOp) -> Result<(), Error> {
                 return Err(Error::Unknown);
             }
             edition.book_mut()?.fastening = Some(*fastening);
+            Ok(())
+        }
+        EditionOp::SetCover { cover } => {
+            if let Some(cover) = cover {
+                cover.check()?;
+            }
+            edition.book_mut()?.cover = cover.clone();
             Ok(())
         }
         EditionOp::SetCaptionMode { mode } => {

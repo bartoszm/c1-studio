@@ -1,0 +1,238 @@
+//! A book's cover: its four pages (*Book setup › Cover*), laid out by themselves, apart from
+//! the story's flow. They have no page numbers and count as no pages of the book.
+//!
+//! A page shows a photo, words, both or nothing ([`CoverLayout`]). A photo not chosen is the
+//! book's first (on the front and the page behind it) or its last (on the back and the page
+//! before it), and words not typed on the front are the book's name: a cover turned on is
+//! one to start from.
+
+use serde::{Deserialize, Serialize};
+
+use crate::Error;
+use crate::book::{Kind, Shapes, UNKNOWN_ASPECT, fitted, template_frames};
+use crate::crop::Crop;
+use crate::edition::{Format, PhotoCrop, Rect, Template};
+use crate::text::{Align, Look, Looks, PT_PER_MM, TextSize, TextStyle, VAlign};
+
+/// The pages of a cover, in reading order: as [`Cover::pages`] and [`LaidCover::pages`]
+/// have them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CoverSide {
+    Front,
+    InsideFront,
+    InsideBack,
+    Back,
+}
+
+impl CoverSide {
+    pub const ALL: [CoverSide; 4] = [Self::Front, Self::InsideFront, Self::InsideBack, Self::Back];
+
+    /// Which page of the open book it is: 0 left, 1 right.
+    pub fn side(self) -> usize {
+        usize::from(matches!(self, Self::Front | Self::InsideBack))
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Front => "Front cover",
+            Self::InsideFront => "Inside front",
+            Self::InsideBack => "Inside back",
+            Self::Back => "Back cover",
+        }
+    }
+}
+
+/// A book's cover.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Cover {
+    pub front: CoverPage,
+    pub inside_front: CoverPage,
+    pub inside_back: CoverPage,
+    pub back: CoverPage,
+}
+
+impl Default for Cover {
+    /// As it is when turned on: a photo and the book's name in front, the rest blank.
+    fn default() -> Self {
+        Self {
+            front: CoverPage { layout: CoverLayout::PhotoTitle, ..CoverPage::default() },
+            inside_front: CoverPage::default(),
+            inside_back: CoverPage::default(),
+            back: CoverPage::default(),
+        }
+    }
+}
+
+/// A page of a cover.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CoverPage {
+    pub layout: CoverLayout,
+    /// The photo it shows, by its key; none: the book's first or last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub photo: Option<String>,
+    /// How a photo is cropped on it, kept for that photo; none, or another photo: centred
+    /// on its subject.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crop: Option<PhotoCrop>,
+    /// Its words; none: the book's name on the front, nothing elsewhere.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// How its words look, over the cover's look.
+    pub style: TextStyle,
+}
+
+/// What a page of a cover shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoverLayout {
+    /// A photo to the edges, words over it.
+    PhotoTitle,
+    /// A photo to the edges.
+    Full,
+    /// All of a photo, inside the margins.
+    Whole,
+    /// Words alone.
+    Title,
+    #[default]
+    Blank,
+    /// One a newer build wrote: the edition opens read-only.
+    #[serde(other)]
+    Unknown,
+}
+
+impl CoverLayout {
+    fn photo(self) -> Option<Template> {
+        match self {
+            Self::PhotoTitle | Self::Full => Some(Template::Full),
+            Self::Whole => Some(Template::Whole),
+            Self::Title | Self::Blank | Self::Unknown => None,
+        }
+    }
+
+    fn words(self) -> bool {
+        matches!(self, Self::PhotoTitle | Self::Title)
+    }
+}
+
+impl Cover {
+    /// Its pages, as [`CoverSide::ALL`].
+    pub fn pages(&self) -> [&CoverPage; 4] {
+        [&self.front, &self.inside_front, &self.inside_back, &self.back]
+    }
+
+    pub fn is_known(&self) -> bool {
+        self.pages().iter().all(|p| p.layout != CoverLayout::Unknown && p.style.is_known())
+    }
+
+    /// Why it is not a cover a book can have, if it is not.
+    pub(crate) fn check(&self) -> Result<(), Error> {
+        if !self.is_known() {
+            return Err(Error::Unknown);
+        }
+        if self.pages().iter().any(|p| !p.style.is_valid()) {
+            return Err(Error::Invalid("a text style no book can be set in"));
+        }
+        Ok(())
+    }
+}
+
+/// A cover laid out.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LaidCover {
+    /// As [`CoverSide::ALL`].
+    pub pages: [LaidCoverPage; 4],
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LaidCoverPage {
+    pub layout: CoverLayout,
+    pub photo: Option<LaidCoverPhoto>,
+    pub text: Option<LaidCoverText>,
+}
+
+/// The photo of a page of the cover. Places are on the open book, as a spread's frames.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LaidCoverPhoto {
+    pub rect: Rect,
+    /// None: the book has no photo to show.
+    pub key: Option<String>,
+    pub crop: Option<Crop>,
+}
+
+/// The words of a page of the cover.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LaidCoverText {
+    pub rect: Rect,
+    /// None: the book's name, which its layout does not know.
+    pub text: Option<String>,
+    pub look: Look,
+}
+
+/// How large the words of a cover are to begin with, of the page's width.
+const TITLE_SIZE: f64 = 0.09;
+
+/// The look a cover's words have with no style of their own: the chapter titles' font, large,
+/// white at the head of a photo, dark in the middle of an empty page.
+fn look(layout: CoverLayout, format: &Format, looks: &Looks) -> Look {
+    let pt = (format.width * TITLE_SIZE * PT_PER_MM).round();
+    let over = layout == CoverLayout::PhotoTitle;
+    Look {
+        size: TextSize::Pt(pt),
+        pt,
+        align: Align::Centre,
+        valign: if over { VAlign::Top } else { VAlign::Middle },
+        leading: 1.15,
+        colour: if over { "#ffffff".to_owned() } else { looks.title.colour.clone() },
+        back: None,
+        ..looks.title.clone()
+    }
+}
+
+/// Lays `cover` out on pages of `format`, `ends` the book's first and last photos.
+pub(crate) fn lay_out(
+    cover: &Cover,
+    format: &Format,
+    looks: &Looks,
+    ends: [Option<&str>; 2],
+    shapes: &Shapes,
+) -> LaidCover {
+    let page = |at: usize| {
+        let (page, side) = (cover.pages()[at], CoverSide::ALL[at]);
+        let photo = page.layout.photo().map(|template| {
+            let key = page.photo.clone().or_else(|| ends[at / 2].map(str::to_owned));
+            let aspect = match key.as_ref().and_then(|k| shapes.get(k)) {
+                Some(&(w, h)) if w > 0 && h > 0 => f64::from(w) / f64::from(h),
+                _ => UNKNOWN_ASPECT,
+            };
+            let cell = template_frames(template, side.side(), format, None)
+                .into_iter()
+                .find_map(|(kind, rect)| (kind == Kind::Photo).then_some(rect))
+                .unwrap_or_default();
+            // A whole photo is shown whole: a crop made while it filled the page waits for that.
+            let crop = page
+                .crop
+                .as_ref()
+                .filter(|c| key.as_ref() == Some(&c.key) && page.layout != CoverLayout::Whole)
+                .map(|c| c.crop);
+            LaidCoverPhoto { rect: fitted(template, cell, aspect, format), key, crop }
+        });
+        let text = page.layout.words().then(|| {
+            let m = format.page_margins(side.side());
+            let rect =
+                Rect { x: side.side() as f64 + m.left, y: m.top, w: 1.0 - m.left - m.right, h: 1.0 - m.top - m.bottom };
+            let text = match &page.text {
+                None if side == CoverSide::Front => None,
+                text => Some(text.clone().unwrap_or_default()),
+            };
+            LaidCoverText { rect, text, look: page.style.over(&look(page.layout, format, looks)) }
+        });
+        LaidCoverPage { layout: page.layout, photo, text }
+    };
+    LaidCover { pages: [page(0), page(1), page(2), page(3)] }
+}
+
+#[cfg(test)]
+#[path = "cover_tests.rs"]
+mod tests;

@@ -269,7 +269,7 @@ export const withPreset = (f: BookFormat, p: FormatPreset): BookFormat => ({
 });
 
 export const BOOK_KINDS: { id: BookKind; name: string; hint: string }[] = [
-  { id: "zine", name: "Zine", hint: "Stapled, A5 or B5" },
+  { id: "zine", name: "Zine", hint: "Stapled, A5 or B5, with a cover" },
   { id: "book", name: "Photo book", hint: "Glued or bound, larger pages" },
 ];
 type Bound = Exclude<Fastening, "unknown">;
@@ -280,7 +280,7 @@ export const FASTENINGS: { id: Bound; name: string; title: string }[] = [
 
 /** What the New book window starts from: the kind made last, and each kind's own size (a
  *  preset's name) and binding. */
-export type NewBookChoice = { kind: BookKind } & Record<BookKind, { size: string; fastening: Bound }>;
+export type NewBookChoice = { kind: BookKind } & Record<BookKind, { size: string; fastening: Bound; cover: boolean }>;
 /** The choice as kept in the settings; a part that is not one is as at first. */
 export function newBookChoice(saved: unknown): NewBookChoice {
   const part = (v: unknown) => (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
@@ -290,6 +290,8 @@ export function newBookChoice(saved: unknown): NewBookChoice {
     return {
       size: FORMAT_PRESETS.find((p) => p.kind === kind && p.name === k.size)?.name ?? size,
       fastening: FASTENINGS.find((f) => f.id === k.fastening)?.id ?? fastening,
+      // A zine is made whole here; a photo book's cover often comes from its print shop.
+      cover: typeof k.cover === "boolean" ? k.cover : kind === "zine",
     };
   };
   return { kind: s.kind === "zine" ? "zine" : "book", zine: of("zine", "A5", "stapled"), book: of("book", "24×30 portrait", "glued") };
@@ -299,7 +301,7 @@ export const chosenPreset = (c: NewBookChoice): FormatPreset => FORMAT_PRESETS.f
 /** The book a choice makes. */
 export function newBookOf(c: NewBookChoice): NewBook {
   const p = chosenPreset(c);
-  return { format: { width: p.width, height: p.height, bleed: 3, margins: { ...p.margins } }, fastening: c[c.kind].fastening };
+  return { format: { width: p.width, height: p.height, bleed: 3, margins: { ...p.margins } }, fastening: c[c.kind].fastening, cover: c[c.kind].cover };
 }
 
 /** Whether a book's pages come out even in its binding: sheets of four, or leaves of two.

@@ -32,6 +32,13 @@
         {/each}
       </span>
     </div>
+    <div class="binding">
+      <span class="muted">Cover</span>
+      <span class="seg" role="group" aria-label="Cover">
+        <button class:on={own.cover} aria-pressed={own.cover} title="Four pages round the book: the front, the back and the two inside them" onclick={() => (choice[choice.kind].cover = true)}>On</button>
+        <button class:on={!own.cover} aria-pressed={!own.cover} title="None: the book's first page is its front" onclick={() => (choice[choice.kind].cover = false)}>Off</button>
+      </span>
+    </div>
     <p class="muted">{page.width} × {page.height} mm. Margins: inner {m.inner}, outer {m.outer}, top {m.top}, bottom {m.bottom} mm. All of it can be changed later in Book setup.</p>
   </div>
   <svg viewBox="-2 -2 {box.w + 4} {box.h + 4}" role="img" aria-label="The page, {page.width} × {page.height} mm, over an A4">

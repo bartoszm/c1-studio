@@ -107,6 +107,9 @@ pub struct Page {
     pub side: Side,
     /// Its number in the book.
     pub number: Option<u32>,
+    /// A page of the book's cover: the first two pages of a book, and its last two.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cover: bool,
     /// Drawn in this order, the later over the earlier.
     pub items: Vec<Item>,
 }

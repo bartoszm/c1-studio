@@ -243,17 +243,14 @@ impl Library {
         let mut built = book::build(&laid.book, &laid.view.doc, &doc, &photos, &name, options);
         // Texts set to fit their frames get their sizes now, the same for a PDF and a zine.
         c1export_pdf::text::fit(&mut built.doc);
+        // Only the photos the book shows, those on its cover too, which has no page numbers.
+        let shows = |p: &c1export::Page, w: &Wanted| {
+            p.items.iter().any(|i| matches!(i, Item::Image { key, .. } if *key == w.key))
+        };
+        wanted.retain(|w| built.doc.pages.iter().any(|p| shows(p, w)));
         for w in &mut wanted {
-            w.pages = built
-                .doc
-                .pages
-                .iter()
-                .filter(|p| p.items.iter().any(|i| matches!(i, Item::Image { key, .. } if *key == w.key)))
-                .filter_map(|p| p.number)
-                .collect();
+            w.pages = built.doc.pages.iter().filter(|p| shows(p, w)).filter_map(|p| p.number).collect();
         }
-        // Only the photos the book shows.
-        wanted.retain(|w| !w.pages.is_empty());
         Ok(Pages { name, format: laid.book.format, built, rows, pixels, wanted })
     }
 
