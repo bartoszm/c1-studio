@@ -5,11 +5,12 @@
 // across the spread).
 
 import type {
-  BookCrop, BookFormat, BookPhoto, BookRect, BookTemplate, CaptionMode, ChapterOpening, Edition, InsertKind, LaidFrame, LaidSpread, Near, PageDefault, PageInfo,
+  BookCrop, BookFormat, BookPhoto, BookRect, BookTemplate, CaptionMode, ChapterOpening, Edition, Fastening, FirstPage, InsertKind, LaidFrame, LaidSpread, Near, NewBook, PageDefault, PageInfo,
   Place, ReviewWhy, SectionId, SlotId, StoryChange,
 } from "./api";
 import { pageMargins, reviewText } from "./book";
 import { centred, clamped, fitZoom } from "./bookCrop";
+import { plural } from "./format";
 
 /** The layouts of one page, in the layout bar's order, and their names. */
 export const PAGE_TEMPLATES: { id: Exclude<BookTemplate, "spread" | "unknown">; name: string }[] = [
@@ -240,14 +241,84 @@ export function templateFrames(template: BookTemplate, side: 0 | 1, f: BookForma
   }
 }
 
-/** The format dialog's presets: page width × height, mm. */
-export const FORMAT_PRESETS: { name: string; width: number; height: number }[] = [
-  { name: "20×25 portrait", width: 200, height: 250 },
-  { name: "24×30 portrait", width: 240, height: 300 },
-  { name: "30×30 square", width: 300, height: 300 },
-  { name: "30×21 landscape", width: 300, height: 210 },
-  { name: "A4 portrait", width: 210, height: 297 },
+/** What a new book is made as: only what it starts with, no kind of its own later. */
+export type BookKind = "zine" | "book";
+export type FormatPreset = { name: string; kind: BookKind; width: number; height: number; margins: BookFormat["margins"] };
+const LARGE = { outer: 15, inner: 20, top: 18, bottom: 26 };
+const B5 = { outer: 12, inner: 15, top: 12, bottom: 18 };
+/** The page sizes offered (mm), each with margins that fit it. */
+export const FORMAT_PRESETS: FormatPreset[] = [
+  { name: "A5", kind: "zine", width: 148, height: 210, margins: { outer: 10, inner: 13, top: 10, bottom: 15 } },
+  { name: "B5 (JIS)", kind: "zine", width: 182, height: 257, margins: B5 },
+  { name: "B5 (ISO)", kind: "zine", width: 176, height: 250, margins: B5 },
+  { name: "20×25 portrait", kind: "book", width: 200, height: 250, margins: LARGE },
+  { name: "24×30 portrait", kind: "book", width: 240, height: 300, margins: LARGE },
+  { name: "30×30 square", kind: "book", width: 300, height: 300, margins: LARGE },
+  { name: "30×21 landscape", kind: "book", width: 300, height: 210, margins: LARGE },
+  { name: "A4 portrait", kind: "book", width: 210, height: 297, margins: LARGE },
 ];
+
+const sameMargins = (a: BookFormat["margins"], b: BookFormat["margins"]) =>
+  a.outer === b.outer && a.inner === b.inner && a.top === b.top && a.bottom === b.bottom;
+/** `f` in the size of `p`: with its margins too, unless `f` has margins set by hand. */
+export const withPreset = (f: BookFormat, p: FormatPreset): BookFormat => ({
+  ...f,
+  width: p.width,
+  height: p.height,
+  margins: { ...(FORMAT_PRESETS.some((q) => sameMargins(q.margins, f.margins)) ? p.margins : f.margins) },
+});
+
+export const BOOK_KINDS: { id: BookKind; name: string; hint: string }[] = [
+  { id: "zine", name: "Zine", hint: "Stapled, A5 or B5" },
+  { id: "book", name: "Photo book", hint: "Glued or bound, larger pages" },
+];
+type Bound = Exclude<Fastening, "unknown">;
+export const FASTENINGS: { id: Bound; name: string; title: string }[] = [
+  { id: "stapled", name: "Stapled", title: "Sheets folded into one another and stapled in the fold: four pages each" },
+  { id: "glued", name: "Glued", title: "Single leaves glued or sewn at the spine: two pages each" },
+];
+
+/** What the New book window starts from: the kind made last, and each kind's own size (a
+ *  preset's name) and binding. */
+export type NewBookChoice = { kind: BookKind } & Record<BookKind, { size: string; fastening: Bound }>;
+/** The choice as kept in the settings; a part that is not one is as at first. */
+export function newBookChoice(saved: unknown): NewBookChoice {
+  const part = (v: unknown) => (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const s = part(saved);
+  const of = (kind: BookKind, size: string, fastening: Bound) => {
+    const k = part(s[kind]);
+    return {
+      size: FORMAT_PRESETS.find((p) => p.kind === kind && p.name === k.size)?.name ?? size,
+      fastening: FASTENINGS.find((f) => f.id === k.fastening)?.id ?? fastening,
+    };
+  };
+  return { kind: s.kind === "zine" ? "zine" : "book", zine: of("zine", "A5", "stapled"), book: of("book", "24×30 portrait", "glued") };
+}
+/** The preset a choice is of. */
+export const chosenPreset = (c: NewBookChoice): FormatPreset => FORMAT_PRESETS.find((p) => p.kind === c.kind && p.name === c[c.kind].size) ?? FORMAT_PRESETS[0];
+/** The book a choice makes. */
+export function newBookOf(c: NewBookChoice): NewBook {
+  const p = chosenPreset(c);
+  return { format: { width: p.width, height: p.height, bleed: 3, margins: { ...p.margins } }, fastening: c[c.kind].fastening };
+}
+
+/** Whether a book's pages come out even in its binding: sheets of four, or leaves of two.
+ *  `lead`: the blank page before a book that starts on the left. `more`: the pages it lacks;
+ *  `over`: those past the last full sheet. */
+export type PageFit = { lead: 0 | 1; more: number; over: number; sheets: number };
+export function pageFit(pages: number, first: FirstPage, fastening: Bound): PageFit {
+  const per = fastening === "stapled" ? 4 : 2;
+  const lead = first === "left" && pages ? 1 : 0;
+  const over = (pages + lead) % per;
+  return { lead, over, more: over && per - over, sheets: Math.ceil((pages + lead) / per) };
+}
+/** The count in the book's bar: "35 pages · 1 more for a stapled booklet". */
+export function pageCountText(pages: number, fit: PageFit | null, fastening: Fastening | null): string {
+  const n = plural(pages, "page");
+  if (!fit || !pages) return n;
+  if (fit.more) return fastening === "stapled" ? `${n} · ${fit.more} more for a stapled booklet` : `${n} · ${fit.more} more: leaves have two pages`;
+  return fastening === "stapled" ? `${n} · ${plural(fit.sheets, "sheet")} ✓` : n;
+}
 
 /** What is wrong with a format, in words; null for one the backend takes. As
  *  `c1projects::edition::Format::problem`. */

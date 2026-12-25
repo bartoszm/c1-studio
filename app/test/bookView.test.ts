@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { BookFormat, BookPhoto, BookSpread, Edition, LaidFrame, LaidSpread, PageInfo, StoryChange } from "../src/lib/api";
 import {
   CHAPTER_START, FORMAT_PRESETS, appliesToStory, changeText, nearOf, PAGE_TEMPLATES, aspectOf, captionSource, captionText, chapterName, chapterPageOn, chooseKey, cornerScale, cropOf,
-  cycledKey, formatProblem, formatText, frameAt, isPhoto, needsSharp, nudged, pagesText, removedChapterPages, sameCrop, sameFormat, sideOf, slotOf,
+  newBookChoice, newBookOf, pageCountText, pageFit, withPreset, cycledKey, formatProblem, formatText, frameAt, isPhoto, needsSharp, nudged, pagesText, removedChapterPages, sameCrop, sameFormat, sideOf, slotOf,
   stripWindow, takesPhoto, templateFrames, templateName, heavyCut, offeredLayouts, anchorsOf, chapterKeys, defaultLayoutName, droppedLayouts, droppedText,
   keysBetween, keysLeading, layoutEffect, layoutPages, leadOf, ownLayouts, pageCount, shiftedLayouts, shiftedText,
 } from "../src/lib/bookView";
@@ -341,4 +341,36 @@ test("own layouts of no photo, kept by their page numbers, that a change left on
   assert.deepEqual(shiftedLayouts(before, before, []), []);
   assert.equal(shiftedText([6]), "the own layout of p.6 stays on its page, now with another photo");
   assert.equal(shiftedText([6, 9]), "the own layouts of pp.6, 9 stay on their pages, now with other photos");
+});
+
+test("a preset brings its margins, unless they were set by hand", () => {
+  const a5 = FORMAT_PRESETS.find((p) => p.name === "A5")!;
+  const small = withPreset(F, a5);
+  assert.deepEqual([small.width, small.height, small.margins], [148, 210, a5.margins]);
+  assert.equal(formatProblem(small), null);
+  assert.deepEqual(withPreset(small, FORMAT_PRESETS.find((p) => p.name === "A4 portrait")!).margins, { outer: 15, inner: 20, top: 18, bottom: 26 });
+  const own = { outer: 7, inner: 9, top: 8, bottom: 9 };
+  assert.deepEqual(withPreset({ ...F, margins: own }, a5).margins, own);
+});
+
+test("a new book: the kept choice, or a photo book at first", () => {
+  const first = newBookChoice(null);
+  assert.deepEqual(newBookOf(first), { format: { width: 240, height: 300, bleed: 3, margins: { outer: 15, inner: 20, top: 18, bottom: 26 } }, fastening: "glued" });
+  const zine = newBookOf({ ...first, kind: "zine" });
+  assert.deepEqual([zine.format.width, zine.format.height, zine.fastening], [148, 210, "stapled"]);
+  const kept = { kind: "zine", zine: { size: "B5 (JIS)", fastening: "glued" }, book: { size: "30×30 square", fastening: "glued" } };
+  assert.deepEqual(newBookChoice(JSON.parse(JSON.stringify(kept))), kept);
+  assert.deepEqual(newBookChoice({ kind: "scroll", zine: { size: "A4 portrait", fastening: "sewn" }, book: 3 }), first);
+});
+
+test("the pages a binding lacks, or has too many of", () => {
+  assert.deepEqual(pageFit(35, "right", "stapled"), { lead: 0, more: 1, over: 3, sheets: 9 });
+  assert.deepEqual(pageFit(36, "right", "stapled"), { lead: 0, more: 0, over: 0, sheets: 9 });
+  assert.deepEqual(pageFit(35, "left", "stapled"), { lead: 1, more: 0, over: 0, sheets: 9 });
+  assert.deepEqual(pageFit(35, "right", "glued"), { lead: 0, more: 1, over: 1, sheets: 18 });
+  assert.equal(pageFit(0, "left", "stapled").more, 0);
+  assert.equal(pageCountText(35, pageFit(35, "right", "stapled"), "stapled"), "35 pages · 1 more for a stapled booklet");
+  assert.equal(pageCountText(36, pageFit(36, "right", "stapled"), "stapled"), "36 pages · 9 sheets ✓");
+  assert.equal(pageCountText(36, pageFit(36, "right", "glued"), "glued"), "36 pages");
+  assert.equal(pageCountText(1, null, null), "1 page");
 });

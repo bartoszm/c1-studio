@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use anyhow::{Context, anyhow, bail};
 use c1projects::book::{self, Action, BookLayout, Pairs};
-use c1projects::edition::{CaptionMode, Content, Edition, EditionId, EditionKind, EditionMeta, EditionOp};
+use c1projects::edition::{CaptionMode, Content, Edition, EditionId, EditionKind, EditionMeta, EditionOp, NewBook};
 use c1projects::history::{self, Batch, Head, Rev, Revision, Revisions};
 use c1projects::overlay::{self, Change};
 use c1projects::walls::{self, NewWall, WallsLayout};
@@ -209,6 +209,18 @@ impl ProjectBook {
         self.create_edition_of(project, name, version, EditionKind::Book, &NewWall::default(), at)
     }
 
+    /// A new book as [`Projects::create_edition`], started as `start` says.
+    pub fn create_book(
+        &self,
+        project: ProjectId,
+        name: &str,
+        version: Option<VersionId>,
+        start: &NewBook,
+        at: i64,
+    ) -> anyhow::Result<EditionView> {
+        self.make_edition(project, name, version, at, |version| Ok(Edition::book_as(version, start)?))
+    }
+
     /// A new book or walls, as `kind` says, of the project `project`, called `name`,
     /// laying out `version` (the project's current one for none), all of it laid out from
     /// its sequence. Walls start `like` that one (a book has none).
@@ -221,6 +233,22 @@ impl ProjectBook {
         like: &NewWall,
         at: i64,
     ) -> anyhow::Result<EditionView> {
+        self.make_edition(project, name, version, at, |version| match kind {
+            EditionKind::Book => Ok(Edition::book(version)),
+            EditionKind::Walls => Ok(Edition::walls(version, like)?),
+            EditionKind::Unknown => bail!("this build makes books and walls"),
+        })
+    }
+
+    /// A new edition of `project`, the one `make` gives for the version it lays out.
+    fn make_edition(
+        &self,
+        project: ProjectId,
+        name: &str,
+        version: Option<VersionId>,
+        at: i64,
+        make: impl FnOnce(VersionId) -> anyhow::Result<Edition>,
+    ) -> anyhow::Result<EditionView> {
         let tx = self.begin_write()?;
         let id = EditionId::new();
         {
@@ -230,11 +258,8 @@ impl ProjectBook {
             if !p.versions.iter().any(|v| v.id == version) {
                 bail!("the project has no version {version}");
             }
-            let doc = match kind {
-                EditionKind::Book => Edition::book(version),
-                EditionKind::Walls => Edition::walls(version, like)?,
-                EditionKind::Unknown => bail!("this build makes books and walls"),
-            };
+            let doc = make(version)?;
+            let kind = doc.kind();
             let (write, head) = history::start(doc, at, "Made");
             let e = id.0.as_u128();
             keep(&mut tx.open_table(EDITION_REVS)?, &mut tx.open_table(EDITION_SNAPS)?, e, &write)?;

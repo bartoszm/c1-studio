@@ -5,6 +5,7 @@ import { neighbourGap, SESSION_GAP, sessionGap } from "./around";
 import { cullSettings, type CullSettings } from "./cull";
 import type { NewWall } from "./api";
 import { mergeSections, type SectionPref } from "./sections";
+import { newBookChoice, type NewBookChoice } from "./bookView";
 import { newWall } from "./walls";
 import { keepJson, readJson } from "./stored";
 
@@ -31,6 +32,8 @@ export type Settings = {
   wallsOuter: boolean;
   /** What an exhibition's new walls are like (its first two, and those added). */
   newWall: NewWall;
+  /** What the New book window starts from: the choice made last. */
+  newBook: NewBookChoice;
 };
 
 /** How the map shows positions AI Locate gave, accepted as approximate. */
@@ -63,6 +66,7 @@ function load(): Settings {
     cull: cullSettings(saved.cull),
     wallsOuter: saved.wallsOuter !== false,
     newWall: newWall(saved.newWall),
+    newBook: newBookChoice(saved.newBook),
   };
 }
 

@@ -11,7 +11,7 @@ use c1index::projects::{
     SessionRevisions, Timeline, TimelineQuery, VersionCard,
 };
 use c1projects::book::Action;
-use c1projects::edition::{EditionId, EditionKind, PageDefault, Template};
+use c1projects::edition::{EditionId, EditionKind, NewBook, PageDefault, Template};
 use c1projects::history::{Batch, Rev};
 use c1projects::overlay::Change;
 use c1projects::walls::{self, NewWall};
@@ -527,7 +527,7 @@ pub(crate) async fn project_editions(
 }
 
 /// A new book of a project (or walls, as `kind` says), laying out `version` (the current
-/// one for none); walls start `like` that one.
+/// one for none); walls start `like` that one, a book as `book` says.
 #[tauri::command]
 pub(crate) async fn project_edition_create(
     app: State<'_, App>,
@@ -536,9 +536,17 @@ pub(crate) async fn project_edition_create(
     version: Option<VersionId>,
     kind: Option<EditionKind>,
     like: Option<NewWall>,
+    book: Option<NewBook>,
 ) -> Result<EditionView, String> {
     let (kind, like) = (kind.unwrap_or_default(), like.unwrap_or_default());
-    blocking(app, move |s| s.library.projects().create_edition_of(id, &name, version, kind, &like, now_ms())).await
+    blocking(app, move |s| {
+        let projects = s.library.projects();
+        match book.filter(|_| kind == EditionKind::Book) {
+            Some(book) => projects.create_book(id, &name, version, &book, now_ms()),
+            None => projects.create_edition_of(id, &name, version, kind, &like, now_ms()),
+        }
+    })
+    .await
 }
 
 /// A copy of an edition as it is now, called `name`, with a history of its own from there.

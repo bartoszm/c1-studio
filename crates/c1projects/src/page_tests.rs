@@ -1287,3 +1287,81 @@ fn a_pinned_spread_keeps_its_whole_photos_and_photos_that_swap_stay_whole() {
     }
     assert_eq!(after.frames.iter().find(|f| f.id == a.id).unwrap().key, b.key);
 }
+
+#[test]
+fn a_book_counts_its_pages_without_the_empty_one_that_fills_the_last_spread() {
+    let mut e = Edition::book(VersionId::new());
+    let story = |n: usize| {
+        let slots = (0..n)
+            .map(|i| Slot { id: SlotId::new(), kind: SlotKind::photo(format!("k{i}")), note: String::new() })
+            .collect();
+        let mut doc = Doc::default();
+        doc.sequence.sections =
+            vec![Section { id: SectionId::new(), title: String::new(), note: String::new(), slots }];
+        doc
+    };
+    let count = |e: &Edition, doc: &Doc| layout(e, doc, Pairs::default()).page_count;
+    assert_eq!([0, 1, 2, 3, 4].map(|n| count(&e, &story(n))), [0, 1, 2, 3, 4]);
+    // Blank pages put at the end are pages of the book.
+    let doc = story(2);
+    let last = doc.sequence.slots().last().unwrap().id;
+    let blank = || Action::InsertPage {
+        near: Near::Slot { slot: last },
+        place: Place::After,
+        kind: InsertKind::Blank,
+        text: String::new(),
+    };
+    act(&mut e, &doc, Pairs::default(), blank());
+    assert_eq!(count(&e, &doc), 3);
+    act(&mut e, &doc, Pairs::default(), blank());
+    assert_eq!(count(&e, &doc), 4);
+}
+
+#[test]
+fn a_last_spread_changed_by_hand_counts_the_same_pages() {
+    let slots: Vec<Slot> = (0..4)
+        .map(|i| Slot { id: SlotId::new(), kind: SlotKind::photo(format!("k{i}")), note: String::new() })
+        .collect();
+    let last = slots[3].id;
+    let mut doc = Doc::default();
+    doc.sequence.sections = vec![Section { id: SectionId::new(), title: String::new(), note: String::new(), slots }];
+    let pairs = Pairs::default();
+    let laid = |e: &Edition| layout(e, &doc, pairs);
+    let blank =
+        |near: Near| Action::InsertPage { near, place: Place::After, kind: InsertKind::Blank, text: String::new() };
+    let nudge = |e: &mut Edition, w: f64| {
+        let s = laid(e).spreads.last().unwrap().clone();
+        let f = s.frames.iter().find(|f| matches!(f.content, Content::Slot { .. })).unwrap();
+        let rect = Rect { x: f.rect.x + 0.01, w: f.rect.w + w, ..f.rect };
+        act(e, &doc, pairs, Action::MoveFrame { spread: s.id, frame: f.id, rect });
+        assert!(laid(e).spreads.last().unwrap().pinned);
+    };
+
+    // Page 4 is a left page: the empty one facing it is still none of the book's.
+    let mut e = Edition::book(VersionId::new());
+    nudge(&mut e, 0.0);
+    assert_eq!(laid(&e).page_count, 4);
+    // Blank pages added at the end start on it, and come out again.
+    for n in 5..8 {
+        act(&mut e, &doc, pairs, blank(Near::Slot { slot: last }));
+        assert_eq!(laid(&e).page_count, n);
+    }
+    assert_eq!(laid(&e).spreads.len(), 4);
+    let ids: Vec<InsertId> = e.inserts().iter().map(|i| i.id).collect();
+    assert_eq!(laid(&e).spreads[2].sides[1].insert, Some(ids[0]));
+    for (k, insert) in ids.into_iter().rev().enumerate() {
+        act(&mut e, &doc, pairs, Action::DeletePage { insert });
+        assert_eq!(laid(&e).page_count, 6 - k as u32);
+    }
+
+    // A photo reaching over the fold is on both pages.
+    let mut e = Edition::book(VersionId::new());
+    nudge(&mut e, 0.5);
+    assert_eq!(laid(&e).page_count, 5);
+
+    // A blank page of the book's own facing the photo stays one when the spread is changed.
+    let mut e = Edition::book(VersionId::new());
+    act(&mut e, &doc, pairs, blank(Near::Slot { slot: last }));
+    nudge(&mut e, 0.0);
+    assert_eq!(laid(&e).page_count, 5);
+}

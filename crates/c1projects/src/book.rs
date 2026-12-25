@@ -25,9 +25,9 @@ use uuid::Uuid;
 
 use crate::crop::Crop;
 use crate::edition::{
-    Book, CaptionMode, ChapterOpening, ChapterPages, Content, Edition, EditionOp, Format, Frame, FrameId, Insert,
-    InsertId, InsertKind, PageDefault, PageLayout, PageMargins, Pairing, Place, Rect, Spread, SpreadId, Template,
-    VARIED, default_rhythm, varied_by_shape,
+    Book, CaptionMode, ChapterOpening, ChapterPages, Content, Edition, EditionOp, Fastening, Format, Frame, FrameId,
+    Insert, InsertId, InsertKind, PageDefault, PageLayout, PageMargins, Pairing, Place, Rect, Spread, SpreadId,
+    Template, VARIED, default_rhythm, varied_by_shape,
 };
 use crate::flow::{self, Step, Unit, Why};
 use crate::overlay::{self, Change, Placed};
@@ -364,6 +364,11 @@ pub struct LaidFrame {
 pub struct BookLayout {
     pub format: Format,
     pub spreads: Vec<Laid>,
+    /// How many pages it has: the number of the last one, without the empty right page the
+    /// layout adds to fill the last spread.
+    pub page_count: u32,
+    /// How its leaves are held together (*Binding*), if it says.
+    pub fastening: Option<Fastening>,
     /// The page the book starts on, its own or the project's.
     pub first_page: FirstPage,
     /// How its chapters open, its own setting or what it showed before it had one.
@@ -850,6 +855,46 @@ impl Builder<'_> {
         self.out.push(laid);
     }
 
+    /// Whether the book so far ends with a pinned spread whose right page is empty: it
+    /// only fills the spread, as [`Page::filler`] does on one that is not pinned.
+    fn spare(&self) -> bool {
+        let (None, Some(last)) = (&self.open, self.out.last()) else { return false };
+        // A frame that reaches over the fold is on the right page too.
+        let reaches = |r: &Rect| r.side() == 1 || r.x + r.w > 1.0 + 1e-6;
+        let right = &last.sides[1];
+        // The blank pages it holds are all noted on one page: with two, both pages are.
+        let framed = |c: &dyn Fn(&Content) -> bool| last.frames.iter().any(|f| c(&f.content));
+        let slots = last.slots.iter().filter(|s| !framed(&|c| matches!(c, Content::Slot { slot } if slot == *s)));
+        let inserts =
+            last.inserts.iter().filter(|i| !framed(&|c| matches!(c, Content::Insert { insert } if insert == *i)));
+        let pause = slots.clone().any(|s| self.slots.get(s).is_some_and(|s| class(s) == Class::Pause));
+        last.pinned
+            && last.template[0] != Template::Spread
+            && last.template[1] == Template::Blank
+            && right.slots.is_empty()
+            && right.insert.is_none()
+            && right.chapter.is_none()
+            && !last.frames.iter().any(|f| reaches(&f.rect))
+            && !pause
+            && slots.count() + inserts.count() < 2
+    }
+
+    /// Puts the blank page `insert`, which nothing but blank pages follow, on the empty
+    /// right page of the pinned spread the book ends with. False: there is none.
+    fn fill_spare(&mut self, insert: InsertId) -> bool {
+        if !self.spare() {
+            return false;
+        }
+        match self.out.last_mut() {
+            Some(last) if last.sides.iter().all(|p| p.breaks.is_empty()) => {
+                last.sides[1].insert = Some(insert);
+                last.inserts.push(insert);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// A spread of `frames`, with each frame's photo, crop and number found.
     #[allow(clippy::too_many_arguments)]
     fn laid(
@@ -1013,6 +1058,8 @@ fn lay_out(
         let empty = BookLayout {
             format: crate::edition::Format::default(),
             spreads: Vec::new(),
+            page_count: 0,
+            fastening: None,
             first_page: pairs.first_page,
             chapter_start: ChapterOpening::from_legacy(pairs.chapter_start, ChapterPages::default()),
             pairing: Pairing::default(),
@@ -1081,6 +1128,7 @@ fn lay_out(
                 continue;
             }
             Item::Insert(insert, s) => {
+                let ends = items[i..].iter().all(|it| matches!(it, Item::Insert(n, _) if n.kind == InsertKind::Blank));
                 i += 1;
                 if insert.kind == InsertKind::Break {
                     b.mark_break(insert.id);
@@ -1090,7 +1138,9 @@ fn lay_out(
                 if opened.insert(*s) {
                     open_chapter(&mut b, &doc.sequence.sections[*s], None);
                 }
-                b.page(Page::insert(insert));
+                if !(ends && b.fill_spare(insert.id)) {
+                    b.page(Page::insert(insert));
+                }
                 continue;
             }
             Item::Free(k) => *k,
@@ -1122,6 +1172,7 @@ fn lay_out(
         }
     }
     b.close();
+    let spare = b.spare() || b.out.last().is_some_and(|s| s.sides[1].auto);
     let pick = b.pick.take();
     let mut spreads = b.out;
     for (n, spread) in spreads.iter_mut().enumerate() {
@@ -1152,9 +1203,12 @@ fn lay_out(
         spread.folios =
             [folio_shown(&folios, &book.folio_pages, spread, 0), folio_shown(&folios, &book.folio_pages, spread, 1)];
     }
+    let page_count = spreads.last().map_or(0, |s| s.pages[1].unwrap_or(0) - u32::from(spare));
     let laid = BookLayout {
         format: book.format,
         spreads,
+        page_count,
+        fastening: book.fastening,
         first_page,
         chapter_start: opening,
         pairing: book.pairs(),
@@ -1539,6 +1593,10 @@ pub enum Action {
     /// How the book lays its photos on spreads (*Pairs*).
     SetPairing {
         pairing: Pairing,
+    },
+    /// How the book's leaves are held together (*Binding*).
+    SetFastening {
+        fastening: Fastening,
     },
     /// Which captions the book shows (*Captions*).
     SetCaptions {
@@ -2056,6 +2114,12 @@ fn plan_one(
                 return Err(Error::Unknown);
             }
             vec![EditionOp::SetPairing { pairing: *pairing }]
+        }
+        Action::SetFastening { fastening } => {
+            if *fastening == Fastening::Unknown {
+                return Err(Error::Unknown);
+            }
+            vec![EditionOp::SetFastening { fastening: *fastening }]
         }
         Action::SetTextStyles { styles } => vec![EditionOp::SetTextStyles { styles: styles.clone() }],
         Action::SetFolios { folios } => vec![EditionOp::SetFolios { folios: folios.clone() }],

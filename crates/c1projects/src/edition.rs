@@ -103,6 +103,20 @@ impl Edition {
         Self { version, layout: Layout::Book(book), ..Self::default() }
     }
 
+    /// A new book of `version` as [`Edition::book`], started as `start` says.
+    pub fn book_as(version: VersionId, start: &NewBook) -> Result<Self, Error> {
+        if start.fastening == Fastening::Unknown {
+            return Err(Error::Unknown);
+        }
+        if let Some(why) = start.format.problem() {
+            return Err(Error::Invalid(why));
+        }
+        let mut edition = Self::book(version);
+        let book = edition.book_mut()?;
+        (book.format, book.fastening) = (start.format, Some(start.fastening));
+        Ok(edition)
+    }
+
     /// New walls for an exhibition of `version`, each `like` that one, its photos flowing
     /// across them.
     pub fn walls(version: VersionId, like: &walls::NewWall) -> Result<Self, Error> {
@@ -262,6 +276,28 @@ pub enum Pairing {
     /// A way a newer build wrote: the edition opens read-only.
     #[serde(other)]
     Unknown,
+}
+
+/// How a book's leaves are held together (its *Binding*), which says how many pages it can
+/// have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fastening {
+    /// Sheets folded into one another and stapled in the fold: four pages each.
+    Stapled,
+    /// Single leaves glued (or sewn) at the spine: two pages each.
+    Glued,
+    /// A way a newer build wrote: the edition opens read-only.
+    #[serde(other)]
+    Unknown,
+}
+
+/// What a new book starts as.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewBook {
+    pub format: Format,
+    pub fastening: Fastening,
 }
 
 /// Which captions a book shows (its *Captions*): where the words come from, or none at all.
@@ -444,6 +480,10 @@ pub struct Book {
     /// Pages whose number is shown or hidden by hand, over the rules of `folios`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "page_numbers")]
     pub folio_pages: BTreeMap<u32, bool>,
+    /// How its leaves are held together (*Binding*); none for a book from before the
+    /// setting, which is not told how many pages it needs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fastening: Option<Fastening>,
 }
 
 /// A book's own page layouts in JSON: an object by page number, its keys as text, as JSON
@@ -486,6 +526,7 @@ impl Default for Book {
             folios: None,
             texts: Vec::new(),
             folio_pages: BTreeMap::new(),
+            fastening: None,
         }
     }
 }
@@ -921,6 +962,10 @@ pub enum EditionOp {
     SetPairing {
         pairing: Pairing,
     },
+    /// How the book's leaves are held together (*Binding*).
+    SetFastening {
+        fastening: Fastening,
+    },
     /// Which captions the book shows (*Captions*).
     SetCaptionMode {
         mode: CaptionMode,
@@ -1036,6 +1081,7 @@ impl EditionOp {
             | EditionOp::SetChapterPages { pages: ChapterPages::Unknown }
             | EditionOp::SetChapterStart { start: ChapterOpening::Unknown }
             | EditionOp::SetPairing { pairing: Pairing::Unknown }
+            | EditionOp::SetFastening { fastening: Fastening::Unknown }
             | EditionOp::SetCaptionMode { mode: CaptionMode::Unknown }
             | EditionOp::SetDefaultLayout { layout: PageDefault::Unknown } => false,
             EditionOp::SetPageLayout { layout: Some(l), .. } | EditionOp::SetSlotLayout { layout: Some(l), .. } => {
@@ -1084,6 +1130,7 @@ impl EditionOp {
             EditionOp::SetFirstPage { .. } => "first page".to_owned(),
             EditionOp::TakeLayout => "layout taken".to_owned(),
             EditionOp::SetPairing { .. } => "pairing".to_owned(),
+            EditionOp::SetFastening { .. } => "binding".to_owned(),
             EditionOp::SetCaptionMode { .. } => "caption mode".to_owned(),
             EditionOp::SetTextStyles { .. } => "text styles".to_owned(),
             EditionOp::SetFolios { .. } => "page numbers".to_owned(),
@@ -1130,6 +1177,7 @@ impl Document for Edition {
             || book.chapter_pages == ChapterPages::Unknown
             || book.chapter_start == Some(ChapterOpening::Unknown)
             || book.pairing == Some(Pairing::Unknown)
+            || book.fastening == Some(Fastening::Unknown)
             || book.captions == CaptionMode::Unknown
             || !book.styles.is_known()
             || book.texts.iter().any(|t| t.of == crate::text::TextOf::Unknown || !t.style.is_known())
@@ -1363,6 +1411,13 @@ fn apply_one(edition: &mut Edition, op: &EditionOp) -> Result<(), Error> {
         }
         EditionOp::TakeLayout => {
             edition.book_mut()?.layout_taken = true;
+            Ok(())
+        }
+        EditionOp::SetFastening { fastening } => {
+            if *fastening == Fastening::Unknown {
+                return Err(Error::Unknown);
+            }
+            edition.book_mut()?.fastening = Some(*fastening);
             Ok(())
         }
         EditionOp::SetCaptionMode { mode } => {

@@ -13,10 +13,13 @@ Before you start, gather the photos and shape the story:
 
 ## Step 1: Add a book and set it up
 
-1. Click **+ Book** beside the *Story* tab and name the book. It opens in a tab of its own.
-2. Open **Book setup ▾** in the book's bar:
-   - *Format…*: the page size (20×25, 24×30, 30×30, 30×21, A4 or any size in mm), the
-     bleed and the margins. *Apply* keeps them.
+1. Click **+ Book** beside the *Story* tab, name the book and say what it is: a **Zine**
+   (A5 or B5, stapled) or a **Photo book** (larger, glued). It opens in a tab of its own.
+2. Open **Book setup ▾** in the book's bar to change anything later:
+   - *Format…*: the page size (A5, B5, 20×25, 24×30, 30×30, 30×21, A4 or any size in mm),
+     the bleed and the margins. *Apply* keeps them.
+   - *Binding*: *Stapled* or *Glued*. The bar counts the pages, and says how many more a
+     stapled booklet needs: *35 pages · 1 more for a stapled booklet*. Click it to add them.
    - *Default layout*: how a photo page looks unless you say otherwise: *Whole photo* (nothing
      cut; new books start on it), *Margin*, *Full bleed*, *Window* or *Varied* (in
      turn, by each photo's shape). A photo cut by more than a quarter is marked *✂ N%*.
