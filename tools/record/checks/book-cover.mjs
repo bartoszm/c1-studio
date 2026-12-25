@@ -119,6 +119,38 @@ export default {
       check("the words open the text bar", await when(`!!document.querySelector(".book .textbar, .book [aria-label*='Words of the front']")`));
       await d.shot(process.env.TEMP + "\\c1-cover-text.png");
 
+      // The words dragged down the page, then texts added.
+      const boxOf = (n) => d.evaluate(`(() => { const r = document.querySelector('.stage [data-cover="front"] [data-text="${n}"] span').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      const pageH = await d.evaluate(`document.querySelector('.stage [data-cover="front"]').getBoundingClientRect().height`);
+      const was = await boxOf(-1);
+      await d.drag(was.x, was.y, was.x, was.y + pageH * 0.5, { ms: 300 });
+      const put = await until((c) => c.front.at);
+      const is = await boxOf(-1);
+      check("the words are dragged down the page", !!put && Math.abs(is.y - was.y - pageH * 0.5) < pageH * 0.03 && Math.abs(is.x - was.x) < 4, [put?.front?.at, was, is]);
+      await d.key("ArrowUp", { modifiers: 8 });
+      const up = await until((c) => c.front.at.y < put.front.at.y);
+      check("the arrows move them, Shift by 5 mm", Math.abs((put.front.at.y - (up?.front?.at.y ?? 0)) * 210 - 5) < 0.01, [put.front.at, up?.front?.at]);
+      await d.click(".book .ebar button", "Put back");
+      check("Put back: where the layout has them", await until((c) => !c.front.at), await cover());
+      await d.key("Escape");
+      await d.click(".book .bar button", "Add text box");
+      await when(`document.activeElement?.closest(".coverwords") && document.activeElement.value === "Text"`);
+      await d.type("No. 1", 10);
+      await d.key("Enter");
+      check("a text added is typed at once", await until((c) => c.front.more?.[0].text === "No. 1"), await cover());
+      const added = await boxOf(0);
+      await d.drag(added.x, added.y, added.x - 40, added.y + pageH * 0.3, { ms: 300 });
+      check("and dragged where it is wanted", await until((c) => c.front.more[0].at.y > 0.6), await cover());
+      const grip = await d.evaluate(`(() => { const r = document.querySelector('.stage [data-text="0"] [data-handle="e"]').getBoundingClientRect(); return [r.left + 5, r.top + 5]; })()`);
+      const wide = (await cover()).front.more[0].at.w;
+      await d.drag(grip[0], grip[1], grip[0] - 30, grip[1], { ms: 300 });
+      check("its box is made narrower", await until((c) => c.front.more[0].at.w < wide), await cover());
+      await d.shot(process.env.TEMP + "\\c1-cover-added.png");
+      await d.key("Delete");
+      check("Delete takes it out", await until((c) => !c.front.more), await cover());
+      await d.key("z", { modifiers: 2 });
+      check("Ctrl+Z puts it back", await until((c) => c.front.more?.[0].text === "No. 1"), await cover());
+
       await d.click('.book .strip .mini[data-covers="Back cover"]');
       await d.click(".book .bar .tp", "Whole photo");
       const back = await until((c) => c.back.layout === "whole");

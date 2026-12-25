@@ -81,6 +81,27 @@ pub struct CoverPage {
     pub text: Option<String>,
     /// How its words look, over the cover's look.
     pub style: TextStyle,
+    /// Where its words are, in fractions of the page; none: inside the margins.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<Rect>,
+    /// Texts added to it, whatever its layout; later ones over earlier.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<CoverText>,
+}
+
+/// A text added to a page of a cover.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CoverText {
+    pub text: String,
+    /// In fractions of the page.
+    pub at: Rect,
+    #[serde(default)]
+    pub style: TextStyle,
+}
+
+/// Whether `r` is a place on one page (or just past its edges, into the bleed).
+fn on_page(r: &Rect) -> bool {
+    r.is_valid() && r.x + r.w <= 1.1
 }
 
 /// What a page of a cover shows.
@@ -127,7 +148,9 @@ impl Cover {
     }
 
     pub fn is_known(&self) -> bool {
-        self.pages().iter().all(|p| p.layout != CoverLayout::Unknown && p.style.is_known())
+        self.pages().iter().all(|p| {
+            p.layout != CoverLayout::Unknown && p.style.is_known() && p.more.iter().all(|t| t.style.is_known())
+        })
     }
 
     /// Why it is not a cover a book can have, if it is not.
@@ -135,8 +158,11 @@ impl Cover {
         if !self.is_known() {
             return Err(Error::Unknown);
         }
-        if self.pages().iter().any(|p| !p.style.is_valid()) {
+        if self.pages().iter().any(|p| !p.style.is_valid() || p.more.iter().any(|t| !t.style.is_valid())) {
             return Err(Error::Invalid("a text style no book can be set in"));
+        }
+        if self.pages().iter().any(|p| p.at.iter().chain(p.more.iter().map(|t| &t.at)).any(|r| !on_page(r))) {
+            return Err(Error::Invalid("a text off its page of the cover"));
         }
         Ok(())
     }
@@ -154,6 +180,8 @@ pub struct LaidCoverPage {
     pub layout: CoverLayout,
     pub photo: Option<LaidCoverPhoto>,
     pub text: Option<LaidCoverText>,
+    /// The texts added to it ([`CoverPage::more`]).
+    pub more: Vec<LaidCoverText>,
 }
 
 /// The photo of a page of the cover. Places are on the open book, as a spread's frames.
@@ -172,16 +200,20 @@ pub struct LaidCoverText {
     /// None: the book's name, which its layout does not know.
     pub text: Option<String>,
     pub look: Look,
+    /// Whether it was put there by hand.
+    pub placed: bool,
 }
 
 /// How large the words of a cover are to begin with, of the page's width.
 const TITLE_SIZE: f64 = 0.09;
+/// And a text added to it.
+const ADDED_SIZE: f64 = 0.04;
 
 /// The look a cover's words have with no style of their own: the chapter titles' font, large,
 /// white at the head of a photo, dark in the middle of an empty page.
 fn look(layout: CoverLayout, format: &Format, looks: &Looks) -> Look {
     let pt = (format.width * TITLE_SIZE * PT_PER_MM).round();
-    let over = matches!(layout, CoverLayout::PhotoTitle | CoverLayout::Around);
+    let over = matches!(layout.photo(), Some(Template::Full | Template::Spread));
     Look {
         size: TextSize::Pt(pt),
         pt,
@@ -231,17 +263,24 @@ pub(crate) fn lay_out(
                 .map(|c| c.crop);
             LaidCoverPhoto { rect: fitted(template, cell, aspect, format), key, crop }
         });
+        let on_spread = |r: Rect| Rect { x: side.side() as f64 + r.x, ..r };
         let text = layout.words().then(|| {
             let m = format.page_margins(side.side());
             let rect =
                 Rect { x: side.side() as f64 + m.left, y: m.top, w: 1.0 - m.left - m.right, h: 1.0 - m.top - m.bottom };
+            let rect = page.at.map_or(rect, on_spread);
             let text = match &page.text {
                 None if side == CoverSide::Front => None,
                 text => Some(text.clone().unwrap_or_default()),
             };
-            LaidCoverText { rect, text, look: page.style.over(&look(layout, format, looks)) }
+            LaidCoverText { rect, text, look: page.style.over(&look(layout, format, looks)), placed: page.at.is_some() }
         });
-        LaidCoverPage { layout, photo, text }
+        let added = |t: &CoverText| {
+            let pt = (format.width * ADDED_SIZE * PT_PER_MM).round();
+            let kind = Look { size: TextSize::Pt(pt), pt, valign: VAlign::Middle, ..look(layout, format, looks) };
+            LaidCoverText { rect: on_spread(t.at), text: Some(t.text.clone()), look: t.style.over(&kind), placed: true }
+        };
+        LaidCoverPage { layout, photo, text, more: page.more.iter().map(added).collect() }
     };
     LaidCover { pages: [page(0), page(1), page(2), page(3)] }
 }

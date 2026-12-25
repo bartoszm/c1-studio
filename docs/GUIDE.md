@@ -1671,7 +1671,10 @@ the cover*: one photo across both, shown as they lie open, the back on the left;
 booklet it is printed whole on the outer sheet. *Choose photo…* takes any photo of the
 project (without a choice, the front shows the book's first photo and the back its last),
 *Crop* moves and scales it, and *Words* above the page types its text: the front shows the
-book's name until you type another. Click the words on the page to change how they look.
+book's name until you type another. Click the words on the page to change how they look,
+and drag them to put them anywhere on it; *Put back* returns them to the layout's place.
+*Add text box* adds more texts, to any page of the cover: drag one, or move it with the
+arrows (Shift for 5 mm), drag a handle to change its box, Delete to take it out.
 The cover has no page numbers and counts as no pages of the book. Exports take it: a PDF
 and an online zine open with the front and end with the back, and the outer sheet of a
 booklet is the cover, any blank pages going inside it.

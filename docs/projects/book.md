@@ -45,7 +45,8 @@ Before you start, gather the photos and shape the story:
    then pick the layout once.
 4. *Book default* puts a page back on the book's default layout.
 5. If the book has a cover, click *Front cover* at the start of the strip: pick what it
-   shows, *Choose photo…*, and type its *Words* (the book's name until you do). The back
+   shows, *Choose photo…*, and type its *Words* (the book's name until you do).
+   Drag the words where you want them; *Add text box* adds more. The back
    cover is at the end of the strip.
 
 ![Page layouts: 2 tall pulling in a photo, a full-bleed page, Varied as the default, and one layout for pages picked across spreads](../media/features/layouts.gif)

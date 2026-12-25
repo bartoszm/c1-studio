@@ -164,7 +164,7 @@ fn cover_page(
         page.items.extend(item);
         problems.extend(wrong.into_iter().map(|p| Problem { what: format!("{}: {}", at.name(), p.what), ..p }));
     }
-    if let Some(shown) = &laid.text {
+    for shown in laid.text.iter().chain(&laid.more) {
         let text = shown.text.as_deref().unwrap_or(words.name).trim_end().to_owned();
         if !text.is_empty() {
             let style = TextStyle::of_look(&shown.look);

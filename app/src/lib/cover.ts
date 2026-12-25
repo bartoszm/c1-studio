@@ -1,6 +1,6 @@
 // A book's cover in the book window: its four pages, where they stand among the spreads, and
 // changes to them. As c1projects::cover.
-import type { BookCover, CoverKey, CoverLayout, CoverPage } from "./api";
+import type { BookCover, BookRect, CoverKey, CoverLayout, CoverPage, CoverText, LaidCoverPage, LaidCoverText, Look } from "./api";
 
 /** The pages of a cover in reading order (as `book.cover.pages`), and the side of the open
  *  book each is on. */
@@ -48,8 +48,49 @@ export function stopAt(stops: readonly Stop[], on: CoverKey | null, cur: number)
 /** `cover` with its page `key` changed; what is set to undefined goes. */
 export function withPage(cover: BookCover, key: CoverKey, change: Partial<CoverPage>): BookCover {
   const page = { ...cover[key], ...change };
-  for (const k of ["photo", "crop", "text"] as const) if (page[k] === undefined) delete page[k];
+  for (const k of ["photo", "crop", "text", "at"] as const) if (page[k] === undefined) delete page[k];
+  if (!page.more?.length) delete page.more;
   return { ...cover, [key]: page };
+}
+
+/** The page's own words among its texts; those added count from 0. */
+export const MAIN = -1;
+export const textAt = (page: LaidCoverPage, n: number): LaidCoverText | null => (n === MAIN ? page.text : (page.more[n] ?? null));
+
+/** What changes on `page` when its text `n` does; null takes an added one away. */
+export function changedText(page: CoverPage, n: number, change: Partial<CoverText> | null): Partial<CoverPage> {
+  if (n === MAIN) return change ?? {};
+  const more = page.more ?? [];
+  return { more: change ? more.map((t, i) => (i === n ? { ...t, ...change } : t)) : more.filter((_, i) => i !== n) };
+}
+
+/** Where a text is added: in the middle, each lower than the one before. */
+export const addedAt = (n: number): BookRect => ({ x: 0.25, y: Math.min(0.85, 0.45 + 0.1 * n), w: 0.5, h: 0.08 });
+
+/** `r` on the open book, kept on the page `side`, as places are kept: in fractions of it. */
+export function onPage(r: BookRect, side: 0 | 1): BookRect {
+  const [w, h] = [Math.min(1, r.w), Math.min(1, r.h)];
+  return { x: Math.max(0, Math.min(1 - w, r.x - side)), y: Math.max(0, Math.min(1 - h, r.y)), w, h };
+}
+
+/** The place words take up, on the open book: their box inside the margins is too large to
+ *  move. `el` is their frame on the stage; they stay where they are in what is returned. */
+export function tightBox(el: HTMLElement, look: Pick<Look, "align" | "valign">, side: 0 | 1): BookRect | null {
+  const page = el.closest("[data-cover]")?.getBoundingClientRect();
+  const text = el.querySelector("span");
+  if (!page || !text) return null;
+  const range = document.createRange();
+  range.selectNodeContents(text);
+  const [r, lines] = [range.getBoundingClientRect(), text.getBoundingClientRect()];
+  if (!r.width || !lines.height) return null;
+  // Room for a line set a little wider elsewhere, on the sides the words do not stand by.
+  const [px, py] = [page.width * 0.03, page.height * 0.005];
+  const left = r.left - (look.align === "end" || look.align === "centre" ? px : 0);
+  const right = r.right + (look.align === "end" ? 0 : px);
+  const top = lines.top - (look.valign === "top" ? 0 : py);
+  const bottom = lines.bottom + (look.valign === "bottom" ? 0 : py);
+  const at = onPage({ x: side + (left - page.left) / page.width, y: (top - page.top) / page.height, w: (right - left) / page.width, h: (bottom - top) / page.height }, side);
+  return { ...at, x: at.x + side };
 }
 
 /** Whether one photo goes round the outside: the front's, across the back too. */

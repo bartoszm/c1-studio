@@ -6,10 +6,10 @@
 <script lang="ts">
   import * as api from "./lib/api";
   import type { BookCrop, BookFormat, BookPhoto, CoverKey, LaidCoverPage } from "./lib/api";
-  import { frameShape, pageMargins } from "./lib/book";
+  import { MIN_TEXT_MM, frameShape, moved, pageMargins, resized, type Guide, type Handle } from "./lib/book";
   import { panned, placement, scaled } from "./lib/bookCrop";
   import { aspectOf, cropOf } from "./lib/bookView";
-  import { coverName, coverSide } from "./lib/cover";
+  import { MAIN, coverName, coverSide, onPage, tightBox } from "./lib/cover";
   import { CAPTION_FIT_MIN_PT, cqwOf, fitMaxCqw, frameLook, largestFitting } from "./lib/textStyle";
 
   let {
@@ -22,7 +22,11 @@
     picked = null,
     guides = false,
     cropping = $bindable(null),
+    place = $bindable(null),
+    readOnly = false,
     onpick,
+    onplace,
+    onedit,
   }: {
     page: LaidCoverPage;
     of: CoverKey;
@@ -32,12 +36,19 @@
     format: BookFormat;
     /** In the strip: a thumbnail, the words as a line. */
     mini?: boolean;
-    /** What of it is picked. */
-    picked?: "page" | "text" | null;
+    /** What of it is picked: the page, or one of its texts (`MAIN`, or an added one's number). */
+    picked?: "page" | number | null;
     guides?: boolean;
     /** The crop being made on it, if one is. */
     cropping?: BookCrop | null;
-    onpick?: (what: "page" | "text") => void;
+    /** Where a text is being moved to, on the open book, until the book has it there. */
+    place?: { n: number; rect: api.BookRect } | null;
+    readOnly?: boolean;
+    onpick?: (what: "page" | number) => void;
+    /** A text let go of at `rect` (on the open book). */
+    onplace?: (n: number, rect: api.BookRect) => void;
+    /** A text double-clicked: its words are typed. */
+    onedit?: () => void;
   } = $props();
 
   let side = $derived(coverSide(of));
@@ -45,7 +56,15 @@
   let aspect = $derived(aspectOf(photo));
   let shape = $derived(page.photo ? frameShape(format, page.photo.rect) : 1);
   let crop = $derived(cropping ?? (page.photo ? cropOf(page.photo, photo, shape) : null));
-  let words = $derived(page.text ? (page.text.text ?? title) : "");
+  let texts = $derived(
+    [...(page.text ? [{ n: MAIN, ...page.text }] : []), ...page.more.map((t, n) => ({ n, ...t }))].map((t) => ({
+      ...t,
+      words: t.text ?? title,
+      rect: place?.n === t.n ? place.rect : t.rect,
+      placed: t.placed || place?.n === t.n,
+    })),
+  );
+  let lines = $state.raw<Guide[]>([]);
   let m = $derived(pageMargins(format, side));
 
   const pct = (v: number) => `${v * 100}%`;
@@ -59,7 +78,7 @@
   let from: { x: number; y: number; crop: BookCrop; w: number; h: number } | null = null;
   function down(e: PointerEvent) {
     if (e.button !== 0) return;
-    if (!cropping) return onpick?.((e.target as Element).closest(".words span") ? "text" : "page");
+    if (!cropping) return grab(e);
     const el = e.currentTarget as HTMLElement;
     const frame = el.querySelector(".photo")?.getBoundingClientRect();
     if (!frame) return;
@@ -68,6 +87,46 @@
   }
   function move(e: PointerEvent) {
     if (from && cropping) cropping = panned(from.crop, aspect, shape, (e.clientX - from.x) / from.w, (e.clientY - from.y) / from.h);
+  }
+  // A text: a drag moves it (its box inside the margins shrinks to its words first), one of
+  // a handle resizes its box.
+  const HANDLES: Handle[] = ["nw", "ne", "sw", "se", "w", "e"];
+  let drag: { n: number; handle: Handle | null; x: number; y: number; start: api.BookRect; w: number; h: number; on: boolean } | null = null;
+  function grab(e: PointerEvent) {
+    const t = e.target as Element;
+    const handle = t.closest<HTMLElement>("[data-handle]");
+    const frame = t.closest<HTMLElement>(".words");
+    const text = texts.find((x) => x.n === Number(frame?.dataset.text));
+    // A box larger than its words is taken by the words; once picked and placed, anywhere in it.
+    if (!frame || !text || !(handle || t.closest("span") || (picked === text.n && text.placed))) return onpick?.("page");
+    onpick?.(text.n);
+    if (readOnly) return;
+    const el = e.currentTarget as HTMLElement;
+    const r = el.getBoundingClientRect();
+    const start = handle || text.placed || text.look.size === "auto" ? text.rect : (tightBox(frame, text.look, side) ?? text.rect);
+    drag = { n: text.n, handle: (handle?.dataset.handle as Handle | undefined) ?? null, x: e.clientX, y: e.clientY, start, w: r.width, h: r.height, on: false };
+    el.setPointerCapture(e.pointerId);
+  }
+  function dragged(e: PointerEvent) {
+    if (!drag) return;
+    const [px, py] = [e.clientX - drag.x, e.clientY - drag.y];
+    if (!drag.on && Math.hypot(px, py) < 4) return;
+    drag.on = true;
+    const others = texts.filter((t) => t.n !== drag!.n && t.placed).map((t) => t.rect);
+    const [dx, dy] = [px / drag.w, py / drag.h];
+    const to = drag.handle ? resized(format, drag.start, drag.handle, dx, dy, others, MIN_TEXT_MM) : moved(format, drag.start, dx, dy, others);
+    const at = onPage(to.rect, side);
+    place = { n: drag.n, rect: { ...at, x: at.x + side } };
+    lines = to.guides;
+  }
+  function letGo(keep: boolean) {
+    from = null;
+    const d = drag;
+    drag = null;
+    lines = [];
+    if (!d?.on) return;
+    if (keep && place) onplace?.(d.n, place.rect);
+    else place = null;
   }
   function wheel(node: HTMLElement) {
     const on = (e: WheelEvent) => {
@@ -81,12 +140,12 @@
 
   /** Words set to fit their frame (Auto): the largest size at which they do, found again as
    *  the page is resized or they change. */
-  function autofit(node: HTMLElement, o: { auto: boolean; key: string }) {
+  function autofit(node: HTMLElement, o: { auto: boolean; h: number; key: string }) {
     let now = o;
     const text = node.querySelector<HTMLElement>("span")!;
     const run = () => {
-      if (!now.auto || !page.text) return void (text.style.fontSize = "");
-      const cqw = largestFitting(cqwOf(CAPTION_FIT_MIN_PT, format), fitMaxCqw(page.text.rect.h, format), (v) => {
+      if (!now.auto) return void (text.style.fontSize = "");
+      const cqw = largestFitting(cqwOf(CAPTION_FIT_MIN_PT, format), fitMaxCqw(now.h, format), (v) => {
         text.style.fontSize = `${v}cqw`;
         return text.scrollHeight <= node.clientHeight + 1 && text.scrollWidth <= node.clientWidth + 1;
       });
@@ -118,20 +177,28 @@
       {/if}
     </div>
   {/if}
-  {#if page.text && (words || (picked && !mini))}
-    {@const r = page.text.rect}
-    {@const look = page.text.look}
-    {#if mini}
-      <i class="line {look.valign}" style="background:{look.colour}"></i>
-    {:else}
-      <div
-        class="words"
-        class:sel={picked === "text"}
-        use:autofit={{ auto: look.size === "auto", key: `${words}|${JSON.stringify(look)}` }}
-        style="{box({ ...r, x: (r.x - side) * 2, w: r.w * 2 })};{frameLook(look, format)}"
-      ><span class:empty={!words}>{words || "no words yet"}</span></div>
+  {#each texts as t (t.n)}
+    {@const [r, look] = [t.rect, t.look]}
+    {#if t.words || (picked != null && !mini)}
+      {#if mini}
+        {@const y = r.h < 0.15 || look.valign === "middle" ? r.y + r.h / 2 : look.valign === "bottom" ? r.y + r.h - 0.06 : r.y + 0.06}
+        <i class="line" style="background:{look.colour};left:{pct(r.x - side + r.w * 0.1)};width:{pct(r.w * 0.8)};top:{pct(y)}"></i>
+      {:else}
+        <div
+          class="words"
+          class:sel={picked === t.n}
+          class:placed={t.placed}
+          data-text={t.n}
+          use:autofit={{ auto: look.size === "auto", h: r.h, key: `${t.words}|${JSON.stringify(look)}` }}
+          style="{box({ ...r, x: (r.x - side) * 2, w: r.w * 2 })};{frameLook(look, format)}"
+        ><span class:empty={!t.words}>{t.words || "no words yet"}</span>
+          {#if picked === t.n && !readOnly && t.placed}
+            {#each HANDLES as h (h)}<i class="handle {h}" data-handle={h}></i>{/each}
+          {/if}
+        </div>
+      {/if}
     {/if}
-  {/if}
+  {/each}
 {/snippet}
 
 {#if mini}
@@ -145,12 +212,17 @@
     role="group"
     aria-label={coverName(of)}
     onpointerdown={down}
-    onpointermove={move}
-    onpointerup={() => (from = null)}
-    onpointercancel={() => (from = null)}
+    onpointermove={(e) => (drag ? dragged(e) : move(e))}
+    onpointerup={() => letGo(true)}
+    onpointercancel={() => letGo(false)}
+    ondblclick={(e) => { if ((e.target as Element).closest(".words span")) onedit?.(); }}
     use:wheel
   >
     {@render contents()}
+    {#each lines as g}
+      {#if "x" in g}<div class="guide" style="left:{pct(g.x - side)};top:0;bottom:0;width:1px"></div>
+      {:else if "y" in g}<div class="guide" style="top:{pct(g.y)};left:0;right:0;height:1px"></div>{/if}
+    {/each}
     {#if guides}<div class="margin" style="left:{pct(m.left)};top:{pct(m.top)};width:{pct(1 - m.left - m.right)};height:{pct(1 - m.top - m.bottom)}"></div>{/if}
   </div>
 {/if}
@@ -166,11 +238,18 @@
   .ph img.sharp:not(:global(.ready)) { opacity: 0; }
   .none { position: absolute; inset: 0; display: grid; place-items: center; color: #7d766c; font-size: 11px; }
   .words { position: absolute; display: flex; }
-  .words span { cursor: pointer; flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .words span { cursor: move; flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .words.sel { outline: 2px solid var(--queued); outline-offset: 1px; }
   .empty { opacity: 0.5; }
   .margin { position: absolute; border: 1px dashed #6ea8ffaa; pointer-events: none; }
-  .line { position: absolute; left: 20%; right: 20%; height: 3px; top: 48%; outline: 1px solid #0003; }
-  .line.top { top: 16%; }
-  .line.bottom { top: 82%; }
+  .words.sel.placed { cursor: move; }
+  .handle { position: absolute; width: 10px; height: 10px; margin: -5px; background: #fff; border: 2px solid var(--queued); border-radius: 2px; cursor: nwse-resize; }
+  .handle.nw { left: 0; top: 0; }
+  .handle.ne { left: 100%; top: 0; cursor: nesw-resize; }
+  .handle.sw { left: 0; top: 100%; cursor: nesw-resize; }
+  .handle.se { left: 100%; top: 100%; }
+  .handle.w { left: 0; top: 50%; cursor: ew-resize; }
+  .handle.e { left: 100%; top: 50%; cursor: ew-resize; }
+  .guide { position: absolute; background: #ff5fa8; pointer-events: none; }
+  .line { position: absolute; height: 3px; margin-top: -1px; outline: 1px solid #0003; }
 </style>

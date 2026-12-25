@@ -1821,13 +1821,17 @@ export type CoverLayout = "photo_title" | "around" | "full" | "whole" | "title" 
 export type CoverKey = "front" | "inside_front" | "inside_back" | "back";
 /** A page of a cover as set. No `photo`: the book's first (the last, at the back). No
  *  `text`: the book's name on the front, nothing elsewhere. */
-export type CoverPage = { layout: CoverLayout; photo?: string; crop?: { key: string; crop: BookCrop }; text?: string; style: TextStyle };
+export type CoverPage = { layout: CoverLayout; photo?: string; crop?: { key: string; crop: BookCrop }; text?: string; style: TextStyle; at?: BookRect; more?: CoverText[] };
+/** A text added to a page of a cover; places are in fractions of the page. */
+export type CoverText = { text: string; at: BookRect; style: TextStyle };
+export type LaidCoverText = { rect: BookRect; text: string | null; look: Look; placed: boolean };
 export type BookCover = Record<CoverKey, CoverPage>;
 /** A page of a cover as laid out: its places are a spread's (`text.text` null: the book's name). */
 export type LaidCoverPage = {
   layout: CoverLayout;
   photo: { rect: BookRect; key: string | null; crop: BookCrop | null } | null;
-  text: { rect: BookRect; text: string | null; look: Look } | null;
+  text: LaidCoverText | null;
+  more: LaidCoverText[];
 };
 /** Which captions a book shows: Capture One's unless typed, only those typed, none. */
 export type CaptionMode = "from_c1" | "typed" | "none" | "unknown";
