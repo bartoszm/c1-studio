@@ -21,7 +21,7 @@
   let cut = $derived(layout === "booklet_four");
   const label = (name: string, side: Sheet) =>
     [
-      `${name}: ${side.placed.length ? `pages ${side.placed.map((p) => preview.pages[p.page].number ?? "?").join(", ")}` : "empty"}`,
+      `${name}: ${side.placed.length ? `pages ${side.placed.map((p) => preview.pages[p.page].number ?? "without a number").join(", ")}` : "empty"}`,
       ...(cut ? ["cut across the middle"] : []),
       ...(folded ? ["folded down the middle"] : []),
     ].join(", ");
@@ -43,9 +43,11 @@
               </svg>
             {/each}
           </svg>
-          {@const r = Math.min(13, cell.at.w / 5)}
-          <circle cx={cell.at.x + cell.at.w / 2} cy={cell.at.y + cell.at.h / 2} {r} fill="rgb(0 0 0 / 65%)" />
-          <text x={cell.at.x + cell.at.w / 2} y={cell.at.y + cell.at.h / 2} font-size={r} dy="0.35em">{page.number ?? ""}</text>
+          {#if page.number != null}
+            {@const r = Math.min(13, cell.at.w / 5)}
+            <circle cx={cell.at.x + cell.at.w / 2} cy={cell.at.y + cell.at.h / 2} {r} fill="rgb(0 0 0 / 65%)" />
+            <text x={cell.at.x + cell.at.w / 2} y={cell.at.y + cell.at.h / 2} font-size={r} dy="0.35em">{page.number}</text>
+          {/if}
         {/each}
         {#if folded}
           <line x1={w / 2} x2={w / 2} y1="0" y2={h} class="fold" />

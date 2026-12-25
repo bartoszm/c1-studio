@@ -109,7 +109,7 @@ export const printText = (run: PrintRun) =>
 export function runText(run: PrintRun): string {
   const out = [`Pages at ${Math.round(run.scale * 100)}% of the book's size.`];
   if (run.blanks_first) out.push("A blank page comes first, so that facing pages stay facing.");
-  if (run.blanks_last) out.push(`${plural(run.blanks_last, "blank page")} added at the end, to fold.`);
+  if (run.blanks_last) out.push(`${plural(run.blanks_last, "blank page")} added after the last page, to fold.`);
   return out.join(" ");
 }
 

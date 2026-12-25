@@ -14,12 +14,14 @@ Before you start, gather the photos and shape the story:
 ## Step 1: Add a book and set it up
 
 1. Click **+ Book** beside the *Story* tab, name the book and say what it is: a **Zine**
-   (A5 or B5, stapled) or a **Photo book** (larger, glued). It opens in a tab of its own.
+   (A5 or B5, stapled, with a cover) or a **Photo book** (larger, glued). It opens in a tab of its own.
 2. Open **Book setup ▾** in the book's bar to change anything later:
    - *Format…*: the page size (A5, B5, 20×25, 24×30, 30×30, 30×21, A4 or any size in mm),
      the bleed and the margins. *Apply* keeps them.
    - *Binding*: *Stapled* or *Glued*. The bar counts the pages, and says how many more a
      stapled booklet needs: *35 pages · 1 more for a stapled booklet*. Click it to add them.
+   - *Cover*: four pages round the book (front, back and the two inside them). They have no
+     page numbers and count as no pages of the book.
    - *Default layout*: how a photo page looks unless you say otherwise: *Whole photo* (nothing
      cut; new books start on it), *Margin*, *Full bleed*, *Window* or *Varied* (in
      turn, by each photo's shape). A photo cut by more than a quarter is marked *✂ N%*.
@@ -42,6 +44,9 @@ Before you start, gather the photos and shape the story:
 3. To give many pages one layout, Ctrl+click or Shift+click them (across spreads too),
    then pick the layout once.
 4. *Book default* puts a page back on the book's default layout.
+5. If the book has a cover, click *Front cover* at the start of the strip: pick what it
+   shows, *Choose photo…*, and type its *Words* (the book's name until you do). The back
+   cover is at the end of the strip.
 
 ![Page layouts: 2 tall pulling in a photo, a full-bleed page, Varied as the default, and one layout for pages picked across spreads](../media/features/layouts.gif)
 

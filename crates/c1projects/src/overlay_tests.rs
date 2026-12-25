@@ -494,6 +494,7 @@ fn every_new_op_reads_back_and_one_of_a_newer_build_does_not_apply() {
         EditionOp::SetChapterStart { start: crate::edition::ChapterOpening::TitlePage },
         EditionOp::SetFirstPage { page: FirstPage::Left },
         EditionOp::SetFastening { fastening: crate::edition::Fastening::Stapled },
+        EditionOp::SetCover { cover: Some(Box::default()) },
     ];
     let back: Vec<EditionOp> = serde_json::from_str(&serde_json::to_string(&ops).unwrap()).unwrap();
     assert_eq!(back, ops);

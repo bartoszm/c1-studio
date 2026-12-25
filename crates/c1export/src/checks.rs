@@ -50,7 +50,8 @@ pub fn printed(
                     let Some((w, _)) = pixels.get(key) else { continue };
                     let ppi = f64::from(*w) / (photo.w * scale / 25.4);
                     if ppi < SOFT_PPI {
-                        let what = format!("A photo prints at {} ppi, which may look soft", ppi.round());
+                        let photo = if page.cover { "The cover's photo" } else { "A photo" };
+                        let what = format!("{photo} prints at {} ppi, which may look soft", ppi.round());
                         out.push(Problem::note(page.number, what));
                     }
                 }
@@ -104,6 +105,7 @@ mod tests {
                 bleed: 3.0,
                 side: if i.is_multiple_of(2) { Side::Left } else { Side::Right },
                 number: Some(i as u32 + 1),
+                cover: false,
                 items,
             }
         };

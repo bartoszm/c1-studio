@@ -171,9 +171,9 @@ pub fn print_run(doc: &ExportDoc, how: impl Into<Setup>) -> Option<PrintRun> {
         return None;
     }
     let grid = Grid::of(doc, how)?;
-    let (lead, total) = padded(doc, how.layout);
+    let Padded { order, lead, tail } = padded(doc, how.layout);
     let booklet = how.layout != Imposition::OneUp;
-    let folded = if booklet { total / 4 } else { 0 };
+    let folded = if booklet { order.len() / 4 } else { 0 };
     Some(PrintRun {
         papers: sides(doc, how.layout).len() / 2,
         // Turned over sideways, as the pages of a book are: at the paper's upright edge.
@@ -181,7 +181,7 @@ pub fn print_run(doc: &ExportDoc, how: impl Into<Setup>) -> Option<PrintRun> {
         scale: grid.scale,
         blanks_first: lead,
         // The empty back of a last single page is no page added.
-        blanks_last: if booklet { total - lead - doc.pages.len() } else { 0 },
+        blanks_last: if booklet { tail } else { 0 },
         folded,
         spare_half: how.layout == Imposition::BookletFour && folded % 2 == 1,
     })
@@ -234,13 +234,33 @@ fn placed_pages(pair: bool) -> usize {
     if pair { 2 } else { 1 }
 }
 
-/// How many blank pages go before the first of `doc`, and how many pages there are with
-/// the blanks before and after. A book that starts on the side read first begins with a
-/// blank: on paper, the first page is always the front of a leaf.
-fn padded(doc: &ExportDoc, layout: Imposition) -> (usize, usize) {
-    let lead = usize::from(doc.pages.first().is_some_and(|p| p.side == first_side(doc)));
+/// The pages of `doc` in the order they are read on paper, with blanks (none): `lead`
+/// before the first page and `tail` after the last, inside the cover when it has one. A book
+/// that starts on the side read first begins with a blank: on paper, the first page is
+/// always the front of a leaf.
+struct Padded {
+    order: Vec<Option<usize>>,
+    lead: usize,
+    tail: usize,
+}
+
+fn padded(doc: &ExportDoc, layout: Imposition) -> Padded {
+    let all = doc.pages.len();
+    // A leaf of the cover in front, and one behind.
+    let leaf = doc.pages.iter().take_while(|p| p.cover).count().min(2);
+    let inner = leaf..all - if leaf == 0 { 0 } else { 2.min(all - leaf) };
+    let lead = usize::from(doc.pages[inner.clone()].first().is_some_and(|p| p.side == first_side(doc)));
     let by = if layout == Imposition::OneUp { 2 } else { 4 };
-    (lead, (doc.pages.len() + lead).next_multiple_of(by))
+    let tail = (all + lead).next_multiple_of(by) - all - lead;
+    let blank = |n| std::iter::repeat_n(None, n);
+    let order = (0..inner.start)
+        .map(Some)
+        .chain(blank(lead))
+        .chain(inner.clone().map(Some))
+        .chain(blank(tail))
+        .chain((inner.end..all).map(Some))
+        .collect();
+    Padded { order, lead, tail }
 }
 
 /// The pages on a side of the paper, from the top left across and down; none for a blank.
@@ -248,8 +268,9 @@ type Cells = Vec<Option<usize>>;
 
 /// The sides of the paper in printing order, a front and its back in turn.
 fn sides(doc: &ExportDoc, layout: Imposition) -> Vec<Cells> {
-    let (lead, total) = padded(doc, layout);
-    let page = |at: usize| at.checked_sub(lead).filter(|p| *p < doc.pages.len());
+    let order = padded(doc, layout).order;
+    let total = order.len();
+    let page = |at: usize| order[at];
     if layout == Imposition::OneUp {
         return (0..total).map(|at| vec![page(at)]).collect();
     }

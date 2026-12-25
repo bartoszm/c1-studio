@@ -873,14 +873,18 @@ fn a_book_starts_in_the_format_and_binding_asked_for() {
     let book = open(&dir);
     let (id, _) = project(&book, 2);
     let margins = Margins { outer: 10.0, inner: 13.0, top: 10.0, bottom: 15.0 };
-    let a5 =
-        NewBook { format: Format { width: 148.0, height: 210.0, bleed: 3.0, margins }, fastening: Fastening::Stapled };
+    let a5 = NewBook {
+        format: Format { width: 148.0, height: 210.0, bleed: 3.0, margins },
+        fastening: Fastening::Stapled,
+        cover: true,
+    };
     let ed = book.create_book(id, "Zine", None, &a5, 10).unwrap().edition;
     let laid = book.book_layout(ed).unwrap().book;
     assert_eq!((laid.format, laid.fastening), (a5.format, Some(Fastening::Stapled)));
     // One made without asking says nothing of its binding.
     let plain = book.create_edition(id, "Print", None, 11).unwrap().edition;
     assert_eq!(book.book_layout(plain).unwrap().book.fastening, None);
+    assert!(laid.cover.is_some() && book.book_layout(plain).unwrap().book.cover.is_none());
     // Changed, and undone.
     book.act(ed, &[Action::SetFastening { fastening: Fastening::Glued }], "Binding".into(), 20).unwrap();
     assert_eq!(book.book_layout(ed).unwrap().book.fastening, Some(Fastening::Glued));

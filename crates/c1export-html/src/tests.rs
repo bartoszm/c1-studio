@@ -6,7 +6,7 @@ const W: f64 = 148.0;
 const H: f64 = 210.0;
 
 fn page(number: u32, side: Side, items: Vec<Item>) -> Page {
-    Page { trim: SizeMm { w: W, h: H }, bleed: 0.0, side, number: Some(number), items }
+    Page { trim: SizeMm { w: W, h: H }, bleed: 0.0, side, number: Some(number), cover: false, items }
 }
 
 fn doc(pages: Vec<Page>) -> ExportDoc {

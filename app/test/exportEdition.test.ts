@@ -66,7 +66,7 @@ test("sharing keeps the book's own words for the book, and the author and rights
 test("how to print says the edge to flip on, the size and the blanks", () => {
   assert.equal(printText(run), "Print on both sides, flip on the short edge, at actual size (100%).");
   assert.equal(runText(run), "Pages at 95% of the book's size.");
-  assert.equal(runText({ ...run, blanks_first: 1, blanks_last: 1 }), "Pages at 95% of the book's size. A blank page comes first, so that facing pages stay facing. 1 blank page added at the end, to fold.");
+  assert.equal(runText({ ...run, blanks_first: 1, blanks_last: 1 }), "Pages at 95% of the book's size. A blank page comes first, so that facing pages stay facing. 1 blank page added after the last page, to fold.");
 });
 
 test("the steps after printing are the layout's", () => {

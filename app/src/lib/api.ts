@@ -1815,7 +1815,20 @@ export type Pairing = "facing" | "one_per_spread" | "unknown";
  *  stapled (four pages each), or single leaves glued (two each). */
 export type Fastening = "stapled" | "glued" | "unknown";
 /** What a new book starts as. */
-export type NewBook = { format: BookFormat; fastening: Exclude<Fastening, "unknown"> };
+export type NewBook = { format: BookFormat; fastening: Exclude<Fastening, "unknown">; cover: boolean };
+/** What a page of a cover shows. */
+export type CoverLayout = "photo_title" | "full" | "whole" | "title" | "blank" | "unknown";
+export type CoverKey = "front" | "inside_front" | "inside_back" | "back";
+/** A page of a cover as set. No `photo`: the book's first (the last, at the back). No
+ *  `text`: the book's name on the front, nothing elsewhere. */
+export type CoverPage = { layout: CoverLayout; photo?: string; crop?: { key: string; crop: BookCrop }; text?: string; style: TextStyle };
+export type BookCover = Record<CoverKey, CoverPage>;
+/** A page of a cover as laid out: its places are a spread's (`text.text` null: the book's name). */
+export type LaidCoverPage = {
+  layout: CoverLayout;
+  photo: { rect: BookRect; key: string | null; crop: BookCrop | null } | null;
+  text: { rect: BookRect; text: string | null; look: Look } | null;
+};
 /** Which captions a book shows: Capture One's unless typed, only those typed, none. */
 export type CaptionMode = "from_c1" | "typed" | "none" | "unknown";
 /** How large a text is set: points, or as large as fits its frame. */
@@ -1953,6 +1966,7 @@ export type Edition = {
         untitled: SectionId[];
         /** Its pages and breaks of its own. */
         inserts?: BookInsert[];
+        cover?: BookCover;
         /** null: a book from before the setting (see `BookLayout.chapter_start` for what it shows). */
         chapter_start?: ChapterOpening | null;
         first_page?: FirstPage | null;
@@ -2154,6 +2168,8 @@ export type EditionLayout = {
     page_count: number;
     /** None for a book from before the setting. */
     fastening: Fastening | null;
+    /** Its cover, front to back (`COVER_PAGES`): none of `spreads` or `page_count`. */
+    cover: { pages: LaidCoverPage[] } | null;
     first_page: FirstPage;
     chapter_start: ChapterOpening;
     pairing: Pairing;
@@ -2211,6 +2227,8 @@ export type BookAction =
   | { action: "set_first_page"; page: FirstPage }
   | { action: "set_pairing"; pairing: Exclude<Pairing, "unknown"> }
   | { action: "set_fastening"; fastening: Exclude<Fastening, "unknown"> }
+  /** All of the book's cover; null: no cover. */
+  | { action: "set_cover"; cover: BookCover | null }
   | { action: "set_captions"; mode: Exclude<CaptionMode, "unknown"> }
   /** All of the book's Text styles; a run of them is one change. */
   | { action: "set_text_styles"; styles: TextStyles }

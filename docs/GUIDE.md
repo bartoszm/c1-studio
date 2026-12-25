@@ -1260,7 +1260,7 @@ grid does, a moment after scrolling stops.
 sequence, which every book follows) and one for each book laying the version out (*Book:
 Zine*, *Book: Hardcover*), each with an amber count of the changes it has of its own
 against the story. *+ Book* makes a book of the version: it asks for its name and whether it is a *Zine* or a
-*Photo book*, with the page size and binding. Right-click
+*Photo book*, with the page size, the binding and whether it has a cover. Right-click
 a book's tab (or Shift+F10 on it) to *Duplicate* it (a copy with its changes, which then
 goes its own way), *Rename…* it, point it at another version (*Lays out ▸*: its tab moves
 to that version, and the app goes with it) or *Delete…* it (asked first). The books of the
@@ -1661,6 +1661,19 @@ four pages (*35 pages · 1 more for a stapled booklet*); on *Glued* pages come i
 Click it to add the blank pages at the end, or to go to the pages too many. You can also
 leave it: *Export…* adds blank pages when it makes a booklet.
 
+**The cover.** *Book setup › Cover* (or *Cover* when the book is made; a zine starts with
+one) puts four pages round the book: the front cover, the inside front, the inside back and
+the back cover. The strip shows them in reading order, the front first and the back last;
+the inner two are on the first and the last spread where those have an empty page, else on
+their own. Click one and the layout bar offers what it shows: *Photo and title*, *Full
+(bleed)*, *Whole photo*, *Title only* or *Blank*. *Choose photo…* takes any photo of the
+project (without a choice, the front shows the book's first photo and the back its last),
+*Crop* moves and scales it, and *Words* above the page types its text: the front shows the
+book's name until you type another. Click the words on the page to change how they look.
+The cover has no page numbers and counts as no pages of the book. Exports take it: a PDF
+and an online zine open with the front and end with the back, and the outer sheet of a
+booklet is the cover, any blank pages going inside it.
+
 **Page numbers.** *Text styles › Page numbers* turns them on or off, leaves them off
 photos to the edge, chapter title pages and blank pages (new books start so), puts them
 at the *Foot* or the *Head*, and says what number the *First page is*; the others count on
@@ -1798,7 +1811,8 @@ exported yet.
 **An online zine.** *Online* writes the book as a web page that shows it as it lies
 open, two pages side by side, turned with the arrow keys, a click on either half, or a
 swipe. On a phone, or in a narrow window, it shows one page at a time, with its captions
-under the page in a size to read. `#p=7` at the end of its address opens it at page 7.
+under the page in a size to read. `#p=7` at the end of its address opens it at page 7. With a
+cover, the cover's pages count here too: the front is 1, the book's page 1 is 3.
 Write it as:
 
 - *A folder to put on a site*: `index.html`, its pictures in `img/`, and `link.jpg` for a

@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::cover::{self, Cover, LaidCover};
 use crate::crop::Crop;
 use crate::edition::{
     Book, CaptionMode, ChapterOpening, ChapterPages, Content, Edition, EditionOp, Fastening, Format, Frame, FrameId,
@@ -61,7 +62,7 @@ const MIN_KEPT_MM: f64 = 5.0;
 pub type Shapes = HashMap<String, (u32, u32)>;
 
 /// The shape a photo is taken to have until its own is known.
-const UNKNOWN_ASPECT: f64 = 1.5;
+pub(crate) const UNKNOWN_ASPECT: f64 = 1.5;
 
 /// What a frame of a template holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,7 +153,7 @@ pub fn photos_in(template: Template) -> usize {
 /// the cell itself, but for the layouts that show the whole photo the largest frame of the
 /// photo's shape in it, across its middle. A photo alone on its page sits a little above the
 /// middle, as in a *Window*.
-fn fitted(template: Template, cell: Rect, aspect: f64, format: &Format) -> Rect {
+pub(crate) fn fitted(template: Template, cell: Rect, aspect: f64, format: &Format) -> Rect {
     let up = match template {
         Template::Whole => 0.42,
         Template::ThreeWide | Template::FourColumn => 0.5,
@@ -369,6 +370,8 @@ pub struct BookLayout {
     pub page_count: u32,
     /// How its leaves are held together (*Binding*), if it says.
     pub fastening: Option<Fastening>,
+    /// Its cover, if it has one: none of `spreads`, and no pages of `page_count`.
+    pub cover: Option<LaidCover>,
     /// The page the book starts on, its own or the project's.
     pub first_page: FirstPage,
     /// How its chapters open, its own setting or what it showed before it had one.
@@ -1037,10 +1040,13 @@ pub fn layout_shaped(edition: &Edition, doc: &Doc, pairs: Pairs, shapes: &Shapes
 /// wants the shapes of.
 pub fn photo_keys(edition: &Edition, doc: &Doc) -> Vec<String> {
     let mut seen = HashSet::new();
+    let cover = edition.as_book().and_then(|b| b.cover.as_ref());
+    let on_cover = cover.iter().flat_map(|c| c.pages()).filter_map(|p| p.photo.clone());
     doc.sequence
         .slots()
         .filter(|s| !edition.left_out.contains(&s.id))
         .filter_map(|s| shown_key(edition, s))
+        .chain(on_cover)
         .filter(|k| seen.insert(k.clone()))
         .collect()
 }
@@ -1060,6 +1066,7 @@ fn lay_out(
             spreads: Vec::new(),
             page_count: 0,
             fastening: None,
+            cover: None,
             first_page: pairs.first_page,
             chapter_start: ChapterOpening::from_legacy(pairs.chapter_start, ChapterPages::default()),
             pairing: Pairing::default(),
@@ -1204,11 +1211,22 @@ fn lay_out(
             [folio_shown(&folios, &book.folio_pages, spread, 0), folio_shown(&folios, &book.folio_pages, spread, 1)];
     }
     let page_count = spreads.last().map_or(0, |s| s.pages[1].unwrap_or(0) - u32::from(spare));
+    let shown = |f: &&LaidFrame| matches!(f.content, Content::Slot { .. }) && f.key.is_some();
+    let key = |f: &LaidFrame| f.key.clone();
+    let ends = [
+        spreads.iter().find_map(|s| s.frames.iter().find(shown).and_then(key)),
+        spreads.iter().rev().find_map(|s| s.frames.iter().rev().find(shown).and_then(key)),
+    ];
+    let cover = book
+        .cover
+        .as_ref()
+        .map(|c| cover::lay_out(c, &book.format, &looks, [ends[0].as_deref(), ends[1].as_deref()], shapes));
     let laid = BookLayout {
         format: book.format,
         spreads,
         page_count,
         fastening: book.fastening,
+        cover,
         first_page,
         chapter_start: opening,
         pairing: book.pairs(),
@@ -1597,6 +1615,10 @@ pub enum Action {
     /// How the book's leaves are held together (*Binding*).
     SetFastening {
         fastening: Fastening,
+    },
+    /// The book's cover (*Cover*), all of it; none: no cover.
+    SetCover {
+        cover: Option<Box<Cover>>,
     },
     /// Which captions the book shows (*Captions*).
     SetCaptions {
@@ -2121,6 +2143,7 @@ fn plan_one(
             }
             vec![EditionOp::SetFastening { fastening: *fastening }]
         }
+        Action::SetCover { cover } => vec![EditionOp::SetCover { cover: cover.clone() }],
         Action::SetTextStyles { styles } => vec![EditionOp::SetTextStyles { styles: styles.clone() }],
         Action::SetFolios { folios } => vec![EditionOp::SetFolios { folios: folios.clone() }],
         Action::SetTextOwn { own } => vec![EditionOp::SetTextOwn { own: own.clone() }],
@@ -2557,11 +2580,14 @@ fn rebuild(
 /// Every photo key a layout shows, once, in the order first shown.
 pub fn keys(layout: &BookLayout) -> Vec<String> {
     let mut seen = HashSet::new();
+    let on_cover =
+        layout.cover.iter().flat_map(|c| &c.pages).filter_map(|p| p.photo.as_ref().and_then(|p| p.key.clone()));
     layout
         .spreads
         .iter()
         .flat_map(|s| s.frames.iter())
         .filter_map(|f| f.key.clone())
+        .chain(on_cover)
         .filter(|k| seen.insert(k.clone()))
         .collect()
 }
