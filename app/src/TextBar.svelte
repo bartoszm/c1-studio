@@ -100,6 +100,17 @@
   }
   onDestroy(flush);
 
+  /** The wheel moves a bar too wide for its window; it has no other way sideways by mouse. */
+  function sideways(node: HTMLElement) {
+    const on = (e: WheelEvent) => {
+      if (e.deltaX || node.scrollWidth <= node.clientWidth) return;
+      e.preventDefault();
+      node.scrollLeft += e.deltaY;
+    };
+    node.addEventListener("wheel", on, { passive: false });
+    return { destroy: () => node.removeEventListener("wheel", on) };
+  }
+
   const hasOwn = $derived(Object.keys(style).length > 0);
   function hide() {
     if (!hidesItself(of)) return onhide();
@@ -109,7 +120,7 @@
   }
 </script>
 
-<div class="textbar" role="toolbar" aria-label="Text: {label}">
+<div class="textbar" use:sideways role="toolbar" aria-label="Text: {label}">
   <span class="muted name">{label}</span>
   {#if hasOwn}<span class="chip own" title="This text has a look of its own, over its kind's (Book settings ▸ Text styles…)">own</span>{/if}
   <TextControls bind:this={controls} {style} {look} {readOnly} {used} {under} compact vertical={of.type !== "caption"} onpatch={patch} />
@@ -136,7 +147,8 @@
   .textbar > :global(.tc.more) { flex: 0 1 auto; }
   .name { font-weight: 600; }
   .chip.own { font-size: 10px; padding: 0 6px; border-radius: 8px; background: #d9902a33; color: #e8b062; }
-  .end { display: flex; gap: 6px; }
+  /* Always in sight: what does not fit goes under it, which shows there is more. */
+  .end { display: flex; gap: 6px; position: sticky; right: 0; padding-left: 8px; background: var(--bg); box-shadow: -8px 0 8px -6px #000a; }
   .toggle { padding: 2px 9px; font-size: 12px; }
   .toggle.on { color: var(--text); border-color: var(--queued); }
 </style>

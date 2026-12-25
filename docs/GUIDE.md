@@ -1677,7 +1677,8 @@ project (without a choice, the front shows the book's first photo and the back i
 the book's name until you type another. Click them to change how they look, and drag them
 to put them anywhere on the page; *Put back* returns them to the layout's place. *Text*
 (T) adds more texts to any page of the cover, as on the book's pages: drag one, or move it with the
-arrows (Shift for 5 mm), drag a handle to change its box, Delete to take it out.
+arrows (Shift for 5 mm), drag a handle to change its box, Delete to take it out. Tab and
+Shift+Tab pick the texts in turn from the keyboard, and Enter types in the one picked.
 The cover has no page numbers and counts as no pages of the book. Exports take it: a PDF
 and an online zine open with the front and end with the back, and the outer sheet of a
 booklet is the cover, any blank pages going inside it.
@@ -1992,13 +1993,13 @@ the prints then hang in it. New frames in *Frames ▾* are named the same way un
 | Shift+F10 (history) | The row's menu: *Preview*, *Restore to here*, *Name…*, *New version from here…* |
 | ←, →, Page Up, Page Down, Home, End (spreads) | Previous, next spread; the first, the last (with a frame picked, ← → move the frame) |
 | Click, drag (spreads) | Pick a frame; move it, or resize it by a corner, snapping to the margins, the middle and the other frames |
-| Tab, Shift+Tab (spreads) | Pick the spread's next, previous frame (past the last, on to the captions) |
+| Tab, Shift+Tab (spreads) | Pick the spread's next, previous frame (past the last, on to the captions); on a cover, its texts |
 | Arrows, Shift+arrows (spreads) | Move the picked frame 1 mm, 5 mm; cropping, move the photo in its frame |
 | Ctrl+arrows (spreads) | Resize the picked frame by its lower right corner, 1 mm (with Shift 5 mm) |
 | Alt+drag, Alt+← Alt+→ (spreads) | Swap two photos: drop one frame onto another; the picked photo with the one before, after it |
 | `[` `]` (spreads) | Show the picked photo slot's previous, next alternate, in this book only |
 | Enter, double-click (spreads) | Crop the picked photo, or type in a text frame; cropping, keep the crop |
-| T (spreads) | Text: click where it goes and type, on a page or the cover (a double-click on an empty place types right there) |
+| T (spreads) | Text: click where it goes and type, on a page or the cover (a double-click on an empty place types right there; Enter: in the middle of the page) |
 | Wheel, `+` `-` (spreads) | Cropping: zoom the photo in its frame |
 | Delete, Backspace (spreads) | On a chapter's title page: take the chapter page out of this book; on a page of the book's own: delete it |
 | Ctrl+click, Shift+click (spreads) | Pick a photo page for a layout, or let go of it; pick the pages from the last one picked to this one, across spreads |

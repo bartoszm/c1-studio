@@ -48,7 +48,7 @@
   import TextTool from "./TextTool.svelte";
   import CoverBar from "./CoverBar.svelte";
   import CoverPageView from "./CoverPageView.svelte";
-  import { COVER_LAYOUTS, MAIN, changedPage, changedText, coverIndex, coverName, coverSide, newCover, asShown, onPage, stopAt, stopsOf, textAt, tightBox, type Stop } from "./lib/cover";
+  import { COVER_LAYOUTS, MAIN, changedPage, changedText, coverIndex, coverName, coverSide, newCover, asShown, onPage, textsOf, stopAt, stopsOf, textAt, tightBox, type Stop } from "./lib/cover";
   import { leaveHiddenReview, previewKeyAction, revealForReview, type HiddenReview } from "./lib/projectsUx";
   import { slotName } from "./lib/storyboard";
 
@@ -178,15 +178,17 @@
   /** The photo `coverCrop` is of. */
   let coverCropOf: string | null = null;
   let stops = $derived(stopsOf(spreads.length, !!cover, !!spreads[0]?.cover, !!book && (spreads.at(-1)?.pages[1] ?? 0) > book.page_count));
-  let stop = $derived(stopAt(stops, cover ? onCover : null, cur));
-  let alone = $derived.by(() => {
-    const s = stops[stop];
-    return s && "cover" in s ? s.cover : null;
-  });
   /** The pages drawn for a stop of the cover: the back and the front together where one photo
    *  goes round them. */
   const drawn = (pages: [CoverKey | null, CoverKey | null]): [CoverKey | null, CoverKey | null] =>
     cover?.pages[0].layout === "around" && (pages.includes("front") || pages.includes("back")) ? ["back", "front"] : pages;
+  /** The cover page whose stop is shown, while the one picked is drawn there beside it. */
+  let onStop = $state<CoverKey | null>(null);
+  let stop = $derived(stopAt(stops, !cover || !onCover ? null : onStop && drawn([onCover, null]).includes(onStop) ? onStop : onCover, cur));
+  let alone = $derived.by(() => {
+    const s = stops[stop];
+    return s && "cover" in s ? s.cover : null;
+  });
   let sheet = $derived(alone && drawn(alone));
   let spread = $derived<LaidSpread | null>(cur >= 0 && !alone ? spreads[cur] : null);
   /** The page of the cover on the page `s` of the spread `i`, if one is. */
@@ -546,6 +548,8 @@
   let sentCover: api.BookCover | null = null;
   function setCover(next: api.BookCover | null, label: string, text: string): Promise<boolean> {
     if (readOnly) return Promise.resolve(false);
+    clearTimeout(coverNudge);
+    coverNudge = 0;
     sentCover = next;
     return act([{ action: "set_cover", cover: next }], label, () => text).then((ok) => {
       if (sentCover === next) sentCover = null;
@@ -557,6 +561,8 @@
   function changeCover(key: CoverKey, change: Partial<api.CoverPage>, text: string) {
     // A crop being made is of the page as it is before this change.
     if (coverCrop) keepCoverCrop();
+    // A move by the arrows not sent yet was made before it.
+    flushCoverNudge();
     const now = sentCover ?? ($state.snapshot(coverDoc) as api.BookCover | null);
     if (now) void setCover(changedPage(now, key, change), coverName(key), text);
   }
@@ -572,6 +578,7 @@
     if (cropping) done();
     if (coverCrop && key !== onCover) keepCoverCrop();
     sel = capSel = null;
+    if (!sheet?.includes(key)) onStop = key;
     onCover = key;
     coverText = typeof what === "number" && !readOnly ? what : null;
     coverEditing = false;
@@ -593,6 +600,8 @@
   }
   const pageNow = (key: CoverKey) => (sentCover ?? ($state.snapshot(coverDoc) as api.BookCover))[key];
   function changeCoverText(key: CoverKey, n: number, change: Partial<api.CoverText> | null, text: string) {
+    // Before `n` is read: a move not sent yet is of the texts as they are numbered now.
+    flushCoverNudge();
     if (coverDoc) changeCover(key, changedText(pageNow(key), n, change), text);
   }
   function placeText(key: CoverKey, n: number, rect: BookRect) {
@@ -620,10 +629,11 @@
     coverNudge = window.setTimeout(flushCoverNudge, 500);
   }
   /** The words of the text `n` typed: none gives the front the book's name, and takes an
-   *  added text away. */
-  function typedOnCover(key: CoverKey, n: number, words: string) {
-    if (n !== MAIN) return words ? changeCoverText(key, n, { text: words }, "Text kept") : removeCoverText(key, n);
-    changeCover(key, { text: words || undefined }, words ? "Words of the cover kept" : key === "front" ? "The front shows the book's name again" : "No words on this page");
+   *  added text away. `rect`: the box they need, where theirs only held the words before. */
+  function typedOnCover(key: CoverKey, n: number, words: string, rect: BookRect | null) {
+    const at = rect && words ? { at: onPage(rect, coverSide(key)) } : {};
+    if (n !== MAIN) return words ? changeCoverText(key, n, { text: words, ...at }, "Text kept") : removeCoverText(key, n);
+    changeCover(key, { text: words || undefined, ...at }, words ? "Words of the cover kept" : key === "front" ? "The front shows the book's name again" : "No words on this page");
   }
   function removeCoverText(key: CoverKey, n: number) {
     coverText = null;
@@ -666,7 +676,7 @@
       if (!coverDoc) return;
       pickCover(key);
       const more = pageNow(key).more ?? [];
-      changeCover(key, { more: [...more, { text, at: onPage(rect, s), style: {} }] }, "Text added: drag it, or change its look below");
+      changeCover(key, { more: [...more, { text, at: onPage(rect, s), style: {} }] }, "Text added: drag it, or change its look above");
       await chain;
       if (onCover === key && cover && textAt(cover.pages[coverIndex(key)], more.length)) coverText = more.length;
       return;
@@ -684,7 +694,7 @@
         ...(colour ? [{ action: "set_text_own" as const, own: { of: { type: "frame" as const, spread: on, frame }, style: { colour } } }] : []),
       ],
       "Add text",
-      (before) => `Text added: drag it, or change its look below${pinNote(before)}`,
+      (before) => `Text added: drag it, or change its look above${pinNote(before)}`,
     );
     if (!ok || curId !== on) return;
     sel = frame;
@@ -718,7 +728,9 @@
     const s = stops[Math.max(0, Math.min(stops.length - 1, to))];
     if (!s) return;
     if ("spread" in s) return go(s.spread);
-    pickCover((s.cover[0] ?? s.cover[1])!);
+    const key = (s.cover[0] ?? s.cover[1])!;
+    pickCover(key);
+    onStop = key;
   }
 
   // Spreads.
@@ -1709,8 +1721,29 @@
       pick(order[next]);
       return true;
     }
+    // On the cover, its texts in turn: those of the page picked, and of the one drawn beside it.
+    if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey && onCover && cover && !coverCrop && !readOnly && t && (t === aloneEl || t === spreadEl)) {
+      const pages = cover.pages;
+      const order = (sheet ?? [onCover]).flatMap((k) => (k ? textsOf(pages[coverIndex(k)]).map((n) => ({ k, n })) : []));
+      const i = order.findIndex((x) => x.k === onCover && x.n === coverText);
+      const next = order[e.shiftKey ? (i < 0 ? -1 : i - 1) : i + 1];
+      if (!next) {
+        if (coverText != null) pickCover(onCover);
+        return false;
+      }
+      pickCover(next.k, next.n);
+      const words = textAt(pages[coverIndex(next.k)], next.n)?.text ?? info.meta.name;
+      say(`“${words || "No words yet"}”, picked: Enter types in it, the arrows move it${next.n === MAIN ? "" : ", Delete takes it out"}`);
+      return true;
+    }
     // A button's own Enter and Space (the bar's, the template strip's) are the button's.
     if ((e.key === "Enter" || e.key === " ") && t?.closest?.("button")) return false;
+    // The text tool with no pointer: in the middle of the page picked.
+    if (textTool && !textTool.at && e.key === "Enter") {
+      const s = onCover ? coverSide(onCover) : spread?.cover ? 1 : side;
+      startText({ x: s + 0.5, y: 0.5 });
+      return true;
+    }
     const ctrl = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
     if (ctrl && !e.altKey && (k === "z" || k === "y")) {
@@ -2099,7 +2132,7 @@
         <button class="toggle texttool" class:on={!!textTool} aria-pressed={!!textTool} disabled={readOnly} title="Text anywhere on a page (T): click where it goes and type. A double-click on an empty place does the same." onclick={() => { if (textTool) textTool = null; else startText(); }}><b>T</b> Text</button>
       {/if}
       {#if textTool && !previewing}
-        <span class="muted" aria-live="polite">Click where the text goes and type, or drag to draw its box · Enter keeps it · Esc: no text</span>
+        <span class="muted" aria-live="polite">Click where the text goes and type, or drag to draw its box (Enter: in the middle of the page) · Enter keeps it · Esc: no text</span>
       {:else if textPicked}
         {@render textBar()}
       {:else if onCover && cover && !previewing}
@@ -2450,7 +2483,7 @@
         beside={alone ? undefined : () => { side = coverSide(key) ? 0 : 1; leaveCover(); }}
         onlayout={(layout) => own.layout !== layout && changeCover(key, { layout }, `${coverName(key)}: ${COVER_LAYOUTS.find((l) => l.id === layout)?.name}`)}
         onphoto={(photo) => changeCover(key, { photo: photo ?? undefined }, photo ? `${coverName(key)}: ${nameOf(photo)}` : `${coverName(key)}: the book's own photo again`)}
-        oncrop={startCoverCrop}
+        oncrop={() => { startCoverCrop(); home(); }}
         onread={(keys) => void readPhotos(keys)}
       />
     {:else if spread && format && !readOnly}
@@ -2593,7 +2626,7 @@
         used={book ? fontsIn(book.styles, book.texts) : []}
       />
       {#if coverText === MAIN && laid.text?.placed}<button class="toggle" title="Back to where the layout puts them" onclick={() => changeCover(key, { at: undefined }, "The words are where the layout puts them")}>Put back</button>{/if}
-      <span class="muted hint">{coverEditing ? `Enter keeps the words · Shift+Enter: a new line · Esc: as they were${coverText === MAIN && key === "front" ? " · none: the book's name" : ""}` : `Double-click or Enter to type · drag it, or move it by 1 mm with the arrows (Shift: 5 mm)${coverText === MAIN ? "" : " · Del takes it out"}`}</span>
+      <span class="muted hint">{coverEditing ? `Enter keeps the words · Shift+Enter: a new line · Esc: as they were${coverText === MAIN && key === "front" ? " · none: the book's name" : ""}` : `Double-click or Enter to type · drag it, or move it by 1 mm with the arrows (Shift: 5 mm) · Tab: the next text${coverText === MAIN ? "" : " · Del takes it out"}`}</span>
     {/if}
   {:else if selText && spread}
     {@const f0 = selText.frame}
@@ -2656,7 +2689,8 @@
       onplace={(n, rect) => placeText(key, n, rect)}
       editing={onCover === key && coverEditing ? coverText : null}
       onedit={editWords}
-      ontyped={(n, words) => typedOnCover(key, n, words)}
+      ontyped={(n, words, rect) => typedOnCover(key, n, words, rect)}
+      oncancel={() => say("Drag cancelled: nothing changed")}
       onleft={() => { coverEditing = false; holdFocus(); }}
       oncrop={startCoverCrop}
       ontext={(p) => startText(p)}

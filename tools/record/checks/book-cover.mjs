@@ -193,9 +193,10 @@ export default {
       await d.shot(process.env.TEMP + "\\c1-cover-around.png");
       await d.click(".book .bar button", "Crop");
       await when(`document.querySelectorAll(".stage .photo.cropping").length === 2`);
+      const zoomed = (await cover()).front.crop?.crop.zoom ?? 1;
       await d.key("+");
       await d.key("Enter");
-      check("a crop from the back is the front's", await until((c) => c.front.crop?.crop.zoom > 1 && !c.back.crop), await cover());
+      check("a crop from the back is the front's", await until((c) => c.front.crop?.crop.zoom > zoomed && !c.back.crop), await cover());
       await d.click(".book .bar .tp", "Blank");
       check("another layout on the back ends it", await until((c) => c.front.layout === "photo_title" && c.back.layout === "blank"), await cover());
 

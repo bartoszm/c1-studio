@@ -57,6 +57,9 @@ export function withPage(cover: BookCover, key: CoverKey, change: Partial<CoverP
 export const MAIN = -1;
 export const textAt = (page: LaidCoverPage, n: number): LaidCoverText | null => (n === MAIN ? page.text : (page.more[n] ?? null));
 
+/** The numbers of the page's texts, its own words first. */
+export const textsOf = (page: LaidCoverPage): number[] => [...(page.text ? [MAIN] : []), ...page.more.map((_, n) => n)];
+
 /** What changes on `page` when its text `n` does; null takes an added one away. */
 export function changedText(page: CoverPage, n: number, change: Partial<CoverText> | null): Partial<CoverPage> {
   if (n === MAIN) return change ?? {};
@@ -87,6 +90,15 @@ export function tightBox(el: HTMLElement, look: Pick<Look, "align" | "valign">, 
   const top = lines.top - (look.valign === "top" ? 0 : py);
   const bottom = lines.bottom + (look.valign === "bottom" ? 0 : py);
   const at = onPage({ x: side + (left - page.left) / page.width, y: (top - page.top) / page.height, w: (right - left) / page.width, h: (bottom - top) / page.height }, side);
+  return { ...at, x: at.x + side };
+}
+
+/** `box` made `w` by `h`: it stays where its words stand (its left edge for words set from the
+ *  left, its middle for centred ones), kept on the page `side` of the open book. */
+export function grown(box: BookRect, w: number, h: number, look: Pick<Look, "align" | "valign">, side: 0 | 1): BookRect {
+  const x = box.x + (box.w - w) * (look.align === "centre" ? 0.5 : look.align === "end" ? 1 : 0);
+  const y = box.y + (box.h - h) * (look.valign === "middle" ? 0.5 : look.valign === "bottom" ? 1 : 0);
+  const at = onPage({ x, y, w, h }, side);
   return { ...at, x: at.x + side };
 }
 

@@ -9,7 +9,7 @@
   import { MIN_TEXT_MM, frameShape, moved, pageMargins, resized, type Guide, type Handle } from "./lib/book";
   import { panned, placement, scaled } from "./lib/bookCrop";
   import { aspectOf, cropOf } from "./lib/bookView";
-  import { MAIN, coverName, coverSide, onPage, tightBox } from "./lib/cover";
+  import { MAIN, coverName, coverSide, grown, onPage, tightBox } from "./lib/cover";
   import { editable } from "./lib/editable";
   import { CAPTION_FIT_MIN_PT, cqwOf, fitMaxCqw, frameLook, largestFitting } from "./lib/textStyle";
 
@@ -33,6 +33,7 @@
     onleft,
     oncrop,
     ontext,
+    oncancel,
   }: {
     page: LaidCoverPage;
     of: CoverKey;
@@ -57,13 +58,16 @@
     onedit?: () => void;
     /** The text being typed in its place. */
     editing?: number | null;
-    ontyped?: (n: number, words: string) => void;
+    /** `rect`: the box the words need, if theirs only held those before (else null). */
+    ontyped?: (n: number, words: string, rect: api.BookRect | null) => void;
     /** Its typing is over. */
     onleft?: () => void;
     /** The photo double-clicked. */
     oncrop?: () => void;
     /** An empty place double-clicked, at `p` on the open book: a text goes there. */
     ontext?: (p: { x: number; y: number }) => void;
+    /** A drag of a text given up by Esc. */
+    oncancel?: () => void;
   } = $props();
 
   let side = $derived(coverSide(of));
@@ -144,10 +148,40 @@
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     ontext?.({ x: side + (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height });
   }
+  /** The text being typed, while its box is as wide as its words (a drag made it so): a box
+   *  sized by hand, or by the layout, stays as it is. */
+  let hugs: { rect: api.BookRect; look: api.Look } | null = null;
+  const frameOf = (node: HTMLElement) => node.closest<HTMLElement>(".words")!;
   function typing(node: HTMLElement) {
+    const t = texts.find((x) => x.n === editing);
+    const tight = t?.placed && t.look.size !== "auto" ? tightBox(frameOf(node), t.look, side) : null;
+    hugs = t && tight && Math.abs(tight.w - t.rect.w) < 0.01 ? { rect: t.rect, look: t.look } : null;
     node.focus();
     getSelection()?.selectAllChildren(node);
   }
+  /** The box of the words just typed, as wide as they are up to the margins; null: as it was. */
+  function refit(n: number): api.BookRect | null {
+    const frame = root?.querySelector<HTMLElement>(`[data-text="${n}"]`);
+    if (!hugs || !frame) return null;
+    const width = frame.style.width;
+    frame.style.width = pct(1 - m.left - m.right);
+    const need = tightBox(frame, hugs.look, side);
+    frame.style.width = width;
+    return need && grown(hugs.rect, need.w, need.h, hugs.look, side);
+  }
+  /** Esc gives a drag up, before the book's own keys; Ctrl+Z undoes the change before it. */
+  function keys(e: KeyboardEvent) {
+    if (!drag) return;
+    const esc = e.key === "Escape";
+    if (!esc && !((e.ctrlKey || e.metaKey) && ["z", "y"].includes(e.key.toLowerCase()))) return;
+    const on = drag.on;
+    letGo(false);
+    if (!esc) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (on) oncancel?.();
+  }
+  let root = $state<HTMLElement>();
   function letGo(keep: boolean) {
     from = null;
     const d = drag;
@@ -228,7 +262,7 @@
             tabindex="0"
             aria-label="Words of the {coverName(of).toLowerCase()}"
             spellcheck="true"
-            use:editable={{ text: t.words, commit: (w) => ontyped?.(t.n, w), onblur: () => onleft?.() }}
+            use:editable={{ text: t.words, commit: (w) => ontyped?.(t.n, w, refit(t.n)), onblur: () => onleft?.() }}
             use:typing
           ></span>{:else}<span class:empty={!t.words}>{t.words || "Double-click to type"}</span>{/if}
           {#if editing !== t.n && picked === t.n && !readOnly && t.placed}
@@ -240,6 +274,8 @@
   {/each}
 {/snippet}
 
+<svelte:window onkeydowncapture={keys} />
+
 {#if mini}
   <span class="page small" data-inner={of} style="left:{side * 50}%">{@render contents()}</span>
 {:else}
@@ -248,6 +284,7 @@
     class:sel={picked === "page"}
     style="left:{side * 50}%"
     data-cover={of}
+    bind:this={root}
     role="group"
     aria-label={coverName(of)}
     onpointerdown={down}

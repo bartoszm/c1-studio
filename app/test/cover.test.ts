@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MAIN, changedPage, changedText, onPage, newCover, asShown, stopAt, stopsOf, withPage } from "../src/lib/cover";
+import { MAIN, changedPage, changedText, onPage, newCover, asShown, grown, stopAt, stopsOf, textsOf, withPage } from "../src/lib/cover";
 
 test("the cover stands round the spreads, its inner pages on them where there is room", () => {
   assert.deepEqual(stopsOf(2, false, true, true), [{ spread: 0 }, { spread: 1 }]);
@@ -50,4 +50,19 @@ test("texts added to a page are changed and taken away one at a time", () => {
   const none = withPage({ ...newCover(), back: { ...page, more: [text("a")] } }, "back", { more: [] });
   assert.equal("more" in none.back, false);
   assert.deepEqual(onPage({ x: 1.8, y: -0.1, w: 0.5, h: 0.1 }, 1), { x: 0.5, y: 0, w: 0.5, h: 0.1 });
+});
+
+test("a box grown for longer words stays where its words stand, on its page", () => {
+  const near = (r: object, w: number[]) => Object.values(r).forEach((v, i) => assert.ok(Math.abs(v - w[i]) < 1e-9, `${Object.values(r)} is not ${w}`));
+  const box = { x: 1.4, y: 0.4, w: 0.2, h: 0.1 };
+  near(grown(box, 0.5, 0.2, { align: "start", valign: "top" }, 1), [1.4, 0.4, 0.5, 0.2]);
+  near(grown(box, 0.5, 0.2, { align: "centre", valign: "middle" }, 1), [1.25, 0.35, 0.5, 0.2]);
+  near(grown(box, 0.3, 0.2, { align: "end", valign: "bottom" }, 1), [1.3, 0.3, 0.3, 0.2]);
+  near(grown({ ...box, x: 1.7 }, 0.6, 0.1, { align: "start", valign: "top" }, 1), [1.4, 0.4, 0.6, 0.1]);
+});
+
+test("the texts of a cover page in turn: its words, then those added", () => {
+  const laid = (text: unknown, more: number) => ({ text, more: Array(more).fill({}) }) as unknown as Parameters<typeof textsOf>[0];
+  assert.deepEqual(textsOf(laid({}, 2)), [MAIN, 0, 1]);
+  assert.deepEqual(textsOf(laid(null, 1)), [0]);
 });
