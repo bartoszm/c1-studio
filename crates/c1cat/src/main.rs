@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use anyhow::{Context, bail};
-use c1export::impose::Imposition;
+use c1export::impose::{Imposition, Paper};
 use c1index::library::{ExportFormat, ExportPreset};
 use c1index::{Dim, Filter, Library, QueryOptions, Sort};
 use c1model::{
@@ -311,11 +311,11 @@ enum BookLayout {
     Spreads,
     /// One page a PDF page, as a print shop wants it.
     Singles,
-    /// One page on each side of A4.
+    /// One page on each side of the paper.
     A4,
-    /// Two pages on each side of A4, to fold and staple.
+    /// Two pages on each side of the paper, to fold and staple.
     Booklet,
-    /// Four pages on each side of A4, to cut in half, fold and staple.
+    /// Four pages on each side of the paper, to cut in half, fold and staple.
     Booklet4,
 }
 
@@ -331,12 +331,32 @@ impl BookLayout {
     }
 }
 
+/// The paper `book export` puts the pages on.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum BookPaper {
+    A4,
+    Letter,
+    A3,
+    Sra3,
+}
+
+impl BookPaper {
+    fn paper(self) -> Paper {
+        match self {
+            Self::A4 => Paper::A4,
+            Self::Letter => Paper::Letter,
+            Self::A3 => Paper::A3,
+            Self::Sra3 => Paper::Sra3,
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum BookAction {
     /// Every project's books and exhibitions, with their ids.
     List,
     /// Export a book as a PDF, from the photos' previews or their final files: to read on a
-    /// screen, to print on A4 (also as a booklet to fold and staple), or for a print shop.
+    /// screen, to print on paper (also as a booklet to fold and staple), or for a print shop.
     Export {
         /// The book's id (see `book list`), or its name when only one book has it.
         book: String,
@@ -349,11 +369,18 @@ enum BookAction {
         /// How the pages go on the PDF's.
         #[arg(long, value_enum, default_value = "spreads")]
         layout: BookLayout,
-        /// On A4: use the paper up to its edge, instead of leaving the 5 mm most printers
+        /// The paper, for the layouts on paper (a4, booklet, booklet4).
+        #[arg(long, value_enum, default_value = "a4")]
+        paper: BookPaper,
+        /// For a booklet: the cover as a PDF of its own beside the other (`… cover.pdf`), to
+        /// print on heavier paper.
+        #[arg(long)]
+        cover_apart: bool,
+        /// On paper: use the paper up to its edge, instead of leaving the 5 mm most printers
         /// cannot reach.
         #[arg(long)]
         full_size: bool,
-        /// Pages with their bleed around them, and where to cut. Not for the A4 layouts.
+        /// Pages with their bleed around them, and where to cut. Not for the layouts on paper.
         #[arg(long)]
         bleed: bool,
         /// Leave the page numbers out.
@@ -1278,15 +1305,31 @@ fn main() -> anyhow::Result<()> {
         },
         Command::Book { action: BookAction::List } => book::list(&open(&cli.target)?)?,
         Command::Book {
-            action: BookAction::Export { book, out, zine: zine_args, layout, full_size, bleed, no_folios, photos, pick },
+            action:
+                BookAction::Export {
+                    book,
+                    out,
+                    zine: zine_args,
+                    layout,
+                    paper,
+                    cover_apart,
+                    full_size,
+                    bleed,
+                    no_folios,
+                    photos,
+                    pick,
+                },
         } => {
             let layout = layout.imposition();
             if bleed && layout.on_paper() {
-                bail!("--bleed is for --layout singles or spreads: the A4 layouts are printed at home");
+                bail!("--bleed is for --layout singles or spreads: the others put the pages on paper");
+            }
+            if cover_apart && !layout.folds() {
+                bail!("--cover-apart is for --layout booklet or booklet4");
             }
             let ZineArgs { zine, title, description, author, rights, address } = *zine_args;
-            if zine && (bleed || full_size) {
-                bail!("--bleed and --full-size are for a PDF");
+            if zine && (bleed || full_size || cover_apart) {
+                bail!("--bleed, --full-size and --cover-apart are for a PDF");
             }
             let one_file =
                 out.extension().is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"));
@@ -1294,10 +1337,11 @@ fn main() -> anyhow::Result<()> {
                 format: if zine { ExportFormat::Zine } else { ExportFormat::Pdf },
                 form: if one_file { c1export_html::Form::OneFile } else { c1export_html::Form::Folder },
                 layout,
+                paper: paper.paper(),
+                cover_apart,
                 clear_edge: !full_size,
                 bleed,
                 folios: !no_folios,
-                ..ExportPreset::default()
             };
             let sharing = c1export_html::Sharing {
                 title: title.unwrap_or_default(),

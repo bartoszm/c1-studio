@@ -14,7 +14,7 @@
 //! has, a photo that could not be had.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, anyhow, bail};
 use c1export::impose::{Mark, MarkKind, Sheet};
@@ -42,28 +42,64 @@ pub struct Options {
 /// A PDF, and what was wrong while writing it.
 pub struct Written {
     pub pdf: Vec<u8>,
+    /// The cover as a PDF of its own, for other paper, when it is apart.
+    pub cover: Option<Vec<u8>>,
     pub problems: Vec<Problem>,
 }
 
 impl Written {
-    /// Saves the PDF as `path` whole or not at all: beside it first, then moved over it, so
-    /// a file already there stays as it was when the writing fails.
+    /// Saves the PDF as `path`, and the cover beside it ([`cover_path`]): both first as
+    /// `.part` files, then moved into place, so files already there stay as they were when
+    /// the writing fails.
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
-        let Some(name) = path.file_name() else { bail!("{} is no file", path.display()) };
-        let mut beside = name.to_os_string();
-        beside.push(".part");
-        let part = path.with_file_name(beside);
-        let saved =
-            std::fs::write(&part, &self.pdf).with_context(|| format!("writing {}", part.display())).and_then(|()| {
-                std::fs::rename(&part, path).map_err(|e| {
+        let mut files = vec![(path.to_owned(), &self.pdf)];
+        if let Some(cover) = &self.cover {
+            check_cover(path)?;
+            files.push((cover_path(path), cover));
+        }
+        let mut parts = Vec::new();
+        for (path, _) in &files {
+            let Some(name) = path.file_name() else { bail!("{} is no file", path.display()) };
+            let mut beside = name.to_os_string();
+            beside.push(".part");
+            parts.push(path.with_file_name(beside));
+        }
+        let save = || -> anyhow::Result<()> {
+            for ((_, pdf), part) in files.iter().zip(&parts) {
+                std::fs::write(part, pdf).with_context(|| format!("writing {}", part.display()))?;
+            }
+            for ((path, _), part) in files.iter().zip(&parts) {
+                std::fs::rename(part, path).map_err(|e| {
                     anyhow!("{} could not be written (is it open in another program?): {e}", path.display())
-                })
-            });
+                })?;
+            }
+            Ok(())
+        };
+        let saved = save();
         if saved.is_err() {
-            let _ = std::fs::remove_file(&part);
+            for part in &parts {
+                let _ = std::fs::remove_file(part);
+            }
         }
         saved
     }
+}
+
+/// Where the cover of the book saved as `path` goes: `Zine cover.pdf` beside `Zine.pdf`.
+pub fn cover_path(path: &Path) -> PathBuf {
+    let mut name = path.file_stem().unwrap_or_default().to_os_string();
+    name.push(" cover.pdf");
+    path.with_file_name(name)
+}
+
+/// Refuses `path` for a book with its cover apart when only the cover's file is there: it
+/// is not from an export replaced now, and nobody was asked about it.
+pub fn check_cover(path: &Path) -> anyhow::Result<()> {
+    let cover = cover_path(path);
+    if cover.exists() && !path.exists() {
+        bail!("{} is already there and would be replaced: choose another name", cover.display());
+    }
+    Ok(())
 }
 
 /// How far (mm) a text may run past its frame before it is said not to fit.
@@ -166,7 +202,7 @@ pub fn write(
         return Ok(None);
     }
     let pdf = document.finish().map_err(|e| anyhow!("the PDF could not be written: {e:?}"))?;
-    Ok(Some(Written { pdf, problems }))
+    Ok(Some(Written { pdf, cover: None, problems }))
 }
 
 /// What is wrong with the texts of `doc` as a PDF would set them, without writing one.

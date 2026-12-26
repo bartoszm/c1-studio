@@ -2130,7 +2130,7 @@
         <button role="menuitem" onclick={closeAnd(() => renameBook(b))}>Rename…</button>
         <button role="menuitem" title="The version whose story the book lays out" onclick={() => (menu = { ...m, page: "versions" })}>Lays out “{names.get(b.lays_out) ?? "?"}” ▸</button>
         {#if b.kind === "book"}
-          <button role="menuitem" title="The book as a file, from the photos' previews: to read on a screen, to print at home (also as a booklet), or for a print shop" onclick={closeAnd(() => (exportingBook = { edition: b.id, name: b.meta.name }))}>Export…</button>
+          <button role="menuitem" title="The book as a file, from the photos' previews: to read on a screen, to print on paper (also as a booklet), or for a print shop" onclick={closeAnd(() => (exportingBook = { edition: b.id, name: b.meta.name }))}>Export…</button>
         {/if}
         <div class="menu-sep" role="separator"></div>
         <button role="menuitem" class="danger" onclick={closeAnd(() => deleteBook(b))}>Delete…</button>

@@ -91,7 +91,8 @@ keep texts inside.
 1. Click **Export…** in the book's bar.
 2. Say what it is for:
    - *On a screen*: facing pages side by side, or one page at a time.
-   - *Print at home*: A4 printed on both sides, one page on each side, or a **booklet**:
+   - *On paper*: printed on both sides, on a *Home printer* (A4) or in a *Copy shop* (SRA3,
+     the cover in a file of its own); one page on each side, or a **booklet**:
      2 pages a side (fold the stack and staple it; pages up to about A5) or 4 pages a side
      (cut the stack across the middle, lay the upper half on the lower, fold and staple;
      pages up to about A6). The pages come out in the right order once folded.
@@ -103,7 +104,7 @@ keep texts inside.
 5. For home printing, follow *After printing*: which edge to flip on, how to fold and
    staple. Print at 100%, not *fit to page*.
 
-![Export…: Print at home as a booklet, its sheets front and back, the steps after printing, and the PDF written](../media/features/export-book.gif)
+![Export…: a booklet to print at home, its sheets front and back, the steps after printing, and the PDF written](../media/features/export-book.gif)
 
 ## Step 6: Put it online as a zine
 

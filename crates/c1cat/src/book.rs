@@ -54,13 +54,18 @@ fn find(session: &Session, book: &str) -> anyhow::Result<EditionId> {
 fn paper(run: &PrintRun) -> String {
     let edge = if run.flip == Flip::Long { "long" } else { "short" };
     let mut out = format!(
-        "{} of A4: print on both sides, flip on the {edge} edge, at actual size (100%). Pages at {:.0}% of the book's size.",
+        "{} of {}: print on both sides, flip on the {edge} edge, at actual size (100%). Pages at {:.0}% of the book's size.",
         if run.papers == 1 { "1 sheet".to_owned() } else { format!("{} sheets", run.papers) },
+        run.paper.name(),
         run.scale * 100.0
     );
     let blanks = run.blanks_first + run.blanks_last;
     if blanks > 0 {
         out += &format!(" Blank pages added: {blanks}.");
+    }
+    if let Some(flip) = run.cover {
+        let edge = if flip == Flip::Long { "long" } else { "short" };
+        out += &format!(" The cover is 1 more sheet, in its own file: flip on the {edge} edge.");
     }
     if run.spare_half {
         out += " Once cut, the last lower half is empty and spare.";
@@ -133,6 +138,12 @@ pub fn export(
     let finals = finals.map(|(folder, picks)| finals_of(session, edition, preset, folder, &picks)).transpose()?;
     let plan = session.library.edition_export_plan(edition, preset, finals.as_ref())?;
     let zine = preset.format == ExportFormat::Zine;
+    if preset.cover_apart {
+        if !plan.has_cover {
+            bail!("--cover-apart: the book has no cover");
+        }
+        c1export_pdf::check_cover(out)?;
+    }
     let how = match preset.layout {
         _ if zine && preset.form == Form::OneFile => "an online zine in one file",
         _ if zine => "an online zine in a folder",
@@ -170,6 +181,7 @@ pub fn export(
         let _ = std::io::stderr().flush();
         true
     };
+    let mut cover = None;
     let (problems, bytes) = if zine {
         if preset.form == Form::Folder {
             c1export_html::check_folder(out, &edition.to_string())?;
@@ -194,13 +206,15 @@ pub fn export(
         eprintln!();
         let Some(written) = written else { bail!("the export was stopped") };
         written.save(out)?;
-        (written.problems, written.pdf.len() as u64)
+        cover = written.cover.is_some().then(|| c1export_pdf::cover_path(out));
+        (written.problems, (written.pdf.len() + written.cover.map_or(0, |c| c.len())) as u64)
     };
     for problem in &problems {
         let level = if problem.level == Level::Warning { "warning" } else { "note" };
         let page = problem.page.map(|p| format!("page {p}: ")).unwrap_or_default();
         println!("{level}: {page}{}", problem.what);
     }
-    println!("Wrote {} ({:.1} MB)", out.display(), bytes as f64 / 1e6);
+    let and = cover.map(|c| format!(" and {}", c.display())).unwrap_or_default();
+    println!("Wrote {}{and} ({:.1} MB)", out.display(), bytes as f64 / 1e6);
     Ok(())
 }

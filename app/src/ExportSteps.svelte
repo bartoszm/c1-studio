@@ -22,6 +22,11 @@
         {:else if s.id === "stack"}
           {@render sheet(24, 40, 70, 46, true)}{@render sheet(31, 22, 70, 46)}
           <path d="M66 3v13m-5-5 5 6 5-6" class="move" />
+        {:else if s.id === "cover"}
+          <rect x="24" y="16" width="72" height="54" class="paper heavy" /><path d="M60 16V70" class="fold" />
+        {:else if s.id === "wrap"}
+          <rect x="18" y="38" width="84" height="48" class="paper heavy" />{@render sheet(25, 22, 70, 46)}
+          <path d="M60 3v13m-5-5 5 6 5-6" class="move" />
         {:else if s.id === "fold"}
           <path d="M60 14 14 24V80L60 70Z" class="paper" /><path d="M60 14 106 24V80L60 70Z" class="paper under" />
           <path d="M60 14V70" class="fold" />
@@ -39,6 +44,7 @@
   ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 12px; }
   svg { display: block; height: 70px; margin-bottom: 4px; }
   .paper { fill: #f4f2ec; stroke: #777; }
+  .heavy { fill: #d9b98a; }
   .under { fill: #d5d1c6; }
   .cut, .fold, .move { fill: none; stroke-width: 2; stroke-dasharray: 5 4; }
   .cut { stroke: #d63b3b; }

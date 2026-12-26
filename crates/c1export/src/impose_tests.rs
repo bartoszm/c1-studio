@@ -58,6 +58,7 @@ fn a_cover_is_the_outer_sheet_of_a_booklet_and_blanks_go_inside_it() {
     assert_eq!(pages, [vec![0], vec![1, 2], vec![3, 4], vec![5, 6], vec![7]]);
 }
 
+const PAPERS: [Paper; 4] = [Paper::A4, Paper::Letter, Paper::A3, Paper::Sra3];
 const PAPER: [Imposition; 3] = [Imposition::OneUp, Imposition::Booklet, Imposition::BookletFour];
 
 #[test]
@@ -112,8 +113,10 @@ fn at(sheet: &Sheet, [x0, y0, x1, y1]: [f64; 4]) -> Option<usize> {
 
 /// Prints `doc` on paper, turns each paper over sideways, cuts, stacks, folds and reads the
 /// leaves in order, as one does by hand. Turned over, what was at the right is at the left.
-fn made(doc: &ExportDoc, layout: Imposition) -> Vec<Leaf> {
-    let sides = sheets(doc, layout);
+fn made(doc: &ExportDoc, how: impl Into<Setup>) -> Vec<Leaf> {
+    let how = how.into();
+    let layout = how.layout;
+    let sides = sheets(doc, how);
     assert_eq!(sides.len() % 2, 0, "every paper has a front and a back");
     let whole = [0.0, 0.0, 1.0, 1.0];
     if layout == Imposition::OneUp {
@@ -130,6 +133,11 @@ fn made(doc: &ExportDoc, layout: Imposition) -> Vec<Leaf> {
             // half behind it, and its left half is the last leaf's back.
             stack.push([[half(front, 0.5), half(back, 0.0)], [half(back, 0.5), half(front, 0.0)]]);
         }
+    }
+    // A cover printed apart goes round the rest: it is never cut.
+    if let [front, back] = cover_sheets(doc, how).as_slice() {
+        let half = |s: &Sheet, x0: f64| at(s, [x0, 0.0, x0 + 0.5, 1.0]);
+        stack.insert(0, [[half(front, 0.5), half(back, 0.0)], [half(back, 0.5), half(front, 0.0)]]);
     }
     let mut leaves: Vec<Leaf> = stack.iter().map(|s| s[0]).chain(stack.iter().rev().map(|s| s[1])).collect();
     if doc.binding == Binding::Right {
@@ -210,7 +218,9 @@ fn pages_fit_the_paper_whole_and_meet_in_the_fold() {
         for layout in PAPER {
             for clear_edge in [true, false] {
                 let edge = if clear_edge { CLEAR_MM } else { 0.0 };
-                for sheet in sheets(&doc, Setup { layout, paper: Paper::A4, clear_edge }) {
+                for sheet in
+                    PAPERS.iter().flat_map(|paper| sheets(&doc, Setup { paper: *paper, clear_edge, ..layout.into() }))
+                {
                     assert_eq!(sheet.bleed, 0.0);
                     for p in &sheet.placed {
                         let page = MmRect { x: p.x, y: p.y, w: trim.w * p.scale, h: trim.h * p.scale };
@@ -240,7 +250,7 @@ fn pages_fit_the_paper_whole_and_meet_in_the_fold() {
 #[test]
 fn at_full_size_an_a5_page_keeps_its_size_and_its_photos_reach_the_edge() {
     let doc = book(4, Side::Right, Binding::Left);
-    let full = Setup { layout: Imposition::Booklet, paper: Paper::A4, clear_edge: false };
+    let full = Setup { clear_edge: false, ..Imposition::Booklet.into() };
     let front = &sheets(&doc, full)[0];
     assert!(front.placed.iter().all(|p| p.scale == 1.0));
     // A4 is a millimetre wider than two A5 pages: what bleeds goes on to the paper's edge.
@@ -265,4 +275,74 @@ fn the_cut_and_the_fold_are_marked_on_the_front_off_the_pages() {
         assert!(sides[0].placed.iter().all(clear), "{fold:?}");
     }
     assert!(sheets(&doc, Imposition::Spreads).iter().all(|s| s.marks.is_empty()));
+}
+
+#[test]
+fn a_cover_printed_apart_goes_round_the_rest() {
+    for layout in [Imposition::Booklet, Imposition::BookletFour] {
+        for binding in [Binding::Left, Binding::Right] {
+            for n in 1..=100 {
+                let first = if binding == Binding::Left { Side::Right } else { Side::Left };
+                let doc = ExportDoc { binding, ..covered(n, first) };
+                let apart = Setup { cover_apart: true, ..layout.into() };
+                let read: Vec<usize> = made(&doc, apart).into_iter().flatten().flatten().collect();
+                assert_eq!(read, (0..n + 4).collect::<Vec<_>>(), "{layout:?} of {n}, {binding:?}");
+                // Taken out of the booklet, it leaves the leaves as they were. (Four on a side,
+                // the half left empty by the cut comes or goes with it.)
+                if layout == Imposition::Booklet {
+                    assert_eq!(made(&doc, apart), made(&doc, layout), "{n}, {binding:?}");
+                }
+                let run = print_run(&doc, apart).unwrap();
+                assert_eq!(run.papers * 2, sheets(&doc, apart).len());
+                assert_eq!((run.folded, run.cover), (n.div_ceil(4) + 1, Some(Flip::Short)));
+                let inside = sheets(&doc, apart);
+                assert!(inside.iter().flat_map(|s| &s.placed).all(|p| !doc.pages[p.page].cover));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_cover_apart_is_as_large_as_the_pages_inside_it() {
+    let doc = covered(8, Side::Right);
+    for paper in PAPERS {
+        for layout in [Imposition::Booklet, Imposition::BookletFour] {
+            let how = Setup { paper, cover_apart: true, ..layout.into() };
+            let cover = cover_sheets(&doc, how);
+            assert_eq!(cover.len(), 2);
+            let inside = sheets(&doc, how)[0].placed[0].scale;
+            assert!(cover.iter().flat_map(|s| &s.placed).all(|p| p.scale == inside), "{layout:?} on {paper:?}");
+        }
+    }
+}
+
+#[test]
+fn only_a_booklet_with_a_cover_has_it_apart() {
+    let apart = |layout: Imposition| Setup { cover_apart: true, ..layout.into() };
+    let plain = book(8, Side::Right, Binding::Left);
+    let cover_only = covered(0, Side::Right);
+    let doc = covered(8, Side::Right);
+    let cases = [
+        (&plain, Imposition::Booklet),
+        (&cover_only, Imposition::Booklet),
+        (&doc, Imposition::OneUp),
+        (&doc, Imposition::Spreads),
+        (&doc, Imposition::Singles),
+    ];
+    for (doc, layout) in cases {
+        assert!(cover_sheets(doc, apart(layout)).is_empty(), "{layout:?}");
+        assert_eq!(sheets(doc, apart(layout)), sheets(doc, layout), "{layout:?}");
+        assert_eq!(print_run(doc, apart(layout)), print_run(doc, layout), "{layout:?}");
+    }
+}
+
+#[test]
+fn a5_keeps_its_size_on_a_copy_shops_paper() {
+    let doc = book(8, Side::Right, Binding::Left);
+    for (paper, layout) in
+        [(Paper::A3, Imposition::Booklet), (Paper::Sra3, Imposition::Booklet), (Paper::Sra3, Imposition::BookletFour)]
+    {
+        let run = print_run(&doc, Setup { paper, ..layout.into() }).unwrap();
+        assert_eq!((run.scale, run.paper), (1.0, paper), "{layout:?} on {paper:?}");
+    }
 }

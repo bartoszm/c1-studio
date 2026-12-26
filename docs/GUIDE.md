@@ -1765,13 +1765,20 @@ side), kept in the file as they are, or as an online zine. First say what it is 
 - **On a screen**: a PDF to read, *Facing pages side by side*, as the book lies open, or
   *One page at a time*.
 - **Online**: a zine to page through in a browser (see below).
-- **Print at home**: on A4, printed on both sides.
+- **On paper**: printed on both sides, at home or in a copy shop.
   - *One page on each side*, in order.
   - *Booklet, 2 pages on a side*: fold the stack in the middle and staple it. Pages up to
-    about A5.
+    about A5 on A4, and A5 at its true size on A3 or SRA3.
   - *Booklet, 4 pages on a side*: cut the whole stack across the middle, lay the upper
-    half on the lower half with the fronts up, fold, staple. Pages up to about A6, on half
-    the paper.
+    half on the lower half with the fronts up, fold, staple. Pages up to about A6 on
+    A4, or A5 on SRA3, on half the paper.
+
+  *Home printer* starts with A4, the cover as the booklet's outer sheet and 5 mm left at
+  the edge. *Copy shop, or cut by hand* starts with SRA3, pages at full size and the cover
+  apart. *Details* under them sets the paper (A4, Letter, A3 or SRA3), the cover and the
+  edge; each place remembers its own. *Cover in a file of its own* (for a booklet of a book
+  with a cover) writes two PDFs, `Zine.pdf` with the pages inside and `Zine cover.pdf`
+  with the cover's one sheet, to print on heavier paper and lay round the rest.
 
   The pages are put on the paper in the order that comes out right once folded, with blank
   pages added where needed. The window shows each sheet's front and back, says how many

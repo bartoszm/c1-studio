@@ -4131,6 +4131,40 @@ fn a_book_is_planned_and_written_as_a_pdf_or_a_zine_with_what_is_wrong_said_firs
     assert!(written.problems.iter().any(|p| p.what.contains(&key(5)) && p.what.contains("left out")));
     assert!(written.problems.iter().any(|p| p.what.contains("mem:nope")));
 
+    // The cover apart: a second file, counted with the first; without a cover, one file.
+    let apart = ExportPreset { layout: Imposition::Booklet, cover_apart: true, ..preset };
+    let uncovered = library.edition_export_plan(edition, &apart, None).unwrap();
+    assert!(!uncovered.has_cover && uncovered.preview.unwrap().cover.is_empty());
+    let cover = Some(Box::new(c1projects::cover::Cover::default()));
+    let op = c1projects::edition::EditionOp::SetCover { cover };
+    library
+        .projects()
+        .edit_edition(edition, Batch { ops: vec![op], label: "Cover".into(), coalesce: None, at: 5 })
+        .unwrap();
+    let covered = library.edition_export_plan(edition, &apart, None).unwrap();
+    let run = covered.run.unwrap();
+    assert!(covered.has_cover && run.cover.is_some());
+    let preview = covered.preview.unwrap();
+    assert_eq!((preview.cover.len(), preview.sides.len()), (2, 2 * run.papers));
+    assert_eq!(covered.sheets, 2 * run.papers + 2);
+    let mut last = (0, 0);
+    let written = library
+        .edition_export(edition, &apart, None, &mut |_| Ok(Some(jpeg.clone())), &mut |done, of| {
+            assert!(done >= last.0, "never backwards");
+            last = (done, of);
+            true
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(last, (covered.sheets, covered.sheets));
+    assert!(written.cover.is_some_and(|c| c.starts_with(b"%PDF-")));
+    // Stopped between the two files: neither.
+    let stopped = library
+        .edition_export(edition, &apart, None, &mut |_| Ok(Some(jpeg.clone())), &mut |done, _| done < 3)
+        .unwrap();
+    assert!(stopped.is_none());
+    library.projects().undo_edition(edition).unwrap();
+
     // Stopped: nothing comes back.
     let stopped = library
         .edition_export(edition, &preset, None, &mut |_| Ok(Some(jpeg.clone())), &mut |done, _| done < 1)

@@ -48,6 +48,8 @@ pub struct ExportPreset {
     pub paper: Paper,
     /// Whether the paper's edge stays empty, as a printer at home needs it.
     pub clear_edge: bool,
+    /// A booklet's cover as a file of its own, for other paper.
+    pub cover_apart: bool,
     /// Pages with their bleed around them, and where to cut: for a print shop. Only for
     /// layouts at the book's own size.
     pub bleed: bool,
@@ -65,6 +67,7 @@ impl Default for ExportPreset {
             layout: Imposition::Spreads,
             paper: Paper::A4,
             clear_edge: true,
+            cover_apart: false,
             bleed: false,
             folios: true,
             form: Form::Folder,
@@ -86,7 +89,7 @@ impl ExportPreset {
     fn setup(&self) -> Setup {
         // A zine shows the book as it opens.
         let layout = if self.format == ExportFormat::Zine { Imposition::Spreads } else { self.layout };
-        Setup { layout, paper: self.paper, clear_edge: self.clear_edge }
+        Setup { layout, paper: self.paper, clear_edge: self.clear_edge, cover_apart: self.cover_apart }
     }
 }
 
@@ -98,7 +101,9 @@ pub struct ExportPlan {
     pub format: Format,
     /// The book's pages.
     pub pages: usize,
-    /// The pages of the file, and their size in mm, with the bleed around them.
+    /// Whether it has a cover, which a booklet can have apart.
+    pub has_cover: bool,
+    /// The pages of the file (of both, with the cover apart), and their size in mm, with the bleed around them.
     pub sheets: usize,
     pub size: SizeMm,
     /// What it comes to on paper, for a layout that is for paper.
@@ -129,6 +134,8 @@ pub struct PlanPicture {
 pub struct Preview {
     /// A front and its back in turn.
     pub sides: Vec<Sheet>,
+    /// The front and the back of the cover's own sheet; empty when it is not apart.
+    pub cover: Vec<Sheet>,
     /// The book's pages, as `sides` names them.
     pub pages: Vec<PreviewPage>,
 }
@@ -149,7 +156,7 @@ pub struct PreviewPhoto {
     pub photo: MmRect,
 }
 
-fn preview(doc: &ExportDoc, sides: Vec<Sheet>, rows: &HashMap<String, u64>) -> Preview {
+fn preview(doc: &ExportDoc, sides: Vec<Sheet>, cover: Vec<Sheet>, rows: &HashMap<String, u64>) -> Preview {
     let photo = |item: &Item| match item {
         Item::Image { key, clip, photo } => {
             rows.get(key).map(|row| PreviewPhoto { row: *row, clip: *clip, photo: *photo })
@@ -161,7 +168,7 @@ fn preview(doc: &ExportDoc, sides: Vec<Sheet>, rows: &HashMap<String, u64>) -> P
         .iter()
         .map(|p| PreviewPage { trim: p.trim, number: p.number, photos: p.items.iter().filter_map(photo).collect() })
         .collect();
-    Preview { sides, pages }
+    Preview { sides, cover, pages }
 }
 
 /// A book as pages, and the row of each photo it shows.
@@ -301,11 +308,13 @@ impl Library {
         };
         let Pages { name, format, built, rows, pixels, .. } = pages;
         let (sheets, run) = (impose::sheets(&built.doc, preset.setup()), impose::print_run(&built.doc, preset.setup()));
+        let cover = impose::cover_sheets(&built.doc, preset.setup());
+        let all = [cover.as_slice(), &sheets].concat();
         let zine = preset.format == ExportFormat::Zine;
         let mut problems = built.problems;
         problems.extend(lacking);
         if !zine {
-            problems.extend(checks::printed(&built.doc, &sheets, &pixels, run.as_ref()));
+            problems.extend(checks::printed(&built.doc, &all, &pixels, run.as_ref()));
         }
         problems.extend(c1export_pdf::check(&built.doc));
         let size = sheets.first().map_or(SizeMm::default(), |s| {
@@ -316,12 +325,13 @@ impl Library {
             name,
             format,
             pages: built.doc.pages.len(),
-            sheets: sheets.len(),
+            has_cover: impose::has_cover(&built.doc),
+            sheets: all.len(),
             size,
             photos: rows.len(),
             problems: sorted(problems),
             run,
-            preview: run.map(|_| preview(&built.doc, sheets, &rows)),
+            preview: run.map(|_| preview(&built.doc, sheets, cover, &rows)),
             finals,
             bytes: zine.then(|| c1export_html::estimate(&built.doc, preset.form)),
             pictures: if zine { pictures(&built.doc, &rows) } else { Vec::new() },
@@ -348,7 +358,9 @@ impl Library {
         let files = self.final_files(&mut pages, finals)?;
         let Pages { built, rows, pixels, wanted, .. } = pages;
         let (sheets, run) = (impose::sheets(&built.doc, preset.setup()), impose::print_run(&built.doc, preset.setup()));
-        let needed = needed(&built.doc, &sheets);
+        let cover = impose::cover_sheets(&built.doc, preset.setup());
+        let all = [cover.as_slice(), &sheets].concat();
+        let needed = needed(&built.doc, &all);
         let mut changed = Vec::new();
         let mut broken = Vec::new();
         let mut photo = |key: &str| match files.get(key) {
@@ -356,15 +368,29 @@ impl Library {
             None => rows.get(key).map_or(Ok(None), |row| picture(*row)),
         };
         let options = c1export_pdf::Options { bleed: preset.bleed };
-        let written = c1export_pdf::write(&built.doc, &sheets, options, &mut photo, progress)?;
-        let Some(mut written) = written else {
+        // The cover's file first, its pages counted with the rest.
+        let before = cover.len();
+        let mut apart = None;
+        if before > 0 {
+            let mut counted = |done: usize, _: usize| progress(done, all.len());
+            let Some(written) = c1export_pdf::write(&built.doc, &cover, options, &mut photo, &mut counted)? else {
+                return Ok(None);
+            };
+            apart = Some(written);
+        }
+        let mut counted = |done: usize, _: usize| progress(before + done, all.len());
+        let Some(mut written) = c1export_pdf::write(&built.doc, &sheets, options, &mut photo, &mut counted)? else {
             return Ok(None);
         };
+        if let Some(apart) = apart {
+            written.problems.extend(apart.problems);
+            written.cover = Some(apart.pdf);
+        }
         if !broken.is_empty() {
             bail!("a final file cannot be read, so nothing is written: {}", broken.join("; "));
         }
         let mut problems = built.problems;
-        problems.extend(checks::printed(&built.doc, &sheets, &pixels, run.as_ref()));
+        problems.extend(checks::printed(&built.doc, &all, &pixels, run.as_ref()));
         problems.append(&mut written.problems);
         problems.append(&mut changed);
         written.problems = sorted(problems);
