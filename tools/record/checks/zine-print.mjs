@@ -1,6 +1,6 @@
 // A zine on paper (#191). Makes a project of 6 photos and a zine of it with a cover, and
 // checks the Export window: On paper asks where it is printed, each place starts with its own
-// paper, cover and edge and remembers what was changed, the sheets shown start with the cover
+// paper, cover, edge and marks and remembers what was changed, the sheets shown start with the cover
 // when it is apart. Then writes the booklets, past the file dialog, to look at. The project
 // made is taken away at the end. Expected: every step ok and "ALL OK".
 // Leaves $env:TEMP\c1-print-*.png and, in $env:TEMP\c1-print, the PDFs.
@@ -71,31 +71,38 @@ export default {
       await d.settle();
       await d.shot(process.env.TEMP + "\\c1-print-home.png");
       await d.click(".dialog .places label", "Copy shop");
-      check("a copy shop starts with SRA3 and the cover apart", await says("SRA3, full size, cover in its own file"), await summary());
+      check("a copy shop starts with SRA3 and the cover apart", await says("SRA3, full size, cut marks, 120 g/m², cover in its own file"), await summary());
       check("the cover's own sheet is shown first", await sheet("Cover"), await plan());
       check("the paper is counted", /4 sheets of SRA3, and 1 for the cover/.test(await plan()), await plan());
       await d.click(".dialog .edge summary");
       await d.settle();
       await d.shot(process.env.TEMP + "\\c1-print-shop.png");
+      const trims = () => when(`document.querySelectorAll(".dialog .sheets line.trim").length === 16`);
+      check("the corners are marked on both sides", await trims(), await d.evaluate(`document.querySelectorAll(".dialog .sheets line.trim").length`));
+      const last = () => d.evaluate(`[...document.querySelectorAll(".dialog .steps li")].pop()?.textContent.trim()`);
+      check("trimming is the last step", /^Trim the three/.test(await last()), await last());
       await d.choose(".dialog .edge select", "a3");
-      check("another paper is taken", await says("A3, full size, cover in its own file"), await summary());
+      check("another paper is taken", await says("A3, full size, cut marks, 120 g/m², cover in its own file"), await summary());
       await d.click(".dialog .places label", "Home printer");
       await says("A4, full size, cover on the same paper");
       await d.click(".dialog .places label", "Copy shop");
-      check("each place keeps its own", await says("A3, full size, cover in its own file"), await summary());
+      check("each place keeps its own", await says("A3, full size, cut marks, 120 g/m², cover in its own file"), await summary());
       await d.click('.dialog [aria-label="Pages on the paper"] label', "One page on each side");
-      check("only a booklet asks about the cover", await says("A3, full size"), await summary());
+      check("only a booklet asks about the cover", await says("A3, full size, cut marks"), await summary());
       await d.click('.dialog [aria-label="Pages on the paper"] label', "4 pages on a side");
-      check("four on a side, the cover still apart", (await says("A3, full size, cover in its own file")) && (await sheet("Cover")), await summary());
+      check("four on a side, the cover still apart", (await says("A3, full size, cut marks, 120 g/m², cover in its own file")) && (await sheet("Cover")), await summary());
+      const warned = () => when(`/no room for cut marks/.test(document.querySelector(".dialog .warn")?.textContent ?? "")`);
+      check("no room for marks is said", await warned(), await d.evaluate(`document.querySelector(".dialog .warn")?.textContent`));
       await d.settle();
       await d.shot(process.env.TEMP + "\\c1-print-four.png");
       await d.key("Escape");
 
-      const base = { format: "pdf", form: "folder", bleed: false, folios: true };
+      const base = { format: "pdf", form: "folder", bleed: false, folios: true, marks: false, creep: null, blanks: "end" };
+      const cut = { marks: true, creep: 170 };
       const write = (name, preset) => d.invoke("project_edition_export", { edition, preset: { ...base, ...preset }, finals: null, path: `${out}\\${name}.pdf` });
       const home = await write("home", { layout: "booklet", paper: "a4", clear_edge: true, cover_apart: false });
-      const shop = await write("shop", { layout: "booklet", paper: "sra3", clear_edge: false, cover_apart: true });
-      const four = await write("four", { layout: "booklet_four", paper: "sra3", clear_edge: false, cover_apart: true });
+      const shop = await write("shop", { ...cut, layout: "booklet", paper: "sra3", clear_edge: false, cover_apart: true });
+      const four = await write("four", { ...cut, layout: "booklet_four", paper: "sra3", clear_edge: false, cover_apart: true });
       check("one file at home, two for a copy shop", !home.cover && shop.cover?.endsWith("shop cover.pdf") && four.cover, [home, shop, four]);
       check("all are there and nothing else", fs.readdirSync(out).length === 5, fs.readdirSync(out));
       fs.rmSync(`${out}\\four.pdf`);
@@ -103,7 +110,7 @@ export default {
       const refused = await d.evaluate(`window.__TAURI_INTERNALS__.invoke("project_edition_export", ${JSON.stringify(asked)}).then(() => "", (e) => String(e))`);
       check("a cover's file nobody was asked about is not replaced", /four cover\.pdf/.test(refused ?? "") && !fs.existsSync(`${out}\\four.pdf`), refused);
       fs.rmSync(`${out}\\four cover.pdf`);
-      await write("four", { layout: "booklet_four", paper: "sra3", clear_edge: false, cover_apart: true });
+      await write("four", { ...cut, layout: "booklet_four", paper: "sra3", clear_edge: false, cover_apart: true });
     } finally {
       if (project) await d.invoke("project_delete", { id: project }).catch((e) => console.log("left behind:", project, String(e)));
       await d.evaluate(`${kept}.forEach(([k, v]) => (v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v))); location.reload()`);

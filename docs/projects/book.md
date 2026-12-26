@@ -92,7 +92,7 @@ keep texts inside.
 2. Say what it is for:
    - *On a screen*: facing pages side by side, or one page at a time.
    - *On paper*: printed on both sides, on a *Home printer* (A4) or in a *Copy shop* (SRA3,
-     the cover in a file of its own); one page on each side, or a **booklet**:
+     the cover in a file of its own, marks to trim to); one page on each side, or a **booklet**:
      2 pages a side (fold the stack and staple it; pages up to about A5) or 4 pages a side
      (cut the stack across the middle, lay the upper half on the lower, fold and staple;
      pages up to about A6). The pages come out in the right order once folded.

@@ -328,13 +328,17 @@ const MARK_GREY: u8 = 150;
 /// How long the dashes of a fold are, and the gaps between them (mm).
 const DASH_MM: f64 = 1.5;
 
-/// Draws where the paper is cut, a line across it, or folded, a dashed one down it.
+/// Draws where the paper is cut, a line across it, or folded, a dashed one down it, or
+/// trimmed at a page's corner, a short black one either way.
 fn draw_mark(surface: &mut Surface<'_>, mark: &Mark) {
-    let grey = rgb::Color::new(MARK_GREY, MARK_GREY, MARK_GREY);
+    let grey = if mark.kind == MarkKind::Trim { 0 } else { MARK_GREY };
+    let grey = rgb::Color::new(grey, grey, grey);
     surface.set_fill(Some(Fill { paint: grey.into(), ..Fill::default() }));
     let line = &mark.line;
     let pieces = match mark.kind {
         MarkKind::Cut => vec![MmRect { y: line.y - MARK_MM / 2.0, h: MARK_MM, ..*line }],
+        MarkKind::Trim if line.h == 0.0 => vec![MmRect { y: line.y - MARK_MM / 2.0, h: MARK_MM, ..*line }],
+        MarkKind::Trim => vec![MmRect { x: line.x - MARK_MM / 2.0, w: MARK_MM, ..*line }],
         MarkKind::Fold => {
             let thin = MmRect { x: line.x - MARK_MM / 2.0, w: MARK_MM, ..*line };
             let dashes = (line.h / (2.0 * DASH_MM)).ceil() as usize;

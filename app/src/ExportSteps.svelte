@@ -1,6 +1,6 @@
 <script lang="ts">
   // What to do with the printed paper, as small pictures with a line of words each: print,
-  // cut, stack, fold, staple.
+  // cut, stack, fold, staple, trim.
   import type { StepId } from "./lib/exportEdition";
 
   let { steps }: { steps: { id: StepId; text: string }[] } = $props();
@@ -19,6 +19,9 @@
         {:else if s.id === "cut"}
           {@render sheet(32, 6, 56, 38)}{@render sheet(32, 48, 56, 38, true)}
           <path d="M18 46H102" class="cut" />
+        {:else if s.id === "trim"}
+          {@render sheet(30, 8, 60, 76, true)}<rect x="30" y="16" width="52" height="60" class="paper" />
+          <path d="M26 16H98M26 76H98M82 4V88" class="cut" />
         {:else if s.id === "stack"}
           {@render sheet(24, 40, 70, 46, true)}{@render sheet(31, 22, 70, 46)}
           <path d="M66 3v13m-5-5 5 6 5-6" class="move" />

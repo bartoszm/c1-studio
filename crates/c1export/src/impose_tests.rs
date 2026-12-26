@@ -346,3 +346,173 @@ fn a5_keeps_its_size_on_a_copy_shops_paper() {
         assert_eq!((run.scale, run.paper), (1.0, paper), "{layout:?} on {paper:?}");
     }
 }
+
+#[test]
+fn blanks_go_where_they_are_asked() {
+    for layout in [Imposition::Booklet, Imposition::BookletFour] {
+        for (first, binding) in
+            [(Side::Right, Binding::Left), (Side::Left, Binding::Left), (Side::Left, Binding::Right)]
+        {
+            for n in 1..=100 {
+                for blanks in [Blanks::End, Blanks::Front, Blanks::Last] {
+                    let how = Setup { blanks, ..layout.into() };
+                    let doc = book(n, first, binding);
+                    let read: Vec<Option<usize>> = made(&doc, how).into_iter().flatten().collect();
+                    let pages: Vec<usize> = read.iter().flatten().copied().collect();
+                    assert_eq!(pages, (0..n).collect::<Vec<_>>(), "{layout:?} of {n}, {blanks:?}");
+                    let (run, end) = (print_run(&doc, how).unwrap(), print_run(&doc, layout).unwrap());
+                    let all = |r: &PrintRun| r.blanks_first + r.blanks_before_last + r.blanks_last;
+                    assert_eq!((all(&run), run.papers), (all(&end), end.papers), "no more of them");
+                    let two = blanks == Blanks::Front && end.blanks_last >= 2;
+                    assert_eq!(run.blanks_first, end.blanks_first + if two { 2 } else { 0 });
+                    // (The half the cut leaves over lies in the middle: it is thrown away.)
+                    if !run.spare_half {
+                        assert_eq!(read.iter().position(Option::is_some), Some(run.blanks_first));
+                    }
+                    if blanks == Blanks::Last && n > 1 {
+                        assert_eq!((run.blanks_before_last, run.blanks_last), (end.blanks_last, 0));
+                        // It is the booklet's back.
+                        assert_eq!(read.last(), Some(&Some(n - 1)));
+                    }
+                }
+            }
+        }
+    }
+    // A cover is the back already; two in front go inside it.
+    let doc = covered(6, Side::Right);
+    let of = |blanks| Setup { blanks, ..Imposition::Booklet.into() };
+    assert_eq!(sheets(&doc, of(Blanks::Last)), sheets(&doc, of(Blanks::End)));
+    let read: Vec<Option<usize>> = made(&doc, of(Blanks::Front)).into_iter().flatten().collect();
+    assert_eq!(read[..5], [Some(0), Some(1), None, None, Some(2)]);
+    // Single pages need none.
+    let one = Setup { blanks: Blanks::Front, ..Imposition::OneUp.into() };
+    assert_eq!(sheets(&doc, one), sheets(&doc, Imposition::OneUp));
+}
+
+/// `layout` on SRA3, marked, up to its edge.
+fn shop(layout: Imposition) -> Setup {
+    Setup { paper: Paper::Sra3, clear_edge: false, marks: true, ..layout.into() }
+}
+
+#[test]
+fn corners_are_marked_off_the_pages_and_their_bleed_on_both_sides() {
+    let doc = covered(8, Side::Right);
+    for layout in PAPER {
+        for creep in [None, Some(170)] {
+            let how = Setup { cover_apart: true, creep, ..shop(layout) };
+            assert_eq!(print_run(&doc, how).unwrap().marks, Some(true), "{layout:?}");
+            for sheet in sheets(&doc, how).iter().chain(&cover_sheets(&doc, how)) {
+                let trims: Vec<MmRect> =
+                    sheet.marks.iter().filter(|m| m.kind == MarkKind::Trim).map(|m| m.line).collect();
+                let rows = if sheet.placed.len() == 4 || sheet.size.h > 400.0 && layout == Imposition::BookletFour {
+                    2
+                } else {
+                    1
+                };
+                assert_eq!(trims.len(), 8 * rows, "{layout:?}");
+                let fold = sheet.size.w / 2.0;
+                for line in &trims {
+                    assert!(line.x >= 0.0 && line.y >= 0.0);
+                    assert!(line.right() <= sheet.size.w && line.bottom() <= sheet.size.h);
+                    let long = line.w.max(line.h);
+                    assert!((TRIM_SHORT..=TRIM_LONG).contains(&long), "{long}");
+                    assert!(layout == Imposition::OneUp || line.x > fold + 1.0 || line.right() < fold - 1.0);
+                }
+                for mark in &sheet.marks {
+                    for p in &sheet.placed {
+                        let (m, c) = (&mark.line, &p.clip);
+                        let off = m.right() <= c.x + 1e-6
+                            || m.x >= c.right() - 1e-6
+                            || m.bottom() <= c.y + 1e-6
+                            || m.y >= c.bottom() - 1e-6;
+                        assert!(off, "{layout:?} {mark:?} over {c:?}");
+                    }
+                }
+                for (i, a) in sheet.placed.iter().enumerate() {
+                    assert!(sheet.placed[i + 1..].iter().all(|b| a.clip.within(&b.clip).is_none_or(|c| c.w < 1e-6)));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn photos_run_past_the_marks_but_not_over_the_fold() {
+    let doc = book(8, Side::Right, Binding::Left);
+    let front = &sheets(&doc, shop(Imposition::Booklet))[0];
+    let (left, right) = (front.placed[0], front.placed[1]);
+    // SRA3 lying: 450 by 320 mm, folded at 225.
+    assert_eq!((left.x, left.y), (77.0, 55.0));
+    assert_eq!(left.clip, MmRect { x: 74.0, y: 52.0, w: 151.0, h: 216.0 });
+    assert_eq!(right.clip, MmRect { x: 225.0, y: 52.0, w: 151.0, h: 216.0 });
+    let trims = front.marks.iter().filter(|m| m.kind == MarkKind::Trim).map(|m| m.line);
+    let first: Vec<MmRect> = trims.take(2).collect();
+    assert_eq!(first[0], MmRect { x: 69.0, y: 55.0, w: 5.0, h: 0.0 });
+    assert_eq!(first[1], MmRect { x: 376.0, y: 55.0, w: 5.0, h: 0.0 });
+}
+
+#[test]
+fn without_room_for_marks_the_sheets_are_as_without_them() {
+    let doc = book(8, Side::Right, Binding::Left);
+    for (paper, layout, clear_edge) in [
+        (Paper::A4, Imposition::Booklet, true),
+        (Paper::A4, Imposition::Booklet, false),
+        (Paper::A3, Imposition::BookletFour, false),
+        // 7.5 mm above a page: room for marks, unless the printer cannot reach the edge.
+        (Paper::Sra3, Imposition::BookletFour, true),
+    ] {
+        let plain = Setup { paper, clear_edge, ..layout.into() };
+        let marks = Setup { marks: true, ..plain };
+        assert_eq!(print_run(&doc, marks).unwrap().marks, Some(false), "{layout:?} on {paper:?}");
+        assert_eq!(print_run(&doc, plain).unwrap().marks, None);
+        assert_eq!(sheets(&doc, marks), sheets(&doc, plain));
+    }
+}
+
+#[test]
+fn inner_pages_move_to_the_fold_by_the_paper_around_them() {
+    let shifts = |doc: &ExportDoc, how: Setup| -> Vec<Vec<f64>> {
+        let still = Setup { creep: None, ..how };
+        let pairs = sheets(doc, how).into_iter().zip(sheets(doc, still));
+        pairs
+            .map(|(a, b)| {
+                assert_eq!(a.marks, b.marks, "the marks stay");
+                let fold = a.size.w / 2.0;
+                let to_fold = |(p, q): (&Placed, &Placed)| if q.x < fold - 1.0 { p.x - q.x } else { q.x - p.x };
+                a.placed.iter().zip(&b.placed).map(to_fold).collect()
+            })
+            .collect()
+    };
+    let same = |found: &[f64], wanted: f64| found.iter().all(|s| (s - wanted).abs() < 1e-9);
+    // 120 g/m² is 0.144 mm thick.
+    let t = 0.144;
+    let doc = book(32, Side::Right, Binding::Left);
+    let two = Setup { creep: Some(120), ..shop(Imposition::Booklet) };
+    for (at, side) in shifts(&doc, two).iter().enumerate() {
+        assert!(same(side, (at / 2) as f64 * t), "side {at}: {side:?}");
+    }
+    assert!((print_run(&doc, two).unwrap().creep - 7.0 * t).abs() < 1e-9);
+    // Four on a side: the lower halves go inside the upper ones.
+    let four = Setup { creep: Some(120), ..shop(Imposition::BookletFour) };
+    for (at, side) in shifts(&doc, four).iter().enumerate() {
+        assert!(same(&side[..2], (at / 2) as f64 * t) && same(&side[2..], (at / 2 + 4) as f64 * t), "{side:?}");
+    }
+    // A cover apart goes round all of them, and does not move itself.
+    let apart = Setup { cover_apart: true, ..two };
+    let doc = covered(8, Side::Right);
+    assert!(same(&shifts(&doc, apart)[0], 0.3) && same(&shifts(&doc, apart)[2], 0.3 + t));
+    assert_eq!(cover_sheets(&doc, apart), cover_sheets(&doc, Setup { creep: None, ..apart }));
+    // Never past the bleed, and not at all when nothing is folded.
+    let thick = book(200, Side::Right, Binding::Left);
+    let run = print_run(&thick, Setup { creep: Some(170), ..two }).unwrap();
+    assert_eq!(run.creep, 3.0);
+    let one = Setup { creep: Some(170), ..shop(Imposition::OneUp) };
+    assert_eq!(print_run(&thick, one).unwrap().creep, 0.0);
+    assert!(shifts(&thick, one).iter().all(|s| same(s, 0.0)));
+    // Without marks too, and never drawn over the fold.
+    let home = Setup { creep: Some(170), ..Imposition::Booklet.into() };
+    for sheet in sheets(&thick, home) {
+        let fold = sheet.size.w / 2.0;
+        assert!(sheet.placed.iter().all(|p| p.clip.right() <= fold + 1e-6 || p.clip.x >= fold - 1e-6));
+    }
+}

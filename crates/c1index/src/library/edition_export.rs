@@ -16,7 +16,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, bail};
 use c1export::book::{self, Built, PhotoInfo};
-use c1export::impose::{self, Imposition, Paper, PrintRun, Setup, Sheet};
+use c1export::impose::{self, Blanks, Imposition, Paper, PrintRun, Setup, Sheet};
 use c1export::{ExportDoc, Item, Level, MmRect, Problem, SizeMm, checks};
 use c1export_html::{Form, Sharing, Zine};
 use c1export_pdf::Written;
@@ -50,6 +50,12 @@ pub struct ExportPreset {
     pub clear_edge: bool,
     /// A booklet's cover as a file of its own, for other paper.
     pub cover_apart: bool,
+    /// On paper: marks at the pages' corners to trim to, photos running past them.
+    pub marks: bool,
+    /// A booklet's pages moved towards the fold for paper of this weight (g/m²).
+    pub creep: Option<u16>,
+    /// Where the blank pages go that a booklet needs.
+    pub blanks: Blanks,
     /// Pages with their bleed around them, and where to cut: for a print shop. Only for
     /// layouts at the book's own size.
     pub bleed: bool,
@@ -68,6 +74,9 @@ impl Default for ExportPreset {
             paper: Paper::A4,
             clear_edge: true,
             cover_apart: false,
+            marks: false,
+            creep: None,
+            blanks: Blanks::End,
             bleed: false,
             folios: true,
             form: Form::Folder,
@@ -76,12 +85,12 @@ impl Default for ExportPreset {
 }
 
 impl ExportPreset {
-    /// Whether photos are laid past the page's edge: for a shop to cut, or to reach the
-    /// paper's edge where a page all but fills it.
+    /// Whether photos are laid past the page's edge: for a shop to cut, to be trimmed
+    /// at the marks, or to reach the paper's edge where a page all but fills it.
     fn bleeds(&self) -> bool {
         match self.format {
             ExportFormat::Zine => false,
-            ExportFormat::Pdf if self.layout.on_paper() => !self.clear_edge,
+            ExportFormat::Pdf if self.layout.on_paper() => !self.clear_edge || self.marks,
             ExportFormat::Pdf => self.bleed,
         }
     }
@@ -89,7 +98,15 @@ impl ExportPreset {
     fn setup(&self) -> Setup {
         // A zine shows the book as it opens.
         let layout = if self.format == ExportFormat::Zine { Imposition::Spreads } else { self.layout };
-        Setup { layout, paper: self.paper, clear_edge: self.clear_edge, cover_apart: self.cover_apart }
+        Setup {
+            layout,
+            paper: self.paper,
+            clear_edge: self.clear_edge,
+            cover_apart: self.cover_apart,
+            marks: self.marks,
+            creep: self.creep,
+            blanks: self.blanks,
+        }
     }
 }
 

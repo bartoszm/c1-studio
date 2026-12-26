@@ -1,7 +1,7 @@
 <script lang="ts">
   // The paper a book is printed on, in the Export window: one sheet at a time, its front
   // and its back, with the book's photos and page numbers where they will be, the fold
-  // (dashed blue) and the cut (solid red).
+  // (dashed blue), the cut (solid red) and the marks to trim to (black).
   import { thumbUrl } from "./lib/api";
   import type { ExportPreview, Imposition, Sheet } from "./lib/api";
   import { cellsOf } from "./lib/exportEdition";
@@ -21,11 +21,13 @@
   ]);
   const step = (by: number) => (at = Math.max(0, Math.min(papers - 1, shown + by)));
   let folded = $derived(layout !== "one_up");
+  let trimmed = $derived(sides[2 * shown].marks.some((m) => m.kind === "trim"));
   let cut = $derived(layout === "booklet_four" && shown >= covers);
   const label = (name: string, side: Sheet) =>
     [
       `${name}: ${side.placed.length ? `pages ${side.placed.map((p) => preview.pages[p.page].number ?? "without a number").join(", ")}` : "empty"}`,
       ...(cut ? ["cut across the middle"] : []),
+      ...(trimmed ? ["trimmed to the marks"] : []),
       ...(folded ? ["folded down the middle"] : []),
     ].join(", ");
 </script>
@@ -38,7 +40,7 @@
         <rect width={w} height={h} fill="#fdfdfb" />
         {#each cellsOf(side, preview.pages) as cell (cell.page)}
           {@const page = preview.pages[cell.page]}
-          <svg x={cell.at.x} y={cell.at.y} width={cell.at.w} height={cell.at.h} viewBox="0 0 {page.trim.w} {page.trim.h}">
+          <svg x={cell.clip.x} y={cell.clip.y} width={cell.clip.w} height={cell.clip.h} viewBox="{cell.view.x} {cell.view.y} {cell.view.w} {cell.view.h}">
             <rect width={page.trim.w} height={page.trim.h} fill="#fff" stroke="#ccc" stroke-width={1 / cell.scale} />
             {#each page.photos as p, i (i)}
               <svg x={p.clip.x} y={p.clip.y} width={p.clip.w} height={p.clip.h} viewBox="{p.clip.x} {p.clip.y} {p.clip.w} {p.clip.h}">
@@ -52,6 +54,9 @@
             <text x={cell.at.x + cell.at.w / 2} y={cell.at.y + cell.at.h / 2} font-size={r} dy="0.35em">{page.number}</text>
           {/if}
         {/each}
+        {#each side.marks.filter((m) => m.kind === "trim") as { line }, i (i)}
+          <line x1={line.x} x2={line.x + line.w} y1={line.y} y2={line.y + line.h} class="trim" />
+        {/each}
         {#if folded}
           <line x1={w / 2} x2={w / 2} y1="0" y2={h} class="fold" />
         {/if}
@@ -63,10 +68,11 @@
     </figure>
   {/each}
 </div>
-{#if folded}
+{#if folded || trimmed}
   <p class="legend">
-    <span><svg viewBox="0 0 26 4" aria-hidden="true"><line x2="26" y1="2" y2="2" class="fold" /></svg>Fold</span>
+    {#if folded}<span><svg viewBox="0 0 26 4" aria-hidden="true"><line x2="26" y1="2" y2="2" class="fold" /></svg>Fold</span>{/if}
     {#if cut}<span><svg viewBox="0 0 26 4" aria-hidden="true"><line x2="26" y1="2" y2="2" class="cut" /></svg>Cut</span>{/if}
+    {#if trimmed}<span><svg viewBox="0 0 26 4" class="corner" aria-hidden="true"><line x2="26" y1="2" y2="2" class="trim" /></svg>Trim at the end</span>{/if}
   </p>
 {/if}
 <div class="step">
@@ -85,6 +91,8 @@
   line { stroke-width: 1.2; }
   .fold { stroke: #1f86d1; stroke-dasharray: 5 3; }
   .cut { stroke: #d63b3b; }
+  .trim { stroke: #000; stroke-width: 0.8; }
+  .legend .corner { background: #fdfdfb; }
   .legend { display: flex; justify-content: center; gap: 16px; margin: 6px 0 0; color: var(--muted); font-size: 12px; }
   .legend svg { width: 26px; height: 4px; margin-right: 6px; vertical-align: middle; }
   .step { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 6px; }

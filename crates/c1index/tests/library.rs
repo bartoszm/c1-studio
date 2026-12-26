@@ -4051,7 +4051,7 @@ fn a_books_captions_follow_the_catalog_until_set_and_are_written_back_through_th
 #[test]
 fn a_book_is_planned_and_written_as_a_pdf_or_a_zine_with_what_is_wrong_said_first() {
     use c1export::Level;
-    use c1export::impose::Imposition;
+    use c1export::impose::{Imposition, Paper};
     use c1index::library::{ExportFormat, ExportPreset};
     use c1projects::history::Batch;
     use c1projects::{Op as P, PhotoRef, Slot, SlotId, SlotKind};
@@ -4158,6 +4158,24 @@ fn a_book_is_planned_and_written_as_a_pdf_or_a_zine_with_what_is_wrong_said_firs
         .unwrap();
     assert_eq!(last, (covered.sheets, covered.sheets));
     assert!(written.cover.is_some_and(|c| c.starts_with(b"%PDF-")));
+    // Marks: said when the paper has no room for them, and drawn when it has.
+    let format = c1projects::edition::Format { width: 148.0, height: 210.0, ..covered.format };
+    let op = c1projects::edition::EditionOp::SetFormat { format };
+    library
+        .projects()
+        .edit_edition(edition, Batch { ops: vec![op], label: "A5".into(), coalesce: None, at: 6 })
+        .unwrap();
+    let marked = |paper| {
+        let preset = ExportPreset { paper, marks: true, creep: Some(120), clear_edge: false, ..apart };
+        library.edition_export_plan(edition, &preset, None).unwrap()
+    };
+    let (small, large) = (marked(Paper::A4), marked(Paper::Sra3));
+    let no_room =
+        |p: &c1index::library::ExportPlan| p.problems.iter().any(|p| p.what.contains("no room for cut marks"));
+    assert!(small.run.unwrap().marks == Some(false) && no_room(&small));
+    assert!(large.run.unwrap().marks == Some(true) && !no_room(&large));
+    assert!(large.preview.unwrap().cover.iter().all(|s| !s.marks.is_empty()));
+    library.projects().undo_edition(edition).unwrap();
     // Stopped between the two files: neither.
     let stopped = library
         .edition_export(edition, &apart, None, &mut |_| Ok(Some(jpeg.clone())), &mut |done, _| done < 3)

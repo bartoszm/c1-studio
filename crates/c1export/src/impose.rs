@@ -19,6 +19,11 @@
 //! and nothing of them is cut. Facing pages meet in the fold. [`print_run`] says what it
 //! comes to: how much paper, which edge to turn it over at, the blank pages added.
 //!
+//! For paper that is trimmed after ([`Setup::marks`]) short lines at the pages' corners say
+//! where, and photos run past them. A folded stack is as thick at the fold as its sheets
+//! together, which pushes the inner ones out: [`Setup::creep`] moves their pages in by as
+//! much, so that all are even once trimmed.
+//!
 //! Each page says how far it may draw ([`Placed::clip`]): into the bleed on the sheet's
 //! outer edges, never onto the page beside it.
 
@@ -89,6 +94,21 @@ impl Paper {
     }
 }
 
+/// Where the blank pages go that a booklet needs to fold.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Blanks {
+    /// After the last page, inside the cover when there is one.
+    #[default]
+    End,
+    /// Two of them, a leaf, before the first page; the rest at the end. With fewer than two
+    /// to add, at the end.
+    Front,
+    /// Before the last page, which is then the booklet's back. A book with a cover has its
+    /// back already: at the end.
+    Last,
+}
+
 /// How pages go on sheets, and on which paper.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Setup {
@@ -101,9 +121,32 @@ pub struct Setup {
     /// Whether a booklet's cover is a sheet of its own ([`cover_sheets`]), for other paper.
     /// Nothing changes for a book with no cover, or a layout that is no booklet.
     pub cover_apart: bool,
+    /// Whether the pages' corners are marked for trimming and photos run past them, on
+    /// paper with room for it ([`PrintRun::marks`]).
+    pub marks: bool,
+    /// For a booklet: the weight of the paper (g/m²) its pages are moved towards the fold
+    /// for; none, not moved.
+    pub creep: Option<u16>,
+    /// Where a booklet's blank pages go.
+    pub blanks: Blanks,
 }
 
+/// How thick (mm) a sheet of paper of `weight` g/m² is, about.
+fn thickness(weight: u16) -> f64 {
+    f64::from(weight) * 1.2 / 1000.0
+}
+
+/// The weight (g/m²) a cover on a sheet of its own is taken to have.
+const COVER_WEIGHT: u16 = 250;
+
 impl Setup {
+    /// How far (mm) the sheet `k` from the outside of the folded pages is pushed out.
+    fn pushed(&self, doc: &ExportDoc, k: usize) -> f64 {
+        let Some(weight) = self.creep.filter(|_| self.layout.folds()) else { return 0.0 };
+        let cover = if self.parts(doc) { thickness(COVER_WEIGHT) } else { 0.0 };
+        k as f64 * thickness(weight) + cover
+    }
+
     /// Whether `doc` has its cover on a sheet of its own.
     fn parts(&self, doc: &ExportDoc) -> bool {
         self.cover_apart && self.layout.folds() && has_cover(doc) && doc.pages.len() > COVER_PAGES
@@ -120,7 +163,15 @@ pub fn has_cover(doc: &ExportDoc) -> bool {
 
 impl From<Imposition> for Setup {
     fn from(layout: Imposition) -> Self {
-        Self { layout, paper: Paper::A4, clear_edge: true, cover_apart: false }
+        Self {
+            layout,
+            paper: Paper::A4,
+            clear_edge: true,
+            cover_apart: false,
+            marks: false,
+            creep: None,
+            blanks: Blanks::End,
+        }
     }
 }
 
@@ -162,8 +213,11 @@ pub struct Mark {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MarkKind {
+    /// The whole stack is cut here, before it is folded.
     Cut,
     Fold,
+    /// A page's corner: where it is trimmed at the end.
+    Trim,
 }
 
 /// The edge the paper is turned over at for its back: what a printer's two-sided setting asks.
@@ -183,9 +237,11 @@ pub struct PrintRun {
     pub flip: Flip,
     /// How large the pages are, of the book's size.
     pub scale: f64,
-    /// Blank pages added before the first, so that facing pages stay facing, and after the
-    /// last, so that the paper can be folded.
+    /// Blank pages added before the first, so that facing pages stay facing (one) or as
+    /// [`Blanks::Front`] asks (two); before the last; and after it, so that the paper can be
+    /// folded.
     pub blanks_first: usize,
+    pub blanks_before_last: usize,
     pub blanks_last: usize,
     /// For a booklet, how many sheets are folded into one another (after the cut), the
     /// cover's too; else 0.
@@ -194,6 +250,11 @@ pub struct PrintRun {
     pub cover: Option<Flip>,
     /// Whether the cut leaves one half of the last paper with nothing on it.
     pub spare_half: bool,
+    /// Whether the pages' corners are marked: false when there is no room for it, none when
+    /// it was not asked.
+    pub marks: Option<bool>,
+    /// How far (mm) the innermost pages are moved towards the fold.
+    pub creep: f64,
 }
 
 /// The sheets of `doc`, imposed as `how`: without its cover when that is apart.
@@ -205,7 +266,12 @@ pub fn sheets(doc: &ExportDoc, how: impl Into<Setup>) -> Vec<Sheet> {
         Imposition::OneUp | Imposition::Booklet | Imposition::BookletFour => {
             let Some(grid) = Grid::of(doc, how) else { return Vec::new() };
             let sides = sides(doc, how);
-            sides.iter().enumerate().map(|(at, cells)| grid.sheet(doc, cells, at.is_multiple_of(2))).collect()
+            // Four on a side, the lower halves go inside the upper ones.
+            let papers = sides.len() / 2;
+            let shift = |at: usize, row: usize| grid.shift(how.pushed(doc, at / 2 + row * papers));
+            let sheet =
+                |(at, cells): (usize, &Cells)| grid.sheet(doc, cells, at.is_multiple_of(2), &|row| shift(at, row));
+            sides.iter().enumerate().map(sheet).collect()
         }
     }
 }
@@ -219,7 +285,7 @@ pub fn cover_sheets(doc: &ExportDoc, how: impl Into<Setup>) -> Vec<Sheet> {
     let all = doc.pages.len();
     let order = [Some(0), Some(1), Some(all - 2), Some(all - 1)];
     let sides = folded(&order, doc.binding).into_iter().flatten();
-    sides.enumerate().map(|(at, cells)| grid.sheet(doc, &cells, at == 0)).collect()
+    sides.enumerate().map(|(at, cells)| grid.sheet(doc, &cells, at == 0, &|_| 0.0)).collect()
 }
 
 /// What printing `doc` as `how` comes to; none for a layout that is not for paper, and for
@@ -230,21 +296,24 @@ pub fn print_run(doc: &ExportDoc, how: impl Into<Setup>) -> Option<PrintRun> {
         return None;
     }
     let grid = Grid::of(doc, how)?;
-    let Padded { order, lead, tail } = padded(doc, how);
+    let Padded { order, lead, before_last, tail } = padded(doc, how);
     let booklet = how.layout.folds();
     let inside = if booklet { order.len() / 4 } else { 0 };
-    let cover = how.parts(doc).then(|| Grid::of_cover(doc, how)).flatten().map(|g| g.flip());
+    let cover = how.parts(doc).then(|| Grid::of_cover(doc, how)).flatten();
     Some(PrintRun {
         paper: how.paper,
         papers: sides(doc, how).len() / 2,
         flip: grid.flip(),
         scale: grid.scale,
         blanks_first: lead,
+        blanks_before_last: before_last,
         // The empty back of a last single page is no page added.
         blanks_last: if booklet { tail } else { 0 },
         folded: inside + usize::from(cover.is_some()),
-        cover,
+        marks: how.marks.then(|| grid.trim.is_some() && cover.as_ref().is_none_or(|c| c.trim.is_some())),
+        cover: cover.map(|c| c.flip()),
         spare_half: how.layout == Imposition::BookletFour && inside % 2 == 1,
+        creep: grid.shift(how.pushed(doc, inside.saturating_sub(1))),
     })
 }
 
@@ -296,13 +365,14 @@ fn placed_pages(pair: bool) -> usize {
 }
 
 /// The pages of `doc` in the order they are read on paper, with blanks (none): `lead`
-/// before the first page and `tail` after the last, inside the cover when it has one; the
+/// before the first page, `before_last` before the last and `tail` after it, inside the cover when it has one; the
 /// cover itself is left out when it is apart. A book
 /// that starts on the side read first begins with a blank: on paper, the first page is
 /// always the front of a leaf.
 struct Padded {
     order: Vec<Option<usize>>,
     lead: usize,
+    before_last: usize,
     tail: usize,
 }
 
@@ -313,18 +383,26 @@ fn padded(doc: &ExportDoc, how: Setup) -> Padded {
     let inner = leaf..all - if leaf == 0 { 0 } else { 2.min(all - leaf) };
     let lead = usize::from(doc.pages[inner.clone()].first().is_some_and(|p| p.side == first_side(doc)));
     let by = if how.layout.folds() { 4 } else { 2 };
-    let tail = (all + lead).next_multiple_of(by) - all - lead;
+    let missing = (all + lead).next_multiple_of(by) - all - lead;
+    let (lead, before_last, tail) = match how.blanks {
+        Blanks::Front if how.layout.folds() && missing >= 2 => (lead + 2, 0, missing - 2),
+        Blanks::Last if how.layout.folds() && leaf == 0 && all > 1 => (lead, missing, 0),
+        _ => (lead, 0, missing),
+    };
     let blank = |n| std::iter::repeat_n(None, n);
     // Four pages of cover are a folded sheet: taken out, the rest still folds.
     let (front, back) = if how.parts(doc) { (0..0, 0..0) } else { (0..inner.start, inner.end..all) };
+    let last = if before_last > 0 { inner.end - 1 } else { inner.end };
     let order = front
         .map(Some)
         .chain(blank(lead))
-        .chain(inner.clone().map(Some))
+        .chain((inner.start..last).map(Some))
+        .chain(blank(before_last))
+        .chain((last..inner.end).map(Some))
         .chain(blank(tail))
         .chain(back.map(Some))
         .collect();
-    Padded { order, lead, tail }
+    Padded { order, lead, before_last, tail }
 }
 
 /// The pages on a side of the paper, from the top left across and down; none for a blank.
@@ -371,7 +449,27 @@ struct Grid {
     cell: SizeMm,
     scale: f64,
     clear_edge: bool,
+    /// The marks at the pages' corners, when asked for and there is room.
+    trim: Option<Trim>,
 }
+
+/// The marks at a page's corners: how far off it they start, past its bleed, and how long
+/// they are.
+#[derive(Clone, Copy)]
+struct Trim {
+    /// How far photos run past the page.
+    reach: f64,
+    off: f64,
+    long: f64,
+}
+
+/// The least (mm) a corner mark is off its page.
+const TRIM_OFF: f64 = 3.0;
+/// The longest and the shortest a corner mark is.
+const TRIM_LONG: f64 = 5.0;
+const TRIM_SHORT: f64 = 3.0;
+/// The furthest pages are moved towards the fold when there is no bleed to say it.
+const CREEP_MOST: f64 = 3.0;
 
 /// The least room (mm) above a page that a fold is marked in.
 const MARK_ROOM: f64 = 3.0;
@@ -395,14 +493,33 @@ impl Grid {
         // so that pages above and below it are in the same place once cut.
         let across = cell.w - edge * if columns == 1 { 2.0 } else { 1.0 };
         let scale = (across / page.w).min((cell.h - 2.0 * edge) / page.h).min(1.0);
-        Some(Self { paper, columns, cell, scale, clear_edge: how.clear_edge })
+        Some(Self { paper, columns, cell, scale, clear_edge: how.clear_edge, trim: None }.marked(doc, how))
     }
 
     /// The cover's own sheet, its pages as large as those inside it.
     fn of_cover(doc: &ExportDoc, how: Setup) -> Option<Self> {
         let inside = Self::of(doc, how)?.scale;
         let grid = Self::of(doc, Setup { layout: Imposition::Booklet, ..how })?;
-        Some(Self { scale: grid.scale.min(inside), ..grid })
+        Some(Self { scale: grid.scale.min(inside), ..grid }.marked(doc, how))
+    }
+
+    /// With marks at its pages' corners, if `how` asks for them and they fit all round, in
+    /// what the printer reaches.
+    fn marked(self, doc: &ExportDoc, how: Setup) -> Self {
+        let Page { trim, bleed, .. } = &doc.pages[0];
+        let beside = (self.cell.w - trim.w * self.scale) / if self.columns == 1 { 2.0 } else { 1.0 };
+        let above = (self.cell.h - trim.h * self.scale) / 2.0;
+        let room = beside.min(above) - if self.clear_edge { CLEAR_MM } else { 0.0 };
+        let reach = bleed * self.scale;
+        let off = TRIM_OFF.max(reach);
+        let long = (room - off).min(TRIM_LONG);
+        Self { trim: (how.marks && long >= TRIM_SHORT).then_some(Trim { reach, off, long }), ..self }
+    }
+
+    /// How far pages are moved for paper `pushed` out so far: where it is trimmed at the
+    /// marks no further than the bleed, so that no white shows at the edge.
+    fn shift(&self, pushed: f64) -> f64 {
+        pushed.min(self.trim.map_or(CREEP_MOST, |t| t.reach))
     }
 
     /// Turned over sideways, as the pages of a book are: at the paper's upright edge.
@@ -410,29 +527,42 @@ impl Grid {
         if self.paper.w < self.paper.h { Flip::Long } else { Flip::Short }
     }
 
-    fn sheet(&self, doc: &ExportDoc, cells: &[Option<usize>], front: bool) -> Sheet {
-        let placed = cells.iter().enumerate().filter_map(|(at, page)| Some(self.place(doc, at, (*page)?))).collect();
-        let marks = if front { self.marks(doc, cells.len() / self.columns) } else { Vec::new() };
+    /// A side of the paper with the pages `cells`, those of a row moved `shift` to the fold.
+    fn sheet(&self, doc: &ExportDoc, cells: &[Option<usize>], front: bool, shift: &dyn Fn(usize) -> f64) -> Sheet {
+        let place = |(at, page): (usize, &Option<usize>)| Some(self.place(doc, at, (*page)?, shift(at / self.columns)));
+        let placed = cells.iter().enumerate().filter_map(place).collect();
+        let rows = cells.len() / self.columns;
+        let mut marks = if front { self.marks(doc, rows) } else { Vec::new() };
+        marks.extend(self.corners(doc, rows));
         Sheet { size: self.paper, bleed: 0.0, placed, marks }
     }
 
-    /// The page `page` in the cell `at`: in the middle of its height, against the fold.
-    fn place(&self, doc: &ExportDoc, at: usize, page: usize) -> Placed {
+    /// The page `page` in the cell `at`: in the middle of its height, against the fold and
+    /// `shift` over it, where what is past the fold is not drawn.
+    fn place(&self, doc: &ExportDoc, at: usize, page: usize, shift: f64) -> Placed {
         let (column, row) = (at % self.columns, at / self.columns);
         let Page { trim, bleed, .. } = &doc.pages[page];
         let (w, h) = (trim.w * self.scale, trim.h * self.scale);
         let cell =
             MmRect { x: column as f64 * self.cell.w, y: row as f64 * self.cell.h, w: self.cell.w, h: self.cell.h };
-        let x = match (self.columns, column) {
-            (1, _) => cell.x + (cell.w - w) / 2.0,
-            (_, 0) => cell.right() - w,
-            _ => cell.x,
+        // Where it is trimmed, and where it is drawn.
+        let (cut, x) = match (self.columns, column) {
+            (1, _) => (cell.x + (cell.w - w) / 2.0, cell.x + (cell.w - w) / 2.0),
+            (_, 0) => (cell.right() - w, cell.right() - w + shift),
+            _ => (cell.x, cell.x - shift),
         };
         let y = cell.y + (cell.h - h) / 2.0;
+        let reach = bleed * self.scale;
+        if self.trim.is_some() {
+            // Past the marks on every side but the fold.
+            let left = if self.columns == 2 && column == 1 { cut } else { cut - reach };
+            let right = if self.columns == 2 && column == 0 { cut + w } else { cut + w + reach };
+            let clip = MmRect { x: left, y: y - reach, w: right - left, h: h + 2.0 * reach };
+            return Placed { page, x, y, scale: self.scale, clip };
+        }
         let (mut left, mut top, mut right, mut bottom) = (x, y, x + w, y + h);
         if !self.clear_edge {
             // A hair short of the paper's edge, a photo that bleeds goes on to it.
-            let reach = bleed * self.scale;
             let to = |edge: &mut f64, paper: f64| {
                 if (*edge - paper).abs() <= reach {
                     *edge = paper;
@@ -443,7 +573,33 @@ impl Grid {
             to(&mut top, cell.y);
             to(&mut bottom, cell.bottom());
         }
+        if self.columns == 2 {
+            (left, right) = (left.max(cell.x), right.min(cell.right()));
+        }
         Placed { page, x, y, scale: self.scale, clip: MmRect { x: left, y: top, w: right - left, h: bottom - top } }
+    }
+
+    /// The corners of the pages in `rows`: two lines at each, off the page, none at the fold.
+    fn corners(&self, doc: &ExportDoc, rows: usize) -> Vec<Mark> {
+        let Some(Trim { off, long, .. }) = self.trim else { return Vec::new() };
+        let (w, h) = (doc.pages[0].trim.w * self.scale, doc.pages[0].trim.h * self.scale);
+        let half = w * self.columns as f64 / 2.0;
+        let (left, right) = (self.paper.w / 2.0 - half, self.paper.w / 2.0 + half);
+        let mut out = Vec::new();
+        for row in 0..rows {
+            let top = row as f64 * self.cell.h + (self.cell.h - h) / 2.0;
+            for y in [top, top + h] {
+                for x in [left - off - long, right + off] {
+                    out.push(Mark { kind: MarkKind::Trim, line: MmRect { x, y, w: long, h: 0.0 } });
+                }
+            }
+            for x in [left, right] {
+                for y in [top - off - long, top + h + off] {
+                    out.push(Mark { kind: MarkKind::Trim, line: MmRect { x, y, w: 0.0, h: long } });
+                }
+            }
+        }
+        out
     }
 
     /// Where a side is cut, and the fold above and below its pages where there is room.
@@ -457,7 +613,7 @@ impl Grid {
                 out.push(Mark { kind: MarkKind::Cut, line: MmRect { x: 0.0, y: top, w: self.paper.w, h: 0.0 } });
             }
             if self.columns == 2 && room >= MARK_ROOM {
-                let long = (room - 1.0).min(MARK_LONG);
+                let long = (room - self.trim.map_or(1.0, |t| t.off)).min(MARK_LONG);
                 for y in [top, top + self.cell.h - long] {
                     out.push(Mark { kind: MarkKind::Fold, line: MmRect { x: middle, y, w: 0.0, h: long } });
                 }

@@ -2334,6 +2334,8 @@ export const projectEditionCaptionToSource = (edition: EditionId, slot: SlotId) 
  *  the order that folds into a booklet. */
 export type Paper = "a4" | "letter" | "a3" | "sra3";
 export type Imposition = "singles" | "spreads" | "one_up" | "booklet" | "booklet_four";
+/** Where the blank pages go that a booklet needs: at the end, two in front, or before the last page. */
+export type Blanks = "end" | "front" | "last";
 /** How a book is exported. */
 export type ExportPreset = {
   /** A PDF, or an online zine to page through in a browser. */
@@ -2346,6 +2348,12 @@ export type ExportPreset = {
   clear_edge: boolean;
   /** A booklet's cover as a file of its own, for other paper. */
   cover_apart: boolean;
+  /** On paper: marks at the pages' corners to trim to, photos running past them. */
+  marks: boolean;
+  /** A booklet's pages moved towards the fold for paper of this weight (g/m²); null: not moved. */
+  creep: number | null;
+  /** Where a booklet's blank pages go. */
+  blanks: Blanks;
   /** Pages with their bleed around them, and where to cut. Not for the layouts on paper. */
   bleed: boolean;
   /** Page numbers on the pages the book numbers (its Text styles); false: none (c1cat --no-folios). */
@@ -2364,6 +2372,7 @@ export type PrintRun = {
   /** How large the pages are, of the book's size. */
   scale: number;
   blanks_first: number;
+  blanks_before_last: number;
   blanks_last: number;
   /** How many sheets are folded into one another, the cover's too; 0 when none are. */
   folded: number;
@@ -2371,9 +2380,18 @@ export type PrintRun = {
   cover: "long" | "short" | null;
   /** The cut leaves one half with nothing on it. */
   spare_half: boolean;
+  /** The pages' corners are marked; false: there is no room for it, null: not asked. */
+  marks: boolean | null;
+  /** How far (mm) the innermost pages are moved towards the fold. */
+  creep: number;
 };
-/** A side of the paper: the book's pages on it, by their index, where and how large (mm). */
-export type Sheet = { size: SizeMm; placed: { page: number; x: number; y: number; scale: number }[] };
+/** A side of the paper: the book's pages on it, by their index, where, how large and how far
+ *  they draw (mm), and the lines printed to cut, fold and trim at. */
+export type Sheet = {
+  size: SizeMm;
+  placed: { page: number; x: number; y: number; scale: number; clip: MmRect }[];
+  marks: { kind: "cut" | "fold" | "trim"; line: MmRect }[];
+};
 /** The sides of the paper, a front and its back in turn, and the book's pages with their photos. */
 export type ExportPreview = {
   sides: Sheet[];

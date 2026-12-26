@@ -1774,11 +1774,20 @@ side), kept in the file as they are, or as an online zine. First say what it is 
     A4, or A5 on SRA3, on half the paper.
 
   *Home printer* starts with A4, the cover as the booklet's outer sheet and 5 mm left at
-  the edge. *Copy shop, or cut by hand* starts with SRA3, pages at full size and the cover
-  apart. *Details* under them sets the paper (A4, Letter, A3 or SRA3), the cover and the
-  edge; each place remembers its own. *Cover in a file of its own* (for a booklet of a book
+  the edge. *Copy shop, or cut by hand* starts with SRA3, pages at full size, the cover
+  apart, cut marks and a correction for paper of 120 g/m². *Details* under them sets the paper (A4, Letter, A3 or SRA3), the cover, the
+  edge and the rest below; each place remembers its own. *Cover in a file of its own* (for a booklet of a book
   with a cover) writes two PDFs, `Zine.pdf` with the pages inside and `Zine cover.pdf`
   with the cover's one sheet, to print on heavier paper and lay round the rest.
+
+  *Cut marks* are short lines at the pages' corners, on both sides, to trim to once the
+  booklet is stapled; photos at the edge run past them, so that no white shows. They need
+  about 6 mm around the pages (11 mm with 5 mm left at the edge); without the room the
+  window says so and there are none. *Paper weight* corrects for thickness: folded into one another, the inner
+  sheets stick out, so their pages move towards the fold by as much and all are even once
+  trimmed. *Blank pages* puts those a booklet needs to fold at the end, two in front (when
+  it needs two or more), or before the last page, which is then the back (for a book with
+  no cover).
 
   The pages are put on the paper in the order that comes out right once folded, with blank
   pages added where needed. The window shows each sheet's front and back, says how many

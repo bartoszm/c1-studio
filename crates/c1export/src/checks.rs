@@ -75,6 +75,13 @@ pub fn printed(
             out.push(Problem::note(None, format!("{words} print at {size:.1} pt, which may be too small to read")));
         }
     }
+    if let Some(run) = run.filter(|r| r.marks == Some(false)) {
+        let what = format!(
+            "{} has no room for cut marks around the pages, so there are none: use larger paper, or fewer pages on a side",
+            run.paper.name()
+        );
+        out.push(Problem::warning(None, what));
+    }
     if let Some(run) = run.filter(|r| r.folded > STAPLED) {
         let what = format!("{} sheets are folded into one another, likely too many to staple", run.folded);
         out.push(Problem::warning(None, what));

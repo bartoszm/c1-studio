@@ -16,11 +16,11 @@
   import { onMount, untrack } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import * as api from "./lib/api";
-  import type { EditionId, ExportDone, ExportPlan, ExportPreset, ExportProgress, FinalFile, FinalPhoto, Imposition, Sharing } from "./lib/api";
+  import type { Blanks, EditionId, ExportDone, ExportPlan, ExportPreset, ExportProgress, FinalFile, FinalPhoto, Imposition, Sharing } from "./lib/api";
   import { backdrop } from "./lib/backdrop";
   import ExportSheets from "./ExportSheets.svelte";
   import ExportSteps from "./ExportSteps.svelte";
-  import { GOALS, HOME_LAYOUTS, PAPERS, PLACES, SCREEN_LAYOUTS, ZINE_FORMS, sharingFrom, sharingKept, sharingOf, choiceFrom, fileText, finalCounts, folds, finalsOf, finalsText, foldingSteps, lineText, onPages, placeText, planText, presetOf, printText, problemLines, runText, sizeText, sourceFrom } from "./lib/exportEdition";
+  import { BLANKS, GOALS, WEIGHTS, blanksOf, HOME_LAYOUTS, PAPERS, PLACES, SCREEN_LAYOUTS, ZINE_FORMS, sharingFrom, sharingKept, sharingOf, choiceFrom, fileText, finalCounts, folds, finalsOf, finalsText, foldingSteps, lineText, onPages, placeText, planText, presetOf, printText, problemLines, runText, sizeText, sourceFrom } from "./lib/exportEdition";
   import type { Choice, PhotoSource } from "./lib/exportEdition";
   import { keepJson, readJson } from "./lib/stored";
   import { logShown } from "./lib/errors.svelte";
@@ -311,7 +311,7 @@
                 {/each}
               </div>
               <details bind:open={choice.details}>
-                <summary>Details: {placeText(place, cover)}</summary>
+                <summary>Details: {placeText(place, cover, folds(choice.home))}</summary>
                 <label class="field"><span>Paper</span>
                   <select bind:value={place.paper}>
                     {#each PAPERS as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
@@ -327,6 +327,26 @@
                   <label class="option"><input type="radio" name="edge" bind:group={place.clearEdge} value={true} /><span>Leave 5 mm at the edge<small>Most printers at home cannot print there</small></span></label>
                   <label class="option"><input type="radio" name="edge" bind:group={place.clearEdge} value={false} /><span>Full size<small>Up to the edge, for a printer that prints without margins, or larger paper</small></span></label>
                 </div>
+                <label class="option"><input type="checkbox" bind:checked={place.marks} /><span>Cut marks<small>At the corners, to trim to; photos at the edge run past them</small></span></label>
+                {#if folds(choice.home)}
+                  <label class="field" title="Folded into one another, the inner sheets stick out by the paper's thickness. Their pages move towards the fold by as much, so that all are even once trimmed.">
+                    <span>Paper weight</span>
+                    <select bind:value={place.creep}>
+                      <option value={null}>No correction for thickness</option>
+                      {#each WEIGHTS as w (w)}<option value={w}>Correct for {w} g/m²</option>{/each}
+                    </select>
+                  </label>
+                  {#if paper && blanksOf(paper).count}
+                    {@const blanks = blanksOf(paper)}
+                    <label class="field"><span>Blank pages</span>
+                      <select value={blanks.at} onchange={(e) => (choice.blanks = e.currentTarget.value as Blanks)}>
+                        {#each BLANKS as b (b.id)}
+                          <option value={b.id} disabled={(b.id === "front" && blanks.count < 2) || (b.id === "last" && plan?.has_cover)}>{b.name}</option>
+                        {/each}
+                      </select>
+                    </label>
+                  {/if}
+                {/if}
               </details>
             </div>
           {:else}

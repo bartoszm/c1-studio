@@ -2,7 +2,7 @@
 // gives, how to print and fold it, and its problems said once each, however many pages
 // have them.
 
-import type { ExportPlan, ExportPreset, ExportProblem, FinalMatch, Finals, Imposition, MmRect, Paper, PrintRun, Sharing, Sheet } from "./api";
+import type { Blanks, ExportPlan, ExportPreset, ExportProblem, FinalMatch, Finals, Imposition, MmRect, Paper, PrintRun, Sharing, Sheet } from "./api";
 
 /** What an export is for: it decides which layouts and options the window offers. */
 export type Goal = "screen" | "online" | "home" | "shop";
@@ -19,6 +19,10 @@ export type PlaceSetup = {
   clearEdge: boolean;
   /** A booklet's cover as a file of its own. */
   coverApart: boolean;
+  /** Marks to trim to, photos running past them. */
+  marks: boolean;
+  /** A booklet's pages moved towards the fold, for paper of this weight (g/m²). */
+  creep: number | null;
 };
 
 /** What the window remembers: the goal, and what was chosen for each. */
@@ -31,6 +35,8 @@ export type Choice = {
   /** On paper: where it is printed, and how each place prints. */
   place: Place;
   places: Record<Place, PlaceSetup>;
+  /** Where a booklet's blank pages go. */
+  blanks: Blanks;
   /** Whether the place's details are open. */
   details: boolean;
   /** For a print shop: pages with their bleed. */
@@ -60,13 +66,20 @@ export const HOME_LAYOUTS: { id: HomeLayout; name: string; hint: string }[] = [
 ];
 export const PLACES: { id: Place; name: string; hint: string }[] = [
   { id: "home", name: "Home printer", hint: "A4 or Letter, one paper" },
-  { id: "copyshop", name: "Copy shop, or cut by hand", hint: "Larger paper, true size, cover apart" },
+  { id: "copyshop", name: "Copy shop, or cut by hand", hint: "Larger paper, true size, cut marks" },
 ];
 export const PAPERS: { id: Paper; name: string }[] = [
   { id: "a4", name: "A4" },
   { id: "letter", name: "Letter" },
   { id: "a3", name: "A3" },
   { id: "sra3", name: "SRA3" },
+];
+/** The papers a booklet's inner pages can be moved in for. */
+export const WEIGHTS = [90, 120, 170];
+export const BLANKS: { id: Blanks; name: string }[] = [
+  { id: "end", name: "At the end" },
+  { id: "front", name: "Two in front, the rest at the end" },
+  { id: "last", name: "Before the last page" },
 ];
 const paperName = (id: Paper) => PAPERS.find((p) => p.id === id)?.name ?? id;
 /** Whether a layout is folded into a booklet. */
@@ -80,9 +93,10 @@ export const DEFAULT_CHOICE: Choice = {
   form: "folder",
   place: "home",
   places: {
-    home: { paper: "a4", clearEdge: true, coverApart: false },
-    copyshop: { paper: "sra3", clearEdge: false, coverApart: true },
+    home: { paper: "a4", clearEdge: true, coverApart: false, marks: false, creep: null },
+    copyshop: { paper: "sra3", clearEdge: false, coverApart: true, marks: true, creep: 120 },
   },
+  blanks: "end",
   details: false,
   bleed: true,
   steps: true,
@@ -103,6 +117,8 @@ export function choiceFrom(kept: unknown): Choice {
       // Kept on its own before there were places, when all printing was at home.
       clearEdge: flag(p.clearEdge, id === "home" ? flag(k.clearEdge, or.clearEdge) : or.clearEdge),
       coverApart: flag(p.coverApart, or.coverApart),
+      marks: flag(p.marks, or.marks),
+      creep: p.creep === null || WEIGHTS.includes(p.creep as number) ? (p.creep as number | null) : or.creep,
     };
   };
   return {
@@ -112,6 +128,7 @@ export function choiceFrom(kept: unknown): Choice {
     form: one(ZINE_FORMS, k.form, d.form),
     place: one(PLACES, k.place, d.place),
     places: { home: setup("home"), copyshop: setup("copyshop") },
+    blanks: one(BLANKS, k.blanks, d.blanks),
     details: flag(k.details, d.details),
     bleed: flag(k.bleed, d.bleed),
     steps: flag(k.steps, d.steps),
@@ -130,15 +147,20 @@ export function presetOf(c: Choice): ExportPreset {
     paper: place?.paper ?? "a4",
     clear_edge: place?.clearEdge ?? true,
     cover_apart: folds(layout) && !!place?.coverApart,
+    marks: !!place?.marks,
+    creep: folds(layout) ? (place?.creep ?? null) : null,
+    blanks: folds(layout) ? c.blanks : "end",
     bleed: c.goal === "shop" && c.bleed,
     // The book says which pages show their numbers (Text styles).
     folios: true,
   };
 }
 
-/** A place's details in a line: "SRA3, full size, cover in its own file". */
-export function placeText(p: PlaceSetup, cover: boolean): string {
+/** A place's details in a line: "SRA3, full size, cut marks, 120 g/m², cover in its own file". */
+export function placeText(p: PlaceSetup, cover: boolean, booklet: boolean): string {
   const out = [paperName(p.paper), p.clearEdge ? "5 mm left at the edge" : "full size"];
+  if (p.marks) out.push("cut marks");
+  if (booklet && p.creep) out.push(`${p.creep} g/m²`);
   if (cover) out.push(p.coverApart ? "cover in its own file" : "cover on the same paper");
   return out.join(", ");
 }
@@ -162,17 +184,28 @@ export const printText = (run: PrintRun) =>
 /** What else is worth knowing about the paper: how large the pages are, the blanks added. */
 export function runText(run: PrintRun): string {
   const out = [`Pages at ${Math.round(run.scale * 100)}% of the book's size.`];
-  if (run.blanks_first) out.push("A blank page comes first, so that facing pages stay facing.");
+  if (run.blanks_first === 1) out.push("A blank page comes first, so that facing pages stay facing.");
+  if (run.blanks_first > 1) out.push(`${plural(run.blanks_first, "blank page")} added before the first page.`);
+  if (run.blanks_before_last) out.push(`${plural(run.blanks_before_last, "blank page")} added before the last page, to fold.`);
   if (run.blanks_last) out.push(`${plural(run.blanks_last, "blank page")} added after the last page, to fold.`);
+  if (run.creep >= 0.05) out.push(`Inner pages move up to ${mm(run.creep)} mm to the fold.`);
   return out.join(" ");
 }
 
-export type StepId = "print" | "cover" | "wrap" | "cut" | "stack" | "fold" | "staple" | "bind";
+/** How many blank pages a booklet needs that can go elsewhere, and where the plan has them. */
+export function blanksOf(run: PrintRun): { count: number; at: Blanks } {
+  // One in front is there for facing pages, wherever the others go.
+  const front = run.blanks_first - (run.blanks_first % 2);
+  return { count: front + run.blanks_before_last + run.blanks_last, at: run.blanks_before_last ? "last" : front ? "front" : "end" };
+}
+
+export type StepId = "print" | "cover" | "wrap" | "cut" | "stack" | "fold" | "staple" | "trim" | "bind";
 /** What to do with the paper, step by step. */
 export function foldingSteps(layout: Imposition, run: PrintRun): { id: StepId; text: string }[] {
   const print = { id: "print" as const, text: `Print on both sides, flip on the ${run.flip} edge.` };
-  if (layout === "one_up") return [print, { id: "bind", text: "Bind at the left edge." }];
   type Step = { id: StepId; text: string };
+  const trim = (text: string): Step[] => (run.marks ? [{ id: "trim", text }] : []);
+  if (layout === "one_up") return [print, ...trim("Trim to the marks at the corners."), { id: "bind", text: "Bind at the left edge." }];
   const cover: Step[] = run.cover
     ? [{ id: "cover", text: `Print the cover's file on heavier paper, flip on the ${run.cover} edge.` }]
     : [];
@@ -181,6 +214,7 @@ export function foldingSteps(layout: Imposition, run: PrintRun): { id: StepId; t
     ...wrap,
     { id: "fold", text: "Fold the stack in the middle, the first page outside." },
     { id: "staple", text: "Staple along the fold." },
+    ...trim("Trim the three open sides to the marks on the outside."),
   ];
   if (layout === "booklet") return [print, ...cover, ...fold];
   const spare = run.spare_half ? " The last lower half is empty: leave it out." : "";
@@ -193,13 +227,16 @@ export function foldingSteps(layout: Imposition, run: PrintRun): { id: StepId; t
   ];
 }
 
-/** A page drawn in the preview: where it is on the paper, and the book's page in it. */
-export type Cell = { page: number; at: MmRect; scale: number };
+/** A page drawn in the preview: where it is on the paper, how far it draws there, and that
+ *  part of it in the page's own mm. */
+export type Cell = { page: number; at: MmRect; clip: MmRect; view: MmRect; scale: number };
 /** The pages on a side of the paper, each in its place (mm). */
 export function cellsOf(side: Sheet, pages: { trim: { w: number; h: number } }[]): Cell[] {
   return side.placed.map((p) => {
     const { w, h } = pages[p.page].trim;
-    return { page: p.page, at: { x: p.x, y: p.y, w: w * p.scale, h: h * p.scale }, scale: p.scale };
+    const { clip, scale } = p;
+    const view = { x: (clip.x - p.x) / scale, y: (clip.y - p.y) / scale, w: clip.w / scale, h: clip.h / scale };
+    return { page: p.page, at: { x: p.x, y: p.y, w: w * scale, h: h * scale }, clip, view, scale };
   });
 }
 
