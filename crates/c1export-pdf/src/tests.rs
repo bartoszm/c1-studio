@@ -326,7 +326,7 @@ fn a_photo_that_fails_is_left_out_and_the_rest_is_written() {
 #[test]
 fn a_file_is_replaced_whole_and_nothing_is_left_beside_it() {
     let dir = tempfile::tempdir().unwrap();
-    let file = |bytes: &[u8]| Written { pdf: bytes.to_vec(), problems: Vec::new() };
+    let file = |bytes: &[u8]| Written { pdf: bytes.to_vec(), cover: None, problems: Vec::new() };
     let path = dir.path().join("z.pdf");
     file(b"one").save(&path).unwrap();
     file(b"two").save(&path).unwrap();
@@ -338,6 +338,40 @@ fn a_file_is_replaced_whole_and_nothing_is_left_beside_it() {
     assert!(file(b"three").save(&taken).is_err());
     assert!(taken.join("in it").exists());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn a_cover_apart_is_saved_beside_and_never_over_a_file_nobody_asked_about() {
+    let dir = tempfile::tempdir().unwrap();
+    let book = |bytes: &[u8]| Written { pdf: b"in".to_vec(), cover: Some(bytes.to_vec()), problems: Vec::new() };
+    let path = dir.path().join("Zine v1.2.pdf");
+    let cover = dir.path().join("Zine v1.2 cover.pdf");
+    book(b"one").save(&path).unwrap();
+    book(b"two").save(&path).unwrap();
+    assert_eq!((std::fs::read(&path).unwrap(), std::fs::read(&cover).unwrap()), (b"in".to_vec(), b"two".to_vec()));
+    // Only the cover's file is there: it stays.
+    std::fs::remove_file(&path).unwrap();
+    let refused = book(b"three").save(&path).unwrap_err().to_string();
+    assert!(refused.contains("Zine v1.2 cover.pdf"), "{refused}");
+    assert_eq!(std::fs::read(&cover).unwrap(), b"two");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn a_cover_apart_is_two_pages_of_its_paper() {
+    let mut doc = zine(12, PageDefault::Margin);
+    let at = [0, 1, doc.pages.len() - 2, doc.pages.len() - 1];
+    for page in at {
+        doc.pages[page].cover = true;
+    }
+    let paper = impose::Paper::Sra3;
+    let how = impose::Setup { paper, cover_apart: true, ..Imposition::BookletFour.into() };
+    let sheets = impose::cover_sheets(&doc, how);
+    let out = write(&doc, &sheets, Options::default(), &mut |key| Ok(Some(jpeg(key))), &mut |_, _| true);
+    let pdf = lopdf::Document::load_mem(&out.unwrap().unwrap().pdf).unwrap();
+    let media = page_boxes(&pdf, b"MediaBox");
+    assert_eq!(media.len(), 2);
+    assert!(media.iter().all(|m| close(m[2], 450.0) && close(m[3], 320.0)), "{media:?}");
 }
 
 #[test]

@@ -340,6 +340,7 @@ not change anything.
 & $c1 book list                                  # every project's books and exhibitions, with their ids
 & $c1 book export "Zine" -o zine.pdf             # facing pages side by side, for a screen
 & $c1 book export "Zine" -o print.pdf --layout booklet    # on A4, to fold and staple
+& $c1 book export "Zine" -o print.pdf --layout booklet --paper sra3 --full-size --cover-apart   # for a copy shop: also "print cover.pdf"
 & $c1 book export <id> -o shop.pdf --layout singles --bleed   # one page a PDF page, with bleed and where to cut
 & $c1 book export "Zine" -o final.pdf --photos D:\print\zine     # from the photos' final files
 & $c1 book export "Zine" -o final.pdf --photos D:\print\zine --pick "DSCF2731=D:\print\DSCF2731 bw.jpg"
@@ -354,12 +355,13 @@ in the app; it takes the book's id, or its name when only one book has it. `--la
 |---|---|
 | `spreads` (default) | facing pages side by side, for a screen |
 | `singles` | one page each, as a print shop wants it |
-| `a4` | A4, one page on each side |
-| `booklet` | A4, two pages on each side, to fold and staple |
-| `booklet4` | A4, four pages on each side, to cut in half, fold and staple |
+| `a4` | the paper, one page on each side |
+| `booklet` | the paper, two pages on each side, to fold and staple |
+| `booklet4` | the paper, four pages on each side, to cut in half, fold and staple |
 
-For the A4 layouts it says how much paper it takes, which edge to flip it on, and how
-large the pages are; `--full-size` uses the paper up to its edge instead of leaving 5 mm.
+For the last three `--paper` is `a4` (the default), `letter`, `a3` or `sra3`, and it says
+how much paper it takes, which edge to flip it on, and how large the pages are. With
+`--cover-apart` a booklet's cover is a PDF of its own beside the other (`print cover.pdf`); `--full-size` uses the paper up to its edge instead of leaving 5 mm.
 `--bleed` is for `singles` and `spreads`, `--no-folios` leaves the page numbers out. What
 is wrong (a photo that cannot be read, a text that does not fit, a photo soft or a text
 too small at its size) is printed after, and the file is still written.
@@ -376,7 +378,7 @@ folder `-o` names (empty, or one this book was exported to; only what the export
 replaced), or as one file when `-o` ends in `.html`. `--title`, `--description`,
 `--author`, `--rights` and `--address` (where it will be on the web, for a link's
 picture) say what the page says of itself; `--photos` and `--pick` work as for a PDF.
-`--layout`, `--bleed` and `--full-size` are for a PDF.
+`--layout`, `--paper`, `--cover-apart`, `--bleed` and `--full-size` are for a PDF.
 
 ## Analysis
 

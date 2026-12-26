@@ -9,16 +9,19 @@
   let { preview, layout }: { preview: ExportPreview; layout: Imposition } = $props();
 
   let at = $state(0);
-  let papers = $derived(preview.sides.length / 2);
+  /** The cover's own sheet first, when it is apart, then the others. */
+  let sides = $derived([...preview.cover, ...preview.sides]);
+  let covers = $derived(preview.cover.length / 2);
+  let papers = $derived(sides.length / 2);
   /** The sheet shown: another layout can have fewer. */
   let shown = $derived(Math.min(at, papers - 1));
   let faces = $derived([
-    { name: "Front", side: preview.sides[2 * shown] },
-    { name: "Back", side: preview.sides[2 * shown + 1] },
+    { name: "Front", side: sides[2 * shown] },
+    { name: "Back", side: sides[2 * shown + 1] },
   ]);
   const step = (by: number) => (at = Math.max(0, Math.min(papers - 1, shown + by)));
   let folded = $derived(layout !== "one_up");
-  let cut = $derived(layout === "booklet_four");
+  let cut = $derived(layout === "booklet_four" && shown >= covers);
   const label = (name: string, side: Sheet) =>
     [
       `${name}: ${side.placed.length ? `pages ${side.placed.map((p) => preview.pages[p.page].number ?? "without a number").join(", ")}` : "empty"}`,
@@ -68,7 +71,7 @@
 {/if}
 <div class="step">
   <button aria-label="Previous sheet" disabled={shown === 0} onclick={() => step(-1)}>‹</button>
-  <span aria-live="polite">Sheet {shown + 1} of {papers}</span>
+  <span aria-live="polite">{shown < covers ? "Cover" : `Sheet ${shown - covers + 1} of ${papers - covers}`}</span>
   <button aria-label="Next sheet" disabled={shown >= papers - 1} onclick={() => step(1)}>›</button>
 </div>
 

@@ -15,6 +15,7 @@ c1index.workspace = true
 c1projects.workspace = true
 c1export.workspace = true
 c1export-html.workspace = true
+c1export-pdf.workspace = true
 c1image.workspace = true
 image.workspace = true
 anyhow.workspace = true

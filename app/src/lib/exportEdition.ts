@@ -2,13 +2,24 @@
 // gives, how to print and fold it, and its problems said once each, however many pages
 // have them.
 
-import type { ExportPlan, ExportPreset, ExportProblem, FinalMatch, Finals, Imposition, MmRect, PrintRun, Sharing, Sheet } from "./api";
+import type { ExportPlan, ExportPreset, ExportProblem, FinalMatch, Finals, Imposition, MmRect, Paper, PrintRun, Sharing, Sheet } from "./api";
 
 /** What an export is for: it decides which layouts and options the window offers. */
 export type Goal = "screen" | "online" | "home" | "shop";
 export type ZineForm = ExportPreset["form"];
 export type ScreenLayout = "spreads" | "singles";
 export type HomeLayout = "one_up" | "booklet" | "booklet_four";
+
+/** Where the paper is printed: it decides what the details start as. */
+export type Place = "home" | "copyshop";
+/** How a place prints. */
+export type PlaceSetup = {
+  paper: Paper;
+  /** The paper's outer 5 mm stay empty. */
+  clearEdge: boolean;
+  /** A booklet's cover as a file of its own. */
+  coverApart: boolean;
+};
 
 /** What the window remembers: the goal, and what was chosen for each. */
 export type Choice = {
@@ -17,8 +28,11 @@ export type Choice = {
   home: HomeLayout;
   /** Online: a folder to put on a site, or one file to send. */
   form: ZineForm;
-  /** Printing at home: the paper's outer 5 mm stay empty. */
-  clearEdge: boolean;
+  /** On paper: where it is printed, and how each place prints. */
+  place: Place;
+  places: Record<Place, PlaceSetup>;
+  /** Whether the place's details are open. */
+  details: boolean;
   /** For a print shop: pages with their bleed. */
   bleed: boolean;
   /** Whether the steps for folding are shown. */
@@ -28,7 +42,7 @@ export type Choice = {
 export const GOALS: { id: Goal; name: string; hint: string }[] = [
   { id: "screen", name: "On a screen", hint: "A PDF to read" },
   { id: "online", name: "Online", hint: "To put on a site or send" },
-  { id: "home", name: "Print at home", hint: "On A4, booklets" },
+  { id: "home", name: "On paper", hint: "Booklets, at home or a copy shop" },
   { id: "shop", name: "For a print shop", hint: "Bleed and trim" },
 ];
 export const ZINE_FORMS: { id: ZineForm; name: string; hint: string }[] = [
@@ -41,9 +55,22 @@ export const SCREEN_LAYOUTS: { id: ScreenLayout; name: string; hint: string }[] 
 ];
 export const HOME_LAYOUTS: { id: HomeLayout; name: string; hint: string }[] = [
   { id: "one_up", name: "One page on each side", hint: "In order, to bind at the edge" },
-  { id: "booklet", name: "Booklet, 2 pages on a side", hint: "Folded once: pages up to A5" },
-  { id: "booklet_four", name: "Booklet, 4 pages on a side", hint: "Cut in half, then folded: pages up to A6" },
+  { id: "booklet", name: "Booklet, 2 pages on a side", hint: "Folded once, stapled in the fold" },
+  { id: "booklet_four", name: "Booklet, 4 pages on a side", hint: "Cut in half, then folded: half the paper" },
 ];
+export const PLACES: { id: Place; name: string; hint: string }[] = [
+  { id: "home", name: "Home printer", hint: "A4 or Letter, one paper" },
+  { id: "copyshop", name: "Copy shop, or cut by hand", hint: "Larger paper, true size, cover apart" },
+];
+export const PAPERS: { id: Paper; name: string }[] = [
+  { id: "a4", name: "A4" },
+  { id: "letter", name: "Letter" },
+  { id: "a3", name: "A3" },
+  { id: "sra3", name: "SRA3" },
+];
+const paperName = (id: Paper) => PAPERS.find((p) => p.id === id)?.name ?? id;
+/** Whether a layout is folded into a booklet. */
+export const folds = (l: Imposition) => l === "booklet" || l === "booklet_four";
 
 /** What a book is exported as until the user chooses: facing pages, to read on a screen. */
 export const DEFAULT_CHOICE: Choice = {
@@ -51,7 +78,12 @@ export const DEFAULT_CHOICE: Choice = {
   screen: "spreads",
   home: "booklet",
   form: "folder",
-  clearEdge: true,
+  place: "home",
+  places: {
+    home: { paper: "a4", clearEdge: true, coverApart: false },
+    copyshop: { paper: "sra3", clearEdge: false, coverApart: true },
+  },
+  details: false,
   bleed: true,
   steps: true,
 };
@@ -62,12 +94,25 @@ export function choiceFrom(kept: unknown): Choice {
   const one = <T extends string>(list: { id: T }[], v: unknown, or: T): T => list.find((x) => x.id === v)?.id ?? or;
   const flag = (v: unknown, or: boolean) => (typeof v === "boolean" ? v : or);
   const d = DEFAULT_CHOICE;
+  const object = (v: unknown) => (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const setup = (id: Place): PlaceSetup => {
+    const p = object(object(k.places)[id]);
+    const or = d.places[id];
+    return {
+      paper: one(PAPERS, p.paper, or.paper),
+      // Kept on its own before there were places, when all printing was at home.
+      clearEdge: flag(p.clearEdge, id === "home" ? flag(k.clearEdge, or.clearEdge) : or.clearEdge),
+      coverApart: flag(p.coverApart, or.coverApart),
+    };
+  };
   return {
     goal: one(GOALS, k.goal, d.goal),
     screen: one(SCREEN_LAYOUTS, k.screen, d.screen),
     home: one(HOME_LAYOUTS, k.home, d.home),
     form: one(ZINE_FORMS, k.form, d.form),
-    clearEdge: flag(k.clearEdge, d.clearEdge),
+    place: one(PLACES, k.place, d.place),
+    places: { home: setup("home"), copyshop: setup("copyshop") },
+    details: flag(k.details, d.details),
     bleed: flag(k.bleed, d.bleed),
     steps: flag(k.steps, d.steps),
   };
@@ -76,17 +121,26 @@ export function choiceFrom(kept: unknown): Choice {
 /** How the book is exported for a choice. Only what its goal offers counts. */
 export function presetOf(c: Choice): ExportPreset {
   const online = c.goal === "online";
+  const place = c.goal === "home" ? c.places[c.place] : null;
   const layout: Imposition = c.goal === "screen" ? c.screen : c.goal === "home" ? c.home : online ? "spreads" : "singles";
   return {
     format: online ? "zine" : "pdf",
     form: c.form,
     layout,
-    paper: "a4",
-    clear_edge: c.goal !== "home" || c.clearEdge,
+    paper: place?.paper ?? "a4",
+    clear_edge: place?.clearEdge ?? true,
+    cover_apart: folds(layout) && !!place?.coverApart,
     bleed: c.goal === "shop" && c.bleed,
     // The book says which pages show their numbers (Text styles).
     folios: true,
   };
+}
+
+/** A place's details in a line: "SRA3, full size, cover in its own file". */
+export function placeText(p: PlaceSetup, cover: boolean): string {
+  const out = [paperName(p.paper), p.clearEdge ? "5 mm left at the edge" : "full size"];
+  if (cover) out.push(p.coverApart ? "cover in its own file" : "cover on the same paper");
+  return out.join(", ");
 }
 
 const plural = (n: number, word: string) => `${n.toLocaleString("en")} ${word}${n === 1 ? "" : "s"}`;
@@ -97,7 +151,7 @@ export function planText(plan: ExportPlan): string {
   const what = `${plural(plan.pages, "page")}, ${plural(plan.photos, "photo")}`;
   if (plan.bytes != null) return `${what}: an online zine of ${plural(plan.sheets, "spread")}, about ${sizeText(plan.bytes)}`;
   return plan.run
-    ? `${what}: ${plural(plan.run.papers, "sheet")} of A4`
+    ? `${what}: ${plural(plan.run.papers, "sheet")} of ${paperName(plan.run.paper)}${plan.run.cover ? ", and 1 for the cover" : ""}`
     : `${what}: a PDF of ${plural(plan.sheets, "page")}, ${mm(plan.size.w)} × ${mm(plan.size.h)} mm`;
 }
 
@@ -113,19 +167,26 @@ export function runText(run: PrintRun): string {
   return out.join(" ");
 }
 
-export type StepId = "print" | "cut" | "stack" | "fold" | "staple" | "bind";
+export type StepId = "print" | "cover" | "wrap" | "cut" | "stack" | "fold" | "staple" | "bind";
 /** What to do with the paper, step by step. */
 export function foldingSteps(layout: Imposition, run: PrintRun): { id: StepId; text: string }[] {
   const print = { id: "print" as const, text: `Print on both sides, flip on the ${run.flip} edge.` };
   if (layout === "one_up") return [print, { id: "bind", text: "Bind at the left edge." }];
-  const fold: { id: StepId; text: string }[] = [
+  type Step = { id: StepId; text: string };
+  const cover: Step[] = run.cover
+    ? [{ id: "cover", text: `Print the cover's file on heavier paper, flip on the ${run.cover} edge.` }]
+    : [];
+  const wrap: Step[] = run.cover ? [{ id: "wrap", text: "Lay the stack on the cover, its inside up." }] : [];
+  const fold: Step[] = [
+    ...wrap,
     { id: "fold", text: "Fold the stack in the middle, the first page outside." },
     { id: "staple", text: "Staple along the fold." },
   ];
-  if (layout === "booklet") return [print, ...fold];
+  if (layout === "booklet") return [print, ...cover, ...fold];
   const spare = run.spare_half ? " The last lower half is empty: leave it out." : "";
   return [
     print,
+    ...cover,
     { id: "cut", text: `Cut the whole stack across the middle.${spare}` },
     { id: "stack", text: "Lay the upper half on the lower half, fronts up." },
     ...fold,

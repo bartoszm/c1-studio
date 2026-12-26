@@ -2332,6 +2332,7 @@ export const projectEditionCaptionToSource = (edition: EditionId, slot: SlotId) 
 /** How pages go on the file's pages: one each or facing pages side by side, at the book's
  *  size; or on paper printed on both sides: one, two or four on a side, the last two in
  *  the order that folds into a booklet. */
+export type Paper = "a4" | "letter" | "a3" | "sra3";
 export type Imposition = "singles" | "spreads" | "one_up" | "booklet" | "booklet_four";
 /** How a book is exported. */
 export type ExportPreset = {
@@ -2340,9 +2341,11 @@ export type ExportPreset = {
   /** A zine: a folder to put on a site, or one file to send. */
   form: "folder" | "one_file";
   layout: Imposition;
-  paper: "a4";
+  paper: Paper;
   /** The paper's outer 5 mm stay empty, as a printer at home needs it. */
   clear_edge: boolean;
+  /** A booklet's cover as a file of its own, for other paper. */
+  cover_apart: boolean;
   /** Pages with their bleed around them, and where to cut. Not for the layouts on paper. */
   bleed: boolean;
   /** Page numbers on the pages the book numbers (its Text styles); false: none (c1cat --no-folios). */
@@ -2353,6 +2356,8 @@ export type ExportProblem = { level: "note" | "warning"; page: number | null; wh
 export type SizeMm = { w: number; h: number };
 /** What printing a book on paper comes to. */
 export type PrintRun = {
+  paper: Paper;
+  /** Without the cover's sheet when that is apart. */
   papers: number;
   /** The edge the paper is turned over at, as a printer's window asks. */
   flip: "long" | "short";
@@ -2360,8 +2365,10 @@ export type PrintRun = {
   scale: number;
   blanks_first: number;
   blanks_last: number;
-  /** How many sheets are folded into one another; 0 when none are. */
+  /** How many sheets are folded into one another, the cover's too; 0 when none are. */
   folded: number;
+  /** The cover on a sheet of its own: the edge that one is turned over at. */
+  cover: "long" | "short" | null;
   /** The cut leaves one half with nothing on it. */
   spare_half: boolean;
 };
@@ -2370,14 +2377,18 @@ export type Sheet = { size: SizeMm; placed: { page: number; x: number; y: number
 /** The sides of the paper, a front and its back in turn, and the book's pages with their photos. */
 export type ExportPreview = {
   sides: Sheet[];
+  /** The front and the back of the cover's own sheet; empty when it is not apart. */
+  cover: Sheet[];
   pages: { trim: SizeMm; number: number | null; photos: { row: number; clip: MmRect; photo: MmRect }[] }[];
 };
 /** What exporting a book would give. */
 export type ExportPlan = {
   name: string;
   format: BookFormat;
-  /** The book's pages, and the file's. */
+  /** The book's pages, and the file's (with the cover apart, both files'). */
   pages: number;
+  /** Whether it has a cover, which a booklet can have apart. */
+  has_cover: boolean;
   sheets: number;
   /** The size of the file's pages, with the bleed around them. */
   size: SizeMm;
@@ -2424,7 +2435,7 @@ export type FinalPhoto = {
 /** What a folder has for a book's photos; `files` holds each file's path by its id. */
 export type FinalMatch = { folder: string; photos: FinalPhoto[]; files: string[] };
 /** An export that ended: no `path` when it was stopped. */
-export type ExportDone = { path: string | null; bytes: number; problems: ExportProblem[] };
+export type ExportDone = { path: string | null; /** The cover's own file. */ cover: string | null; bytes: number; problems: ExportProblem[] };
 /** How far an export is, as the `edition-export` event tells it: the file's pages done, of how many. */
 export type ExportProgress = { done: number; of: number };
 /** What exporting the book would give and what is wrong with it; nothing is written. */

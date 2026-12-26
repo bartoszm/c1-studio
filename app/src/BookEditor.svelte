@@ -2007,7 +2007,7 @@
         <button class="toggle" class:on={showHidden} aria-pressed={showHidden} title="Show the texts and page numbers hidden in this book, faintly" onclick={toggleHidden}>Hidden texts</button>
         <button class="toggle" class:on={guidesOn} aria-pressed={guidesOn} title="Show the bleed (red) and the margins (blue)" onclick={() => keepFlag("book-guides-off", !(guidesOn = !guidesOn))}>Bleed and margins</button>
         {/if}
-        {#if onexport}<button class="toggle" aria-haspopup="dialog" title="The book as a file: to read on a screen, to print at home (also as a booklet), or for a print shop" onclick={onexport}>Export…</button>{/if}
+        {#if onexport}<button class="toggle" aria-haspopup="dialog" title="The book as a file: to read on a screen, to print on paper (also as a booklet), or for a print shop" onclick={onexport}>Export…</button>{/if}
       </span>
     </div>
     {#if layout.version_gone}<p class="note">The version this book laid out was deleted: it lays out “{names.get(layout.version) ?? "?"}” now.</p>{/if}

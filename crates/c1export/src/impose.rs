@@ -12,6 +12,9 @@
 //! - [`Imposition::BookletFour`]: four pages on a side. The printed stack is cut across the
 //!   middle, its upper half laid on the lower one, and that folded as a booklet.
 //!
+//! A booklet's cover can be printed apart, on heavier paper ([`Setup::cover_apart`]): then
+//! [`sheets`] is the pages inside it, and [`cover_sheets`] the cover's own sheet.
+//!
 //! On paper the pages are made smaller when they must be to fit, all alike, never larger,
 //! and nothing of them is cut. Facing pages meet in the fold. [`print_run`] says what it
 //! comes to: how much paper, which edge to turn it over at, the blank pages added.
@@ -45,6 +48,11 @@ impl Imposition {
     pub fn on_paper(self) -> bool {
         matches!(self, Self::OneUp | Self::Booklet | Self::BookletFour)
     }
+
+    /// Whether the paper is folded into a booklet.
+    pub fn folds(self) -> bool {
+        matches!(self, Self::Booklet | Self::BookletFour)
+    }
 }
 
 /// The paper in the printer.
@@ -53,6 +61,10 @@ impl Imposition {
 pub enum Paper {
     #[default]
     A4,
+    Letter,
+    A3,
+    /// A3 with room around it for bleed and marks: what a copy shop prints on.
+    Sra3,
 }
 
 impl Paper {
@@ -60,6 +72,19 @@ impl Paper {
     pub fn size(self) -> SizeMm {
         match self {
             Self::A4 => SizeMm { w: 210.0, h: 297.0 },
+            Self::Letter => SizeMm { w: 215.9, h: 279.4 },
+            Self::A3 => SizeMm { w: 297.0, h: 420.0 },
+            Self::Sra3 => SizeMm { w: 320.0, h: 450.0 },
+        }
+    }
+
+    /// What it is called.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::A4 => "A4",
+            Self::Letter => "Letter",
+            Self::A3 => "A3",
+            Self::Sra3 => "SRA3",
         }
     }
 }
@@ -73,11 +98,29 @@ pub struct Setup {
     /// Whether the paper's outer [`CLEAR_MM`] stay empty, as most printers cannot reach
     /// them. Without, pages are as large as the paper takes.
     pub clear_edge: bool,
+    /// Whether a booklet's cover is a sheet of its own ([`cover_sheets`]), for other paper.
+    /// Nothing changes for a book with no cover, or a layout that is no booklet.
+    pub cover_apart: bool,
+}
+
+impl Setup {
+    /// Whether `doc` has its cover on a sheet of its own.
+    fn parts(&self, doc: &ExportDoc) -> bool {
+        self.cover_apart && self.layout.folds() && has_cover(doc) && doc.pages.len() > COVER_PAGES
+    }
+}
+
+/// The pages of a cover: a leaf in front, and one behind.
+const COVER_PAGES: usize = 4;
+
+/// Whether `doc` has a cover, a whole one, that can be a sheet of its own.
+pub fn has_cover(doc: &ExportDoc) -> bool {
+    doc.pages.iter().filter(|p| p.cover).count() == COVER_PAGES
 }
 
 impl From<Imposition> for Setup {
     fn from(layout: Imposition) -> Self {
-        Self { layout, paper: Paper::A4, clear_edge: true }
+        Self { layout, paper: Paper::A4, clear_edge: true, cover_apart: false }
     }
 }
 
@@ -134,7 +177,8 @@ pub enum Flip {
 /// What printing a book on paper comes to.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct PrintRun {
-    /// Sheets of paper, each printed on both sides.
+    pub paper: Paper,
+    /// Sheets of paper, each printed on both sides; without the cover's when that is apart.
     pub papers: usize,
     pub flip: Flip,
     /// How large the pages are, of the book's size.
@@ -143,13 +187,16 @@ pub struct PrintRun {
     /// last, so that the paper can be folded.
     pub blanks_first: usize,
     pub blanks_last: usize,
-    /// For a booklet, how many sheets are folded into one another (after the cut); else 0.
+    /// For a booklet, how many sheets are folded into one another (after the cut), the
+    /// cover's too; else 0.
     pub folded: usize,
+    /// For a cover on a sheet of its own, the edge that one is turned over at.
+    pub cover: Option<Flip>,
     /// Whether the cut leaves one half of the last paper with nothing on it.
     pub spare_half: bool,
 }
 
-/// The sheets of `doc`, imposed as `how`.
+/// The sheets of `doc`, imposed as `how`: without its cover when that is apart.
 pub fn sheets(doc: &ExportDoc, how: impl Into<Setup>) -> Vec<Sheet> {
     let how = how.into();
     match how.layout {
@@ -157,10 +204,22 @@ pub fn sheets(doc: &ExportDoc, how: impl Into<Setup>) -> Vec<Sheet> {
         Imposition::Spreads => spreads(doc),
         Imposition::OneUp | Imposition::Booklet | Imposition::BookletFour => {
             let Some(grid) = Grid::of(doc, how) else { return Vec::new() };
-            let sides = sides(doc, how.layout);
+            let sides = sides(doc, how);
             sides.iter().enumerate().map(|(at, cells)| grid.sheet(doc, cells, at.is_multiple_of(2))).collect()
         }
     }
+}
+
+/// The front and the back of the cover's own sheet; none when the cover is not apart.
+///
+/// Always two pages on a side, as large as the pages inside it.
+pub fn cover_sheets(doc: &ExportDoc, how: impl Into<Setup>) -> Vec<Sheet> {
+    let how = how.into();
+    let Some(grid) = how.parts(doc).then(|| Grid::of_cover(doc, how)).flatten() else { return Vec::new() };
+    let all = doc.pages.len();
+    let order = [Some(0), Some(1), Some(all - 2), Some(all - 1)];
+    let sides = folded(&order, doc.binding).into_iter().flatten();
+    sides.enumerate().map(|(at, cells)| grid.sheet(doc, &cells, at == 0)).collect()
 }
 
 /// What printing `doc` as `how` comes to; none for a layout that is not for paper, and for
@@ -171,19 +230,21 @@ pub fn print_run(doc: &ExportDoc, how: impl Into<Setup>) -> Option<PrintRun> {
         return None;
     }
     let grid = Grid::of(doc, how)?;
-    let Padded { order, lead, tail } = padded(doc, how.layout);
-    let booklet = how.layout != Imposition::OneUp;
-    let folded = if booklet { order.len() / 4 } else { 0 };
+    let Padded { order, lead, tail } = padded(doc, how);
+    let booklet = how.layout.folds();
+    let inside = if booklet { order.len() / 4 } else { 0 };
+    let cover = how.parts(doc).then(|| Grid::of_cover(doc, how)).flatten().map(|g| g.flip());
     Some(PrintRun {
-        papers: sides(doc, how.layout).len() / 2,
-        // Turned over sideways, as the pages of a book are: at the paper's upright edge.
-        flip: if grid.paper.w < grid.paper.h { Flip::Long } else { Flip::Short },
+        paper: how.paper,
+        papers: sides(doc, how).len() / 2,
+        flip: grid.flip(),
         scale: grid.scale,
         blanks_first: lead,
         // The empty back of a last single page is no page added.
         blanks_last: if booklet { tail } else { 0 },
-        folded,
-        spare_half: how.layout == Imposition::BookletFour && folded % 2 == 1,
+        folded: inside + usize::from(cover.is_some()),
+        cover,
+        spare_half: how.layout == Imposition::BookletFour && inside % 2 == 1,
     })
 }
 
@@ -235,7 +296,8 @@ fn placed_pages(pair: bool) -> usize {
 }
 
 /// The pages of `doc` in the order they are read on paper, with blanks (none): `lead`
-/// before the first page and `tail` after the last, inside the cover when it has one. A book
+/// before the first page and `tail` after the last, inside the cover when it has one; the
+/// cover itself is left out when it is apart. A book
 /// that starts on the side read first begins with a blank: on paper, the first page is
 /// always the front of a leaf.
 struct Padded {
@@ -244,21 +306,23 @@ struct Padded {
     tail: usize,
 }
 
-fn padded(doc: &ExportDoc, layout: Imposition) -> Padded {
+fn padded(doc: &ExportDoc, how: Setup) -> Padded {
     let all = doc.pages.len();
     // A leaf of the cover in front, and one behind.
     let leaf = doc.pages.iter().take_while(|p| p.cover).count().min(2);
     let inner = leaf..all - if leaf == 0 { 0 } else { 2.min(all - leaf) };
     let lead = usize::from(doc.pages[inner.clone()].first().is_some_and(|p| p.side == first_side(doc)));
-    let by = if layout == Imposition::OneUp { 2 } else { 4 };
+    let by = if how.layout.folds() { 4 } else { 2 };
     let tail = (all + lead).next_multiple_of(by) - all - lead;
     let blank = |n| std::iter::repeat_n(None, n);
-    let order = (0..inner.start)
+    // Four pages of cover are a folded sheet: taken out, the rest still folds.
+    let (front, back) = if how.parts(doc) { (0..0, 0..0) } else { (0..inner.start, inner.end..all) };
+    let order = front
         .map(Some)
         .chain(blank(lead))
         .chain(inner.clone().map(Some))
         .chain(blank(tail))
-        .chain((inner.end..all).map(Some))
+        .chain(back.map(Some))
         .collect();
     Padded { order, lead, tail }
 }
@@ -267,21 +331,14 @@ fn padded(doc: &ExportDoc, layout: Imposition) -> Padded {
 type Cells = Vec<Option<usize>>;
 
 /// The sides of the paper in printing order, a front and its back in turn.
-fn sides(doc: &ExportDoc, layout: Imposition) -> Vec<Cells> {
-    let order = padded(doc, layout).order;
-    let total = order.len();
-    let page = |at: usize| order[at];
-    if layout == Imposition::OneUp {
-        return (0..total).map(|at| vec![page(at)]).collect();
+fn sides(doc: &ExportDoc, how: impl Into<Setup>) -> Vec<Cells> {
+    let how = how.into();
+    let order = padded(doc, how).order;
+    if !how.layout.folds() {
+        return order.into_iter().map(|page| vec![page]).collect();
     }
-    // The folded sheets, the outermost first. Behind a front's right half is its back's left.
-    let pair = |left: usize, right: usize| match doc.binding {
-        Binding::Left => vec![page(left), page(right)],
-        Binding::Right => vec![page(right), page(left)],
-    };
-    let mut folded: Vec<[Cells; 2]> =
-        (0..total / 4).map(|k| [pair(total - 1 - 2 * k, 2 * k), pair(2 * k + 1, total - 2 - 2 * k)]).collect();
-    if layout == Imposition::BookletFour {
+    let mut folded = folded(&order, doc.binding);
+    if how.layout == Imposition::BookletFour {
         // The first half of them above the cut, the rest below: the two stacks the cut makes
         // are laid one on the other and are in order.
         let papers = folded.len().div_ceil(2);
@@ -294,6 +351,17 @@ fn sides(doc: &ExportDoc, layout: Imposition) -> Vec<Cells> {
         }
     }
     folded.into_iter().flatten().collect()
+}
+
+/// The front and the back of each folded sheet of the pages `order`, the outermost first.
+/// Behind a front's right half is its back's left.
+fn folded(order: &[Option<usize>], binding: Binding) -> Vec<[Cells; 2]> {
+    let total = order.len();
+    let pair = |left: usize, right: usize| match binding {
+        Binding::Left => vec![order[left], order[right]],
+        Binding::Right => vec![order[right], order[left]],
+    };
+    (0..total / 4).map(|k| [pair(total - 1 - 2 * k, 2 * k), pair(2 * k + 1, total - 2 - 2 * k)]).collect()
 }
 
 /// A side of the paper divided into equal cells, a page in each.
@@ -328,6 +396,18 @@ impl Grid {
         let across = cell.w - edge * if columns == 1 { 2.0 } else { 1.0 };
         let scale = (across / page.w).min((cell.h - 2.0 * edge) / page.h).min(1.0);
         Some(Self { paper, columns, cell, scale, clear_edge: how.clear_edge })
+    }
+
+    /// The cover's own sheet, its pages as large as those inside it.
+    fn of_cover(doc: &ExportDoc, how: Setup) -> Option<Self> {
+        let inside = Self::of(doc, how)?.scale;
+        let grid = Self::of(doc, Setup { layout: Imposition::Booklet, ..how })?;
+        Some(Self { scale: grid.scale.min(inside), ..grid })
+    }
+
+    /// Turned over sideways, as the pages of a book are: at the paper's upright edge.
+    fn flip(&self) -> Flip {
+        if self.paper.w < self.paper.h { Flip::Long } else { Flip::Short }
     }
 
     fn sheet(&self, doc: &ExportDoc, cells: &[Option<usize>], front: bool) -> Sheet {

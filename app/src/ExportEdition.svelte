@@ -1,7 +1,8 @@
 <script lang="ts">
-  // "Export…" from a book's bar or its tab's menu: first what it is for (a screen, the
-  // printer at home, a print shop), then how the pages go on the file's or on the paper,
-  // then where to save it. For paper the window shows each sheet's front and back, what to
+  // "Export…" from a book's bar or its tab's menu: first what it is for (a screen, paper,
+  // a print shop), then how the pages go on the file's or on the paper,
+  // then where to save it. For paper it asks where that is printed, at
+  // home or in a copy shop, which sets the details below. The window shows each sheet's front and back, what to
   // set in the printer, and how to cut and fold it. What is wrong (a photo the library
   // lost, one that prints soft, a text that does not fit) is said before anything is
   // written. The photos go in from their previews, made now for those never shown, so a
@@ -15,11 +16,11 @@
   import { onMount, untrack } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import * as api from "./lib/api";
-  import type { EditionId, ExportDone, ExportPlan, ExportPreset, ExportProgress, FinalFile, FinalPhoto, Sharing } from "./lib/api";
+  import type { EditionId, ExportDone, ExportPlan, ExportPreset, ExportProgress, FinalFile, FinalPhoto, Imposition, Sharing } from "./lib/api";
   import { backdrop } from "./lib/backdrop";
   import ExportSheets from "./ExportSheets.svelte";
   import ExportSteps from "./ExportSteps.svelte";
-  import { GOALS, HOME_LAYOUTS, SCREEN_LAYOUTS, ZINE_FORMS, sharingFrom, sharingKept, sharingOf, choiceFrom, fileText, finalCounts, finalsOf, finalsText, foldingSteps, lineText, onPages, planText, presetOf, printText, problemLines, runText, sizeText, sourceFrom } from "./lib/exportEdition";
+  import { GOALS, HOME_LAYOUTS, PAPERS, PLACES, SCREEN_LAYOUTS, ZINE_FORMS, sharingFrom, sharingKept, sharingOf, choiceFrom, fileText, finalCounts, folds, finalsOf, finalsText, foldingSteps, lineText, onPages, placeText, planText, presetOf, printText, problemLines, runText, sizeText, sourceFrom } from "./lib/exportEdition";
   import type { Choice, PhotoSource } from "./lib/exportEdition";
   import { keepJson, readJson } from "./lib/stored";
   import { logShown } from "./lib/errors.svelte";
@@ -96,6 +97,7 @@
         if (key !== untrack(asked)) return;
         plan = got;
         planned = key;
+        layout = p.layout;
         failed = null;
       },
       (e) => {
@@ -130,7 +132,7 @@
     try {
       const out = online
         ? await api.projectEditionExportZine(edition, preset, finals, sharingOf(sharing, title), path)
-        : await api.projectEditionExport(edition, preset, finals, path);
+        : await api.projectEditionExport(edition, { ...preset, cover_apart: !!paper?.cover }, finals, path);
       if (out.path) done = out;
     } catch (e) {
       failed = String(e);
@@ -148,8 +150,11 @@
   let lines = $derived(problemLines((done ?? plan)?.problems ?? []));
   /** Whether the plan shown is of what is chosen now. */
   let current = $derived(planned === asked());
-  /** What the paper comes to, while it is of the layout chosen now. */
-  let paper = $derived(current ? (plan?.run ?? null) : null);
+  /** The layout `plan` was made for. */
+  let layout = $state<Imposition>("spreads");
+  /** What the paper comes to. While a new plan is made the last one stays, so that the
+   *  window does not shrink and grow under the pointer; Export waits for the new one. */
+  let paper = $derived(choice.goal === "home" ? (plan?.run ?? null) : null);
   /** The final files found, while the plan is of the folder chosen now. */
   let found = $derived(current && finals ? (plan?.finals ?? null) : null);
   /** What is shown of them: while a new plan is made for the same folder, the last one, dimmed. */
@@ -225,7 +230,7 @@
   <div class="dialog" class:wide={!busy && choice.goal === "home"} role="dialog" aria-modal="true" aria-labelledby="export-edition-title">
     <h2 id="export-edition-title">Export “{name || "Book"}”</h2>
     {#if done}
-      <p>Written: <b class="path">{done.path}</b> ({sizeText(done.bytes)}).</p>
+      <p>Written: <b class="path">{done.path}</b>{#if done.cover} and the cover, <b class="path">{done.cover}</b>{/if} ({sizeText(done.bytes)}).</p>
       {#if paper}
         <p><b>{printText(paper)}</b></p>
         <ExportSteps steps={foldingSteps(preset.layout, paper)} />
@@ -294,9 +299,35 @@
                 <label class="option"><input type="radio" name="home" bind:group={choice.home} value={l.id} /><span>{l.name}<small>{l.hint}</small></span></label>
               {/each}
             </div>
-            <div class="edge" role="radiogroup" aria-label="Edge of the paper">
-              <label class="option"><input type="radio" name="edge" bind:group={choice.clearEdge} value={true} /><span>Leave 5 mm at the edge<small>Most printers at home cannot print there</small></span></label>
-              <label class="option"><input type="radio" name="edge" bind:group={choice.clearEdge} value={false} /><span>Full size<small>Up to the edge, for a printer that prints without margins</small></span></label>
+            {@const place = choice.places[choice.place]}
+            {@const cover = folds(choice.home) && !!plan?.has_cover}
+            <div class="edge">
+              <div class="goals places" role="radiogroup" aria-label="Where it is printed">
+                {#each PLACES as p (p.id)}
+                  <label class:on={choice.place === p.id}>
+                    <input type="radio" name="place" bind:group={choice.place} value={p.id} />
+                    <b>{p.name}</b><span class="muted small">{p.hint}</span>
+                  </label>
+                {/each}
+              </div>
+              <details bind:open={choice.details}>
+                <summary>Details: {placeText(place, cover)}</summary>
+                <label class="field"><span>Paper</span>
+                  <select bind:value={place.paper}>
+                    {#each PAPERS as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+                  </select>
+                </label>
+                {#if cover}
+                  <div role="radiogroup" aria-label="Cover">
+                    <label class="option"><input type="radio" name="cover" bind:group={place.coverApart} value={false} /><span>Cover on the same paper<small>The booklet's outer sheet</small></span></label>
+                    <label class="option"><input type="radio" name="cover" bind:group={place.coverApart} value={true} /><span>Cover in a file of its own<small>To print on heavier paper</small></span></label>
+                  </div>
+                {/if}
+                <div role="radiogroup" aria-label="Edge of the paper">
+                  <label class="option"><input type="radio" name="edge" bind:group={place.clearEdge} value={true} /><span>Leave 5 mm at the edge<small>Most printers at home cannot print there</small></span></label>
+                  <label class="option"><input type="radio" name="edge" bind:group={place.clearEdge} value={false} /><span>Full size<small>Up to the edge, for a printer that prints without margins, or larger paper</small></span></label>
+                </div>
+              </details>
             </div>
           {:else}
             <label class="option" title="The page is larger by the bleed on every side, and the file says where to cut: what a print shop asks for">
@@ -352,13 +383,13 @@
           {/if}
         </div>
         {#if choice.goal === "home" && plan?.preview && paper}
-          <div><ExportSheets preview={plan.preview} layout={preset.layout} /></div>
+          <div><ExportSheets preview={plan.preview} {layout} /></div>
         {/if}
       </div>
       {#if choice.goal === "home" && paper}
         <details class="steps" bind:open={choice.steps}>
           <summary>After printing</summary>
-          <ExportSteps steps={foldingSteps(preset.layout, paper)} />
+          <ExportSteps steps={foldingSteps(layout, paper)} />
         </details>
       {/if}
       {#if failed}<p class="error">{failed}</p>{/if}
@@ -387,6 +418,7 @@
   .path { overflow-wrap: anywhere; font-weight: 600; }
   .warn { color: var(--warn, #d9a441); margin: 8px 0; }
   .goals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 10px 0 12px; }
+  .goals.places { grid-template-columns: 1fr 1fr; margin: 6px 0; }
   .goals label { display: block; padding: 8px 10px; border: 1px solid var(--line); border-radius: 5px; cursor: pointer; }
   .goals label:hover { background: var(--hover); }
   .goals label.on { border-color: var(--queued); background: var(--on); }
@@ -398,6 +430,7 @@
   .option input { margin: 2px 0 0; }
   .option small { display: block; color: var(--muted); font-size: 12px; }
   .edge { margin: 6px 0; padding: 4px 0; border: solid var(--line); border-width: 1px 0; }
+  .edge details > :not(summary) { color: var(--text); }
   .plan { margin-top: 10px; }
   .share { margin: 8px 0 4px; padding-top: 6px; border-top: 1px solid var(--line); }
   .field { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; align-items: start; margin: 4px 0; }

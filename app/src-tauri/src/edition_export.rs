@@ -45,6 +45,8 @@ struct ExportProgress {
 pub(crate) struct ExportDone {
     /// The file written; none for an export that was stopped.
     path: Option<String>,
+    /// The cover's own file beside it, when it is apart.
+    cover: Option<String>,
     bytes: u64,
     /// What was wrong, the worst first.
     problems: Vec<Problem>,
@@ -142,7 +144,8 @@ pub(crate) async fn project_edition_export_pick(app: AppHandle, name: String) ->
     .map_err(text)?
 }
 
-/// Writes the book `edition` as a PDF to `path` (an existing file is replaced), telling
+/// Writes the book `edition` as a PDF to `path` (an existing file is replaced), with its
+/// cover apart also `… cover.pdf` beside it, telling
 /// `edition-export` how far it is. A stopped export writes nothing.
 #[tauri::command]
 pub(crate) async fn project_edition_export(
@@ -154,6 +157,11 @@ pub(crate) async fn project_edition_export(
     path: String,
 ) -> Result<ExportDone, String> {
     let s = app.session()?;
+    let path = with_extension(PathBuf::from(path), "pdf");
+    if preset.cover_apart {
+        // Said before the photos are read, not after.
+        c1export_pdf::check_cover(&path).map_err(text_of)?;
+    }
     if RUNNING.swap(true, Ordering::SeqCst) {
         return Err("an export is already running".into());
     }
@@ -169,15 +177,15 @@ pub(crate) async fn project_edition_export(
         };
         let Some(written) = s.library.edition_export(edition, &preset, finals.as_ref(), &mut picture, &mut progress)?
         else {
-            return Ok(ExportDone { path: None, bytes: 0, problems: Vec::new() });
+            return Ok(ExportDone { path: None, cover: None, bytes: 0, problems: Vec::new() });
         };
-        let path = with_extension(PathBuf::from(path), "pdf");
         written.save(&path)?;
         s.log.event(&format!("Exported a book: {}", path.display()), &[]);
         *WRITTEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.clone());
         Ok(ExportDone {
             path: Some(path.display().to_string()),
-            bytes: written.pdf.len() as u64,
+            cover: written.cover.is_some().then(|| c1export_pdf::cover_path(&path).display().to_string()),
+            bytes: (written.pdf.len() + written.cover.as_ref().map_or(0, Vec::len)) as u64,
             problems: written.problems,
         })
     })
@@ -248,7 +256,7 @@ pub(crate) async fn project_edition_export_zine(
         let Some(zine) =
             s.library.edition_export_zine(edition, &preset, finals.as_ref(), &sharing, &mut picture, &mut progress)?
         else {
-            return Ok(ExportDone { path: None, bytes: 0, problems: Vec::new() });
+            return Ok(ExportDone { path: None, cover: None, bytes: 0, problems: Vec::new() });
         };
         let target = PathBuf::from(path);
         let page = match preset.form {
@@ -264,7 +272,12 @@ pub(crate) async fn project_edition_export_zine(
         };
         s.log.event(&format!("Exported a book as a zine: {}", page.display()), &[]);
         *WRITTEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(page.clone());
-        Ok(ExportDone { path: Some(page.display().to_string()), bytes: zine.bytes(), problems: zine.problems })
+        Ok(ExportDone {
+            path: Some(page.display().to_string()),
+            cover: None,
+            bytes: zine.bytes(),
+            problems: zine.problems,
+        })
     })
     .await;
     RUNNING.store(false, Ordering::SeqCst);
