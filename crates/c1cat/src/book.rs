@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::bail;
 use c1export::Level;
-use c1export::impose::{Flip, Imposition, PrintRun};
+use c1export::impose::{Blanks, Flip, Imposition, PrintRun};
 use c1export_html::{Form, Sharing};
 use c1index::library::{ExportFormat, ExportPreset, FinalMatch, FinalState, Finals};
 use c1index::previews;
@@ -59,13 +59,19 @@ fn paper(run: &PrintRun) -> String {
         run.paper.name(),
         run.scale * 100.0
     );
-    let blanks = run.blanks_first + run.blanks_last;
+    let blanks = run.blanks_first + run.blanks_before_last + run.blanks_last;
     if blanks > 0 {
         out += &format!(" Blank pages added: {blanks}.");
     }
     if let Some(flip) = run.cover {
         let edge = if flip == Flip::Long { "long" } else { "short" };
         out += &format!(" The cover is 1 more sheet, in its own file: flip on the {edge} edge.");
+    }
+    if run.marks == Some(true) {
+        out += " Trim to the marks at the corners at the end.";
+    }
+    if run.creep > 0.0 {
+        out += &format!(" Pages are moved up to {:.1} mm towards the fold.", run.creep);
     }
     if run.spare_half {
         out += " Once cut, the last lower half is empty and spare.";
@@ -143,6 +149,9 @@ pub fn export(
             bail!("--cover-apart: the book has no cover");
         }
         c1export_pdf::check_cover(out)?;
+    }
+    if preset.blanks == Blanks::Last && plan.has_cover {
+        bail!("--blanks last: the book has a cover, which is the booklet's back");
     }
     let how = match preset.layout {
         _ if zine && preset.form == Form::OneFile => "an online zine in one file",

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ExportPlan, ExportProblem, PrintRun } from "../src/lib/api";
-import { DEFAULT_CHOICE, NO_SHARING, cellsOf, choiceFrom, foldingSteps, lineText, pagesText, placeText, planText, presetOf, printText, problemLines, runText, sharingFrom, sharingKept, sharingOf, sizeText } from "../src/lib/exportEdition";
+import { DEFAULT_CHOICE, blanksOf, NO_SHARING, cellsOf, choiceFrom, foldingSteps, lineText, pagesText, placeText, planText, presetOf, printText, problemLines, runText, sharingFrom, sharingKept, sharingOf, sizeText } from "../src/lib/exportEdition";
 
 const plan: ExportPlan = {
   name: "Zine",
@@ -18,7 +18,7 @@ const plan: ExportPlan = {
   bytes: null,
   pictures: [],
 };
-const run: PrintRun = { paper: "a4", papers: 9, flip: "short", scale: 0.952, blanks_first: 0, blanks_last: 0, folded: 9, cover: null, spare_half: false };
+const run: PrintRun = { paper: "a4", papers: 9, flip: "short", scale: 0.952, blanks_first: 0, blanks_before_last: 0, blanks_last: 0, folded: 9, cover: null, spare_half: false, marks: null, creep: 0 };
 
 test("a plan says the file's pages, or the paper it takes", () => {
   assert.equal(planText(plan), "36 pages, 40 photos: a PDF of 19 pages, 296 × 210 mm");
@@ -28,10 +28,10 @@ test("a plan says the file's pages, or the paper it takes", () => {
 });
 
 test("what was chosen is read back, and anything else is the default", () => {
-  const chosen = { ...DEFAULT_CHOICE, goal: "home", home: "booklet_four", place: "copyshop", steps: false, details: true,
-    places: { home: { paper: "letter", clearEdge: false, coverApart: true }, copyshop: { paper: "a3", clearEdge: true, coverApart: false } } } as const;
+  const chosen = { ...DEFAULT_CHOICE, goal: "home", home: "booklet_four", place: "copyshop", steps: false, details: true, blanks: "front",
+    places: { home: { paper: "letter", clearEdge: false, coverApart: true, marks: true, creep: 90 }, copyshop: { paper: "a3", clearEdge: true, coverApart: false, marks: false, creep: null } } } as const;
   assert.deepEqual(choiceFrom(JSON.parse(JSON.stringify(chosen))), chosen);
-  assert.deepEqual(choiceFrom({ goal: "walls", home: "spreads", clearEdge: "no", place: "moon", places: { home: { paper: "a5" }, copyshop: 3 } }), DEFAULT_CHOICE);
+  assert.deepEqual(choiceFrom({ goal: "walls", home: "spreads", clearEdge: "no", place: "moon", places: { home: { paper: "a5", creep: 80, marks: "yes" }, copyshop: 3 }, blanks: "middle" }), DEFAULT_CHOICE);
   assert.deepEqual(choiceFrom(null), DEFAULT_CHOICE);
   // Kept before there were places: what was chosen for the printer at home stays its.
   const old = choiceFrom({ goal: "home", home: "booklet", clearEdge: false });
@@ -42,15 +42,15 @@ test("what was chosen is read back, and anything else is the default", () => {
 test("where it is printed sets the paper, its edge and the cover", () => {
   const at = (place: "home" | "copyshop", home: "one_up" | "booklet" = "booklet") => {
     const p = presetOf({ ...DEFAULT_CHOICE, goal: "home", home, place });
-    return [p.paper, p.clear_edge, p.cover_apart];
+    return [p.paper, p.clear_edge, p.cover_apart, p.marks, p.creep];
   };
-  assert.deepEqual(at("home"), ["a4", true, false]);
-  assert.deepEqual(at("copyshop"), ["sra3", false, true]);
-  assert.deepEqual(at("copyshop", "one_up"), ["sra3", false, false], "only a booklet has its cover apart");
+  assert.deepEqual(at("home"), ["a4", true, false, false, null]);
+  assert.deepEqual(at("copyshop"), ["sra3", false, true, true, 120]);
+  assert.deepEqual(at("copyshop", "one_up"), ["sra3", false, false, true, null], "only a booklet has its cover apart and is folded");
   const shop = presetOf({ ...DEFAULT_CHOICE, goal: "shop", place: "copyshop" });
-  assert.deepEqual([shop.paper, shop.clear_edge, shop.cover_apart], ["a4", true, false]);
-  assert.equal(placeText(DEFAULT_CHOICE.places.copyshop, true), "SRA3, full size, cover in its own file");
-  assert.equal(placeText(DEFAULT_CHOICE.places.home, false), "A4, 5 mm left at the edge");
+  assert.deepEqual([shop.paper, shop.clear_edge, shop.cover_apart, shop.marks, shop.creep], ["a4", true, false, false, null]);
+  assert.equal(placeText(DEFAULT_CHOICE.places.copyshop, true, true), "SRA3, full size, cut marks, 120 g/m², cover in its own file");
+  assert.equal(placeText(DEFAULT_CHOICE.places.home, false, true), "A4, 5 mm left at the edge");
 });
 
 test("only what the goal offers counts", () => {
@@ -91,6 +91,20 @@ test("how to print says the edge to flip on, the size and the blanks", () => {
   assert.equal(runText({ ...run, blanks_first: 1, blanks_last: 1 }), "Pages at 95% of the book's size. A blank page comes first, so that facing pages stay facing. 1 blank page added after the last page, to fold.");
 });
 
+test("blank pages go where asked, and it is said", () => {
+  const at = (blanks_first: number, blanks_before_last: number, blanks_last: number) => blanksOf({ ...run, blanks_first, blanks_before_last, blanks_last });
+  assert.deepEqual(at(0, 0, 3), { count: 3, at: "end" });
+  assert.deepEqual(at(1, 0, 0), { count: 0, at: "end" }, "the one that keeps facing pages facing stays");
+  assert.deepEqual(at(3, 0, 0), { count: 2, at: "front" });
+  assert.deepEqual(at(0, 2, 0), { count: 2, at: "last" });
+  assert.ok(runText({ ...run, blanks_first: 2, blanks_last: 1 }).endsWith("2 blank pages added before the first page. 1 blank page added after the last page, to fold."));
+  assert.ok(runText({ ...run, blanks_before_last: 1 }).endsWith("1 blank page added before the last page, to fold."));
+  assert.ok(runText({ ...run, creep: 1.152 }).endsWith("Inner pages move up to 1.2 mm to the fold."));
+  const single = { ...DEFAULT_CHOICE, goal: "home", blanks: "front" } as const;
+  assert.equal(presetOf({ ...single, home: "booklet" }).blanks, "front");
+  assert.equal(presetOf({ ...single, home: "one_up" }).blanks, "end");
+});
+
 test("the steps after printing are the layout's", () => {
   const ids = (layout: Parameters<typeof foldingSteps>[0]) => foldingSteps(layout, run).map((s) => s.id);
   assert.deepEqual(ids("one_up"), ["print", "bind"]);
@@ -99,14 +113,18 @@ test("the steps after printing are the layout's", () => {
   const apart = { ...run, cover: "short" as const };
   assert.deepEqual(foldingSteps("booklet", apart).map((s) => s.id), ["print", "cover", "wrap", "fold", "staple"]);
   assert.deepEqual(foldingSteps("booklet_four", apart).map((s) => s.id), ["print", "cover", "cut", "stack", "wrap", "fold", "staple"]);
+  assert.deepEqual(foldingSteps("booklet", { ...run, marks: true }).map((s) => s.id), ["print", "fold", "staple", "trim"]);
+  assert.deepEqual(foldingSteps("one_up", { ...run, marks: true }).map((s) => s.id), ["print", "trim", "bind"]);
+  assert.deepEqual(foldingSteps("booklet", { ...run, marks: false }).map((s) => s.id), ["print", "fold", "staple"], "no room for them");
   const cut = (spare_half: boolean) => foldingSteps("booklet_four", { ...run, spare_half })[1].text;
   assert.ok(cut(true).includes("leave it out") && !cut(false).includes("leave it out"));
 });
 
 test("a page is drawn where the paper has it, at its scale", () => {
-  const side = { size: { w: 297, h: 210 }, placed: [{ page: 1, x: 148.5, y: 5, scale: 0.5 }] };
+  const clip = { x: 148.5, y: 4, w: 75, h: 107 };
+  const side = { size: { w: 297, h: 210 }, placed: [{ page: 1, x: 148.5, y: 5, scale: 0.5, clip }], marks: [] };
   const pages = [{ trim: { w: 1, h: 1 } }, { trim: { w: 148, h: 210 } }];
-  assert.deepEqual(cellsOf(side, pages), [{ page: 1, at: { x: 148.5, y: 5, w: 74, h: 105 }, scale: 0.5 }]);
+  assert.deepEqual(cellsOf(side, pages), [{ page: 1, at: { x: 148.5, y: 5, w: 74, h: 105 }, clip, view: { x: 0, y: -2, w: 150, h: 214 }, scale: 0.5 }]);
 });
 
 test("pages are listed shortly", () => {

@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use anyhow::{Context, bail};
-use c1export::impose::{Imposition, Paper};
+use c1export::impose::{Blanks, Imposition, Paper};
 use c1index::library::{ExportFormat, ExportPreset};
 use c1index::{Dim, Filter, Library, QueryOptions, Sort};
 use c1model::{
@@ -351,6 +351,27 @@ impl BookPaper {
     }
 }
 
+/// Where `book export` puts a booklet's blank pages.
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum BookBlanks {
+    /// After the last page.
+    End,
+    /// Two before the first page (when two or more are needed), the rest at the end.
+    Front,
+    /// Before the last page, which is then the back. Only for a book with no cover.
+    Last,
+}
+
+impl BookBlanks {
+    fn blanks(self) -> Blanks {
+        match self {
+            Self::End => Blanks::End,
+            Self::Front => Blanks::Front,
+            Self::Last => Blanks::Last,
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum BookAction {
     /// Every project's books and exhibitions, with their ids.
@@ -376,6 +397,16 @@ enum BookAction {
         /// print on heavier paper.
         #[arg(long)]
         cover_apart: bool,
+        /// On paper: marks at the pages' corners to trim to, with photos running past them.
+        #[arg(long)]
+        marks: bool,
+        /// For a booklet: move the inner pages towards the fold, by the weight of the paper in
+        /// g/m² (`--creep 120`), so that all are even once trimmed.
+        #[arg(long, value_name = "WEIGHT", value_parser = clap::value_parser!(u16).range(40..=400))]
+        creep: Option<u16>,
+        /// For a booklet: where the blank pages go that it needs to fold.
+        #[arg(long, value_enum, default_value = "end")]
+        blanks: BookBlanks,
         /// On paper: use the paper up to its edge, instead of leaving the 5 mm most printers
         /// cannot reach.
         #[arg(long)]
@@ -1313,6 +1344,9 @@ fn main() -> anyhow::Result<()> {
                     layout,
                     paper,
                     cover_apart,
+                    marks,
+                    creep,
+                    blanks,
                     full_size,
                     bleed,
                     no_folios,
@@ -1327,9 +1361,16 @@ fn main() -> anyhow::Result<()> {
             if cover_apart && !layout.folds() {
                 bail!("--cover-apart is for --layout booklet or booklet4");
             }
+            if marks && !layout.on_paper() {
+                bail!("--marks is for the layouts on paper: --layout a4, booklet or booklet4");
+            }
+            if (creep.is_some() || blanks != BookBlanks::End) && !layout.folds() {
+                bail!("--creep and --blanks are for --layout booklet or booklet4");
+            }
             let ZineArgs { zine, title, description, author, rights, address } = *zine_args;
-            if zine && (bleed || full_size || cover_apart) {
-                bail!("--bleed, --full-size and --cover-apart are for a PDF");
+            let paper_only = cover_apart || marks || creep.is_some() || blanks != BookBlanks::End;
+            if zine && (bleed || full_size || paper_only) {
+                bail!("--bleed, --full-size, --cover-apart, --marks, --creep and --blanks are for a PDF");
             }
             let one_file =
                 out.extension().is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"));
@@ -1339,6 +1380,9 @@ fn main() -> anyhow::Result<()> {
                 layout,
                 paper: paper.paper(),
                 cover_apart,
+                marks,
+                creep,
+                blanks: blanks.blanks(),
                 clear_edge: !full_size,
                 bleed,
                 folios: !no_folios,

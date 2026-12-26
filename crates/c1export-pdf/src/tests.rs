@@ -375,6 +375,55 @@ fn a_cover_apart_is_two_pages_of_its_paper() {
 }
 
 #[test]
+fn a_photo_runs_past_the_marks_it_is_trimmed_to() {
+    let doc = zine(8, PageDefault::Full);
+    let how =
+        |marks| impose::Setup { paper: impose::Paper::Sra3, clear_edge: false, marks, ..Imposition::Booklet.into() };
+    let write = |marks| {
+        let sheets = impose::sheets(&doc, how(marks));
+        let out = write(&doc, &sheets, Options::default(), &mut |key| Ok(Some(jpeg(key))), &mut |_, _| true);
+        lopdf::Document::load_mem(&out.unwrap().unwrap().pdf).unwrap()
+    };
+    let (marked, plain) = (write(true), write(false));
+    // A5 on SRA3 lying: pages from 77 to 373 mm across and 55 to 265 down, folded at 225.
+    let cuts = |pdf: &lopdf::Document| -> Vec<[f64; 4]> {
+        (0..pdf.get_pages().len()).flat_map(|p| pictures(pdf, p)).map(|(_, cut)| cut).collect()
+    };
+    let (with, without) = (cuts(&marked), cuts(&plain));
+    assert!(!with.is_empty() && with.len() == without.len());
+    for cut in with {
+        assert!(near(cut, [74.0, 52.0, 151.0, 216.0]) || near(cut, [225.0, 52.0, 151.0, 216.0]), "{cut:?}");
+    }
+    // The marks: eight lines on every side of the paper, black.
+    let black = |pdf: &lopdf::Document, page: usize| {
+        let id = pdf.page_iter().nth(page).unwrap();
+        let (mut thin, mut path) = (0, Vec::new());
+        for o in lopdf::content::Content::decode(&pdf.get_page_content(id)).unwrap().operations {
+            let n: Vec<f64> = o.operands.iter().filter_map(|n| n.as_float().ok()).map(f64::from).collect();
+            match o.operator.as_str() {
+                "re" => path = vec![n[2].abs(), n[3].abs()],
+                "m" => path = vec![n[0], n[1], n[0], n[1]],
+                "l" if path.len() == 4 => {
+                    path = vec![path[0].min(n[0]), path[1].min(n[1]), path[2].max(n[0]), path[3].max(n[1])];
+                }
+                "f" | "f*" => {
+                    let (w, h) =
+                        if path.len() == 4 { (path[2] - path[0], path[3] - path[1]) } else { (path[0], path[1]) };
+                    let long = |v: f64| (v - 5.0 * PT_PER_MM).abs() < 0.05;
+                    let hair = |v: f64| (v - MARK_MM * PT_PER_MM).abs() < 0.05;
+                    thin += usize::from((long(w) && hair(h)) || (long(h) && hair(w)));
+                }
+                _ => {}
+            }
+        }
+        thin
+    };
+    for page in 0..marked.get_pages().len() {
+        assert_eq!((black(&marked, page), black(&plain, page)), (8, 0), "side {page}");
+    }
+}
+
+#[test]
 fn justified_words_fill_their_lines_and_right_to_left_ones_are_set_as_they_are() {
     let mut doc = zine(1, PageDefault::Margin);
     let at = c1export::MmRect { x: 10.0, y: 20.0, w: 60.0, h: 120.0 };
